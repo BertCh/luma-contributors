@@ -19,23 +19,34 @@ export type GpuMeasurement = {
   summary: string;
 };
 
+const UNAVAILABLE_MEASUREMENT = 'GPU timing unavailable. This scene exposes no graphs for timing.';
+
+function getReplayGraphs(instance: NonNullable<DeckHost['activeInstance']>) {
+  return instance.getTimingGraphs?.() ?? instance.getCompiledGraphs();
+}
+
 /**
- * Measures the active scene's compiled graphs (five runs each, GPU timestamps when available).
- * Resolves `null` when there is no device or scene, or the measurement was interrupted.
+ * Measures the active scene's replay graphs (five runs each, GPU timestamps when available).
+ * Resolves `null` when there is no device, scene or graph to measure, or measurement is interrupted.
  */
-export async function measureActiveScene(host: DeckHost): Promise<GpuMeasurement | null> {
+export async function measureActiveScene(
+  host: Pick<DeckHost, 'gpuDevice' | 'activeInstance'>
+): Promise<GpuMeasurement | null> {
   const device = host.gpuDevice;
   const instance = host.activeInstance;
   if (!device || !instance) return null;
-  const fence = device.createBuffer({
-    byteLength: 4,
-    usage: Buffer.COPY_SRC | Buffer.COPY_DST | Buffer.STORAGE
-  });
+  let fence: Buffer | undefined;
   try {
+    const graphs = getReplayGraphs(instance);
+    if (graphs.length === 0) return null;
+    fence = device.createBuffer({
+      byteLength: 4,
+      usage: Buffer.COPY_SRC | Buffer.COPY_DST | Buffer.STORAGE
+    });
     let total = 0;
     let cpu = 0;
     let method = 'wall-clock' as 'wall-clock' | 'gpu-timestamps';
-    for (const graph of instance.getCompiledGraphs()) {
+    for (const graph of graphs) {
       const timing = await measureCompiledGraph(device, graph as never, {
         parameters: undefined as never,
         completionBuffer: fence,
@@ -54,7 +65,7 @@ export async function measureActiveScene(host: DeckHost): Promise<GpuMeasurement
   } catch {
     return null;
   } finally {
-    fence.destroy();
+    fence?.destroy();
   }
 }
 
@@ -104,7 +115,7 @@ export function createUnderTheHood(options: {
   const note = h(
     'p',
     {class: 'muted small'},
-    'Compile once, rewrite parameters each frame: the rebuild counter only moves when a compile-time option changes. Compute and drawing share one command buffer per frame.'
+    'The rebuild counter tracks new execution graphs after the scene starts. The timing action uses the graphs available for replay.'
   );
   const element = wrap(
     h(
@@ -117,7 +128,11 @@ export function createUnderTheHood(options: {
     )
   );
   const showHint = () => {
-    const device = getHost().gpuDevice;
+    const {gpuDevice: device, activeInstance} = getHost();
+    if (activeInstance && getReplayGraphs(activeInstance).length === 0) {
+      measureResult.textContent = UNAVAILABLE_MEASUREMENT;
+      return;
+    }
     if (device && !cells.get('gpu')?.dataset['measured']) {
       measureResult.textContent = hasGPUTimestamps(device)
         ? 'GPU timestamp queries available.'
@@ -145,7 +160,13 @@ export function createUnderTheHood(options: {
         gpu.dataset['measured'] = 'true';
         measureResult.textContent = measurement.summary;
       } else {
-        measureResult.textContent = 'Measurement was interrupted.';
+        gpu.textContent = '—';
+        delete gpu.dataset['measured'];
+        const instance = getHost().activeInstance;
+        measureResult.textContent =
+          instance && getReplayGraphs(instance).length === 0
+            ? UNAVAILABLE_MEASUREMENT
+            : 'Measurement was interrupted.';
       }
     },
     setMeasuring: measuring => {

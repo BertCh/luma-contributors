@@ -151,13 +151,13 @@ packing. Rotated and sheared DEM affines are supported. Point pixels have footpr
 centered on the sample.
 
 Choose `depthKind: 'relative-inverse-z'` for a near-is-large `GPURasterMonocularDepth` prediction.
-Supply 2–32 packed `uint32x2` rows as `anchors`. Each pair is a row-major
-`[imagePixel, terrainCell]` correspondence for visible bare ground. At least two controls
-must survive masks, camera clipping and the check that each ray meets its declared cell
-at positive depth. The fit is equal-weight affine least squares in inverse optical-axis depth.
-The solver subtracts the minimum control prediction and scales by the control span. That
-span must be finite, positive and normal in float32. The fitted slope and each recovered
-inverse depth must be positive.
+Supply 2–32 packed `uint32x2` rows as `anchors`, or set `groundControls` to discover them.
+Each supplied pair is a row-major `[imagePixel, terrainCell]` correspondence for visible bare
+ground. At least two supplied controls must survive masks, camera clipping and the check that
+each ray meets its declared cell at positive depth. The fit is equal-weight affine least squares
+in inverse optical-axis depth. The solver subtracts the minimum control prediction and scales by
+the control span. That span must be finite, positive and normal in float32. The fitted slope and
+each recovered inverse depth must be positive.
 
 Choose `depthKind: 'metric-z'` for a band already calibrated to optical-axis depth in metres.
 `GPUImageGeometryEstimate` can supply metric depth when its estimated intrinsics and depth
@@ -168,7 +168,60 @@ Set `inputComplete` to the upstream completeness port when available.
 The oblique route samples pixel centers, assigns each usable projected point to a containing
 DEM cell and subtracts that cell's terrain elevation. It keeps the largest height in the
 cell. Cells without usable depth and terrain support are nodata. Terrain is piecewise constant.
-Oblique projection leaves gaps and performs no terrain occlusion or interpolation.
+Oblique projection leaves gaps and applies neither visibility filtering to the height scatter
+nor interpolation. Terrain visibility is evaluated when discovering ground controls.
+
+### Discover ground controls for relative inverse depth
+
+Set `groundControls` on the oblique `relative-inverse-z` route. The explicit `anchors` input and
+discovery are mutually exclusive. Supply an image-aligned packed `uint32` mask and packed
+`float32` confidence plane, each with one value per pixel. A nonzero mask marks eligible ground.
+Confidence must be finite and in `[0, 1]`. Depth and terrain use their usual validity and
+calibration checks. Pack the two live float32 threshold words in `groundControls.parameters` with
+`getGPUImageHeightSurfaceControlParameterValues`. `minimumConfidence` defaults to `0.5` and is
+inclusive. `relativeDepthTolerance` defaults to `0.02` and accepts `2^-16` through `0.5`, inclusive.
+It bounds `abs(fitted inverse camera z / DEM inverse camera z - 1)`.
+
+Discovery traces eligible descending rays through the piecewise-constant DEM from the camera,
+including terrain in front of the near plane. A control comes from the first visible cell top
+within the camera depth interval. A higher cell entered from below blocks the ray. Visibility
+is modelled within the DEM footprint. The walk evaluates positive-length cell intervals and
+uses the half-open DEM cell convention to assign top intersections. It checks the owner of the
+inclusive far-plane point when needed. A DEM hole, ambiguous or invalid traversal arithmetic,
+or an exhausted `maximumSteps` budget can leave visibility unresolved. Float32 crossing ambiguity
+can include an exact interior corner.
+
+Set `tileColumns` and `tileRows` to partition DEM columns and rows. Each dimension is at most
+its corresponding DEM axis and the product is 3–32. Each tile retains its two highest-confidence
+visible pixels, breaking confidence ties by lower row-major image index. Discovery scores the
+positive least-squares fit of the primary pixels and positive lines through pairs of candidates
+from different tiles. A hypothesis uses the highest-confidence inlier from each tile and wins by
+number of supported tiles, then by 16-bit quality
+`floor(65535 * clamp(1 - mean((relativeResidual / tolerance)^2), 0, 1))`. A quality tie favours the
+pooled fit, then pair order by ascending second candidate index and first candidate index.
+Candidate indices list primaries by tile, then backups by tile. The winner is refitted by least
+squares and controls outside tolerance are removed until stable. A fit requires at least three
+controls and a strict majority of populated tiles. This bounded search can miss feasible fits
+outside its candidate set and hypotheses.
+
+Allocate one packed `uint32x2` row per tile in `groundControls.output.anchors`, ordered by tile row
+then column. Accepted rows contain `[imagePixel, terrainCell]` in the supplied-anchor layout. Empty
+and rejected rows contain `0xffffffff` in both words. Allocate one packed `uint32` word for
+`groundControls.output.status.unresolvedCount`. It counts eligible rays whose visibility was
+unresolved. A valid discovery fit can still write heights with a nonzero count, in which case
+`output.status.complete` is zero and `output.status.approximation` is one. A failed fit writes
+missing anchor pairs and nodata heights with both height status words zero. An input certificate
+other than one also writes zero unresolved rays.
+
+`maximumSteps` accepts 1–4096 and defaults to 512 terrain intervals per eligible ray, with one
+possible additional far-plane owner check. The tile lattice, budget and view layouts are fixed
+at construction. Rewrite the mask, confidence and threshold words between submissions, along
+with the other live oblique inputs. Discovery uses 12 bytes per image pixel for candidate records
+and four bytes per pixel for visibility flags, plus scratch for up to 64 tile candidates,
+2,017 hypothesis keys and hierarchical reductions. Packed candidate addressing caps discovery
+at `floor(2^32 / 3)` image pixels. Device storage binding, dispatch and 256-thread reduction
+limits apply. `estimatedCommandNodeCount` includes the selected bands' normalization passes
+and both discovery reduction hierarchies.
 
 ### Outputs and limits
 
@@ -178,7 +231,7 @@ Allocate distinct packed buffers for the outputs, disjoint from the inputs.
 | --- | --- |
 | `output.heights` | One float32 height in metres per cell. Finite negative heights clamp to zero. Nodata is NaN. |
 | `output.validity` | One uint32 per cell. One marks a usable height, including zero. |
-| `output.status.complete` | One uint32. One when frame preparation succeeds and the optional input certificate equals one. Coverage may be partial or empty. |
+| `output.status.complete` | One uint32. One when frame preparation succeeds, the optional input certificate equals one when supplied, and discovery reports zero unresolved rays when enabled. Coverage may be partial or empty. |
 | `output.status.approximation` | One uint32. One on a successful oblique frame. |
 
 Failed frame preparation or an input certificate other than one produces nodata in every
@@ -191,8 +244,7 @@ absolute determinant after scaling each vector by that magnitude must exceed `2^
 Each axis allows up to `2^23` samples and each grid has at most `2^32 - 1` cells before
 device limits. Every packed data and scratch buffer must fit the device's storage binding
 limit. An uncalibrated band with inferred validity also needs the raster neighborhood's
-8 × 8 workgroup and two-dimensional dispatch to fit. The oblique fit has a fixed control
-cap and no iteration budget.
+8 × 8 workgroup and two-dimensional dispatch to fit.
 
 {/* lens:GPUImageHeightSurface */}
 
@@ -207,6 +259,10 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUImageHeightSurfac
   offset = 0,
   noDataValue = NaN
 }?)`, writes `GPU_IMAGE_HEIGHT_SURFACE_BAND_PARAMETER_LENGTH` (3) `float32` values.
+- Packer: `getGPUImageHeightSurfaceControlParameterValues({
+  minimumConfidence = 0.5,
+  relativeDepthTolerance = 0.02
+}?)`, writes `GPU_IMAGE_HEIGHT_SURFACE_CONTROL_PARAMETER_LENGTH` (2) `float32` values.
 - Packer: `getGPUImageHeightSurfaceParameterValues(camera, grid)`, writes `GPU_IMAGE_HEIGHT_SURFACE_PARAMETER_LENGTH` (16) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
@@ -222,6 +278,16 @@ Parameter-buffer settings packed by `getGPUImageHeightSurfaceBandParameterValues
 | `offset` (optional) | `number` | - |
 | `noDataValue` (optional) | `number` | - |
 
+Parameter-buffer settings packed by `getGPUImageHeightSurfaceControlParameterValues({
+  minimumConfidence = 0.5,
+  relativeDepthTolerance = 0.02
+}?)`:
+
+| Field | Type | Description |
+|---|---|---|
+| `minimumConfidence` (optional) | `number` | Minimum input confidence in [0, 1], inclusive. |
+| `relativeDepthTolerance` (optional) | `number` | Threshold for abs(fitted inverse z / DEM inverse z - 1), in [2^-16, 0.5], inclusive. |
+
 Parameter-buffer settings packed by `getGPUImageHeightSurfaceParameterValues`:
 
 | Field | Type | Description |
@@ -232,5 +298,94 @@ Parameter-buffer settings packed by `getGPUImageHeightSurfaceParameterValues`:
 | `focalLength` | `readonly [number, number]` | Focal lengths `[fx, fy]` in pixels. |
 | `near` | `number` | Nearest accepted centre depth; positive. |
 | `far` | `number` | Farthest accepted centre depth. |
+
+{/* /parameters */}
+
+## `GPURasterSpatialSuperResolution`
+
+Import `GPURasterSpatialSuperResolution` from `@luma-contributors/analysis/raster-analysis`.
+Size the caller-owned output views with `getGPURasterSpatialSuperResolutionGrid(grid)`, pack
+the live settings with `getGPURasterSpatialSuperResolutionParameterValues`, and add the
+contributor with `graph.add(contributor)`. The contributor exposes the refined `outputGrid`
+and a borrowed `outputBand` backed by `output.values` and `output.validity`.
+
+Supply one packed float32 buffer band in physical units with scale one and offset zero.
+`source.validity` and a raw `source.noDataValue` are optional. Nonfinite, masked and
+raw-sentinel source samples are nodata. Use separate, disjoint destinations for the refined
+float32 `values`, uint32 `validity` and `synthesized`, and one-row uint32 status ports.
+
+### Refined grid and source centers
+
+An area raster has refined dimensions `3 × width` and `3 × height`. Its source centers land at
+`(3 × column + 1, 3 × row + 1)`. A point raster has dimensions `3 × (width − 1) + 1` and
+`3 × (height − 1) + 1`, with source centers at `(3 × column, 3 × row)`. Divide both affine axis
+vectors by three and keep the origin and CRS. This supports shear and either row direction.
+Both input and refined affine determinants must be finite and nonzero. The refined grid omits
+source overview and tile metadata. The output is bounded to 4,294,967,232 cells before device
+storage and dispatch limits.
+
+Every source center retains its original float32 word, including masked values, sentinels,
+nonfinite values and NaN payloads. Its validity is evaluated separately and its synthesized
+flag is zero. A usable inserted cell has synthesized one, including a bilinear-only value.
+An invalid inserted cell carries a quiet NaN, with validity and synthesized both zero. Read
+validity alongside the raw values.
+
+### Bounded residual and replay
+
+The bilinear baseline clamps to the source-center extent and requires valid samples at every
+positive-weight tap. For an inserted cell, use the nearest source center and its corresponding
+gain for the fine-cell phase. The eight phases are in row-major order over the 3 × 3 offsets
+`(-1, 0, +1)` on each fine axis, omitting the center. Each axis contributes its centered second
+difference `before + after − 2 × center` when both neighbors are in bounds and usable. Sum the
+available axes and divide by eight. The GPU multiplies by the phase gain, clamps to the absolute
+residual cap and adds the result to the baseline with finite float32 saturation. Constant fields
+and affine ramps have zero curvature in exact arithmetic. Beyond the outer source centers, the
+baseline clamps to the edge.
+
+Pack eight gains in `[-1, 1]` and one nonnegative absolute cap in source units. Each packed
+value must be zero or normal float32, with nonzero magnitude at least `2^-126`. A zero cap
+selects bilinear interpolation. Replay can change the values, validity and packed parameters
+while the grid, band metadata and view topology stay fixed.
+
+`output.status.complete` reports whether the packed settings allowed evaluation of every cell.
+Nodata coverage is carried by `output.validity`. Invalid live settings preserve the source-center
+words and invalidate every inserted cell. `output.status.approximation` is one when the
+settings are usable and the lattice has inserted locations. `output.synthesized` identifies
+which inserted cells are usable on that replay.
+
+### Optional reference comparison
+
+Supply `reference.grid` with the refined dimensions, pixel interpretation, affine and CRS,
+plus a co-registered fine band, its own packed parameters and report destinations. The
+[raster reconstruction error report](./representation-error.md#gpurepresentationerrorreport)
+accepts a tile side of 1–64 cells and applies its own tile, device and numerical limits. It
+publishes per-tile and global maximum absolute error, RMSE, PSNR, signed bias, tolerance
+exceedance counts and validity agreement. Replay can change the reference samples, any
+reference validity values and the packed report parameters.
+
+Inspect refinement and report completeness separately, along with the report's validity
+and coverage. The report can fully classify the delivered band and its nodata regardless
+of the refinement completeness word. Synthesized samples keep their provenance when a
+reference is supplied. Learned model selection and real-image evaluation remain open.
+
+{/* lens:GPURasterSpatialSuperResolution */}
+
+{/* parameters: GPURasterSpatialSuperResolution generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterSpatialSuperResolution` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSpatialSuperResolution`.
+
+- Packer: `getGPURasterSpatialSuperResolutionParameterValues({
+  coefficients,
+  maximumAbsoluteResidual
+})`, writes `GPU_RASTER_SPATIAL_SUPER_RESOLUTION_PARAMETER_LENGTH` (9) `float32` values.
+
+Parameter-buffer settings packed by `getGPURasterSpatialSuperResolutionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `coefficients` | `ArrayLike<number>` | Eight signed gains in [-1, 1], each encoded as zero or a normal float32. Read the 3 by 3 phase grid in row-major order, skipping its center. Phase coordinates are (-1, 0, +1) fine cells from the nearest source center. |
+| `maximumAbsoluteResidual` | `number` | Maximum absolute correction in source units. Zero selects the bilinear baseline. |
 
 {/* /parameters */}

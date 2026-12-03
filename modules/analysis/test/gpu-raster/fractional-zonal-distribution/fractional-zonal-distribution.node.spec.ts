@@ -27,7 +27,9 @@ function createProps(capacity = 8, zoneCount = 2, probabilityCount = 3) {
   const view = <Format extends 'uint32' | 'float32'>(format: Format, length: number) =>
     createTransientView(graph, `distribution-${identifier++}`, format, length);
   const inputValues = view('float32', 8);
-  const props: GPURasterFractionalZonalDistributionProps = {
+  const props: Omit<GPURasterFractionalZonalDistributionProps, 'output'> & {
+    output: Omit<GPURasterFractionalZonalDistributionProps['output'], 'zoneStatus'>;
+  } = {
     grid: {width: 8, height: 1, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'area'},
     input: {id: 'input', format: 'float32', storage: {kind: 'buffer', values: inputValues}},
     zoneCount,
@@ -60,6 +62,69 @@ function createProps(capacity = 8, zoneCount = 2, probabilityCount = 3) {
   };
   return {graph, props, view, inputValues};
 }
+
+it('validates and snapshots requested zone diagnostics at construction', () => {
+  const {props, view} = createProps();
+  const id = 'distribution-diagnostics';
+  type ZoneStatus = NonNullable<GPURasterFractionalZonalDistributionProps['output']['zoneStatus']>;
+  const create = (zoneStatus: ZoneStatus) =>
+    new GPURasterFractionalZonalDistribution({id, ...props, output: {...props.output, zoneStatus}});
+  const expected = view('uint32', 2);
+  let destination = expected;
+  let reads = 0;
+  const status = Object.defineProperty({}, 'invalidInput', {
+    get: () => {
+      reads++;
+      return destination;
+    }
+  });
+  const contributor = create(Object.create(status) as ZoneStatus);
+  destination = view('uint32', 2);
+  expect(contributor.props.output.zoneStatus?.invalidInput).toBe(expected);
+  expect(reads).toBe(1);
+  expect(() => create({noValidSupport: view('uint32', 1)})).toThrow(
+    /^distribution-diagnostics output\.zoneStatus\.noValidSupport must have 2 rows/
+  );
+  expect(() => create({nonFiniteResult: view('float32', 2)} as unknown as ZoneStatus)).toThrow(
+    /^distribution-diagnostics output\.zoneStatus\.nonFiniteResult.*uint32/
+  );
+  expect(() => create({complete: view('uint32', 2)} as ZoneStatus)).toThrow(
+    /^distribution-diagnostics output\.zoneStatus\.complete must be one of/
+  );
+  expect(() => create(null as unknown as ZoneStatus)).toThrow(
+    /^distribution-diagnostics output\.zoneStatus must be a map/
+  );
+  expect(() => create({invalidInput: props.output.status})).toThrow(
+    /^distribution-diagnostics output\.status and output\.zoneStatus\.invalidInput logical byte ranges must not overlap/
+  );
+});
+
+it.each([8, 65536])('builds all five diagnostic publishers within the node budget for %i tuples', capacity => {
+  const {graph, props, view} = createProps(capacity);
+  const observationWeights = view('float32', props.grid.width * props.grid.height);
+  const zoneStatus = {
+    incompleteCoverage: view('uint32', props.zoneCount),
+    invalidInput: view('uint32', props.zoneCount),
+    noValidSupport: view('uint32', props.zoneCount),
+    insufficientSampleSupport: view('uint32', props.zoneCount),
+    nonFiniteResult: view('uint32', props.zoneCount)
+  };
+  const baseline = new GPURasterFractionalZonalDistribution({...props, observationWeights});
+  const contributor = new GPURasterFractionalZonalDistribution({
+    ...props,
+    observationWeights,
+    output: {...props.output, zoneStatus}
+  });
+  const nodes = contributor.getCommandNodes(graph);
+  for (const field of Object.keys(zoneStatus)) {
+    const publisher = nodes.find(node => node.id === `${contributor.id}-publish-${field}`);
+    expect(publisher?.type).toBe('compute');
+    if (publisher?.type !== 'compute') throw new Error(`Expected a publisher for ${field}`);
+    expect(publisher.kernel?.bindings.map(binding => binding.name)).toEqual(['summary', 'zoneFlag']);
+  }
+  expect(contributor.estimatedCommandNodeCount).toBe(baseline.estimatedCommandNodeCount + 5);
+  expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+});
 
 it('CCK-01 rejects wrong scalar formats on every named distribution port', () => {
   const {props, view} = createProps();

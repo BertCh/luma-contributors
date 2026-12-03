@@ -608,13 +608,6 @@
         "reason": "CORE-118 audit: Serial predecessor walk is selected only when total grid cells <= MAXIMUM_COST_DISTANCE_PATH_REFERENCE_CELLS = 256, checked before constructing the kernel. CELL_COUNT bounds every walk iteration. Larger grids use the parallel list-ranking route; device addressability is not this serial-work bound."
       }
     ],
-    "modules/analysis/src/raster-analysis/cost-distance/raster-relaxation.ts": [
-      {
-        "id": "794f9b2b2170a95f136d245964f2b2af5ad9f1fd3e166379decf2251ec239ccc:1",
-        "description": "createRasterIterationGroupGateNode: kernel [\"\\u0000\"] shader fe2aaf5c844a6c1595572a171475a0de7eab5962a92653017e12fb44f951c0a5",
-        "reason": "CORE-118 audit: Raster iteration-group gate visits group rounds, with group size clamped by RASTER_GATE_MAXIMUM_GROUP_SIZE = 32 when iteration groups are constructed. GPU_RASTER_MAXIMUM_ITERATIONS = 1024 additionally bounds total outer iterations."
-      }
-    ],
     "modules/analysis/src/raster-analysis/distance-field/distance-field-kernels.ts": [
       {
         "id": "3f6d4ce67046a44d7eaa2305f4ab6f059063f8ccc417dbd265c2447ac1a421dc:1",

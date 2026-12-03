@@ -36,6 +36,11 @@ import {
 } from './network-conflation-kernels';
 import {createConflationDeviationNode} from './network-conflation-deviation';
 import {NETWORK_CONFLATION_OPERATION} from './network-conflation-parameters';
+import {
+  getConflationTopologyNodes,
+  type ConflationTopologyStage
+} from './network-conflation-topology-nodes';
+import {TOPOLOGY_STATION_WORDS} from './network-conflation-topology-kernels';
 
 const OPERATION = NETWORK_CONFLATION_OPERATION;
 const SCORE_DECLARATION = `const SCORE_WORDS: u32 = ${CONFLATION_SCORE_WORDS}u;`;
@@ -63,6 +68,8 @@ type AssignmentStages = {
   assignmentRows: GraphDataView<'uint32'>;
   unresolvedCount: GraphDataView<'uint32'>;
   segmentPairs?: GPULinearNetworkConflationPairOutput;
+  topologyStage?: ConflationTopologyStage;
+  candidateTruncated?: GraphDataView<'uint32'>;
 };
 
 /** Score pairs, order the intervals for union, and select one complete feature pair per target. */
@@ -100,6 +107,11 @@ export function getConflationAssignmentNodes<Parameters>(
     'float32',
     candidateCapacity * CONFLATION_SCORE_WORDS
   );
+  const stationEvidence = props.topologyStage
+    ? createTransientView(
+        graph, `${id}-candidate-stations`, 'uint32', candidateCapacity * TOPOLOGY_STATION_WORDS
+      )
+    : undefined;
   const flags = segmentPairs
     ? createTransientView(graph, `${id}-accepted`, 'uint32', candidateCapacity)
     : undefined;
@@ -162,6 +174,51 @@ ${CONFLATION_STATION_ORDER_WGSL}`,
     })
   );
 
+  if (stationEvidence) {
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-path-candidate-stations`,
+        operation: OPERATION,
+        variant: 'path-candidate-stations',
+        invocationCount: candidateCapacity,
+        bindings: [
+          getWGSLKernelBinding('candidatePairs', candidatePairs),
+          getWGSLKernelBinding('pairKeys', pairKeys),
+          getWGSLKernelBinding('sourceSegments', sourceSegments),
+          getWGSLKernelBinding('targetSegments', targetSegments),
+          getWGSLKernelBinding('scores', scores),
+          getWGSLKernelBinding('stationEvidence', stationEvidence, 'read_write')
+        ],
+        modules: [fp64arithmetic],
+        declarations: `${CONFLATION_SCORE_WGSL}
+const STATION_WORDS: u32 = ${TOPOLOGY_STATION_WORDS}u;`,
+        // Compare local projected stations within a source segment without rounded line measures.
+        body: `if (pairKeys[pairKeysOffset + index] == NO_MATCH) { return; }
+  let pairBase = candidatePairsOffset + 2u * index;
+  let sourceBase = sourceSegmentsOffset + candidatePairs[pairBase + 1u] * SEGMENT_WORDS;
+  let targetBase = targetSegmentsOffset + candidatePairs[pairBase] * SEGMENT_WORDS;
+  let sourceStart = vec2f(bitcast<f32>(sourceSegments[sourceBase]), bitcast<f32>(sourceSegments[sourceBase + 1u]));
+  let sourceEnd = vec2f(bitcast<f32>(sourceSegments[sourceBase + 2u]), bitcast<f32>(sourceSegments[sourceBase + 3u]));
+  let targetStart = vec2f(bitcast<f32>(targetSegments[targetBase]), bitcast<f32>(targetSegments[targetBase + 1u]));
+  let targetEnd = vec2f(bitcast<f32>(targetSegments[targetBase + 2u]), bitcast<f32>(targetSegments[targetBase + 3u]));
+  let sourceDelta = subtractPosition(sourceEnd, sourceStart);
+  let signedDot = projectAlong(sourceDelta, subtractPosition(targetEnd, targetStart));
+  let reverse = stationLess(signedDot, STATION_ZERO);
+  let alongFirst = projectAlong(sourceDelta, subtractPosition(targetStart, sourceStart));
+  let alongSecond = projectAlong(sourceDelta, subtractPosition(targetEnd, sourceStart));
+  let scoreBase = scoresOffset + index * SCORE_WORDS;
+  let first = interpolateStation(alongFirst, alongSecond, vec2f(scores[scoreBase], scores[scoreBase + 1u]));
+  let second = interpolateStation(alongFirst, alongSecond, vec2f(scores[scoreBase + 2u], scores[scoreBase + 3u]));
+  let destination = stationEvidenceOffset + index * STATION_WORDS;
+  stationEvidence[destination] = select(0u, 1u, reverse);
+  stationEvidence[destination + 1u] = bitcast<u32>(select(first.x, -first.x, reverse));
+  stationEvidence[destination + 2u] = bitcast<u32>(select(first.y, -first.y, reverse));
+  stationEvidence[destination + 3u] = bitcast<u32>(select(second.x, -second.x, reverse));
+  stationEvidence[destination + 4u] = bitcast<u32>(select(second.y, -second.y, reverse));`
+      })
+    );
+  }
+
   if (segmentPairs && flags) {
     nodes.push(
       ...getConflationPairPublicationNodes(
@@ -210,7 +267,8 @@ ${CONFLATION_STATION_ORDER_WGSL}`,
       orderedSegments,
       upperEnds,
       scores,
-      featureUnresolved
+      featureUnresolved,
+      stationEvidence
     )
   );
   return nodes;
@@ -397,7 +455,8 @@ function getConflationWinnerNodes<Parameters>(
   orderedSegments: GraphDataView<'uint32x2'>,
   upperEnds: GraphDataView<'uint32x2'>,
   scores: GraphDataView<'float32'>,
-  featureUnresolved: GraphDataView<'uint32'>
+  featureUnresolved: GraphDataView<'uint32'>,
+  stationEvidence?: GraphDataView<'uint32'>
 ): GPUCommandNode<Parameters>[] {
   const {id, targetFeatureCount, targetSegments, candidatePairs, assignmentRows: results} = props;
   const winningScore = createTransientView(
@@ -470,6 +529,20 @@ function getConflationWinnerNodes<Parameters>(
     atomicMin(&winningRow[winningRowOffset + targetFeature], index);
   }`
     }),
+    ...(props.topologyStage && stationEvidence && props.candidateTruncated
+      ? getConflationTopologyNodes(graph, id, props.topologyStage, {
+          sortedKeys,
+          sortedIndices,
+          aggregates,
+          candidatePairs,
+          candidateTruncated: props.candidateTruncated,
+          targetSegments,
+          stationEvidence,
+          scores,
+          winningRow,
+          featureUnresolved
+        })
+      : []),
     createConflationDeviationNode(graph, {
       id,
       sortedKeys,

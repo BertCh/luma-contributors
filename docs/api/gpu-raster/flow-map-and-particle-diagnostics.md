@@ -11,6 +11,9 @@ NumPy-generated ridge and geographic-flow fixtures; OceanParcels was not run.
 
 - [Advect persistent particles](./operations-analysis.md#gpuparticleadvection) for frame-by-frame trajectories and trails.
 - [Trace pathlines, streaklines or ribbons](#gpuflowpathlines) through a stack of velocity rasters.
+- [Build 3D ribbon frames](#gpuflowribbonframes) along supplied or previously integrated trajectories.
+- [Sample velocity and its position derivatives](#gpudifferentiablefieldsampling) at planar query points.
+- [Fit a bounded advection lag](#gpuflowparameterinverse) from observed velocities.
 - [Integrate a two-slice flow map](#gpulagrangianflowmap) for fixed-duration endpoints and residence times.
 - [Measure vorticity deviation along trajectories](#gpulagrangianvortexboundaries) and find candidate vortex centres.
 - [Measure first exit and cumulative exposure](#gpuresidencetime) for releases inside a raster mask.
@@ -99,6 +102,95 @@ Parameter-buffer settings packed by `getGPUFlowPathlinesParameterValues`:
 | `endTime` | `number` | Common end of the observation. Must be within the snapshot times. |
 | `timeStep` | `number` | Positive maximum RK2 step. Steps are shortened at snapshot times and at endTime. |
 | `releaseEndTime` (optional) | `number` | Last streakline release time, inclusive. Defaults to endTime. Streaklines require a positive finite float32 release span. |
+
+{/* /parameters */}
+
+## `GPUFlowRibbonFrames`
+
+Add `new GPUFlowRibbonFrames({positions, mask, samplesPerTrajectory, parameters, output})`
+to the graph to build rotation-minimizing frames and paired 3D edges along fixed-slot trajectories.
+Use packed `float32x3` positions, `float32x2` with Z set to zero by the operator, or `float32x4`
+with W ignored. Supply up to **3,728,270** total slots. Three XYZ vectors per frame bring the
+largest storage binding to the core 128 MiB limit. `positions.length` must be a positive multiple
+of `samplesPerTrajectory`. The optional packed `uint32` mask has the same order and number of
+rows as `positions`. Nonzero rows select samples.
+
+With the default `'trajectory-major'` layout, trajectory `i`, sample `j` has source row
+`i * samplesPerTrajectory + j`. With `'sample-major'`, it has source row
+`j * trajectoryCount + i`. Supply chronological snapshots with no ring wrap inside the view.
+For Cartesian data, use one linear unit on all three axes and declare `coordinateSpace: 'planar'`
+and `metric: 'native'` if supplying a `spatialContext`. Geographic CRSs such as EPSG:4979 and
+split float64 coordinates are rejected.
+
+Place the framer after `GPUFlowPathlines` in the same graph. Use its pathline `output.positions`
+and `output.validity` as `positions` and `mask`, and set `samplesPerTrajectory` to its
+`slotsPerSeed`. Consult `traceDiagnostics` to decide whether an accepted prefix is sufficient
+after an exit or iteration-limit termination. To frame streaklines, use the release order and
+per-release validity. To frame planar paired ribbons, supply a centerline derived from their
+XY/XY rows. If using snapshots retained by `FlowTrajectoryHistory`, pack the samples in
+chronological order. XYZ/age records can be used as XYZW, and XY/age/generation records must be
+repacked as XY or XYZ.
+
+Pack four float32 words with `getGPUFlowRibbonFramesParameterValues` and write them to a
+caller-owned `GPUParameterBuffer` for replay. `ribbonWidth` is the full edge separation in native
+units. It ranges from 2⁻¹²⁵ to the largest finite float32 after packing. `initialNormal` must be zero
+or have at least one packed component with magnitude at least 2⁻¹²⁶. The hint is projected into
+the first tangent plane of each run. A zero or nearly parallel hint selects the least-aligned
+Cartesian axis. The axis comparison uses chord components before normalization, recoverable
+float32 subtraction residuals, and X, Y, Z order for remaining ties.
+
+The tangent uses the outgoing chord to the next distinct position and the incoming chord at
+the end of a run. Consecutive equal positions share a frame. Mask gaps and nonfinite positions
+split runs, and a stationary run has no frame. The shortest rotation transports the width
+direction, followed by reorthogonalization to a right-handed frame. For turns with negative
+cosine and sine near the 2⁻²⁰ reversal cutoff, the kernel refines the turn using exact planar
+determinants on power-of-two scaled corner coordinates where the determinant kernel supports
+their range. Outside that range it uses the float32 tangent estimate. At a cusp the algorithm
+holds the width direction through the reversal and then applies a small tangent correction.
+Use finer input sampling to resolve coarse corners. Closed-loop seam correction,
+self-intersection checks, and adaptive stream-surface seed insertion are outside the contract.
+
+For `vertexCount = positions.length`, allocate these caller-owned graph views in
+trajectory-major order, regardless of input layout.
+
+| Destination | Format and size | Contents |
+| --- | --- | --- |
+| `output.frames` | `3 * vertexCount` rows of `float32x3` | Unit tangent, normal and binormal for each sample. |
+| `output.ribbonEdges` | `2 * vertexCount` rows of `float32x3` | Center minus and plus half the width along the normal. |
+| `output.validity` | `vertexCount` rows of `uint32` | One for valid samples. Zero marks a gap and all its float words are NaN. |
+| `output.status.uncertainCount` | One `uint32` row | Near-antipodal transitions handled by the cusp policy with valid parameters. |
+| `output.status.unresolvedCount` | One `uint32` row | Selected slots without a valid frame and edge pair. Masked slots are excluded. |
+| `output.status.approximation` | One `uint32` row | One if `uncertainCount` is nonzero. |
+
+Invalid parameters, including a raw subnormal-only hint, make selected samples unresolved.
+Nonfinite coordinates, directionless runs, overflowed edges, coincident rounded edges, and any
+nonzero edge displacement component below 2⁻¹²⁶ also make selected samples unresolved. An
+axis-aligned normal can still produce valid edges at the minimum width. Use logically disjoint
+writable ranges. The two count views can share one imported buffer at disjoint aligned ranges
+because their reductions run in separate dispatches. `approximation` uses storage distinct
+from `uncertainCount` because its publication reads that count. The framer publishes every
+output on each submission. Use the source integrator's diagnostics for termination and timing.
+
+The discrete transport follows the shortest-arc approach described in Hanson and Ma's
+curve-framing report, with the tangent and cusp conventions given above.
+[Parallel Transport Approach to Curve Framing, TR425](https://hdl.handle.net/2022/34260)
+
+{/* lens:GPUFlowRibbonFrames */}
+
+{/* parameters: GPUFlowRibbonFrames generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUFlowRibbonFrames` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUFlowRibbonFrames`.
+
+- Packer: `getGPUFlowRibbonFramesParameterValues(settings)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPUFlowRibbonFramesParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `width` | `number` | Full edge-to-edge width in the trajectory's native linear units. |
+| `initialNormal` (optional) | `readonly [number, number, number]` | Direction projected into the first tangent plane. Use zero to select the default, or supply a hint with at least one component normal in float32. |
 
 {/* /parameters */}
 
@@ -451,6 +543,103 @@ the slice count may be at most 16,777,216. The grid may have at most 11,184,810 
 `(maximumSteps + 1)` must fit uint32. Each step can resolve at most 256 positive-length
 cell intervals.
 
+### Composed backward paths
+
+Supply `output.composition` to opt in. Use `getGPUParticleFootprintCompositionParameterValues`
+to write the seven direct parameters followed by `maximumError` into an eight-row `float32`
+parameter view. The packed budget can be zero or a positive normal float32 up to
+1,048,576 pixels. The budget, velocity slices and release contents can change on replay.
+
+Each step builds a short map of backward midpoint displacements at the raster cell centers.
+The query interpolates each displacement bilinearly and accumulates the pixel-map Jacobian
+by the chain rule. At a center line, the derivative uses the tile on the increasing-coordinate
+side. From the outermost centers to the raster faces, displacement is constant along the
+clamped axis.
+
+The contributor compares the composed path with direct RK2 at the endpoints of each full
+numerical chord. Each chord is linear over the same interval, so the larger endpoint
+discrepancy covers the interval in the pixel max norm. The estimate retains the peak across
+steps and includes a float32 roundoff allowance. Acceptance also charges terminal float32
+encoding error and requires the published position to index the endpoint cell. This budget
+applies only to numerical path positions. Continuous-flow error, Jacobian entries, first
+arrival times and intermediate raster-bin assignments have no separate bound.
+
+Supply one packed row per requested release, in explicit release order or cyclic mask order,
+for each view in `output.composition` except the scalar status destination.
+
+| Output | Format | Contents |
+| --- | --- | --- |
+| `positions` | `float32x2` | Terminal continuous pixel column and row. Both values are NaN when composition is invalid. |
+| `jacobian` | `float32x4` | Derivative of terminal pixels with respect to seed pixels in column-major order. All four values are NaN when composition is invalid. |
+| `errorEstimate` | `float32` | Peak estimated discrepancy over the comparisons attempted, including the first over-budget comparison and terminal encoding error when evaluated. NaN if no comparison was made. A valid zero-step path has error zero. |
+| `validity` | `uint32` | One when the full composed path was accepted and credited. Zero otherwise. |
+| `status.uncertainCount` | One `uint32` row | Number of direct fallbacks that reached the horizon or resolved a raster exit. |
+
+With a usable seed and budget, a zero-step path returns the seed and identity Jacobian.
+Empty masks and invalid base parameters produce no valid composition rows. A malformed
+budget, unavailable map support, raster exit, unusable chord, nonfinite Jacobian or failed
+position check routes an eligible query to direct integration from its seed before any trial
+chord is deposited. A resolved fallback contributes direct raster values and counts toward
+footprint completeness. Invalid or traversal-limited paths clear `output.status.complete`
+and retain their loss counts. If crediting a validated composed chord fails, the query also
+clears completeness and reports an unresolved path. With categorical origin attribution
+also enabled, attribution uses the accepted composed endpoint cell or the direct fallback's
+endpoint or resolved exit.
+
+Composition requires `width * height * maximumSteps + 4 * particleCount` scratch rows of
+`float32x2` in one storage binding, up to 16,777,216 rows and subject to the device's binding
+limit. The same 8,192-step and 256-cell-interval limits apply.
+
+### Backward origin attribution
+
+Supply `originAttribution: {regionLabels, regionCount}` together with
+`output.originAttribution`. Use a named, packed `uint32` buffer band with one label per
+velocity-grid cell, unit scale and zero offset. Labels in `[0, regionCount)` are eligible.
+A label of `0xffffffff`, a value outside that range, a declared `uint32` `noDataValue`, or a
+zero in the optional packed `uint32` validity view marks a missing label.
+
+The release label comes from the seed cell. The origin label comes from the cell containing
+the accepted backward horizon endpoint, with cells half-open toward increasing row and column.
+A usable zero-step release samples the seed for both labels. With composition enabled,
+accepted paths use the composed endpoint and resolved direct fallbacks use the direct outcome.
+Each release with two usable labels increments
+`transitionCounts[releaseRegion * regionCount + originRegion]` by one. Repeated releases
+each contribute. Allocate exactly `regionCount * regionCount` packed `uint32` rows.
+
+If supplied, `originRegionId` takes one packed `uint32` row per requested particle, in explicit
+release order or cyclic mask assignment order. Missing origins, exits and unused slots hold
+`0xffffffff`. A usable origin label is published even when its release label is missing.
+
+Allocate one packed `uint32` row for each `output.originAttribution.status` destination.
+Use separate backing buffers for the footprint's `output.status.complete` and the destinations
+for `transitionCounts` and attribution status. The attribution publisher reads the footprint
+word while writing those destinations. Use one graph import per backing buffer when any of
+its active views are writable.
+
+| Word | Meaning |
+| --- | --- |
+| `unknownCount` | In-grid releases without a resolved raster exit whose trace stops before an accepted horizon endpoint or whose release or origin label is missing. |
+| `outOfDomainCount` | In-grid releases whose chord reaches a resolved raster exit, including releases with a missing label. |
+| `complete` | One when footprint `status.complete` is one and `unknownCount` is zero. Resolved exits count as valid outcomes. |
+
+The matrix sum plus `unknownCount` and `outOfDomainCount` equals footprint
+`status.particleCount`. Out-of-range seed indices contribute only to the footprint's invalid
+count. A traversal-limited chord headed outside the grid can contribute to both the legacy
+escape count and attribution's unknown count. An empty mask or invalid base footprint parameters
+produces a zeroed matrix, zero counts and `complete = 0`. A malformed composition error budget
+with valid base parameters sends eligible queries to direct RK2. Accepted fallback endpoints
+contribute to attribution and can yield `complete = 1`.
+
+Use 1 to 5,792 regions (`GPU_PARTICLE_FOOTPRINT_MAXIMUM_REGION_COUNT`), subject to the
+device's storage binding limit and the footprint limits above. Attribution adds four command
+nodes for classification, histogram clear and accumulation, and publication. It uses one
+scratch `uint32` per requested particle and `regionCount * regionCount + 2` histogram words
+in one storage binding. Counts are exact `uint32` values within the release cap and describe
+the endpoints of numerical planar backtraces at the selected horizon.
+
+Label and validity contents can change between submissions. Rebuild when the region count,
+band metadata, view layouts or optional ports change.
+
 {/* lens:GPUParticleFootprint */}
 
 {/* parameters: GPUParticleFootprint generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
@@ -459,7 +648,18 @@ cell intervals.
 
 Import from `@luma-contributors/analysis/raster-analysis`: `GPUParticleFootprint`.
 
+- Packer: `getGPUParticleFootprintCompositionParameterValues(settings)`, writes `GPU_PARTICLE_FOOTPRINT_COMPOSITION_PARAMETER_LENGTH` `float32` values.
 - Packer: `getGPUParticleFootprintParameterValues(settings)`, writes `GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH` (7) `float32` values.
+
+Parameter-buffer settings packed by `getGPUParticleFootprintCompositionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `timeStep` | `number` | Positive duration of one backward step in the declared temporal unit. |
+| `releaseTime` (optional) | `number` | Release time in ticks relative to the oldest slice; defaults to zero. |
+| `affine` | `readonly [number, number, number, number, number, number]` | Authoritative affine for this encoding. Supply the declared grid affine on initial upload. |
+| `sliceSpacing` | `number` | Fixed interval between consecutive velocity slices in ticks. |
+| `maximumError` | `number` | Maximum trajectory discrepancy from direct RK2, measured in the raster pixel max norm. |
 
 Parameter-buffer settings packed by `getGPUParticleFootprintParameterValues`:
 
@@ -471,6 +671,7 @@ Parameter-buffer settings packed by `getGPUParticleFootprintParameterValues`:
 | `sliceSpacing` | `number` | Fixed interval between consecutive velocity slices in ticks. |
 
 {/* /parameters */}
+
 ## `GPUFiniteTimeLyapunovExponent`
 
 `FTLE = ln(sqrt(lambdaMax(J^T J))) / |T|`, where `J` is the gradient of the final positions with
@@ -542,7 +743,7 @@ Contributing axes must agree within 45 degrees modulo sign relative to the first
 axis. This ends traces where the samples cannot resolve an axis exchange. Samples within
 float32 roundoff of the stencil boundary can snap to it. Displacements accumulate relative
 to the seed. A seed with no accepted step produces no line. The sampled curves are candidates.
-Curve-wide ranking among neighboring strainlines and deduplication are separate operations.
+Use the optional `ranking` route to select distinct representatives among completed traces.
 
 Use `getGPUVariationalHyperbolicLCSParameterValues(settings, grid)` with a
 `GPUParameterBuffer`. The operation uses a planar linear metric and uniform cell-size mode.
@@ -585,6 +786,56 @@ eigenvalue is visible in the diagnostics and makes that stencil ineligible.
 
 Use `graph.add(new GPUVariationalHyperbolicLCS(props))` with `GPUCommandGraph` views.
 
+### Optional curve ranking
+
+Set `ranking` when constructing `GPUVariationalHyperbolicLCS`. Pack
+`getGPUVariationalLCSRankingParameterValues({distanceTolerance})` into the one-row `float32`
+view `ranking.parameters`. The inclusive tolerance is in the local planar units of the trace,
+defaults to zero and can change between submissions. The named
+`GPUVariationalHyperbolicLCSOperation` accepts the same input and output ports as graph value
+names under `ranking`, with `ranking.lineCapacity` and `ranking.vertexCapacity` for output
+declarations.
+
+The score is the minimum bilinearly interpolated largest Cauchy–Green eigenvalue (`lambda2`)
+over the stored vertices of a completed trace. It measures the weakest sampled squared normal
+stretch. Scores sort in descending order, with ascending seed row for equal float32 scores.
+Selection visits candidates in this order and suppresses a candidate that matches any earlier
+representative. Both orientations are checked. At zero tolerance the ordered geometric corners
+must match exactly, skipping vertices certified to lie between their neighbors on the same
+straight section. At positive tolerance the comparison also checks the maximum Euclidean
+separation at equal normalized cumulative arc lengths. The sweep checks breakpoints of both
+piecewise linear curves. Each retained representative keeps its original vertices and direction.
+Partial overlaps and chains of nearby curves can leave multiple representatives.
+
+Positive-tolerance decisions can vary near the threshold because the comparison uses float32
+significands. If adding an edge fails to advance cumulative length, the nearby comparison leaves
+both curves distinct unless exact corner matching succeeds. Corner certification keeps vertices
+with subnormal coordinates or when the exact orientation predicate cannot certify collinearity
+because the product exponents span more than 200 binary orders. Device flush-to-zero behavior
+can affect subnormal coordinates and distances.
+
+Supply separate caller-owned `ranking.output` views. `positions` (`float32x2`) sets vertex
+capacity. `sourceFeatureRows` (`uint32`) sets line capacity and gives the original seed row for
+each representative. `scores` (`float32`) has one row per line slot. `offsets` (`uint32`) has one
+more row than `sourceFeatureRows`. Ranking uses trace scratch before the seed-ordered output's
+capacity truncation. The reference-tier route supports at most 128 seeds, 128 ranked lines and
+65,664 ranked vertices, with up to 256 RK2 steps per seed and direction. The pair table uses at
+most 64 KiB. Pair comparisons are quadratic in seed count and linear in the stored vertices per
+pair. The greedy pass checks the table against earlier representatives. Device binding limits
+also apply.
+
+Supply all ten one-row `uint32` views in `ranking.output.status`. `count` and `vertexCount` bound
+the usable prefix of whole curves. `requiredCount` and `requiredVertexCount` cover all selected
+representatives of scoreable completed traces before ranked output capacity. `overflow` reports
+ranked capacity loss. `validity` covers both packed parameter views, and `approximation` is one
+with valid settings because the traces and scores are sampled. `iterationLimitReached` reports
+any RK2 budget stop. `unresolvedCount` counts seeds with a numerical branch stop or an unavailable
+score for a completed line, once per seed. These traces cannot suppress representatives.
+`complete` requires valid settings, no budget or numerical stops or unavailable scores, and room
+for every representative. Valid settings with an empty seed list give a complete empty ranking.
+Invalid packed settings clear all ten status words and write `offsets[0] = 0`. Destinations beyond
+the published result prefixes retain their previous contents.
+
 {/* lens:GPUVariationalHyperbolicLCS */}
 
 ### `GPUVariationalHyperbolicLCSOperation`
@@ -602,6 +853,8 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUVariationalHyperb
 
 - Packer: `getGPUVariationalHyperbolicLCSParameterValues(settings, grid)`, writes `GPU_VARIATIONAL_HYPERBOLIC_LCS_PARAMETER_LENGTH` (12) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+- Packer: `getGPUVariationalLCSRankingParameterValues(settings?)`, writes `GPU_VARIATIONAL_LCS_RANKING_PARAMETER_LENGTH` (1) `float32` values.
+  - Input port: `ranking.parameters`.
 
 Parameter-buffer settings packed by `getGPUVariationalHyperbolicLCSParameterValues`:
 
@@ -612,6 +865,12 @@ Parameter-buffer settings packed by `getGPUVariationalHyperbolicLCSParameterValu
 | `normalGradientTolerance` (optional) | `number` | Absolute tolerance on the normal derivative of lambda2, in inverse length. |
 | `minimumNormalCurvature` (optional) | `number` | Require strictly more negative normal curvature than this magnitude, in inverse length squared. |
 | `localOrigin` (optional) | `readonly [number, number]` | Subtracted from the grid origin before float32 packing. Seeds and returned lines use this frame. |
+
+Parameter-buffer settings packed by `getGPUVariationalLCSRankingParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `distanceTolerance` (optional) | `number` | Inclusive maximum separation at equal normalized arc length in planar trace units. Defaults to zero, which requires certified equality of the ordered geometric corners. |
 
 {/* /parameters */}
 ## `GPUScalarFieldRidges`
@@ -896,3 +1155,131 @@ is the connectivity matrix and `probabilities` is row-normalized. Particles endi
 region, including lost ones, are not counted; `output.ignored` counts these rejected transitions.
 See the [transition-matrix contract](../gpu-spatial-analysis/operators-dynamics.md#gputransitionmatrix)
 for diagnostic ports and device bounds.
+
+## `GPUDifferentiableFieldSampling`
+
+Add the contributor with `graph.add(producer)`. Supply packed, row-major `float32x2` velocity
+pairs, an optional `uint32` cell validity grid, and packed `float32x2` query positions in
+the same planar frame. Each field axis accepts 1 to 65,535 cells. The total field is limited
+to 16,777,216 cells and each dispatch accepts 1 to 1,048,576 queries, subject to device binding
+limits. Use planar native units such as Lambert equal-area metres.
+
+Pack the outer-corner origin and signed cell sizes with
+`getGPUDifferentiableFieldSamplingParameterValues`. Each cell size has magnitude at least
+`1e-12` in float32. For a local origin, subtract the same binary64 origin from query
+positions before narrowing them to float32. A negative cell height places row zero at the
+top while the velocity still points along the declared planar axes.
+
+The forward velocity uses the existing streamlines and LIC cell-centre bilinear sampling
+order. The grid is half open in index order and extends the outermost centre constantly
+to the edge on each axis. The `float32x4` Jacobian rows hold
+`(du/dx, dv/dx, du/dy, dv/dy)`. At an interior centre knot the derivative uses the
+increasing-index patch, including on a reversed axis. At the final centre, in a clamped
+edge strip, or on a one-cell axis, that axis's derivative is zero.
+
+Every footprint cell, including a zero-weight corner, must have finite components within
+±2^126 and nonzero `fieldValidity` when that view is supplied. The cap leaves room to
+subtract opposite-sign corners. Missing or out-of-bounds samples and nonfinite Jacobians
+write NaN in both vector outputs and zero to the corresponding `output.validity` row.
+The views and field dimensions are fixed at construction. Their contents can change between
+submissions.
+
+{/* lens:GPUDifferentiableFieldSampling */}
+
+{/* parameters: GPUDifferentiableFieldSampling generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUDifferentiableFieldSampling` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUDifferentiableFieldSampling`.
+
+- Packer: `getGPUDifferentiableFieldSamplingParameterValues(settings)`, writes `GPU_DIFFERENTIABLE_FIELD_SAMPLING_PARAMETER_LENGTH` (4) `float32` values.
+
+Parameter-buffer settings packed by `getGPUDifferentiableFieldSamplingParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `fieldPlacement` | `FlowRasterPlacement` | Outer-corner origin and signed cell sizes in planar units. |
+| `localOrigin` (optional) | `readonly [number, number]` | Subtract this origin on the host from the placement and query positions before upload. |
+
+{/* /parameters */}
+
+## `GPUFlowParameterInverse`
+
+Fit one scalar advection lag `p` to supplied velocities by sampling at
+`position + p * direction`. Each direction is planar displacement per unit lag, for example
+metres per second when the lag is in seconds. This is a one-step displacement model. Bind
+the same planar field and optional cell validity as for the sampler. Supply 1 to 16,384
+base positions with matching `float32x2` directions and observations and an optional
+`uint32` observation mask. Zero in the mask excludes a row.
+
+`getGPUFlowParameterInverseParameterValues` appends five words to the four placement words.
+They are the initial, minimum and maximum lag, the absolute vector RMSE tolerance, and the
+minimum mean squared sensitivity for local rank one. Lags must be within ±1,000,000.
+The float32 bounds must be strictly ordered and contain the initial lag. The RMSE tolerance
+ranges from zero to 1e12. The sensitivity floor ranges from float32(1e-24) to float32(2e24).
+Set `maximumIterations` at construction to 0 through 128 trial attempts, default 32. Zero
+evaluates the initial lag only. Each submission reads the current inputs and starts at the
+initial lag.
+
+Direction, observed velocity and predicted velocity components must be finite with magnitude
+at most 1e12. Every nonzero residual vector must have a component of magnitude at least 2^-50
+to keep a nonzero half mean squared vector error in the normal float32 range. Every unmasked
+row must be usable at the initial lag. A trial that loses a retained row is rejected. An
+all-masked submission or invalid parameter words produce no fit.
+
+The loss is half the mean squared vector error. The lag derivative is the product of the
+position Jacobian with the row direction. At knots each feasible lag side uses the patches
+entered on that side, and derivatives are expressed in increasing lag units. A side is usable
+when every retained row has finite lag derivatives within ±1e12 on that side.
+`output.gradient` is the mean residual–lag-derivative dot product and `output.sensitivity`
+is the mean squared lag derivative. Both describe the ranked descent side selected for a
+trial, or the most sensitive available side when there is no ranked descent. Both are zero
+when neither side is usable.
+
+Projected scalar Gauss–Newton confines each trial to the supplied interval. A full projected
+step retains the exact endpoint. Acceptance requires a strict reduction calculated from
+componentwise squared-residual changes against the latest accepted predictions. Rejected
+trials halve the step and repeat the accepted objective in the history. Rounded history words
+can also tie across an accepted improvement.
+
+`output.fittedParameter`, `output.gradient`, `output.residual` (vector RMSE), and
+`output.sensitivity` are scalar `float32` views. `output.lossHistory` has
+`maximumIterations + 1` words, including the initial objective. Unused words are NaN.
+`output.validity` and each named status view contain one `uint32` word.
+
+- `iterationCount` counts attempted trials, including rejections.
+- `converged` indicates the RMSE tolerance was met or all bound-feasible sides certified
+  stationarity with local rank one. An unavailable derivative side precludes the stationarity check.
+- `iterationLimitReached` flags budget exhaustion on a valid unconverged fit. A valid fit can
+  also stop earlier without convergence when no ranked descent direction is usable.
+- `invalidCount` counts unusable unmasked rows at the initial lag. Invalid parameter words
+  return zero because evaluation never started.
+- `unresolvedCount` is zero for local rank one and one for rank zero or a missing fit.
+  Global uniqueness remains outside this diagnostic.
+
+A missing fit sets validity to zero and the final float scalars to NaN. Each submission resets
+the accepted state, dispatch gates, history and diagnostics.
+
+{/* lens:GPUFlowParameterInverse */}
+
+{/* parameters: GPUFlowParameterInverse generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUFlowParameterInverse` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUFlowParameterInverse`.
+
+- Packer: `getGPUFlowParameterInverseParameterValues(settings)`, writes `GPU_FLOW_PARAMETER_INVERSE_PARAMETER_LENGTH` (9) `float32` values.
+
+Parameter-buffer settings packed by `getGPUFlowParameterInverseParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `fieldPlacement` | `FlowRasterPlacement` | Outer-corner origin and signed cell sizes in planar units. |
+| `localOrigin` (optional) | `readonly [number, number]` | Subtract this origin on the host from the placement and query positions before upload. |
+| `initialParameter` | `number` | Initial scalar advection lag, inside the closed interval. |
+| `minimumParameter` | `number` | Inclusive lower lag bound. |
+| `maximumParameter` | `number` | Inclusive upper lag bound, strictly greater than the lower bound in float32. |
+| `lossTolerance` (optional) | `number` | Absolute vector RMSE tolerance. Defaults to 1e-5. |
+| `minimumSensitivity` (optional) | `number` | Minimum mean squared lag sensitivity for local rank one. Defaults to 1e-12. |
+
+{/* /parameters */}

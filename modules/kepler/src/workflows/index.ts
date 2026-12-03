@@ -40,6 +40,7 @@ export type {
   WorkflowPortKind,
   WorkflowPublishRequest,
   WorkflowPublishedOutput,
+  WorkflowResidentRasterLayout,
   WorkflowRunContext,
   WorkflowRunOptions,
   WorkflowRunRecord,

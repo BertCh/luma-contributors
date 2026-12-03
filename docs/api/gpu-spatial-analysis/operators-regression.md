@@ -1165,28 +1165,53 @@ Turns spatial lag coefficients and weights traces into average direct, indirect 
 
 ::lens{scenario=gpu-spatial-analysis.spatial-lag-impacts rung=result caption="Direct, indirect and total effects of three predictors; poverty's total is 0.42, 61% of it indirect."}
 
-Average direct, indirect and total impacts of the predictors of a spatial lag model (LeSage and Pace 2009):
-`direct = b_k tr((I - rho W)^-1) / n`, `total = b_k 1'(I - rho W)^-1 1 / n`, `indirect = total - direct`, from the
-truncated series `n + sum_{q<=Q} rho^q tr(W^q)` and `n + sum_{q<=Q} rho^q 1'W^q 1` evaluated in one kernel. Props:
-`coefficients` and `coefficientStride` (the `table` of `GPUSpatialTwoStageLeastSquares` with stride 4, or any
-fit with a coefficient per row), `rhoIndex` (`predictorCount + 1` for the 2SLS table), optional
-`firstPredictorIndex` (default 1, so the intercept is excluded), `predictorCount`, `rowCount`, `maximumPower`,
-`traces: {powerTraces, powerSums, infinityNorm}` (the outputs of `GPUSpatialWeightsTraces`), optional `status` (a fit's `output.status.code`) and `rhoBound`
-(default 1), and `output: {impacts}`: `predictorCount * 3` f32 values `[direct, indirect, total]` per
-predictor.
+Average direct, indirect and total impacts of the predictors of a spatial lag model (LeSage and Pace 2009).
+`direct = b_k tr((I - rho W)^-1) / n`, `total = b_k 1'(I - rho W)^-1 1 / n` and
+`indirect = total - direct`. The GPU evaluates the truncated direct and total series
+`n + sum_{q<=Q} rho^q tr(W^q)` and `n + sum_{q<=Q} rho^q 1'W^q 1` in one dispatch.
+Supply `coefficients` and `coefficientStride` (stride 4 for the `GPUSpatialTwoStageLeastSquares`
+table), `rhoIndex` (`predictorCount + 1` for 2SLS), `predictorCount`, `rowCount`, `maximumPower`
+(1–256 on GPU), and `traces: {powerTraces, powerSums, infinityNorm}` from `GPUSpatialWeightsTraces`.
+`firstPredictorIndex` defaults to 1 to exclude the intercept. `output.impacts` holds
+`predictorCount * 3` caller-owned float32 values in `[direct, indirect, total]` order per predictor.
+The optional `status` is a packed uint32 fit-status view with at least one word. Only word zero is read.
 
-At zero dependence, the formulas reduce to the coefficient for direct and total impacts and zero
-for the indirect impact. If multiplying by the full multiplier risks float32 overflow, the GPU
-divides the multiplier by the row count before multiplying by the coefficient.
-When the full impacts nearly cancel, the GPU and `getSpatialLagImpactsFromTraces` (also used by
-the CPU operation) compute the indirect effect from the series of `powerSums[q] - powerTraces[q]`
-with a zero constant term. The GPU also uses that series when a full impact overflows, so the
-indirect impact can remain finite even when the total is infinite.
+**Runtime `rhoBound`.** Pass `parameters` as a packed `GraphDataView<'float32'>` with exactly one
+word. Allocate a caller-owned `GPUParameterBuffer` from `@luma-contributors/analysis/analysis-core`
+with `format: 'float32'` and `length: GPU_SPATIAL_LAG_IMPACTS_PARAMETER_LENGTH`. Pack the word with
+`getGPUSpatialLagImpactsParameterValues({rhoBound})`. Both names are exported from
+`@luma-contributors/analysis/gpu-spatial-analysis`. Call `parameterBuffer.importToGraph(graph)`
+once and use `parameterBuffer.write(...)` between submissions to the same compiled graph.
+The named `GPUSpatialLagImpactsOperation` and `CPUSpatialLagImpactsOperation` accept the graph-value
+name in `parameters`. `computeSpatialLagImpactsOnCPU` accepts the packed array in `input.parameters`.
+Supply either `parameters` or the construction-time scalar `rhoBound`. The packer and scalar both
+default to 1 and require a positive finite float32 encoding, including positive subnormals.
 
-Impacts are NaN when the fit `status` is nonzero, `rho` is not finite or
-`|rho| * infinityNorm >= rhoBound`. The bound applies to the scaled parameter: the default 1
-keeps the series convergent for raw and row-standardized weights alike. With raw weights,
-do not divide `rhoBound` by the spectral radius again.
+Both bound forms use the strict test `abs(rho) * infinityNorm < rhoBound` on the exact product
+of the stored float32 words. A nonzero first fit status word, invalid packed bound, nonfinite rho,
+nonfinite or negative norm, or a scaled magnitude at or above the bound yields NaN impacts.
+The geometric Neumann tail guarantee requires scaled magnitude below 1 for raw and row-standardized
+weights alike. A larger bound can admit scaled magnitudes at or above 1. The rounding checks cover
+those finite polynomials when their intermediates and error estimate remain representable.
+
+**Arithmetic at extreme scales.** The GPU starts with Horner evaluation of the full multipliers
+and ordinary float32 multiplication followed by division by the row count. If a product can
+overflow, it carries the exponent through multiplication and row averaging. At zero dependence
+this overflow-protected path returns the exact coefficient word for both full impacts, including
+the largest finite coefficient. The ordinary path retains the rounding of its multiply and divide.
+
+When cancellation, overflow or scaled dependence near the convergence boundary threatens accuracy,
+the GPU checks subtraction against an independent zero-constant series with coefficients
+`powerSums[q] - powerTraces[q]`. Residual-based refinement accounts for rounding in scaled rho,
+Horner steps and publication. It can also refine small direct and total impacts near the boundary.
+It replaces a finite ordinary word when the error estimate puts the original outside the relative
+tolerance of `3e-6` and certifies the replacement. This estimate covers evaluation of the supplied
+coefficients. Sampling error and the omitted series tail have separate bounds.
+
+A subnormal indirect impact may publish as zero on the GPU. After two same-sign full overflows,
+an exactly zero or float32-overflowing indirect impact may publish as NaN. Use the CPU twin when
+these cases must distinguish zero, a subnormal result and signed infinity. The CPU evaluates in
+float64, rounds to float32 on output and accepts series lengths beyond 256.
 
 The contributor and both operation forms capture scalar options and the trace/output port maps
 at construction. Later edits to those caller objects do not change the validated series length,
@@ -1825,6 +1850,8 @@ scalar `H_j` traces would give a different full-model effective parameter count.
 remain conditional on bandwidth history. Optional [bandwidth confidence intervals](./statistical-expansion.md#bandwidth-confidence-intervals)
 describe the last sweep's evaluated AICc candidates. Coefficient uncertainty from bandwidth
 reselection remains outside the inference calculation.
+To estimate marginal coefficient intervals across caller-supplied response refits, use the separate
+[`coefficientConfidenceInterval` option](./statistical-expansion.md#coefficient-intervals-from-bandwidth-reselection).
 
 At extreme float32 magnitudes, GPU full inference accumulates residual squares exactly from
 the stored response and fitted values and rounds the variance once, with ties to even.
@@ -1927,7 +1954,7 @@ prediction producer to the same command graph. Pass the original training positi
 predictors, separate query positions and predictors, and the fit's spatial context and
 resolved Gaussian cutoff when applicable. Both predictor matrices use row-major float32
 values in the same column order with an implicit intercept. Positions are packed
-`float32x2`. Supported distances are planar Euclidean and great-circle. A supplied
+`float32x2`. GWR and MGWR support planar Euclidean and great-circle distances. A supplied
 great-circle radius must remain positive and finite in float32.
 
 - For `model.kind: 'gwr'`, supply `response`, the training `mask` if used, the original
@@ -1944,18 +1971,63 @@ Allocate `output.predictions` and `output.validity` for one float32 value and on
 flag per query. An invalid query or unsolved component writes NaN and validity 0.
 Optional one-word uint32 `output.status.approximation` reports truncated Gaussian support.
 Optional `output.status.iterationLimitReached` reports a finite MGWR iteration-limit fit
-and is zero for GWR.
+and is zero for GWR and GTWR.
 
 The GPU route is bounded to 4,096 training rows, 65,536 query rows and 8,388,608
-training/query pairs. GWR supports 1–11 predictors and adaptive counts from 2 to the
-configured maximum of at most 128. MGWR supports 1–24 predictors with distance
-bandwidths per component.
+training/query pairs, subject to storage-binding limits. GWR supports 1–11 predictors and
+adaptive counts from 2 to the configured maximum of at most 128. MGWR supports 1–24
+predictors with distance bandwidths per component.
 
 `GPULocalRegressionPredictionOperation` and `CPULocalRegressionPredictionOperation`
 use named resources and share the same port names, formats and lengths.
 `computeLocalRegressionPredictionOnCPU` accepts typed arrays. The CPU forms use
-float64 distances and accumulation with weighted QR for GWR. The GPU dispatch row and
+float64 distances and accumulation with weighted QR for GWR and GTWR. The GPU dispatch row and
 pair limits do not apply to the CPU forms.
+
+### GTWR prediction
+
+Set `model.kind` to `'gtwr'` and supply the fit's training `response`, optional `mask` and
+`times`, plus a separate `queryTimes` view. Each time view holds one packed float32 tick
+per position. Both views use the same tick unit and signed Int64 bigint origin in a shared
+`model.temporalContext` with `encoding: 'float32-relative'`. Positions use planar native
+coordinates. Set `model.kernel` (`'gaussian'` by default, or `'bisquare'`),
+`model.adaptive` (false by default), and top-level `gaussianCutoff` to match the fit.
+
+Pass the fit's parameter view, packed with `getGPUGTWRParameterValues`, as `model.parameters`.
+For a searched fit, use its `output.selectedParameters` view and inspect its search status
+before consuming the selected values. Prediction reads the first two words
+`[bandwidth, timeScale]` and uses those settings directly. The times, settings and other
+view contents can change between submissions of the same compiled graph.
+
+Each query gets a new intercept-inclusive weighted least squares fit using the
+space-time distance `sqrt(dx^2 + dy^2 + timeScale * dt^2)`. `timeScale` is finite and
+nonnegative, in squared spatial units per squared tick. Zero gives spatial-only distance
+and still requires finite timestamps. A training row at the query's position and a
+different time has positive distance when the time scale is positive. A training row
+coincident in space and time is eligible at distance zero. The query itself contributes
+no observation. Masked rows and rows with non-finite coordinates, times, predictors or
+responses are excluded before distance ranking.
+
+The first parameter word holds a positive finite fixed distance or, in adaptive mode,
+an integer count from 1 to 128. Adaptive prediction uses the kth eligible training
+distance multiplied by `1.0000001`, the same bandwidth convention as dense and indexed
+GTWR fitting. Invalid settings, a missing or zero kth distance, an invalid query
+timestamp, and a deficient local design yield NaN and validity 0. GTWR accepts 1–11
+predictors, excluding the intercept, on both CPU and GPU.
+
+Gaussian prediction uses weights relative to the closest eligible training row so a
+common underflowing factor cancels. A configured Gaussian cutoff still uses absolute
+distance in bandwidth units. The optional single-word `output.status.approximation` is
+1 for Gaussian prediction with a cutoff and 0 otherwise. In both named graph operations,
+`times` and `queryTimes` are input port names and the standard prediction outputs apply.
+
+The GPU uses the supported response range to center its solve and compensates the
+float32 Gram sums before factorization. The CPU's float64 weighted QR can differ near
+rank thresholds, support boundaries and relative-weight underflow. Both forms center
+predictors at the first nearest eligible row. Predictor contrasts smaller than the
+spacing of the centered values can be rounded away. At centered magnitudes in
+`[2^60, 2^61)`, the spacing is `2^37` for float32 on the GPU and `2^8` for float64 on
+the CPU.
 
 {/* lens:GPULocalRegressionPrediction */}
 
@@ -1983,6 +2055,80 @@ The lag stage rejects input completion certificates. Durbin-specific impacts req
 a separate analysis.
 
 {/* lens:GPUSpatialLaggedRegression */}
+
+## `GPUDynamicSpatialPanelRegression`
+
+Fits a balanced, equally spaced spatial panel with entity fixed effects and one temporal lag.
+First differencing removes the entity effects. The fitted equation is
+`Δy(t) = temporalCoefficient × Δy(t−1) + spatialCoefficient × WΔy(t) + ΔX(t)β + Δerror(t)`.
+The first equation for each entity uses periods 2, 1 and 0, in zero-based period order.
+The same entity CSR applies at every period. Its supplied weights keep their original scale, and
+islands have zero spatial lag.
+
+Supply every instrument column explicitly, including columns needed to identify any optional
+predictors. Instrument row `period * entityCount + entity` aligns with that period's equation
+for the entity. Instrument rows for periods 0 and 1 are ignored. For example, put `y(t−2)` on
+row `(t, entity)` if the model assumptions support lag-two levels as instruments. The fit uses
+ordinary 2SLS projection weights `(ZᵀZ)⁻¹`. The caller establishes instrument exogeneity.
+See [Arellano and Bond (1991), section 2](https://doi.org/10.2307/2297968).
+
+GPU equation assembly feeds two bounded, serial, column-pivoted Householder QR factorizations.
+The first transforms the response and regressors into instrument space. The second solves the
+projected system. Both compare squared pivots with `1e-4` in the original unit-column scale.
+Consumed response, predictor, instrument and weight magnitudes must be at most 65,536. GPU
+column scaling uses a norm floor of `2^-32`.
+
+| Code | Meaning | `rowCount` |
+| --- | --- | --- |
+| 0 `OK` | All coefficients are usable and validity is one | `entityCount * (periodCount - 2)` |
+| 1 `INSUFFICIENT_PERIODS` | Fewer than three periods | 0 |
+| 2 `RANK_DEFICIENT_INSTRUMENTS` | Fewer equations than instrument columns, or the instrument matrix fails the rank check | Equation count |
+| 3 `UNDERIDENTIFIED` | Projected regressors fail the rank or relevance check | Equation count |
+| 4 `INVALID_INPUT` | Malformed CSR or nonfinite consumed input data | 0 |
+| 5 `INPUT_INCOMPLETE` | Supplied CSR completeness or loss evidence suppresses the fit before other fit diagnostics | 0 |
+| 6 `NUMERICAL_FAILURE` | A consumed input is outside the GPU magnitude range or the numeric solve fails | Equation count |
+
+All failures publish NaN coefficients and zero validity. The optional `weights.status` accepts
+`complete`, `count`, `requiredCount`, `overflow`, `candidateOverflow` and `invalidCount`.
+A supplied `count` must match the terminal CSR offset even when `requiredCount` is absent.
+A zero `complete`, a `requiredCount` greater than the retained count, or a nonzero
+`overflow`, `candidateOverflow` or `invalidCount` suppresses the fit. CSR offsets start at zero
+and are nondecreasing. Each row has strictly increasing in-range neighbor IDs, excludes
+self-edges and uses nonnegative weights. The terminal offset delimits the used edges, and trailing
+capacity is ignored. A CSR with zero retained edges may be supplied with zero or greater allocated
+capacity. Its zero spatial regressor leaves the fit underidentified when the instrument matrix
+passes its rank check.
+
+Use `GPUDynamicSpatialPanelRegressionOperation` for named GPU graph inputs and
+`CPUDynamicSpatialPanelRegressionOperation` for the same named ports on CPU. Use
+`computeDynamicSpatialPanelRegressionOnCPU(input, options, id?)` for packed host arrays.
+The packed CPU function and both graph forms reject unsupported supplied weights status fields,
+including producer stopping evidence such as `iterationLimitReached`. The CPU fit uses float64
+Householder projection and a squared smallest singular-value check in the original unit-column
+scale, so rank decisions near the cutoff can differ. It accepts column counts, row counts,
+edge capacities, periods and input magnitudes beyond the GPU bounds, subject to representable
+buffer and count sizes. It publishes coefficients as float32.
+
+System GMM, automatic instrument selection, robust inference, unbalanced panels and higher lag
+orders remain open.
+
+{/* lens:GPUDynamicSpatialPanelRegression */}
+
+### `GPUDynamicSpatialPanelRegression` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`. Dimensions, view identities and
+optional bindings are fixed at construction. View contents can change between submissions.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `periodCount` | `number` | 1–16 periods on GPU. A fit requires at least three. |
+| `predictorCount` | `number` | 0–4 predictor columns on GPU. |
+| `instrumentCount` | `number` | From `predictorCount + 2` to 8 columns on GPU. |
+| `weights` | `GPUSpatialWeights` | One packed, time-invariant entity CSR with at most 2,048 allocated slots on GPU. Its offset view length minus one defines `entityCount`. |
+| `response` | `GraphDataView<'float32'>` | One packed level per observation, indexed by period then entity. The GPU accepts at most 512 level rows. |
+| `predictors` (conditional) | `GraphDataView<'float32'>` | Packed predictor levels ordered by period, entity and column. Required exactly when `predictorCount` is positive. |
+| `instruments` | `GraphDataView<'float32'>` | Explicit equation-aligned instrument matrix ordered by period, entity and column. Allocate a row for each level observation, including the two ignored periods. |
+| `output` | `GPUDynamicSpatialPanelRegressionOutput` | Exactly `predictorCount + 2` float32 coefficients in temporal lag, spatial lag, predictor order. Supply separate one-element uint32 views for `rowCount`, `status.code` and `status.validity`. |
 
 ## `GPUSpatialPanelErrorRandomEffectsMaximumLikelihood`
 

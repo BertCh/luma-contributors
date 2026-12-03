@@ -10,6 +10,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
+import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   createWGSLKernelNode,
   getWGSLKernelBinding,
@@ -17,8 +18,14 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPULineSimplification} from '../line-simplification/gpu-line-simplification';
 import {
+  getGeometryCoverageLevelNodes,
+  getGeometryCoverageSetup
+} from './geometry-quantization-coverage-nodes';
+import {
   CODEC_PREFIX_WGSL,
+  COVERAGE_STREAM_VERSION_WGSL,
   DECODE_STREAM_WGSL,
+  DEQUANTIZE_COVERAGE_AXIS_WGSL,
   MEASURE_ERROR_WGSL,
   PLAN_STREAM_WGSL,
   PREPARE_POSITIONS_WGSL,
@@ -43,6 +50,7 @@ export function getGeometryQuantizationNodes<Parameters>(
 ): GPUCommandNode<Parameters>[] {
   const {positions, featureOffsets, partOffsets, partKinds, parameters, spatialContext, output} =
     props;
+  const useCoverage = props.simplification === 'coverage';
   const vertexCount = positions.length;
   const partCount = partKinds.length;
   const featureCount = featureOffsets.length - 1;
@@ -77,9 +85,15 @@ export function getGeometryQuantizationNodes<Parameters>(
     'float32x2',
     vertexCount
   );
-  const safePartOffsets = createTransientView(graph, `${id}-safe-offsets`, 'uint32', partCount + 1);
-  const importance = createTransientView(graph, `${id}-importance`, 'float32', vertexCount);
-  const simplificationConverged = createTransientView(graph, `${id}-converged`, 'uint32', 1);
+  const safePartOffsets = useCoverage
+    ? undefined
+    : createTransientView(graph, `${id}-safe-offsets`, 'uint32', partCount + 1);
+  const importance = useCoverage
+    ? undefined
+    : createTransientView(graph, `${id}-importance`, 'float32', vertexCount);
+  const simplificationConverged = useCoverage
+    ? undefined
+    : createTransientView(graph, `${id}-converged`, 'uint32', 1);
 
   addKernel(id, 'reset-state', {
     invocationCount: 1,
@@ -116,23 +130,31 @@ export function getGeometryQuantizationNodes<Parameters>(
   if (invalid) { atomicStore(&codecState[codecStateOffset], 1u); }`
   });
   addKernel(id, 'prepare-simplifier', {
-    invocationCount: Math.max(vertexCount, partOffsets.length),
+    invocationCount: safePartOffsets ? Math.max(vertexCount, partOffsets.length) : vertexCount,
     bindings: [
       read('positions', positions),
-      read('partOffsets', partOffsets),
-      read('codecState', state),
       write('safePositions', safePositions),
-      write('safePartOffsets', safePartOffsets)
+      ...(safePartOffsets
+        ? [
+            read('partOffsets', partOffsets),
+            read('codecState', state),
+            write('safePartOffsets', safePartOffsets)
+          ]
+        : [])
     ],
     declarations: `${PREPARE_POSITIONS_WGSL}
 override VERTEX_COUNT: u32;
-override OFFSET_COUNT: u32;`,
-    constants: {VERTEX_COUNT: vertexCount, OFFSET_COUNT: partOffsets.length},
+${safePartOffsets ? 'override OFFSET_COUNT: u32;' : ''}`,
+    constants: {
+      VERTEX_COUNT: vertexCount,
+      ...(safePartOffsets ? {OFFSET_COUNT: partOffsets.length} : {})
+    },
     body: /* wgsl */ `
+  ${safePartOffsets ? /* wgsl */ `
   if (index < OFFSET_COUNT) {
     safePartOffsets[safePartOffsetsOffset + index] = select(
       partOffsets[partOffsetsOffset + index], 0u, codecState[codecStateOffset] != 0u);
-  }
+  }` : ''}
   if (index < VERTEX_COUNT) {
     let word = 2u * index;
     let point = vec2f(positions[positionsOffset + word], positions[positionsOffset + word + 1u]);
@@ -152,7 +174,9 @@ override OFFSET_COUNT: u32;`,
       atomicState,
       write('featureState', featureState)
     ],
-    declarations: `override LEVEL_COUNT: u32;\n${VALIDATE_FEATURE_WGSL}`,
+    declarations: `override LEVEL_COUNT: u32;
+const COVERAGE_SIMPLIFICATION: bool = ${useCoverage};
+${VALIDATE_FEATURE_WGSL}`,
     constants: {LEVEL_COUNT: output.levels.length},
     body: /* wgsl */ `
   var classification = 0u;
@@ -162,20 +186,25 @@ override OFFSET_COUNT: u32;`,
   if (classification != 2u) { atomicAdd(&codecState[codecStateOffset + 1u], 1u); }
   featureState[featureStateOffset + index] = classification;`
   });
-  nodes.push(
-    ...new GPULineSimplification({
-      id: `${id}-simplification`,
-      positions: safePositions,
-      lineOffsets: safePartOffsets,
-      spatialContext,
-      importance,
-      finishSpanLimit: GPU_GEOMETRY_QUANTIZATION_MAXIMUM_FEATURE_VERTICES,
-      maximumIterations: GEOMETRY_QUANTIZATION_MAXIMUM_ITERATIONS,
-      output: {
-        status: {converged: simplificationConverged, iterationCount: output.status.iterationCount}
-      }
-    }).getCommandNodes(graph)
-  );
+  const coverage = useCoverage
+    ? getGeometryCoverageSetup(graph, id, props, state, nodes)
+    : undefined;
+  if (importance && simplificationConverged && safePartOffsets) {
+    nodes.push(
+      ...new GPULineSimplification({
+        id: `${id}-simplification`,
+        positions: safePositions,
+        lineOffsets: safePartOffsets,
+        spatialContext,
+        importance,
+        finishSpanLimit: GPU_GEOMETRY_QUANTIZATION_MAXIMUM_FEATURE_VERTICES,
+        maximumIterations: GEOMETRY_QUANTIZATION_MAXIMUM_ITERATIONS,
+        output: {
+          status: {converged: simplificationConverged, iterationCount: output.status.iterationCount}
+        }
+      }).getCommandNodes(graph)
+    );
+  }
 
   for (const [levelIndex, level] of output.levels.entries()) {
     const prefix = `${id}-level-${levelIndex}`;
@@ -192,18 +221,28 @@ override OFFSET_COUNT: u32;`,
     const gridMaximum = 2 ** level.bits - 1;
     const varintByteLimit = getGeometryQuantizationVarintByteLimit(level.bits);
 
+    const snappedPositions = coverage
+      ? createTransientView(graph, `${prefix}-snapped`, 'float32x2', vertexCount)
+      : undefined;
+
     addKernel(prefix, 'quantize', {
       invocationCount: vertexCount,
       bindings: [
         read('safePositions', safePositions),
-        read('importance', importance),
+        ...(importance ? [read('importance', importance)] : []),
         read('parameters', parameters),
-        write('quantized', quantized)
+        write('quantized', quantized),
+        ...(snappedPositions ? [write('snappedPositions', snappedPositions)] : [])
       ],
-      declarations: `override GRID_MAXIMUM: u32;\noverride TOLERANCE_WORD: u32;\n${QUANTIZE_LEVEL_WGSL}`,
+      declarations: `override GRID_MAXIMUM: u32;
+${snappedPositions ? '' : 'override TOLERANCE_WORD: u32;'}
+${QUANTIZE_LEVEL_WGSL}
+${snappedPositions ? DEQUANTIZE_COVERAGE_AXIS_WGSL : ''}`,
       constants: {
         GRID_MAXIMUM: gridMaximum,
-        TOLERANCE_WORD: GEOMETRY_QUANTIZATION_EXTENT_WORDS + levelIndex
+        ...(snappedPositions
+          ? {}
+          : {TOLERANCE_WORD: GEOMETRY_QUANTIZATION_EXTENT_WORDS + levelIndex})
       },
       body: /* wgsl */ `
   let row = 2u * index;
@@ -215,25 +254,38 @@ override OFFSET_COUNT: u32;`,
     let y = quantizeAxis(safePositions[safePositionsOffset + row + 1u], minimum.y, maximum.y);
     coordinateWord = x | (y << 16u);
   }
-  let tolerance = parameters[parametersOffset + TOLERANCE_WORD];
   quantized[quantizedOffset + row] = coordinateWord;
+  ${snappedPositions ? /* wgsl */ `
+  snappedPositions[snappedPositionsOffset + row] = dequantizeCoverageAxis(
+    i32(coordinateWord & 65535u), minimum.x, maximum.x);
+  snappedPositions[snappedPositionsOffset + row + 1u] = dequantizeCoverageAxis(
+    i32(coordinateWord >> 16u), minimum.y, maximum.y);` : /* wgsl */ `
+  let tolerance = parameters[parametersOffset + TOLERANCE_WORD];
   let priority = importance[importanceOffset + index];
   let keepBit = u32(tolerance == 0.0 || priority > tolerance) << 31u;
-  quantized[quantizedOffset + row + 1u] = bitcast<u32>(priority) | keepBit;`
+  quantized[quantizedOffset + row + 1u] = bitcast<u32>(priority) | keepBit;`}`
     });
+    const levelFeatureState = coverage && snappedPositions
+      ? getGeometryCoverageLevelNodes(
+          graph, prefix, props, coverage, levelIndex, state, featureState, quantized,
+          snappedPositions, nodes
+        )
+      : featureState;
     addKernel(prefix, 'encode-plan', {
       invocationCount: featureCount + 1,
       bindings: [
         read('featureOffsets', featureOffsets),
         read('partOffsets', partOffsets),
         read('partKinds', partKinds),
-        read('featureState', featureState),
+        read('featureState', levelFeatureState),
         read('quantized', quantized),
         write('stagingWords', stagingWords),
         write('localStarts', localStarts),
         write('sizes', sizes)
       ],
-      declarations: `override FEATURE_COUNT: u32;\n${PLAN_STREAM_WGSL}`,
+      declarations: `override FEATURE_COUNT: u32;
+${PLAN_STREAM_WGSL}
+${coverage ? COVERAGE_STREAM_VERSION_WGSL : ''}`,
       constants: {FEATURE_COUNT: featureCount, VARINT_BYTE_LIMIT: varintByteLimit},
       body: /* wgsl */ `
   sizes[sizesOffset + index] = 0u;
@@ -243,13 +295,14 @@ override OFFSET_COUNT: u32;`,
   let firstVertex = partOffsets[partOffsetsOffset + startPart];
   let header = STAGING_WORDS_PER_VERTEX * firstVertex;
   let base = header + 1u;
-  var writer = WordWriter(0u, 0u);
+  var writer = ${coverage ? 'WordWriter(COVERAGE_STREAM_HEADER_BYTES, COVERAGE_STREAM_TAG)' : 'WordWriter(0u, 0u)'};
   var previous = vec2i(0);
   var vertexCount = 0u;
   for (var part = startPart; part < endPart; part++) {
     localStarts[localStartsOffset + part] = vertexCount;
     let first = partOffsets[partOffsetsOffset + part];
     let end = partOffsets[partOffsetsOffset + part + 1u];
+    ${coverage ? '' : /* wgsl */ `
     let kind = partKinds[partKindsOffset + part];
     var firstAnchor = end;
     var secondAnchor = end;
@@ -269,9 +322,11 @@ override OFFSET_COUNT: u32;`,
         }
       }
     }
+    `}
     for (var row = first; row < end; row++) {
       let word = quantizedOffset + 2u * row;
-      if (row == first || row + 1u == end || row == firstAnchor || row == secondAnchor ||
+      if (row == first || row + 1u == end ||
+          ${coverage ? '' : 'row == firstAnchor || row == secondAnchor ||'}
           (quantized[word + 1u] & 0x80000000u) != 0u) {
         let coordinateWord = quantized[word];
         let point = vec2i(i32(coordinateWord & 65535u), i32(coordinateWord >> 16u));
@@ -304,7 +359,7 @@ override OFFSET_COUNT: u32;`,
       bindings: [
         read('featureOffsets', featureOffsets),
         read('partOffsets', partOffsets),
-        read('featureState', featureState),
+        read('featureState', levelFeatureState),
         read('stagingWords', stagingWords),
         read('prefixes', prefixes),
         write('codecWords', level.words),
@@ -332,7 +387,7 @@ override OFFSET_COUNT: u32;`,
       invocationCount: partCount + 1,
       bindings: [
         read('featureOffsets', featureOffsets),
-        read('featureState', featureState),
+        read('featureState', levelFeatureState),
         read('localStarts', localStarts),
         read('prefixes', prefixes),
         write('decodedOffsets', level.partOffsets)
@@ -352,20 +407,53 @@ override OFFSET_COUNT: u32;`,
   }
   decodedOffsets[decodedOffsetsOffset + index] = row;`
     });
-    addKernel(prefix, 'decode', {
-      invocationCount: featureCount,
-      bindings: [
-        read('featureOffsets', featureOffsets),
-        read('decodedOffsets', level.partOffsets),
-        read('wordOffsets', level.wordOffsets),
-        read('byteCounts', level.byteCounts),
-        read('codecWords', level.words),
-        read('parameters', parameters),
-        write('decodedPositions', level.positions)
-      ],
-      declarations: `override GRID_MAXIMUM: u32;\n${DECODE_STREAM_WGSL}`,
-      constants: {GRID_MAXIMUM: gridMaximum, VARINT_BYTE_LIMIT: varintByteLimit},
-      body: /* wgsl */ `
+    if (snappedPositions) {
+      // Publish the same float32 vertices the topology checks saw, in payload order.
+      addKernel(prefix, 'publish-certified-positions', {
+        invocationCount: featureCount,
+        bindings: [
+          read('featureState', levelFeatureState),
+          read('featureOffsets', featureOffsets),
+          read('partOffsets', partOffsets),
+          read('decodedOffsets', level.partOffsets),
+          read('quantized', quantized),
+          read('snappedPositions', snappedPositions),
+          write('decodedPositions', level.positions)
+        ],
+        body: /* wgsl */ `
+  if (featureState[featureStateOffset + index] != 2u) { return; }
+  let firstPart = featureOffsets[featureOffsetsOffset + index];
+  let endPart = featureOffsets[featureOffsetsOffset + index + 1u];
+  var destination = decodedOffsets[decodedOffsetsOffset + firstPart];
+  for (var part = firstPart; part < endPart; part++) {
+    let first = partOffsets[partOffsetsOffset + part];
+    let end = partOffsets[partOffsetsOffset + part + 1u];
+    for (var row = first; row < end; row++) {
+      if (row != first && row + 1u != end &&
+          (quantized[quantizedOffset + 2u * row + 1u] & 0x80000000u) == 0u) { continue; }
+      decodedPositions[decodedPositionsOffset + 2u * destination] =
+        snappedPositions[snappedPositionsOffset + 2u * row];
+      decodedPositions[decodedPositionsOffset + 2u * destination + 1u] =
+        snappedPositions[snappedPositionsOffset + 2u * row + 1u];
+      destination++;
+    }
+  }`
+      });
+    } else {
+      addKernel(prefix, 'decode', {
+        invocationCount: featureCount,
+        bindings: [
+          read('featureOffsets', featureOffsets),
+          read('decodedOffsets', level.partOffsets),
+          read('wordOffsets', level.wordOffsets),
+          read('byteCounts', level.byteCounts),
+          read('codecWords', level.words),
+          read('parameters', parameters),
+          write('decodedPositions', level.positions)
+        ],
+        declarations: `override GRID_MAXIMUM: u32;\n${DECODE_STREAM_WGSL}`,
+        constants: {GRID_MAXIMUM: gridMaximum, VARINT_BYTE_LIMIT: varintByteLimit},
+        body: /* wgsl */ `
   let byteCount = byteCounts[byteCountsOffset + index];
   if (byteCount == 0u) { return; }
   let firstPart = featureOffsets[featureOffsetsOffset + index];
@@ -385,7 +473,8 @@ override OFFSET_COUNT: u32;`,
     decodedPositions[word] = dequantizeAxis(point.x, minimum.x, maximum.x);
     decodedPositions[word + 1u] = dequantizeAxis(point.y, minimum.y, maximum.y);
   }`
-    });
+      });
+    }
     addKernel(prefix, 'measure', {
       invocationCount: featureCount,
       bindings: [
@@ -395,7 +484,7 @@ override OFFSET_COUNT: u32;`,
         read('positions', positions),
         read('decodedOffsets', level.partOffsets),
         read('decodedPositions', level.positions),
-        read('featureState', featureState),
+        read('featureState', levelFeatureState),
         write('errors', level.errors)
       ],
       declarations: MEASURE_ERROR_WGSL,
@@ -430,24 +519,69 @@ override OFFSET_COUNT: u32;`,
   errors[word + 2u] = areaChange.value + areaChange.correction;
   errors[word + 3u] = lengthChange.value + lengthChange.correction;`
     });
+    if (coverage) {
+      addKernel(prefix, 'coverage-check-report', {
+        invocationCount: featureCount,
+        bindings: [
+          read('featureState', levelFeatureState), read('errors', level.errors),
+          read('parameters', parameters), getWGSLKernelBinding('summary', coverage.summary, 'atomic')
+        ],
+        declarations: `override TOLERANCE_WORD: u32;\n${IS_FINITE_VALUE_WGSL}`,
+        constants: {TOLERANCE_WORD: GEOMETRY_QUANTIZATION_EXTENT_WORDS + levelIndex},
+        body: /* wgsl */ `
+  if (featureState[featureStateOffset + index] != 2u) { return; }
+  let error = errors[errorsOffset + 4u * index];
+  if (!isFiniteValue(error) || error > parameters[parametersOffset + TOLERANCE_WORD]) {
+    atomicOr(&summary[summaryOffset], 2u);
+  }`
+      });
+    }
   }
 
   addKernel(id, 'publish-feature-rows', {
     invocationCount: featureCount,
     bindings: [
       read('featureState', featureState),
+      ...(coverage ? [read('summary', coverage.summary)] : []),
       write('validity', output.validity),
       write('sourceRows', output.sourceFeatureRows)
     ],
     body: /* wgsl */ `
-  validity[validityOffset + index] = u32(featureState[featureStateOffset + index] == 2u);
+  validity[validityOffset + index] = u32(featureState[featureStateOffset + index] == 2u
+    ${coverage ? '&& (summary[summaryOffset] & 1u) == 0u' : ''});
   sourceRows[sourceRowsOffset + index] = index;`
   });
+  if (coverage) {
+    addKernel(id, 'publish-coverage-status', {
+      invocationCount: 1,
+      bindings: [
+        read('codecState', state), read('summary', coverage.summary),
+        write('invalidCount', output.status.invalidCount), write('converged', output.status.converged),
+        write('iterationCount', output.status.iterationCount),
+        write('iterationLimitReached', output.status.iterationLimitReached),
+        write('complete', output.status.complete), write('approximation', output.status.approximation)
+      ],
+      declarations: 'override LEVEL_COUNT: u32;',
+      constants: {LEVEL_COUNT: output.levels.length},
+      body: /* wgsl */ `
+  let rejected = codecState[codecStateOffset + 1u];
+  let flags = summary[summaryOffset];
+  let exhausted = (flags & 4u) != 0u;
+  invalidCount[invalidCountOffset] = rejected;
+  converged[convergedOffset] = u32(rejected == 0u && !exhausted);
+  iterationCount[iterationCountOffset] = select(0u, LEVEL_COUNT, rejected == 0u);
+  iterationLimitReached[iterationLimitReachedOffset] = u32(exhausted);
+  complete[completeOffset] = u32(rejected == 0u && flags == 0u);
+  approximation[approximationOffset] = 1u;`
+    });
+    return nodes;
+  }
+
   addKernel(id, 'publish-status', {
     invocationCount: 1,
     bindings: [
       read('codecState', state),
-      read('simplificationConverged', simplificationConverged),
+      ...(simplificationConverged ? [read('simplificationConverged', simplificationConverged)] : []),
       write('invalidCount', output.status.invalidCount),
       write('converged', output.status.converged),
       write('iterationLimitReached', output.status.iterationLimitReached),

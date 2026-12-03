@@ -93,8 +93,13 @@ export function makeWorkflowRunReport(
     }
     lines.push('', '### Materialisation boundaries', '');
     for (const boundary of preflight.boundaries) {
+      const materialization = boundary.residentCandidate
+        ? `Resident raster candidate (${boundary.residentCandidate.bytesPerCell} bytes per cell)`
+        : boundary.materialization === 'cpu-raster'
+          ? 'CPU raster band'
+          : 'CPU table';
       lines.push(
-        `- ${escapeMarkdown(boundary.producer)}.${escapeMarkdown(boundary.output)} → ${escapeMarkdown(boundary.consumer)}.${escapeMarkdown(boundary.input)}: ${boundary.materialization === 'cpu-raster' ? 'CPU raster band' : 'CPU table'}; ${escapeMarkdown(boundary.reason)}`
+        `- ${escapeMarkdown(boundary.producer)}.${escapeMarkdown(boundary.output)} → ${escapeMarkdown(boundary.consumer)}.${escapeMarkdown(boundary.input)}: ${materialization}; ${escapeMarkdown(boundary.reason)}`
       );
     }
   }
@@ -143,8 +148,9 @@ export function makeWorkflowRunReport(
         operation?.inputs.find(port => port.name === input.port)?.label ?? input.port;
       const outputLabel =
         producerOperation?.outputs.find(port => port.name === input.output)?.label ?? input.output;
+      const resident = input.residentRaster;
       lines.push(
-        `- ${escapeMarkdown(portLabel)} ← ${escapeMarkdown(getStepLabel(producer, producerOperation, input.stepId))} · ${escapeMarkdown(outputLabel)} (${input.rowCount} rows)`
+        `- ${escapeMarkdown(portLabel)} ← ${escapeMarkdown(getStepLabel(producer, producerOperation, input.stepId))} · ${escapeMarkdown(outputLabel)} (${input.rowCount} rows)${resident ? `, resident raster ${resident.width} × ${resident.height}, ${resident.byteLength} bytes` : ''}`
       );
     }
     for (const name of orderNames(

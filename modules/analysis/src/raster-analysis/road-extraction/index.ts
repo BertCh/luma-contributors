@@ -15,3 +15,17 @@ export type {
 } from './road-extraction-recipe';
 export {getGPURoadExtractionThresholdValues} from './road-extraction-parameters';
 export type {GPURoadExtractionThresholds} from './road-extraction-parameters';
+
+export {
+  GPURoadEndpointStitching,
+  getGPURoadEndpointStitchingCapacity,
+  GPU_ROAD_ENDPOINT_STITCHING_MAXIMUM_CELLS,
+  GPU_ROAD_ENDPOINT_STITCHING_MAXIMUM_EDGES,
+  GPU_ROAD_ENDPOINT_STITCHING_MAXIMUM_TILES
+} from './endpoint-stitching/index';
+export type {
+  GPURoadEndpointStitchingCapacity,
+  GPURoadEndpointStitchingOutput,
+  GPURoadEndpointStitchingProps,
+  GPURoadEndpointStitchingTile
+} from './endpoint-stitching/index';

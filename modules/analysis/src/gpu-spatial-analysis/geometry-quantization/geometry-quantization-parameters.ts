@@ -12,6 +12,8 @@ import {
 export const GPU_GEOMETRY_QUANTIZATION_MAXIMUM_BITS = 16;
 /** Keeps the exhaustive per-feature boundary comparison and the local simplification walk bounded. */
 export const GPU_GEOMETRY_QUANTIZATION_MAXIMUM_FEATURE_VERTICES = 32;
+/** Bounds the exhaustive, tile-wide segment and ring-pair certification passes. */
+export const GPU_GEOMETRY_QUANTIZATION_MAXIMUM_COVERAGE_VERTICES = 96;
 /** The packed prefix reserves 15 bits for the total retained vertex count. */
 export const GEOMETRY_QUANTIZATION_VERTEX_COUNT_BITS = 15;
 export const GPU_GEOMETRY_QUANTIZATION_MAXIMUM_VERTICES =
@@ -21,6 +23,8 @@ export const GPU_GEOMETRY_QUANTIZATION_MAXIMUM_LEVELS = 4;
 /** Zigzag at 16 coordinate bits uses at most three bytes per component, hence at most two words. */
 export const GPU_GEOMETRY_QUANTIZATION_WORDS_PER_VERTEX = 2;
 // One header word per feature plus the worst-case payload, with at least one vertex per feature.
+// A coverage stream's three-byte version tag fits the payload bound: 6 * vertices + 3
+// bytes is at most 8 * vertices for a closed ring with at least four vertices.
 export const GEOMETRY_QUANTIZATION_STAGING_WORDS_PER_VERTEX =
   GPU_GEOMETRY_QUANTIZATION_WORDS_PER_VERTEX + 1;
 
@@ -47,7 +51,10 @@ export function getGeometryQuantizationVarintByteLimit(bits: number): number {
 
 export type GPUGeometryQuantizationSettings = {
   extent: readonly [number, number, number, number];
-  /** One planar tolerance per level, in positions' units. Zero keeps every source vertex. */
+  /**
+   * One planar tolerance per level, in positions' units. Zero keeps every source vertex.
+   * For coverage simplification, this also bounds the measured source-to-decoded boundary error.
+   */
   tolerances: readonly number[];
 };
 

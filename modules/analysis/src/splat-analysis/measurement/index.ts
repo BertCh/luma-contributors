@@ -6,10 +6,12 @@ export {GPUSplatMeasurement} from './gpu-splat-measurement';
 export type {
   GPUSplatMeasurementDistanceOutput,
   GPUSplatMeasurementOutput,
+  GPUSplatMeasurementPagedProps,
   GPUSplatMeasurementProps,
   GPUSplatMeasurementQueries,
   GPUSplatMeasurementStatus
 } from './gpu-splat-measurement';
+export type {GPUSplatMeasurementPage, GPUSplatMeasurementPagedScene} from './splat-measurement-pages';
 export {
   getGPUSplatMeasurementParameterValues,
   GPU_SPLAT_MEASUREMENT_PARAMETER_LENGTH

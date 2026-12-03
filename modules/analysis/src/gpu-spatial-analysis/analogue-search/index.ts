@@ -20,3 +20,14 @@ export {
   GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_ROW_COUNT
 } from './analogue-search-parameters';
 export type {GPUMultimodalAnalogueSearchSettings} from './analogue-search-parameters';
+export {GPUMultimodalAnalogueSearchOperation} from './gpu-multimodal-analogue-search-operation';
+export {
+  CPUMultimodalAnalogueSearchOperation,
+  computeMultimodalAnalogueSearchOnCPU
+} from './cpu-multimodal-analogue-search-operation';
+export type {
+  CPUMultimodalAnalogueSearchInput,
+  CPUMultimodalAnalogueSearchOptions,
+  CPUMultimodalAnalogueSearchResult
+} from './cpu-multimodal-analogue-search-operation';
+export type {MultimodalAnalogueSearchOperationProps} from './analogue-search-operation-ports';

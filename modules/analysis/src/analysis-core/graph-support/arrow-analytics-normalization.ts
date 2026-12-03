@@ -25,6 +25,12 @@ import {
   type Data
 } from 'apache-arrow';
 import {isWideNumericType, narrowWideNumericValue} from './arrow-analytics-wide-numeric';
+import {
+  getArrowAnalyticsTimeSpanLayout,
+  isArrowAnalyticsTimeUnit,
+  prepareArrowAnalyticsTimeSpanColumn,
+  type PreparedArrowAnalyticsTimeSpanColumn
+} from './arrow-analytics-time-spans';
 import {validateMaximumCount, validateRequirement} from '../kernels/gpu-contributor-utils';
 import type {GPUAnalyticsDictionary} from '@luma.gl/graph/arrow';
 
@@ -53,6 +59,8 @@ export type PrepareArrowTableForGPUAnalyticsOptions = {
   timeColumns?: Readonly<Record<string, ArrowAnalyticsTimeUnit>>;
   /** Decode numeric dictionaries and prepare numeric FixedSizeList columns of width 2–4. */
   extendedNumericTypes?: boolean;
+  /** Separate exact Duration, IntervalYearMonth and IntervalDayTime columns from the table. */
+  extendedTemporalTypes?: boolean;
 };
 
 export type PreparedArrowAnalyticsTimeColumn = {
@@ -78,10 +86,12 @@ export type ArrowAnalyticsColumnConversion = {
 export type PreparedArrowAnalyticsTable = {
   /** Portable analytics columns. If empty, use sourceRowCount for the logical row count. */
   table: Table;
-  /** Logical source row count, including time-only inputs. */
+  /** Logical source row count, including inputs with only time or time span columns. */
   sourceRowCount: number;
   dictionaries: Readonly<Record<string, GPUAnalyticsDictionary>>;
   timeColumns: Readonly<Record<string, PreparedArrowAnalyticsTimeColumn>>;
+  /** Present when extendedTemporalTypes is enabled. Values carry units without an epoch. */
+  timeSpanColumns?: Readonly<Record<string, PreparedArrowAnalyticsTimeSpanColumn>>;
   conversions: readonly ArrowAnalyticsColumnConversion[];
   sourceBatches: readonly {
     sourceBatchIndex: number;
@@ -94,6 +104,8 @@ export type PreparedArrowAnalyticsTable = {
  * Explicit CPU preparation before upload. Widens Boolean/narrow integers exactly, reconciles
  * categories and separates lossless time words. With extendedNumericTypes, numeric dictionary
  * indices are decoded to values and fixed-size lists become portable vectors with Arrow validity.
+ * With extendedTemporalTypes, durations and supported intervals become exact time span words.
+ * Each nonempty time span chunk with a validity bitmap requires offset + row count <= 2147483647.
  * Existing portable scalars and vectors are borrowed. Converted data and time words are owned by the
  * returned Arrow/typed-array objects.
  * No device allocation, submission, readback or implicit Float64 conversion occurs here.
@@ -106,18 +118,28 @@ export function prepareArrowTableForGPUAnalytics(
   source: Table,
   options: PrepareArrowTableForGPUAnalyticsOptions = {}
 ): PreparedArrowAnalyticsTable {
-  const {extendedNumericTypes} = options;
-  const sourceRowCount = source.numRows;
+  const operation = 'prepareArrowTableForGPUAnalytics';
   validateFloat64Policy(options.float64);
-  validateExtendedNumericTypes(extendedNumericTypes);
-  validateTimeColumnOptions(source, options.timeColumns);
-  const names = validateColumnSelection(source, options.columns);
-  const selectedColumns = names.map(name => {
-    const fieldIndex = source.schema.fields.findIndex(field => field.name === name);
-    return {fieldIndex, field: source.schema.fields[fieldIndex]};
-  });
+  validateExtendedNumericTypes(options.extendedNumericTypes);
+  return prepareArrowAnalyticsTable(
+    operation,
+    source,
+    options,
+    getSelectedArrowAnalyticsColumns(operation, source, options)
+  );
+}
+
+function prepareArrowAnalyticsTable(
+  operation: string,
+  source: Table,
+  options: PrepareArrowTableForGPUAnalyticsOptions,
+  selectedColumns: ReturnType<typeof getSelectedArrowAnalyticsColumns>
+): PreparedArrowAnalyticsTable {
+  const {extendedNumericTypes, extendedTemporalTypes} = options;
+  const sourceRowCount = source.numRows;
   const hasTableColumns = selectedColumns.some(
-    ({field}) => !getTimeUnit(field.type, getOwnOption(options.timeColumns, field.name))
+    ({field, timeSpan}) =>
+      !timeSpan && !getTimeUnit(field.type, getOwnOption(options.timeColumns, field.name))
   );
   validateRequirement(
     'prepareArrowTableForGPUAnalytics',
@@ -147,9 +169,10 @@ export function prepareArrowTableForGPUAnalytics(
   const columns: Data[][] = [];
   const dictionaries: Record<string, GPUAnalyticsDictionary> = Object.create(null);
   const timeColumns: Record<string, PreparedArrowAnalyticsTimeColumn> = Object.create(null);
+  const timeSpanColumns: Record<string, PreparedArrowAnalyticsTimeSpanColumn> = Object.create(null);
   const conversions: ArrowAnalyticsColumnConversion[] = [];
 
-  for (const {fieldIndex, field} of selectedColumns) {
+  for (const {fieldIndex, field, timeSpan} of selectedColumns) {
     const name = field.name;
     const vectors = source.batches.map(batch => {
       const vector = batch.getChildAt(fieldIndex);
@@ -158,6 +181,15 @@ export function prepareArrowTableForGPUAnalytics(
       }
       return vector;
     });
+    if (timeSpan) {
+      timeSpanColumns[name] = prepareArrowAnalyticsTimeSpanColumn(
+        operation,
+        field,
+        vectors,
+        timeSpan
+      );
+      continue;
+    }
     const unit = getTimeUnit(field.type, getOwnOption(options.timeColumns, name));
     if (unit) {
       timeColumns[name] = prepareTimeColumn(field, vectors, unit);
@@ -253,6 +285,7 @@ export function prepareArrowTableForGPUAnalytics(
     sourceRowCount,
     dictionaries: Object.freeze(dictionaries),
     timeColumns: Object.freeze(timeColumns),
+    ...(extendedTemporalTypes ? {timeSpanColumns: Object.freeze(timeSpanColumns)} : {}),
     conversions: Object.freeze(conversions),
     sourceBatches: Object.freeze(sourceBatches)
   };
@@ -263,25 +296,25 @@ export function prepareArrowTableForGPUAnalytics(
  * Dictionary codes remain stable across yielded batches. The iterator never creates a combined
  * Arrow column, so totals above 4294967295 are supported. Each batch is limited to 4294967295
  * rows and 2147483647 components per vector column. Retain the last category dictionaries when
- * continuing in a subsequent invocation.
+ * continuing in a subsequent invocation. Selected time span layouts are checked before iteration.
  */
 export function prepareArrowBatchesForGPUAnalytics(
   source: Table,
   options: PrepareArrowTableForGPUAnalyticsOptions = {}
 ): Generator<PreparedArrowAnalyticsTable, void, unknown> {
+  const operation = 'prepareArrowBatchesForGPUAnalytics';
   validateFloat64Policy(options.float64);
   validateExtendedNumericTypes(options.extendedNumericTypes);
-  validateTimeColumnOptions(source, options.timeColumns);
-  validateColumnSelection(source, options.columns);
+  const selectedColumns = getSelectedArrowAnalyticsColumns(operation, source, options);
   validateRequirement(
-    'prepareArrowBatchesForGPUAnalytics',
+    operation,
     Number.isSafeInteger(source.numRows),
     `sourceRowCount must be a safe integer; received ${source.numRows}`
   );
   const capturedOptions = {
-    columns: options.columns && [...options.columns],
     float64: options.float64 && {...options.float64},
     extendedNumericTypes: options.extendedNumericTypes,
+    extendedTemporalTypes: options.extendedTemporalTypes,
     timeColumns:
       options.timeColumns &&
       Object.fromEntries(
@@ -304,10 +337,12 @@ export function prepareArrowBatchesForGPUAnalytics(
     let dictionaries: Readonly<Record<string, GPUAnalyticsDictionary>> = previousDictionaries;
     let sourceRowIndexOffset = 0;
     for (const [sourceBatchIndex, batch] of batches.entries()) {
-      const prepared = prepareArrowTableForGPUAnalytics(new Table(schema, [batch]), {
-        ...capturedOptions,
-        dictionaries
-      });
+      const prepared = prepareArrowAnalyticsTable(
+        operation,
+        new Table(schema, [batch]),
+        {...capturedOptions, dictionaries},
+        selectedColumns
+      );
       dictionaries = prepared.dictionaries;
       yield {
         ...prepared,
@@ -320,11 +355,32 @@ export function prepareArrowBatchesForGPUAnalytics(
   }
 }
 
+function getSelectedArrowAnalyticsColumns(
+  operation: string,
+  source: Table,
+  options: PrepareArrowTableForGPUAnalyticsOptions
+) {
+  validateExtendedTemporalTypes(operation, options.extendedTemporalTypes);
+  validateTimeColumnOptions(operation, source, options.timeColumns);
+  const names = validateColumnSelection(operation, source, options.columns);
+  return names.map(name => {
+    const fieldIndex = source.schema.fields.findIndex(field => field.name === name);
+    const field = source.schema.fields[fieldIndex];
+    const timeSpan = getArrowAnalyticsTimeSpanLayout(
+      operation,
+      field,
+      getOwnOption(options.timeColumns, name),
+      options.extendedTemporalTypes
+    );
+    return {fieldIndex, field, timeSpan};
+  });
+}
+
 function validateColumnSelection(
+  operation: string,
   source: Table,
   columns: readonly string[] | undefined
 ): readonly string[] {
-  const operation = 'prepareArrowTableForGPUAnalytics';
   const names = columns ?? source.schema.fields.map(field => field.name);
   validateRequirement(
     operation,
@@ -379,6 +435,14 @@ function validateExtendedNumericTypes(value: boolean | undefined): void {
     'prepareArrowTableForGPUAnalytics',
     value === undefined || typeof value === 'boolean',
     `extendedNumericTypes must be a boolean; received ${String(value)}`
+  );
+}
+
+function validateExtendedTemporalTypes(operation: string, value: boolean | undefined): void {
+  validateRequirement(
+    operation,
+    value === undefined || typeof value === 'boolean',
+    `extendedTemporalTypes must be a boolean; received ${String(value)}`
   );
 }
 
@@ -552,21 +616,21 @@ function prepareNumericVectors(
 }
 
 function validateTimeColumnOptions(
+  operation: string,
   source: Table,
   columns: PrepareArrowTableForGPUAnalyticsOptions['timeColumns']
 ): void {
-  const allowed = ['second', 'millisecond', 'microsecond', 'nanosecond'];
   for (const name of Object.getOwnPropertyNames(columns ?? {})) {
     const unit = columns![name];
     validateRequirement(
-      'prepareArrowTableForGPUAnalytics',
+      operation,
       source.schema.fields.some(field => field.name === name),
       `timeColumns key "${name}" must name a source field; received "${name}"`
     );
     validateRequirement(
-      'prepareArrowTableForGPUAnalytics',
-      allowed.includes(unit),
-      `timeColumns["${name}"] received ${String(unit)}; allowed choices: ${allowed.join(', ')}`
+      operation,
+      isArrowAnalyticsTimeUnit(unit),
+      `timeColumns["${name}"] received ${String(unit)}; allowed choices: second, millisecond, microsecond, nanosecond`
     );
   }
 }

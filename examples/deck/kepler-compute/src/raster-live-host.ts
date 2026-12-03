@@ -42,6 +42,7 @@ export type RasterLiveHostOptions = {
   listPolygonDatasets?(): readonly {id: string; label: string}[];
   /** Current IDW or kriging grid, used as a terrain input. */
   getDerivedGrid?(): DerivedGridReader | undefined;
+  subscribeTerrainInputs?(listener: () => void): () => void;
   /** GPU-resident terrain publication (no cell readback); see RasterTerrainHostOptions.publishResident. */
   publishResidentTerrain?: RasterTerrainHostOptions['publishResident'];
   /** Uploads a table through the existing publication path (`publishSource`). */
@@ -109,9 +110,19 @@ export function createRasterLiveHost(hostOptions: RasterLiveHostOptions) {
   const terrain = createRasterTerrainHost({
     getDevice: options.getDevice,
     getTilesSource: layerId => raster.getSource(layerId),
+    getTilesRevision: layerId => raster.getSourceRevision(layerId),
     getDerivedGrid: options.getDerivedGrid,
-    publishTable: ({table, label, geometryColumn}) =>
-      options.publishTable({table, label, geometryColumn, normalization: NORMALIZATION}),
+    subscribeInputs: listener => {
+      const unsubscribeRaster = raster.subscribeSourceRevisions(listener);
+      const unsubscribeHost = options.subscribeTerrainInputs?.(listener);
+      raster.observeViewportLoads();
+      return () => {
+        unsubscribeRaster();
+        unsubscribeHost?.();
+      };
+    },
+    publishTable: ({table, label, geometryColumn, isCurrent}) =>
+      options.publishTable({table, label, geometryColumn, normalization: NORMALIZATION, isCurrent}),
     publishResident: options.publishResidentTerrain
   });
 
@@ -134,6 +145,7 @@ export function createRasterLiveHost(hostOptions: RasterLiveHostOptions) {
   /** Installs the native-tooltip and click patches once a layer of the type exists. */
   function syncLayers(): void {
     const layers = options.getLayers();
+    raster.observeViewportLoads();
     const rasterLayer = layers.find(layer => layer.type === 'rasterTile');
     if (rasterLayer) installRasterIdentifyTooltip(rasterLayer, raster, gpuSampleCache);
     const wmsLayer = layers.find(layer => layer.type === 'wms');

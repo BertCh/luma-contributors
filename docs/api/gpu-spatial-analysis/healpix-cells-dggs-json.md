@@ -90,7 +90,9 @@ and reports `requiredCount` so dropped cells cannot become ordinary missing data
 `count` and joins exactly that prefix; unused tail cells and property values are ignored.
 Both JSON builders reject foreign keys with the offending key and scheme in the error.
 
-`GPUCellAggregation` itself is not reused: its table pipeline is built on the Quadbin and H3 bit layouts (header and resolution bits around the path), which a HEALPix key does not have, and it was being edited by another item.
+HEALPix uses its own aggregation operator for nested and UNIQ keys. `GPUCellAggregation` handles
+the Quadbin, H3 and S2 key layouts.
+
 Checked against an independent grouping of the read-back keys, including a high-word case (order 24), masks, non-finite values, overflow and cell 0.
 
 {/* lens:GPUHealpixCellAggregation */}
@@ -160,11 +162,11 @@ unitless. Position coordinates and boundary coordinates are in degrees.
 
 ## A5 keys and zone data
 
-[A5 point lookup](../geospatial.md#a5-point-lookup) uses the A5 0.8 reference on the CPU.
-[A5 aggregation](../geospatial.md#gpua5cellaggregation) groups those keys on the GPU.
+[CPU lookup](../geospatial.md#a5-point-lookup) uses the A5 0.8 reference.
+[GPU lookup](../geospatial.md#gpua5pointtocell) emits the same native key layout and reports
+unresolved rows. [A5 aggregation](../geospatial.md#gpua5cellaggregation) groups resolved keys.
 [`createA5DGGSJSON`](../geospatial.md#dggs-json-zone-data) writes a caller-defined A5 reference
-system's native zone identifiers and descendant order. GPU-native lookup, A5 topology and
-the A5 1.x key layout remain open.
+system's native zone identifiers and descendant order. A5 topology and A5 1.x keys remain open.
 
 ## Display boundary: `getHealpixCellBoundary`
 

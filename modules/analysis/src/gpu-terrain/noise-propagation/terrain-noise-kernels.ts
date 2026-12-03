@@ -33,6 +33,8 @@ const OPERATION = 'GPUTerrainNoisePropagation';
 const OCTAVE_BAND_COUNT = GPU_TERRAIN_NOISE_OCTAVE_BANDS.length;
 const MAXIMUM_SINGLE_EDGE_DIFFRACTION = 20;
 const SOUND_SPEED_METRES_PER_SECOND = 340;
+/** Leaves float32 headroom for the interval-weighted clearance and highest-band diffraction. */
+const MAXIMUM_TERRAIN_NOISE_BARRIER_HEIGHT_METERS = 2 ** 116;
 const DECIBEL_SCALE_WGSL = `const DECIBELS_PER_LOG2: f32 = ${10 * Math.log10(2)};`;
 
 // Sortable finite float codes allow an unsigned segmented max. Zero means unresolved and
@@ -49,15 +51,18 @@ fn decodeLevel(code: u32) -> f32 {
 }
 `;
 
-const RELATIVE_ELEVATION_WGSL = /* wgsl */ `
+function getRelativeElevationWGSL(hasBarrier: boolean): string {
+  const sampleType = hasBarrier ? 'vec4<f32>' : 'vec3<f32>';
+  return /* wgsl */ `
 fn getElevation(cell: vec2<u32>) -> f32 {
   return elevationValues[elevationValuesOffset + cell.y * WIDTH + cell.x];
 }
 fn isValidElevation(cell: vec2<u32>) -> bool {
   return elevationValidity[elevationValidityOffset + cell.y * WIDTH + cell.x] != 0u;
 }
-// Return the relative height, its weighted absolute magnitude for roundoff accounting, and validity.
-fn sampleRelativeElevation(position: vec2<f32>, datum: f32) -> vec3<f32> {
+// Return relative ground height, its weighted absolute magnitude, and validity.
+${hasBarrier ? '// The fourth component is the barrier height.' : ''}
+fn sampleRelativeElevation(position: vec2<f32>, datum: f32${hasBarrier ? ', includeBarrier: bool' : ''}) -> ${sampleType} {
   let maximum = vec2<u32>(WIDTH - 1u, HEIGHT - 1u);
   let clamped = clamp(position, vec2<f32>(0.0), vec2<f32>(maximum));
   let base = vec2<u32>(floor(clamped));
@@ -70,20 +75,31 @@ fn sampleRelativeElevation(position: vec2<f32>, datum: f32) -> vec3<f32> {
     vec2<u32>(base.x, next.y), next);
   var height = 0.0;
   var magnitude = 0.0;
+  ${hasBarrier ? 'var barrierHeight = 0.0;' : ''}
   for (var corner = 0u; corner < 4u; corner++) {
     let weight = weights[corner];
     if (weight > 0.0) {
       let cell = corners[corner];
       let relative = getElevation(cell) - datum;
-      if (!isValidElevation(cell) || !isFiniteValue(relative)) { return vec3<f32>(0.0); }
+      if (!isValidElevation(cell) || !isFiniteValue(relative)) { return ${sampleType}(0.0); }
       let weighted = weight * relative;
       height += weighted;
       magnitude += abs(weighted);
+      ${
+        hasBarrier
+          ? `if (includeBarrier) {
+        let heightAboveGround = profileRaster[profileRasterOffset + cell.y * WIDTH + cell.x];
+        if (heightAboveGround < 0.0) { return vec4<f32>(0.0); }
+        barrierHeight += weight * heightAboveGround;
+      }`
+          : ''
+      }
     }
   }
-  return vec3<f32>(height, magnitude, 1.0);
+  return ${sampleType}(height, magnitude, 1.0${hasBarrier ? ', barrierHeight' : ''});
 }
 `;
+}
 
 const GROUND_AND_DIFFRACTION_WGSL = /* wgsl */ `
 // Scaling before the norm preserves small positive distances when squaring them
@@ -142,7 +158,8 @@ fn diffractedPathExcess(
 }
 `;
 
-const GROUND_RASTER_WGSL = /* wgsl */ `
+function getGroundRasterWGSL(hasBarrier: boolean): string {
+  return /* wgsl */ `
 // Ground cover is approximately piecewise constant; use the nearest cell for each sample.
 fn sampleGroundFactor(position: vec2<f32>) -> f32 {
   let base = floor(position);
@@ -150,14 +167,20 @@ fn sampleGroundFactor(position: vec2<f32>) -> f32 {
   let nearest = vec2<u32>(base) + select(vec2<u32>(0u), vec2<u32>(1u), upper);
   let cell = min(nearest, vec2<u32>(WIDTH - 1u, HEIGHT - 1u));
   let pixel = cell.y * WIDTH + cell.x;
-  let factor = groundValues[groundValuesOffset + pixel];
+  ${
+    hasBarrier
+      ? `let factor = profileRaster[profileRasterOffset + WIDTH * HEIGHT + pixel];
+  if (factor < 0.0) {`
+      : `let factor = groundValues[groundValuesOffset + pixel];
   if (groundValidity[groundValidityOffset + pixel] == 0u ||
-      !isFiniteValue(factor) || factor < 0.0 || factor > 1.0) {
+      !isFiniteValue(factor) || factor < 0.0 || factor > 1.0) {`
+  }
     return getNaN();
   }
   return factor;
 }
 `;
+}
 
 /** Construction resolves mode and budget before any graph declaration. @internal */
 export type TerrainNoiseKernelProps = GPUTerrainNoisePropagationProps &
@@ -179,6 +202,14 @@ export function createTerrainNoiseNodes<Parameters>(
   const elevation = getRasterBufferBandNodes(graph, id, props.elevation, grid, true);
   const ground = props.groundFactor
     ? getRasterBufferBandNodes(graph, `${id}-ground`, props.groundFactor, grid, true)
+    : undefined;
+  const barrier = props.barrierHeight
+    ? getRasterBufferBandNodes(graph, `${id}-barrier`, props.barrierHeight, grid, true)
+    : undefined;
+  // Pack one or two planes with a negative invalid sentinel. Binding separately converted
+  // elevation, ground factor and barrier values plus validity would exceed eight bindings.
+  const profileRaster = barrier
+    ? createTransientView(graph, `${id}-profile-raster`, 'float32', (ground ? 2 : 1) * cellCount)
     : undefined;
   const segmentOffsets = createTransientView(graph, `${id}-offsets`, 'uint32', cellCount + 1);
   // Keep optional per-pair flags after the level codes so the profile needs just one binding
@@ -209,7 +240,9 @@ export function createTerrainNoiseNodes<Parameters>(
     {name: 'settings', view: props.parameters, type: 'f32', access: 'read'},
     {name: 'pairLevels', view: pairData, type: 'u32', access: 'read_write'}
   ];
-  if (ground) {
+  if (profileRaster) {
+    bindings.push({name: 'profileRaster', view: profileRaster, type: 'f32', access: 'read'});
+  } else if (ground) {
     bindings.push(
       {name: 'groundValues', view: ground.band.storage.values, type: 'f32', access: 'read'},
       {
@@ -224,6 +257,57 @@ export function createTerrainNoiseNodes<Parameters>(
   return [
     ...elevation.nodes,
     ...(ground?.nodes ?? []),
+    ...(barrier?.nodes ?? []),
+    ...(profileRaster && barrier
+      ? [
+          createWGSLKernelNode(graph, {
+            id: `${id}-pack-profile-raster`,
+            operation: OPERATION,
+            variant: ground ? 'pack-barrier-and-ground' : 'pack-barrier',
+            bindings: [
+              {name: 'barrierValues', view: barrier.band.storage.values, type: 'f32', access: 'read'},
+              {
+                name: 'barrierValidity',
+                view: barrier.band.validity as GraphDataView<'uint32'>,
+                type: 'u32',
+                access: 'read'
+              },
+              ...(ground
+                ? ([
+                    {
+                      name: 'groundValues',
+                      view: ground.band.storage.values,
+                      type: 'f32',
+                      access: 'read'
+                    },
+                    {
+                      name: 'groundValidity',
+                      view: ground.band.validity as GraphDataView<'uint32'>,
+                      type: 'u32',
+                      access: 'read'
+                    }
+                  ] as const)
+                : []),
+              {name: 'profileRaster', view: profileRaster, type: 'f32', access: 'read_write'}
+            ],
+            invocationCount: cellCount,
+            declarations: IS_FINITE_VALUE_WGSL,
+            body: /* wgsl */ `
+  let heightAboveGround = barrierValues[barrierValuesOffset + index];
+  profileRaster[profileRasterOffset + index] = select(-1.0, heightAboveGround,
+    barrierValidity[barrierValidityOffset + index] != 0u && isFiniteValue(heightAboveGround) &&
+    heightAboveGround >= 0.0 && heightAboveGround <= ${MAXIMUM_TERRAIN_NOISE_BARRIER_HEIGHT_METERS});
+  ${
+    ground
+      ? `let factor = groundValues[groundValuesOffset + index];
+  profileRaster[profileRasterOffset + ${cellCount}u + index] = select(-1.0, factor,
+    groundValidity[groundValidityOffset + index] != 0u && isFiniteValue(factor) &&
+    factor >= 0.0 && factor <= 1.0);`
+      : ''
+  }`
+          })
+        ]
+      : []),
     createWGSLKernelNode(graph, {
       id: `${id}-segments`,
       operation: OPERATION,
@@ -235,9 +319,7 @@ export function createTerrainNoiseNodes<Parameters>(
     createWGSLKernelNode(graph, {
       id: `${id}-profiles`,
       operation: OPERATION,
-      variant: ground
-        ? `profile-${cellSizeMode}-ground-raster`
-        : `profile-${cellSizeMode}-scalar-ground`,
+      variant: `profile-${cellSizeMode}-${ground ? 'ground-raster' : 'scalar-ground'}${barrier ? '-barrier' : ''}`,
       bindings,
       invocationCount: pairCount,
       declarations: /* wgsl */ `
@@ -251,11 +333,11 @@ const A_WEIGHTING = array<f32, BAND_COUNT>(${TERRAIN_NOISE_A_WEIGHTING.map(value
 ${DECIBEL_SCALE_WGSL}
 ${LEVEL_ENCODING_WGSL}
 ${IS_FINITE_VALUE_WGSL}
-${RELATIVE_ELEVATION_WGSL}
+${getRelativeElevationWGSL(Boolean(barrier))}
 ${TERRAIN_SIGHT_LINE_SAMPLE_POSITION_WGSL}
 ${GROUND_AND_DIFFRACTION_WGSL}
 ${cellSizeMode === 'uniform' ? '' : getTerrainSightLineGroundCellWGSL(cellSizeMode)}
-${ground ? GET_NAN_WGSL + GROUND_RASTER_WGSL : ''}
+${ground ? GET_NAN_WGSL + getGroundRasterWGSL(Boolean(barrier)) : ''}
 `,
       body: /* wgsl */ `
   let pairOutput = pairLevelsOffset + index;
@@ -286,7 +368,7 @@ ${ground ? GET_NAN_WGSL + GROUND_RASTER_WGSL : ''}
   // Remove the same datum from every participating corner before interpolation.
   let datum = getElevation(vec2<u32>(floor(startPixel)));
   if (!isFiniteValue(datum)) { return; }
-  let sourceSample = sampleRelativeElevation(sourcePixel, datum);
+  let sourceSample = sampleRelativeElevation(sourcePixel, datum${barrier ? ', false' : ''});
   let receiverGround = getElevation(vec2<u32>(receiverColumn, receiverRow)) - datum;
   if (sourceSample.z == 0.0 || !isFiniteValue(receiverGround)) { return; }
   let sourceGround = sourceSample.x;
@@ -334,25 +416,51 @@ ${ground ? GET_NAN_WGSL + GROUND_RASTER_WGSL : ''}
   var highestClearanceScaled = 0.0;
   var highestError = 0.0;
   var pathExcess = 0.0;
-  for (var sample = 1u; sample <= MAXIMUM_PROFILE_SAMPLES; sample++) {
-    if (sample >= intervals) { break; }
-    let position = rayPosition(startPixel, delta, sample, intervals);
-    let groundSample = sampleRelativeElevation(position, datum);
+  ${
+    barrier
+      ? `// Find the maximum first. Compare every candidate with that final maximum so
+  // a chain of adjacent near-ties cannot carry a lower edge into the result.
+  for (var selectionPass = 0u; selectionPass < 2u; selectionPass++) {
+    if (selectionPass == 1u && highestClearanceScaled == 0.0) { break; }`
+      : ''
+  }
+  for (var profileIndex = 1u; profileIndex <= MAXIMUM_PROFILE_SAMPLES; profileIndex++) {
+    if (profileIndex >= intervals) { break; }
+    let position = rayPosition(startPixel, delta, profileIndex, intervals);
+    let groundSample = sampleRelativeElevation(position, datum${barrier ? ', true' : ''});
     if (groundSample.z == 0.0) { return; }
-    let remaining = f32(intervals - sample);
-    let traveled = f32(sample);
+    let remaining = f32(intervals - profileIndex);
+    let traveled = f32(profileIndex);
     let riseFromStart = groundSample.x - startGround;
     let riseFromEnd = groundSample.x - endGround;
+    ${barrier ? '// Add relative barrier height after subtracting the ground datum and endpoint heights.' : ''}
     let clearanceScaled = remaining * (riseFromStart - startHeight) +
-      traveled * (riseFromEnd - endHeight);
+      traveled * (riseFromEnd - endHeight)${barrier ? ' + f32(intervals) * groundSample.w' : ''};
     // Scale by the magnitudes entering interpolation and subtraction, including corner
     // terms that cancel. The datum keeps this error independent of absolute elevation.
     let clearanceError = 9.5367431640625e-7 * (
       remaining * (groundSample.y + startMagnitude + startHeight) +
-      traveled * (groundSample.y + endMagnitude + endHeight)
+      traveled * (groundSample.y + endMagnitude + endHeight)${barrier ? ' + f32(intervals) * groundSample.w' : ''}
     );
     if (!isFiniteValue(clearanceScaled) || !isFiniteValue(clearanceError)) { return; }
-    let tieError = clearanceError + highestError;
+    ${
+      barrier
+        ? `if (direct > 0.0 && clearanceScaled > clearanceError) {
+      if (selectionPass == 0u) {
+        if (clearanceScaled > highestClearanceScaled) {
+          highestClearanceScaled = clearanceScaled;
+          highestError = clearanceError;
+        } else if (clearanceScaled == highestClearanceScaled) {
+          highestError = max(highestError, clearanceError);
+        }
+      } else if (clearanceScaled >= highestClearanceScaled - (clearanceError + highestError)) {
+        let legs = vec2<f32>(traveled, remaining) / f32(intervals);
+        let candidateExcess = diffractedPathExcess(legs, clearanceScaled / f32(intervals), horizontal, vertical, direct);
+        if (!isFiniteValue(candidateExcess)) { return; }
+        pathExcess = max(pathExcess, candidateExcess);
+      }
+    }`
+        : `let tieError = clearanceError + highestError;
     if (direct > 0.0 && clearanceScaled > clearanceError &&
         clearanceScaled >= highestClearanceScaled - tieError) {
       let legs = vec2<f32>(traveled, remaining) / f32(intervals);
@@ -367,16 +475,19 @@ ${ground ? GET_NAN_WGSL + GROUND_RASTER_WGSL : ''}
         highestClearanceScaled = clearanceScaled;
         highestError = clearanceError;
       }
+    }`
     }
     ${
       ground
-        ? `
+        ? `${barrier ? 'if (selectionPass == 0u) {' : ''}
     let factor = sampleGroundFactor(position);
     if (!isFiniteValue(factor)) { return; }
-    groundSum += factor;`
+    groundSum += factor;
+    ${barrier ? '}' : ''}`
         : ''
     }
   }
+  ${barrier ? '}' : ''}
   ${ground ? 'let groundFactor = groundSum / f32(intervals);' : ''}
   let screened = highestClearanceScaled > 0.0;
   // A coincident source and receiver use the 1 m reference divergence. Every

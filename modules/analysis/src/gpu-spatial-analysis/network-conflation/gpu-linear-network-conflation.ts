@@ -50,6 +50,17 @@ import {
   CONFLATION_SCORE_WORDS,
   CONFLATION_SEGMENT_WORDS
 } from './network-conflation-kernels';
+import {
+  CONFLATION_TOPOLOGY_COMMAND_NODE_ALLOWANCE,
+  getTopologyScratchBytes
+} from './network-conflation-topology-nodes';
+import {TOPOLOGY_STATION_WORDS} from './network-conflation-topology-kernels';
+import {
+  captureConflationTopology,
+  getConflationPathOutputViews,
+  type GPULinearNetworkConflationPathOutput,
+  type GPULinearNetworkConflationTopology
+} from './network-conflation-topology-parameters';
 
 // The two feature rows occupy 16 bits each in a sort key, reserving 0xffffffff for no pair.
 const MAXIMUM_FEATURE_COUNT = 65535;
@@ -117,7 +128,7 @@ export type GPULinearNetworkConflationPairOutput = {
 
 /** One caller-owned result row per target feature, plus optional compact segment diagnostics. */
 export type GPULinearNetworkConflationOutput = {
-  /** Winning source feature row, or 0xffffffff. */
+  /** Winning source feature row, or 0xffffffff, including when a resolved path spans multiple edges. */
   matchedSourceRows: GraphDataView<'uint32'>;
   /** Union length of winning target intervals in planar units, or zero. */
   matchedLength: GraphDataView<'float32'>;
@@ -132,10 +143,12 @@ export type GPULinearNetworkConflationOutput = {
   /** Transferred value with the source format, or NaN (float32) / 0xffffffff (uint32). */
   attribute?: GraphDataView<'float32' | 'uint32'>;
   segmentPairs?: GPULinearNetworkConflationPairOutput;
+  /** Required with topology. Retains source paths that can span multiple feature rows. */
+  paths?: GPULinearNetworkConflationPathOutput;
   /** Validity and loss evidence for this submission. */
   status: Required<GPUCandidateStatusPort & GPUCompletenessStatusPort & GPUInvalidStatusPort> &
     Pick<GPUUncertaintyStatusPort, 'unresolvedCount'> & {
-      /** Certifies all feature assignments and requested diagnostics when one. */
+      /** Certifies all feature assignments, requested diagnostics and paths when one. */
       complete: GraphDataView<'uint32'>;
       /**
        * Number of invalid offsets and vertices, including starts of unsupported short segments,
@@ -162,6 +175,8 @@ export type GPULinearNetworkConflationProps = {
   spatialContext?: GPUSpatialContext;
   /** One scalar float32 numeric or uint32 categorical value per source feature. */
   sourceAttribute?: GraphDataView<'float32' | 'uint32'>;
+  /** Optional junction and travel-permission refinement of ambiguous corridor assignments. */
+  topology?: GPULinearNetworkConflationTopology;
   output: GPULinearNetworkConflationOutput;
 };
 
@@ -172,8 +187,18 @@ export type GPULinearNetworkConflationProps = {
  *
  * Per-frame: position, offset, attribute and parameter contents. Compile-time: view layouts,
  * counts, optional outputs, spatial context and candidate capacity. Invalid offset/vertex or
- * parameter records suppress matches and clear completeness. Candidate loss is reported and
- * leaves provisional assignments from the retained prefix.
+ * parameter records suppress matches and clear completeness. Corridor-only mode can retain
+ * provisional assignments after candidate loss.
+ *
+ * Topology mode is reference tier, capped at 32 source and 16 target edges. Edge topology words
+ * are per-frame. The path stride and search budget are compile-time. Only direction-consistent
+ * source paths with ordered source evidence and disjoint, ordered target station envelopes
+ * compete for ambiguous assignments.
+ * Matched target junctions map injectively to source junctions and paths may meet only at a shared
+ * mapped endpoint. A unique geometric owner keeps its legacy scalar result when that target's
+ * geometric candidate set was complete, even if its topology result is unresolved or unmatched.
+ * Resolved multi-edge
+ * paths use the path output and publish the usual missing values in the scalar feature outputs.
  *
  * A nonzero segment with both absolute axis deltas below 2^-63 invalidates its frame.
  * This keeps the squared segment length out of the float32 underflow range.
@@ -193,6 +218,7 @@ export class GPULinearNetworkConflation implements GPUCommandNodeProducer {
       'candidateCapacity',
       'spatialContext',
       'sourceAttribute',
+      'topology',
       'output'
     ]);
     const id = captured.id ?? NETWORK_CONFLATION_ID;
@@ -204,6 +230,7 @@ export class GPULinearNetworkConflation implements GPUCommandNodeProducer {
     const destinations = captureConstructionFields(captured.output, [
       ...FEATURE_OUTPUT_FIELDS,
       'segmentPairs',
+      'paths',
       'status'
     ]);
     const pairDestinations = destinations.segmentPairs
@@ -235,14 +262,6 @@ export class GPULinearNetworkConflation implements GPUCommandNodeProducer {
       captured.spatialContext,
       SPATIAL_CONTEXT_SUPPORT
     );
-    this.props = Object.freeze({
-      ...captured,
-      id,
-      source,
-      target,
-      output,
-      spatialContext: this.spatialContext
-    });
     validateCapacity(
       id,
       'candidateCapacity',
@@ -359,20 +378,38 @@ export class GPULinearNetworkConflation implements GPUCommandNodeProducer {
       if (field === 'unresolvedCount' && !output.status.unresolvedCount) continue;
       validateColumn(id, `output.status.${field}`, output.status[field], ['uint32'], 1);
     }
+    const refinement = captureConflationTopology(
+      id,
+      captured.topology,
+      output.paths,
+      source.lineOffsets.length - 1,
+      targetCount
+    );
+    this.props = Object.freeze({
+      ...captured,
+      id,
+      source,
+      target,
+      topology: refinement?.topology,
+      output: Object.freeze({...output, paths: refinement?.paths}),
+      spatialContext: this.spatialContext
+    });
     const inputs = getInputViews(this.props);
-    const outputs = getOutputViews(output);
+    const outputs = getOutputViews(this.props.output);
     validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
     validateDisjointWritableViews(id, outputs, {strictAlignedBindings: true});
     validateStatusDispatchBindings(
       id,
-      output,
+      this.props.output,
       targetCount > 0 &&
         source.lineOffsets.length > 1 &&
         source.positions.length > 1 &&
         target.positions.length > 1
     );
     this.estimatedCommandNodeCount =
-      CONFLATION_COMMAND_NODE_ALLOWANCE + 2 * Math.ceil(Math.log2(captured.candidateCapacity));
+      CONFLATION_COMMAND_NODE_ALLOWANCE +
+      2 * Math.ceil(Math.log2(captured.candidateCapacity)) +
+      (refinement ? CONFLATION_TOPOLOGY_COMMAND_NODE_ALLOWANCE : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -395,7 +432,14 @@ export class GPULinearNetworkConflation implements GPUCommandNodeProducer {
       'source BVH bounds and children': (2 * leafCapacity - 1) * 8,
       'candidateCapacity scoring scratch': props.candidateCapacity * CONFLATION_SCORE_WORDS * 4,
       'target assignment scratch':
-        (props.target.lineOffsets.length - 1) * CONFLATION_RESULT_WORDS * 4
+        (props.target.lineOffsets.length - 1) * CONFLATION_RESULT_WORDS * 4,
+      ...(props.topology
+        ? {
+            ...getTopologyScratchBytes(props.topology),
+            'topology candidate station scratch': props.candidateCapacity * TOPOLOGY_STATION_WORDS * 4,
+            'topology target-segment truncation scratch': targetVertexCount * 4
+          }
+        : {})
     })) {
       validateGPUStorageBindingByteLength(
         graph.device,
@@ -415,7 +459,7 @@ function validateStatusDispatchBindings(
   output: GPULinearNetworkConflationOutput,
   hasCandidateDispatches: boolean
 ): void {
-  const {status, segmentPairs} = output;
+  const {status, segmentPairs, paths} = output;
   validateWritableBuffersDisjointFromReadOnly(
     id,
     {
@@ -425,7 +469,8 @@ function validateStatusDispatchBindings(
     {
       'output.status.invalidCount': status.invalidCount,
       'output.status.candidateOverflow': status.candidateOverflow,
-      'output.segmentPairs.status.overflow': segmentPairs?.status.overflow
+      'output.segmentPairs.status.overflow': segmentPairs?.status.overflow,
+      'output.paths.status.complete': paths?.status.complete
     }
   );
   if (!hasCandidateDispatches) return;
@@ -479,20 +524,25 @@ function getInputViews(props: GPULinearNetworkConflationProps) {
     'source.lineOffsets': props.source.lineOffsets,
     'target.positions': props.target.positions,
     'target.lineOffsets': props.target.lineOffsets,
+    'topology.sourceEdges': props.topology?.sourceEdges,
+    'topology.targetEdges': props.topology?.targetEdges,
     parameters: props.parameters,
     sourceAttribute: props.sourceAttribute
   };
 }
 
 function getOutputViews(output: GPULinearNetworkConflationOutput) {
-  return Object.fromEntries([
-    ...FEATURE_OUTPUT_FIELDS.map(field => [`output.${field}`, output[field]] as const),
-    ...STATUS_FIELDS.map(field => [`output.status.${field}`, output.status[field]] as const),
-    ...PAIR_OUTPUT_FIELDS.map(
-      field => [`output.segmentPairs.${field}`, output.segmentPairs?.[field]] as const
-    ),
-    ...PAIR_STATUS_FIELDS.map(
-      field => [`output.segmentPairs.status.${field}`, output.segmentPairs?.status[field]] as const
-    )
-  ]);
+  return {
+    ...Object.fromEntries([
+      ...FEATURE_OUTPUT_FIELDS.map(field => [`output.${field}`, output[field]] as const),
+      ...STATUS_FIELDS.map(field => [`output.status.${field}`, output.status[field]] as const),
+      ...PAIR_OUTPUT_FIELDS.map(
+        field => [`output.segmentPairs.${field}`, output.segmentPairs?.[field]] as const
+      ),
+      ...PAIR_STATUS_FIELDS.map(
+        field => [`output.segmentPairs.status.${field}`, output.segmentPairs?.status[field]] as const
+      )
+    ]),
+    ...getConflationPathOutputViews(output.paths)
+  };
 }

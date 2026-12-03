@@ -13,3 +13,8 @@ export type {
   GPUPolygonOverlayWithMembershipOutput,
   GPUPolygonOverlayWithMembershipProps
 } from './gpu-polygon-overlay-with-membership';
+export {GPUBufferSurfaceWithMembership} from './buffer-provenance/index';
+export type {
+  GPUBufferSurfaceWithMembershipOutput,
+  GPUBufferSurfaceWithMembershipProps
+} from './buffer-provenance/index';

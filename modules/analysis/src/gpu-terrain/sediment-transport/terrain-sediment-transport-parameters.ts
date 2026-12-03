@@ -31,6 +31,10 @@ export const SEDIMENT_MAXIMUM_VELOCITY = 1e5;
 export const SEDIMENT_MAXIMUM_DISCHARGE = Math.fround(1e16);
 // Face volumes are stored directly. Subnormal transfers can flush to zero on WebGPU.
 export const SEDIMENT_MINIMUM_FACE_TRANSFER_VOLUME = 2 ** -126;
+// A positive rainfall material thickness below the smallest normal float32 may flush to zero.
+export const SEDIMENT_MINIMUM_RAIN_MATERIAL_THICKNESS = 2 ** -126;
+// A subnormal water fraction can flush before multiplication by the donor's material.
+export const SEDIMENT_MINIMUM_SOURCED_WATER_FRACTION = 2 ** -126;
 
 export type GPUTerrainSedimentTransportSettings = {
   /** Default step duration in seconds. Defaults to 1. */
@@ -43,9 +47,12 @@ export type GPUTerrainSedimentTransportSettings = {
   depositionRate?: number;
   /** Absolute bed elevation change cap in meters per cell per step. Defaults to 0.01. */
   maximumBedChange?: number;
-  /** Depth in meters must exceed this threshold to donate sediment. Defaults to 1e-5. */
+  /**
+   * Depth in meters must exceed this threshold for nonzero capacity or source-free export.
+   * Sourced advection uses any positive donor depth with accepted discharge. Defaults to 1e-5.
+   */
   dryDepth?: number;
-  /** Absolute tolerance in cubic meters for stored minus initial material. Defaults to 1e-4. */
+  /** Absolute tolerance in cubic meters for the material residual. Defaults to 1e-4. */
   massTolerance?: number;
 };
 
@@ -64,6 +71,14 @@ export const SEDIMENT_MASS_FIELDS = [
   'storedMaterial',
   'outflow',
   'residual'
+] as const;
+
+export const SEDIMENT_EXTERNAL_MASS_FIELDS = ['rainIn', 'infiltrationLoss', 'bedExchange'] as const;
+export const SEDIMENT_SOURCE_VIEW_FIELDS = [
+  'rainfall',
+  'infiltration',
+  'rainfallConcentration',
+  'depthRemainder'
 ] as const;
 
 export function validateSedimentGrid(

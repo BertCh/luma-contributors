@@ -54,6 +54,19 @@ export function* getDepressionTiles(
   }
 }
 
+/** Yields the packed local indices of a tile's perimeter in raster row order. @internal */
+export function* getTerrainTilePerimeterCells({
+  width,
+  height
+}: Pick<TerrainDepressionTile, 'width' | 'height'>): IterableIterator<number> {
+  for (let row = 0; row < height; row++) {
+    const columnStep = row === 0 || row === height - 1 ? 1 : Math.max(1, width - 1);
+    for (let column = 0; column < width; column += columnStep) {
+      yield row * width + column;
+    }
+  }
+}
+
 function getSpillVertex(labelOffset: number, label: number): number {
   return label === 0 ? 0 : labelOffset + label;
 }
@@ -111,20 +124,16 @@ export class TerrainDepressionSpillGraph {
     local: LocalDepressionFill
   ): void {
     const {tile, labelOffset} = planned;
-    const {width, height} = tile;
-    for (let row = 0; row < height; row++) {
-      const isEndRow = row === 0 || row === height - 1;
-      const step = isEndRow ? 1 : Math.max(width - 1, 1);
-      for (let column = 0; column < width; column += step) {
-        const cell = row * width + column;
-        const label = local.labels[cell];
-        if (label === INVALID_SPILL_KEY) continue;
-        if (label !== 0) this.artificialOutletCount++;
-        this.seams.set((tile.row + row) * grid.width + tile.column + column, {
-          vertex: getSpillVertex(labelOffset, label),
-          key: local.keys[cell]
-        });
-      }
+    for (const cell of getTerrainTilePerimeterCells(tile)) {
+      const label = local.labels[cell];
+      if (label === INVALID_SPILL_KEY) continue;
+      if (label !== 0) this.artificialOutletCount++;
+      const row = Math.floor(cell / tile.width);
+      const column = cell % tile.width;
+      this.seams.set((tile.row + row) * grid.width + tile.column + column, {
+        vertex: getSpillVertex(labelOffset, label),
+        key: local.keys[cell]
+      });
     }
   }
 

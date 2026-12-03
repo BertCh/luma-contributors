@@ -19,9 +19,9 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {writeRasterGridPrefix} from '../../raster-analysis/cost-distance/raster-grid-utils';
+import {validateIterationBudget} from '../../analysis-core/kernels/iteration-gate/index';
 import {
-  getGPURasterRelaxationContinuationStateLength,
-  validateRasterIterations
+  getGPURasterRelaxationContinuationStateLength
 } from '../../raster-analysis/cost-distance/raster-relaxation';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
@@ -575,8 +575,8 @@ export class GPUTerrainFlow implements GPUCommandNodeProducer {
     if (!['cells', 'area'].includes(props.accumulationUnits ?? 'cells')) {
       throw new Error(`${id} accumulationUnits must be cells or area`);
     }
-    validateRasterIterations(id, 'maximumFillIterations', props.maximumFillIterations ?? 512);
-    validateRasterIterations(id, 'maximumFlatIterations', props.maximumFlatIterations ?? 512);
+    validateIterationBudget(id, 'maximumFillIterations', props.maximumFillIterations ?? 512);
+    validateIterationBudget(id, 'maximumFlatIterations', props.maximumFlatIterations ?? 512);
     if (props.flatContinuation) {
       if (!props.resolveFlats) throw new Error(`${id} flatContinuation requires resolveFlats`);
       const views = Object.values(props.flatContinuation).flatMap(stage => [
@@ -627,7 +627,7 @@ export class GPUTerrainFlow implements GPUCommandNodeProducer {
         `${id} output.status.accumulationIterationCount requires output.accumulation or output.streams`
       );
     }
-    validateRasterIterations(
+    validateIterationBudget(
       id,
       'maximumAccumulationIterations',
       props.maximumAccumulationIterations ?? 64

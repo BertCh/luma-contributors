@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// One record's parts, counted from a real view model, and what no record holds.
+// One record's parts, counted from a real view model, and the limits of resource attribution.
 
 import {
   formatBytes,
@@ -89,11 +89,9 @@ export function RecordParts({model}: {model: LensViewModel}) {
         </li>
       </ul>
       <div className="lenses-absent">
-        <span className="lenses-absent__title">In no record</span>
+        <span className="lenses-absent__title">Still unavailable</span>
         <ul>
-          <li>GPU timings</li>
-          <li>WGSL source</li>
-          <li>Transient buffer aliasing</li>
+          <li>Which transient resources share a physical allocation</li>
         </ul>
       </div>
     </div>

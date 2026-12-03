@@ -6,6 +6,10 @@ import {
   GPU_SINKHORN_DIVERGENCE_MAXIMUM_GRID_SIDE,
   GPU_SINKHORN_DIVERGENCE_MAXIMUM_ITERATIONS,
   GPU_SINKHORN_DIVERGENCE_PARAMETER_LENGTH,
+  GPUPointCloudSinkhorn,
+  GPU_POINT_CLOUD_SINKHORN_MAXIMUM_ITERATIONS,
+  GPU_POINT_CLOUD_SINKHORN_MAXIMUM_POINT_COUNT,
+  GPU_POINT_CLOUD_SINKHORN_PARAMETER_LENGTH,
   GPU_SPACE_TIME_HAWKES_MAXIMUM_ITERATIONS,
   GPU_SPACE_TIME_HAWKES_MAXIMUM_PARENTS,
   GPU_SPACE_TIME_HAWKES_PARAMETER_LENGTH,
@@ -26,6 +30,41 @@ import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
 /** Largest event count: counts are exact float32 integers up to 2^24, and the event table is 16 bytes per row. */
 const MAXIMUM_HAWKES_ROWS = 8388608;
+
+function addPointCloudSinkhorn(
+  {graph, view, construct}: KernelAuditContext,
+  sourceCount: number,
+  targetCount: number,
+  maximumIterations: number
+): void {
+  graph.add(
+    construct(GPUPointCloudSinkhorn, {
+      sourcePositions: view('float32x2', sourceCount),
+      targetPositions: view('float32x2', targetCount),
+      sourceMass: view('float32', sourceCount),
+      targetMass: view('float32', targetCount),
+      parameters: view('float32', GPU_POINT_CLOUD_SINKHORN_PARAMETER_LENGTH),
+      maximumIterations,
+      output: {
+        sourceLogMass: view('float32', sourceCount),
+        targetLogMass: view('float32', targetCount),
+        sourcePotential: view('float32', sourceCount),
+        targetPotential: view('float32', targetCount),
+        sourceMarginal: view('float32', sourceCount),
+        targetMarginal: view('float32', targetCount),
+        transportCost: view('float32', 1),
+        marginalError: view('float32', 1),
+        validity: view('uint32', 1),
+        status: {
+          converged: view('uint32', 1),
+          iterationCount: view('uint32', 1),
+          iterationLimitReached: view('uint32', 1),
+          invalidCount: view('uint32', 1)
+        }
+      }
+    })
+  );
+}
 
 function addHawkes(
   {graph, view, construct}: KernelAuditContext,
@@ -227,6 +266,35 @@ export const STM08_STM09_HAWKES_AND_SINKHORN_AUDIT_CASES: KernelAuditCase[] = [
         height: 4,
         maximumIterations: 1
       })
+  },
+  {
+    exportName: 'GPUPointCloudSinkhorn',
+    name: 'both clouds and the sweep budget at their limits with every output',
+    build: context =>
+      addPointCloudSinkhorn(
+        context,
+        GPU_POINT_CLOUD_SINKHORN_MAXIMUM_POINT_COUNT,
+        GPU_POINT_CLOUD_SINKHORN_MAXIMUM_POINT_COUNT,
+        GPU_POINT_CLOUD_SINKHORN_MAXIMUM_ITERATIONS
+      )
+  },
+  {
+    exportName: 'GPUPointCloudSinkhorn',
+    name: 'one source point above the cloud limit',
+    build: context =>
+      addPointCloudSinkhorn(context, GPU_POINT_CLOUD_SINKHORN_MAXIMUM_POINT_COUNT + 1, 1, 1)
+  },
+  {
+    exportName: 'GPUPointCloudSinkhorn',
+    name: 'one target point above the cloud limit',
+    build: context =>
+      addPointCloudSinkhorn(context, 1, GPU_POINT_CLOUD_SINKHORN_MAXIMUM_POINT_COUNT + 1, 1)
+  },
+  {
+    exportName: 'GPUPointCloudSinkhorn',
+    name: 'one sweep above the iteration limit',
+    build: context =>
+      addPointCloudSinkhorn(context, 1, 1, GPU_POINT_CLOUD_SINKHORN_MAXIMUM_ITERATIONS + 1)
   },
   {
     exportName: 'GPUTransportMorph',

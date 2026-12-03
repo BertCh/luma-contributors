@@ -126,12 +126,7 @@ export function validateGeoParquetGeometryKind(
 ): void {
   const encoding = metadata.encoding;
   if (encoding !== 'WKB') {
-    const nativeKind =
-      encoding === 'point' || encoding === 'multipoint'
-        ? 'points'
-        : encoding === 'linestring' || encoding === 'multilinestring'
-          ? 'lines'
-          : 'polygons';
+    const nativeKind = getNativeGeometryKind(encoding);
     validateRequirement(id, kind === nativeKind, `output.geometry.kind must be ${nativeKind}`);
   }
   validateRequirement(
@@ -139,4 +134,32 @@ export function validateGeoParquetGeometryKind(
     metadata.geometryTypes.every(geometryType => WKB_KIND_BY_TYPE.get(geometryType) === kind),
     `geo.columns geometry_types must declare only XY types in output.geometry.kind (${kind})`
   );
+}
+
+function getNativeGeometryKind(encoding: (typeof NATIVE_ENCODINGS)[number]) {
+  return encoding === 'point' || encoding === 'multipoint'
+    ? 'points'
+    : encoding === 'linestring' || encoding === 'multilinestring'
+      ? 'lines'
+      : 'polygons';
+}
+
+/** @internal Resolves the output shape of a file before constructing any row-group graphs. */
+export function resolveGeoParquetGeometryKind(
+  id: string,
+  metadata: GeoParquetGeometryMetadata,
+  geometryKind?: 'points' | 'lines' | 'polygons'
+): 'points' | 'lines' | 'polygons' {
+  const kind =
+    geometryKind ??
+    (metadata.encoding === 'WKB'
+      ? WKB_KIND_BY_TYPE.get(metadata.geometryTypes[0])
+      : getNativeGeometryKind(metadata.encoding));
+  validateRequirement(
+    id,
+    kind === 'points' || kind === 'lines' || kind === 'polygons',
+    'geometryKind must be points, lines or polygons; supply it when WKB geometry_types is empty'
+  );
+  validateGeoParquetGeometryKind(id, metadata, kind);
+  return kind;
 }

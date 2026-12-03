@@ -9,9 +9,9 @@ import {
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateRasterFractionalBindingByteLength} from '../fractional-coverage/raster-fractional-tile-kernel';
 import {
-  RASTER_GATE_INTERVAL,
-  RASTER_GATE_MAXIMUM_GROUP_SIZE
-} from '../cost-distance/raster-relaxation';
+  ITERATION_GATE_INTERVAL,
+  ITERATION_GATE_MAXIMUM_GROUP_SIZE
+} from '../../analysis-core/kernels/iteration-gate/index';
 
 /** Gate slot words use the shared relaxation table's 256-byte storage alignment. */
 const RASTER_ITERATION_SLOT_BYTE_LENGTH = 256;
@@ -61,7 +61,7 @@ export function validateRasterStorageBindings<Parameters>(
 /** Actual full binding/allocation of the shared Jacobi gate table, including aligned slots. @internal */
 export function getRasterIterationSlotByteLength(roundCount: number): number {
   return (
-    (Math.min(RASTER_GATE_INTERVAL, RASTER_GATE_MAXIMUM_GROUP_SIZE, Math.max(roundCount, 1)) + 1) *
+    (Math.min(ITERATION_GATE_INTERVAL, ITERATION_GATE_MAXIMUM_GROUP_SIZE, Math.max(roundCount, 1)) + 1) *
     RASTER_ITERATION_SLOT_BYTE_LENGTH
   );
 }

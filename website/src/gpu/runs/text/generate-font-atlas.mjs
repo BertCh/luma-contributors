@@ -47,6 +47,8 @@ const MAIN_FILE = 'KaTeX_Main-Regular.ttf';
 const SUPERSAMPLE = 4;
 const ATLAS_WIDTH = 512;
 
+// ASCII includes the straight apostrophe and caret. If neither face supplies ², text-layout.ts
+// positions and scales the generated 2 cell. The fallback needs no additional atlas texels.
 const CHARACTERS = [
   ...Array.from({length: 95}, (_, index) => String.fromCharCode(32 + index)),
   ...'°–—−×±·⋅…²³µμ′≤≥→←↑↓ΔΣσρλαβθχ√∞≈≠'

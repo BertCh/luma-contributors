@@ -101,10 +101,12 @@ function validatePointCloudHeightInterpolation(
 export type GPUPointCloudHeightOutput = {
   heights: GraphDataView<'float32'> | GraphVectorView<'float32'>;
   /**
-   * Per-point status code (a value, not a bit set): `GPU_POINT_CLOUD_HEIGHT_STATUS_VALID` (0)
+   * Per-point status code: `GPU_POINT_CLOUD_HEIGHT_STATUS_VALID` (0)
    * valid sample, `..._INVALID_POINT` (1) the point is outside the grid or not finite,
    * `..._UNSUPPORTED_TERRAIN` (2) the terrain under the point is unsupported (or the interpolation
-   * lacks support), `..._NONFINITE` (3) the elevation or height overflowed float32.
+   * lacks support), `..._NONFINITE` (3) the elevation or height is nonfinite,
+   * `..._PRECISION_LIMIT` (4) the extreme interpolation encountered a known precision risk.
+   * Each nonzero status writes zero height.
    */
   status: GraphDataView<'uint32'> | GraphVectorView<'uint32'>;
 };
@@ -146,6 +148,9 @@ export const GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN = 2;
 
 /** `GPUPointCloudHeight` status code: the elevation or height is not finite in float32. */
 export const GPU_POINT_CLOUD_HEIGHT_STATUS_NONFINITE = 3;
+
+/** `GPUPointCloudHeight` status code: extreme interpolation was withheld at a precision limit. */
+export const GPU_POINT_CLOUD_HEIGHT_STATUS_PRECISION_LIMIT = 4;
 
 const CONSTRUCTION_FIELDS = [
   'gridParameters',
@@ -195,12 +200,68 @@ type GPUPointCloudHeightSnapshot = Readonly<
   }
 >;
 
+const HEIGHT_INTERPOLATION_WGSL = /* wgsl */ `
+const MAXIMUM_TERRAIN_ELEVATION: f32 = 0x1.fffffep127f;
+const HALF_MAXIMUM_TERRAIN_ELEVATION: f32 = 0x1.fffffep126f;
+// Spacing between adjacent values at the float32 elevation endpoint, before halving.
+const TERRAIN_ENDPOINT_ULP: f32 = 0x1p104f;
+
+fn halveTerrainElevation(value: f32) -> f32 {
+  let word = bitcast<u32>(value);
+  if ((word & 0x7f800000u) >= 0x01000000u) {
+    // Rebase the exponent so fast math cannot move the halving after a weighted addition.
+    return bitcast<f32>(word - 0x00800000u);
+  }
+  return value * 0.5;
+}
+
+fn restoreTerrainElevation(halfElevation: f32, minimum: f32, maximum: f32) -> f32 {
+  if (!isFiniteValue(halfElevation)) { return halfElevation; }
+  // Positive weights bound the elevation by the support. Clamp only after all signed
+  // contributions, so rounding near the endpoints cannot overflow on restoration.
+  let bounded = clamp(halfElevation, halveTerrainElevation(minimum), halveTerrainElevation(maximum));
+  let word = bitcast<u32>(bounded);
+  if ((word & 0x7f800000u) != 0u) {
+    return bitcast<f32>(word + 0x00800000u);
+  }
+  return bounded * 2.0;
+}
+`;
+
+const HEIGHT_INTERPOLATION_STATE_WGSL = /* wgsl */ `
+var useScaledElevation = false;
+var minimumTerrainElevation = MAXIMUM_TERRAIN_ELEVATION;
+var maximumTerrainElevation = -MAXIMUM_TERRAIN_ELEVATION;
+`;
+
+function getHeightInterpolationSampleSource(accumulator: 'elevation' | 'meanElevation'): string {
+  return /* wgsl */ `
+minimumTerrainElevation = min(minimumTerrainElevation, terrainElevation);
+maximumTerrainElevation = max(maximumTerrainElevation, terrainElevation);
+// With bounded normalized weights, taps in the lower half of the float32 range have ample headroom.
+// Switch once and keep the half-scale units even when later taps cancel the extreme values.
+if (!useScaledElevation && abs(terrainElevation) > HALF_MAXIMUM_TERRAIN_ELEVATION) {
+  ${accumulator} = halveTerrainElevation(${accumulator});
+  useScaledElevation = true;
+}
+var interpolationElevation = terrainElevation;
+if (useScaledElevation) {
+  interpolationElevation = halveTerrainElevation(terrainElevation);
+}
+`;
+}
+
 /**
  * Height above ground, preserving negative heights. Positions, heights and status accept identical
  * ordered chunk lengths; terrain/coverage stay resident. Per-frame: parameters, gridParameters
  * (origin/cellSize) and input contents. Compile-time: grid dimensions/row direction, interpolation
  * method and chunk topology. IDW reach remains bounded by
  * GPU_POINT_CLOUD_MAXIMUM_IDW_REACH_CELLS when packing parameters.
+ * At extreme magnitudes, status 4 withholds mixed-sign bilinear results less than one endpoint ULP
+ * from zero when support contains a nonzero elevation below that ULP (2^104). It also withholds
+ * nonconstant scaled IDW results when rescaling erases the previous total or either positive
+ * addend rounds away in the combined weight.
+ * These checks flag specific precision risks. Interpolation still uses float32 arithmetic.
  */
 export class GPUPointCloudHeight implements GPUCommandNodeProducer {
   readonly props: GPUPointCloudHeightSnapshot;
@@ -317,21 +378,36 @@ export class GPUPointCloudHeight implements GPUCommandNodeProducer {
     const coverageMask = this.props.parameters
       ? 'readParameters(0u)'
       : `${this.props.coverageBit ?? 0xffffffff}u`;
-    const supported = `(readCoverage(sampleIndex)&${coverageMask})!=0u && isFiniteValue(readTerrain(sampleIndex))`;
+    const supported = `(readCoverage(sampleIndex)&${coverageMask})!=0u && isFiniteValue(terrainElevation)`;
     let sample = `elevation = readTerrain(cellIndex);
 if ((readCoverage(cellIndex) & ${coverageMask}) == 0u || !isFiniteValue(elevation)) { writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u); return; }`;
     if (interpolation?.method === 'bilinear')
       sample = `
+${HEIGHT_INTERPOLATION_STATE_WGSL}
 let centered=coordinate-vec2f(0.5);let lower=vec2i(floor(centered));let fraction=fract(centered);
 var valid=true;
+var hasSmallTerrainTap = false;
 for(var vertical=0;vertical<2;vertical++){for(var horizontal=0;horizontal<2;horizontal++){
  let weight=select(1.0-fraction.x,fraction.x,horizontal==1)*select(1.0-fraction.y,fraction.y,vertical==1);
  if(weight==0.0){continue;}let location=lower+vec2i(horizontal,vertical);
  if(any(location<vec2i(0))||any(location>=vec2i(${grid.width},${grid.height}))){valid=false;continue;}
  let sampleIndex=u32(location.y)*${grid.width}u+u32(location.x);
- if(!(${supported})){valid=false;continue;}elevation+=weight*readTerrain(sampleIndex);
+ let terrainElevation=readTerrain(sampleIndex);
+ if(!(${supported})){valid=false;continue;}
+ let terrainMagnitude = bitcast<u32>(terrainElevation) & 0x7fffffffu;
+ hasSmallTerrainTap = hasSmallTerrainTap ||
+   (terrainMagnitude != 0u && terrainMagnitude < bitcast<u32>(TERRAIN_ENDPOINT_ULP));
+ ${getHeightInterpolationSampleSource('elevation')}
+ elevation+=weight*interpolationElevation;
 }}
-if(!valid){writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u);return;}`;
+if(!valid){writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u);return;}
+if(useScaledElevation){
+ if (hasSmallTerrainTap && minimumTerrainElevation < 0.0 && maximumTerrainElevation > 0.0 &&
+     abs(elevation) < TERRAIN_ENDPOINT_ULP * 0.5) {
+   writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_PRECISION_LIMIT}u); return;
+ }
+ elevation=restoreTerrainElevation(elevation, minimumTerrainElevation, maximumTerrainElevation);
+}`;
     if (interpolation?.method === 'idw') {
       const reach = this.props.gridParameters
         ? '(i32(ceil(getScaledQuotient(sqrt(radiusSquared), readGridParameters(3u), 1.0, 0))) + 1)'
@@ -353,25 +429,45 @@ if(!valid){writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAI
 if (!(getScaledQuotient(sqrt(radiusSquared), readGridParameters(3u), 1.0, 0) <= ${GPU_POINT_CLOUD_MAXIMUM_IDW_REACH_CELLS}.0)) { writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u); return; }`
           : ''
       }
+${HEIGHT_INTERPOLATION_STATE_WGSL}
 let center=vec2i(floor(coordinate));var meanElevation=0.0;var totalWeight=0.0;var minimumSquaredDistance=3.402823e38;var support=0u;var exact=false;
+var lostPositiveWeight = false;
 for(var row=max(0,center.y-${reach});row<=min(${grid.height - 1},center.y+${reach});row++){
  for(var column=max(0,center.x-${reach});column<=min(${grid.width - 1},center.x+${reach});column++){
-  let sampleIndex=u32(row)*${grid.width}u+u32(column);if(!(${supported})){continue;}
+  let sampleIndex=u32(row)*${grid.width}u+u32(column);
+  let terrainElevation=readTerrain(sampleIndex);
+  if(!(${supported})){continue;}
   let difference=(vec2f(f32(column),f32(row))+vec2f(0.5)-coordinate)*${this.props.gridParameters ? 'readGridParameters(3u)' : Math.fround(grid.cellSize)};
   let distanceSquared=dot(difference,difference);if(distanceSquared>${radiusSquared}){continue;}
-  support++;if(distanceSquared==0.0){exact=true;elevation=readTerrain(sampleIndex);continue;}
+  support++;if(distanceSquared==0.0){exact=true;elevation=terrainElevation;continue;}
   // Normalize to the closest sample so near-centre queries cannot overflow inverse powers.
   if(distanceSquared<minimumSquaredDistance){
-   totalWeight*=pow(getScaledQuotient(distanceSquared,minimumSquaredDistance,1.0,0),${halfPower});
+   let rescaledWeight=totalWeight*pow(getScaledQuotient(distanceSquared,minimumSquaredDistance,1.0,0),${halfPower});
+   lostPositiveWeight = lostPositiveWeight || (totalWeight > 0.0 && rescaledWeight == 0.0);
+   totalWeight=rescaledWeight;
    minimumSquaredDistance=distanceSquared;
   }
   let weight=pow(getScaledQuotient(minimumSquaredDistance,distanceSquared,1.0,0),${halfPower});
   let combinedWeight=totalWeight+weight;
-  meanElevation=meanElevation*(totalWeight/combinedWeight)+readTerrain(sampleIndex)*(weight/combinedWeight);
+  let combinedWeightWord = bitcast<u32>(combinedWeight);
+  let previousWeightWord = bitcast<u32>(totalWeight);
+  let newWeightWord = bitcast<u32>(weight);
+  lostPositiveWeight = lostPositiveWeight ||
+    (newWeightWord != 0u && combinedWeightWord == previousWeightWord) ||
+    (previousWeightWord != 0u && combinedWeightWord == newWeightWord);
+  ${getHeightInterpolationSampleSource('meanElevation')}
+  meanElevation=meanElevation*(totalWeight/combinedWeight)+interpolationElevation*(weight/combinedWeight);
   totalWeight=combinedWeight;
  }}
 let valid=exact||(support>=${minimumSupport}&&totalWeight>0.0);
-if(!exact&&totalWeight>0.0){elevation=meanElevation;}if(!valid){writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u);return;}`;
+if(!valid){writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u);return;}
+if(!exact){
+ if (useScaledElevation && lostPositiveWeight && minimumTerrainElevation != maximumTerrainElevation) {
+   writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_PRECISION_LIMIT}u); return;
+ }
+ elevation=meanElevation;
+ if(useScaledElevation){elevation=restoreTerrainElevation(elevation, minimumTerrainElevation, maximumTerrainElevation);}
+}`;
     }
     const kernelProps: PointCloudKernelProps = {
       id: this.id,
@@ -384,7 +480,7 @@ if(!exact&&totalWeight>0.0){elevation=meanElevation;}if(!valid){writeStatus(inde
         ...(this.props.gridParameters ? {gridParameters: this.props.gridParameters} : {})
       },
       outputs: {heights: getGraphViewChunks(heights)[0], status: getGraphViewChunks(status)[0]},
-      declarations: IS_FINITE_VALUE_WGSL,
+      declarations: IS_FINITE_VALUE_WGSL + (interpolation ? HEIGHT_INTERPOLATION_WGSL : ''),
       body: `let position = readPositions(index);
 ${getPointCloudCellSource(grid, 'position', Boolean(this.props.gridParameters))}
 writeHeights(index, 0.0);
@@ -392,7 +488,7 @@ if (!inside || !isFiniteValue(position.x) || !isFiniteValue(position.y) || !isFi
 var elevation=0.0;
 ${sample}
 let height=position.z-elevation;
-// Finite observations can still overflow interpolation or the final signed difference.
+// The signed difference can still overflow after a finite interpolation.
 if(!isFiniteValue(elevation)||!isFiniteValue(height)){writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_NONFINITE}u);return;}
 writeHeights(index,height);writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_VALID}u);`
     };

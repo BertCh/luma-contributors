@@ -14,6 +14,8 @@ export const GPU_ANALYSIS_AWARE_CODEC_MAXIMUM_ROW_COUNT = 2 ** 23;
 export const GPU_ANALYSIS_AWARE_CODEC_MAXIMUM_CELL_COUNT = 2 ** 23;
 /** Published packed GPUReduction uses up to three 256-way levels, plus final publication. */
 export const ANALYSIS_AWARE_CODEC_REDUCTION_NODE_ALLOWANCE = 4;
+/** One BC4 encode, one focal statistics dispatch and one task completion write. */
+export const ANALYSIS_AWARE_CODEC_COMPRESSED_FOCAL_NODE_COUNT = 3;
 export const ANALYSIS_AWARE_CODEC_SCORE_WORD_COUNT = 4;
 
 /** Packs the inclusive error tolerance. Classification additionally requires tolerance <= 1. */

@@ -34,6 +34,7 @@ import {
   type GPUResidentExplorerProps,
   type GPUResidentPage,
   type GPUResidentScalarFormat,
+  type GPUResidentSubmission,
   type GPUResidentSummary
 } from '../exploration/gpu-resident-explorer';
 import {
@@ -241,6 +242,7 @@ export class KeplerComputeSession {
       this.registry.getRecoverySources().some(source => source.id === options.id)
     )
       throw new Error('Adopted result ID is already occupied');
+    validateKeplerArrowTimeSpans(options.prepared);
     const analytics = makeAdoptedArrowAnalytics(this.device, options);
     let adopted = false;
     try {
@@ -777,6 +779,16 @@ export class KeplerSessionExplorer {
     return this.readCurrent(() => this.explorer.readSelectedCount());
   }
 
+  /** Counts and identifies the submitted selection for dependent work. @internal */
+  readSelectionSnapshot(): ReturnType<GPUResidentExplorer['readSelectionSnapshot']> {
+    return this.readCurrent(() => this.explorer.readSelectionSnapshot());
+  }
+
+  /** Checks a count snapshot without yielding before dependent GPU submission. @internal */
+  isSelectionCurrent(snapshot: GPUResidentSubmission): boolean {
+    return this.isCurrent && this.explorer.isSelectionCurrent(snapshot);
+  }
+
   setRange(id: string, minimum: number, maximum: number): void {
     this.assertCurrent();
     this.explorer.setRange(id, minimum, maximum);
@@ -822,9 +834,21 @@ export class KeplerSessionExplorer {
     return this.explorer.encode(commandEncoder);
   }
 
-  discardEncoding(): void {
+  submitFrame(encodeDependent?: (commandEncoder: CommandEncoder) => void): number {
     this.assertCurrent();
-    this.explorer.discardEncoding();
+    return this.explorer.submitFrame(commandEncoder => {
+      encodeDependent?.(commandEncoder);
+      this.assertCurrent();
+    });
+  }
+
+  acknowledgeSubmission(commandEncoder: CommandEncoder): boolean {
+    return this.isCurrent && this.explorer.acknowledgeSubmission(commandEncoder);
+  }
+
+  discardEncoding(commandEncoder?: CommandEncoder): void {
+    this.assertCurrent();
+    this.explorer.discardEncoding(commandEncoder);
   }
 
   async readSummary(): Promise<GPUResidentSummary | null> {
@@ -844,6 +868,13 @@ export class KeplerSessionExplorer {
     columns?: readonly string[]
   ): Promise<GPUResidentPage | null> {
     return this.readCurrent(() => this.explorer.readRows(rows, columns));
+  }
+
+  /** Passes a borrowed sort permutation through the dataset lease to the resident gather. @internal */
+  readPermutationPage(
+    request: Parameters<GPUResidentExplorer['readPermutationPage']>[0]
+  ): Promise<GPUResidentPage | null> {
+    return this.readCurrent(() => this.explorer.readPermutationPage(request));
   }
 
   close(completion: PromiseLike<unknown>): Promise<void> {
@@ -903,14 +934,18 @@ export function getRetainedArrowArrayBufferBytes(
   }
   for (const table of prepared ? [source, prepared.table] : [source])
     for (const batch of table.batches) visit(batch.data);
-  for (const time of Object.values(prepared?.timeColumns ?? {})) {
-    for (const values of [...time.chunks, ...time.validity]) buffers.add(values.buffer);
+  for (const column of [
+    ...Object.values(prepared?.timeColumns ?? {}),
+    ...Object.values(prepared?.timeSpanColumns ?? {})
+  ]) {
+    for (const values of [...column.chunks, ...column.validity]) buffers.add(values.buffer);
   }
   return [...buffers].reduce((total, buffer) => total + buffer.byteLength, 0);
 }
 
 /** Portable scalar uploads are four bytes per row; time words are eight plus four for validity. */
 export function getPreparedArrowUploadByteLength(prepared: PreparedArrowAnalyticsTable): number {
+  validateKeplerArrowTimeSpans(prepared);
   let byteLength = 0;
   for (const batch of prepared.table.batches) {
     for (const field of prepared.table.schema.fields) {
@@ -923,6 +958,16 @@ export function getPreparedArrowUploadByteLength(prepared: PreparedArrowAnalytic
     }
   }
   return byteLength;
+}
+
+/** Kepler's resident dataset and recovery snapshot expose scalars and absolute time. */
+function validateKeplerArrowTimeSpans(prepared: PreparedArrowAnalyticsTable): void {
+  const names = Object.keys(prepared.timeSpanColumns ?? {});
+  if (names.length) {
+    throw new Error(
+      `Kepler resident Arrow datasets cannot publish duration or interval columns ${JSON.stringify(names)}; omit these fields from normalization.columns`
+    );
+  }
 }
 
 function getResidentColumns(analytics: KeplerGPUAnalytics): GPUResidentColumns {

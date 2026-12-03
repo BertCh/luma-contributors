@@ -1,7 +1,5 @@
 {
   "description": "Kepler specs that depend on examples/deck/kepler-compute and run against its sources in place. excludedFromRuns: runtime only; Vitest omits these specs unless LUMA_CONTRIBUTORS_RUN_EXCLUDED_SPECS=true. Runtime exclusion does not remove a spec from typechecking. excludedFromTypecheck: only these entries are omitted from the example-backed typecheck because of the listed type errors; runtime membership is independent. scripts/typecheck-tests.mjs includes example-backed specs and runtime-excluded specs in a separate project using the example's tsconfig settings (jsx react-jsx, vite/client types), then removes only excludedFromTypecheck entries. Its default heap is 8192 MiB and caller NODE_OPTIONS are preserved. Ordinary test roots run in sequential family projects; website-backed specs use their own project settings. Tested workspace integration: luma.gl 10.0.0. Regenerate reasons from typecheck output when entries are fixed.",
   "excludedFromRuns": {},
-  "excludedFromTypecheck": {
-    "modules/kepler/test/host-aggregation-layers.node.spec.ts": "Runs, not typechecked: 5 type errors in the example-backed typecheck (TS2554 x3, TS2345 x1, TS2353 x1); first: Expected 2 arguments, but got 3."
-  }
+  "excludedFromTypecheck": {}
 }

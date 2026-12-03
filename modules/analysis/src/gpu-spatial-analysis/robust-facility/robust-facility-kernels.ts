@@ -29,6 +29,8 @@ import {
 
 /** Seven local kernels, six segmented reductions and one occupied sort-width bucket. */
 export const ROBUST_FACILITY_CHOICE_NODE_COUNT = 14;
+/** Mark unreachable cells and reduce the markers to one exclusion flag per decision. */
+export const ROBUST_FACILITY_CHOICE_INFEASIBILITY_NODE_COUNT = 2;
 /** Status publication uses eight bindings when the upstream certificate is supplied. */
 export const ROBUST_FACILITY_CHOICE_KERNEL_BINDING_COUNT = 8;
 /** Workgroup width of the published GPUSegmentedReduction implementation. */
@@ -47,7 +49,8 @@ export function getRobustFacilityChoiceNodes<Parameters>(
   id: string,
   props: GPURobustFacilityChoiceProps
 ): readonly GPUCommandNode<Parameters>[] {
-  const {decisionCount, scenarioCount, costs, parameters, costsComplete, output} = props;
+  const {decisionCount, scenarioCount, costs, parameters, costsComplete, allowInfeasibleCosts, output} =
+    props;
   const cellCount = decisionCount * scenarioCount;
   const operation = 'GPURobustFacilityChoice';
   const shape = {DECISION_COUNT: decisionCount, SCENARIO_COUNT: scenarioCount};
@@ -92,6 +95,17 @@ export function getRobustFacilityChoiceNodes<Parameters>(
   const scores = scratch('scores', 'float32', 3 * decisionCount);
   const bestScores = scratch('best-scores', 'float32', 3);
   const matchingDecisions = scratch('matching-decisions', 'uint32', 3 * decisionCount);
+  const infeasibleCells = allowInfeasibleCosts
+    ? scratch('infeasible-cells', 'uint32', cellCount)
+    : undefined;
+  const infeasibleDecisions = allowInfeasibleCosts
+    ? scratch('infeasible-decisions', 'uint32', decisionCount)
+    : undefined;
+  const eligibleDecision = (decision: string) =>
+    infeasibleDecisions ? `infeasibleDecisions[infeasibleDecisionsOffset + ${decision}] == 0u` : 'true';
+  const feasibilityBindings = infeasibleDecisions
+    ? [bind('infeasibleDecisions', infeasibleDecisions)]
+    : [];
 
   const sorter = new GPUSegmentedSort({
     id: `${id}-scenario-sort`,
@@ -132,6 +146,24 @@ export function getRobustFacilityChoiceNodes<Parameters>(
   if (index < 4u) { objectiveOffsets[objectiveOffsetsOffset + index] = index * DECISION_COUNT; }
   if (index < 2u) { invalidTotalOffsets[invalidTotalOffsetsOffset + index] = index * DECISION_COUNT; }`
     }),
+    ...(infeasibleCells && infeasibleDecisions
+      ? [
+          createWGSLKernelNode(graph, {
+            id: `${id}-mark-infeasible`,
+            operation,
+            variant: 'mark-infeasible',
+            invocationCount: cellCount,
+            bindings: [
+              {...bind('costBits', costs), type: 'u32'},
+              bind('infeasibleCells', infeasibleCells, 'read_write')
+            ],
+            body: /* wgsl */ `
+  let unreachable = costBits[costBitsOffset + index] == 0x7f800000u;
+  infeasibleCells[infeasibleCellsOffset + index] = select(0u, 1u, unreachable);`
+          }),
+          ...reduce('infeasible-by-decision', 'max', infeasibleCells, decisionOffsets, infeasibleDecisions)
+        ]
+      : []),
     createWGSLKernelNode(graph, {
       id: `${id}-prepare-costs`,
       operation,
@@ -145,7 +177,8 @@ export function getRobustFacilityChoiceNodes<Parameters>(
         {...bind('costBits', costs), type: 'u32'},
         bind('transposedCosts', transposedCosts, 'read_write'),
         bind('invalidCells', invalidCells, 'read_write'),
-        bind('costKeys', costKeys, 'read_write')
+        bind('costKeys', costKeys, 'read_write'),
+        ...feasibilityBindings
       ],
       declarations: /* wgsl */ `
 ${SHAPE_WGSL}
@@ -161,8 +194,12 @@ ${GET_ORDERED_KEY_WGSL}`,
   let usable = magnitude == 0u ||
     (magnitude >= MINIMUM_NORMAL_BITS && magnitude <= bitcast<u32>(MAXIMUM_ABSOLUTE_COST));
   let cost = bitcast<f32>(select(0u, bits, usable && magnitude != 0u));
-  transposedCosts[transposedCostsOffset + scenario * DECISION_COUNT + decision] = cost;
-  invalidCells[invalidCellsOffset + index] = select(1u, 0u, usable);
+  transposedCosts[transposedCostsOffset + scenario * DECISION_COUNT + decision] = ${
+    infeasibleDecisions ? `select(2.0 * MAXIMUM_ABSOLUTE_COST, cost, ${eligibleDecision('decision')})` : 'cost'
+  };
+  invalidCells[invalidCellsOffset + index] = select(1u, 0u, ${
+    infeasibleDecisions ? 'usable || bits == 0x7f800000u' : 'usable'
+  });
   costKeys[costKeysOffset + index] = getOrderedKey(cost);`
     }),
     ...reduce('scenario-minimum', 'min', transposedCosts, scenarioOffsets, scenarioMinima),
@@ -180,7 +217,9 @@ ${GET_ORDERED_KEY_WGSL}`,
       operation,
       variant: 'publish-status',
       invocationCount: scenarioCount,
-      constants: {SCENARIO_COUNT: scenarioCount},
+      constants: infeasibleDecisions
+        ? {SCENARIO_COUNT: scenarioCount, MAXIMUM_ABSOLUTE_COST: GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_ABSOLUTE_COST}
+        : {SCENARIO_COUNT: scenarioCount},
       bindings: [
         {...bind('parameterBits', parameters), type: 'u32'},
         bind('invalidTotal', invalidTotal),
@@ -193,6 +232,7 @@ ${GET_ORDERED_KEY_WGSL}`,
       ],
       declarations: /* wgsl */ `
 override SCENARIO_COUNT: u32;
+${infeasibleDecisions ? 'override MAXIMUM_ABSOLUTE_COST: f32;' : ''}
 ${GET_NAN_WGSL}
 ${ROBUST_FACILITY_TAIL_WGSL}`,
       body: /* wgsl */ `
@@ -201,7 +241,10 @@ ${ROBUST_FACILITY_TAIL_WGSL}`,
   let alphaValid = alphaBits < 0x3f800000u || alphaBits == 0x80000000u;
   let count = invalidTotal[invalidTotalOffset];
   let certified = ${costsComplete ? 'costsComplete[costsCompleteOffset] == 1u' : 'true'};
-  let completeResult = count == 0u && alphaValid && certified;
+  let completeResult = count == 0u && alphaValid && certified${
+    // Every scenario has an eligible entry if any whole decision row is eligible.
+    infeasibleDecisions ? ' && scenarioMinima[scenarioMinimaOffset + index] <= MAXIMUM_ABSOLUTE_COST' : ''
+  };
   scenarioMinimum[scenarioMinimumOffset + index] =
     select(getNaN(), scenarioMinima[scenarioMinimaOffset + index], completeResult);
   if (index == 0u) {
@@ -227,7 +270,8 @@ ${ROBUST_FACILITY_TAIL_WGSL}`,
         bind('scenarioMinima', scenarioMinima),
         bind('tail', tail),
         bind('rawRegrets', rawRegrets, 'read_write'),
-        bind('regrets', output.regrets, 'read_write')
+        bind('regrets', output.regrets, 'read_write'),
+        ...feasibilityBindings
       ],
       declarations: /* wgsl */ `
 ${SHAPE_WGSL}
@@ -241,7 +285,8 @@ ${GET_NAN_WGSL}`,
   let bits = bitcast<u32>(difference);
   let regret = select(0.0, difference, bits >= MINIMUM_NORMAL_BITS && bits < 0x80000000u);
   rawRegrets[rawRegretsOffset + index] = regret;
-  regrets[regretsOffset + index] = select(getNaN(), regret, tail[tailOffset] != 0u);`
+  regrets[regretsOffset + index] =
+    select(getNaN(), regret, tail[tailOffset] != 0u && ${eligibleDecision('decision')});`
     }),
     ...reduce('worst-regret', 'max', rawRegrets, decisionOffsets, regretMaxima),
     createWGSLKernelNode(graph, {
@@ -309,19 +354,23 @@ ${ROBUST_FACILITY_COST_SUM_WGSL}`,
         bind('scores', scores, 'read_write'),
         bind('maximumRegret', output.maximumRegret, 'read_write'),
         bind('conditionalValueAtRisk', output.conditionalValueAtRisk, 'read_write'),
-        bind('expectedCost', output.expectedCost, 'read_write')
+        bind('expectedCost', output.expectedCost, 'read_write'),
+        ...feasibilityBindings
       ],
       declarations: /* wgsl */ `
 override DECISION_COUNT: u32;
 ${GET_NAN_WGSL}`,
       body: /* wgsl */ `
-  let valid = tail[tailOffset] != 0u;
+  let eligible = ${eligibleDecision('index')};
+  let valid = tail[tailOffset] != 0u && eligible;
   let regretScore = regretMaxima[regretMaximaOffset + index];
   let meanScore = averages[averagesOffset + index];
   let tailScore = averages[averagesOffset + DECISION_COUNT + index];
-  scores[scoresOffset + ${minimaxRegret}u * DECISION_COUNT + index] = regretScore;
-  scores[scoresOffset + ${conditionalValueAtRisk}u * DECISION_COUNT + index] = tailScore;
-  scores[scoresOffset + ${expectedCost}u * DECISION_COUNT + index] = meanScore;
+  // 2^127 is finite and exceeds every eligible regret or cost score.
+  let excludedScore = bitcast<f32>(0x7f000000u);
+  scores[scoresOffset + ${minimaxRegret}u * DECISION_COUNT + index] = select(excludedScore, regretScore, eligible);
+  scores[scoresOffset + ${conditionalValueAtRisk}u * DECISION_COUNT + index] = select(excludedScore, tailScore, eligible);
+  scores[scoresOffset + ${expectedCost}u * DECISION_COUNT + index] = select(excludedScore, meanScore, eligible);
   let missing = getNaN();
   maximumRegret[maximumRegretOffset + index] = select(missing, regretScore, valid);
   conditionalValueAtRisk[conditionalValueAtRiskOffset + index] = select(missing, tailScore, valid);

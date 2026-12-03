@@ -819,7 +819,10 @@ const RING_COUNT: u32 = ${ringCount}u;`,
       }
     }
     let step = index - lineStart[lineStartOffset + low];
-    let vertex = select(vertexNext[vertexNextOffset + low + step - 1u], low, step == 0u);
+    var vertex = low;
+    if (step != 0u) {
+      vertex = vertexNext[vertexNextOffset + low + step - 1u];
+    }
     let pointId = pointIds[pointIdsOffset + vertex];
     let x = positions[positionsOffset + vertex * 2u];
     let y = positions[positionsOffset + vertex * 2u + 1u];

@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+:root {
+  font-family: system-ui, sans-serif;
+  color: #182a2c;
+  background: #f6f7f3;
+  --inlier: #78f3cc;
+  --outlier: #ffc16a;
+  --excluded: #f8a9c9;
+  --control: #d7e0ff;
+}
+
+body { margin: 0; }
+main { max-width: 70rem; margin: auto; padding: clamp(1rem, 5vw, 3rem); }
+h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.5rem); line-height: 1.05; letter-spacing: -0.045em; }
+header p { max-width: 42rem; line-height: 1.55; }
+button { padding: 0.65rem 1rem; border: 0; border-radius: 0.3rem; background: #134945; color: white; font: inherit; font-weight: 650; cursor: pointer; }
+button:disabled { opacity: 0.65; cursor: progress; }
+#run-status { min-height: 1.55em; }
+.images, .diagnostics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+figure { margin: 0; overflow: hidden; border-radius: 0.5rem; background: #1f2c30; color: white; }
+figcaption { padding: 0.7rem 1rem; font-weight: 650; }
+canvas { display: block; width: 100%; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0.75rem 0 1.5rem; padding: 0.75rem 1rem; border-radius: 0.4rem; list-style: none; background: #1f2c30; color: white; font-size: 0.875rem; }
+.legend span { display: inline-block; min-width: 1rem; text-align: center; font-weight: 800; }
+.inlier { color: var(--inlier); }
+.outlier { color: var(--outlier); }
+.excluded { color: var(--excluded); }
+.control { color: var(--control); }
+h2 { margin: 0 0 0.6rem; font-size: 1.15rem; }
+.table-scroll { overflow-x: auto; border: 1px solid #d7ddda; border-radius: 0.4rem; }
+table { width: 100%; border-collapse: collapse; background: white; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+th, td { padding: 0.55rem; text-align: left; white-space: nowrap; }
+th { background: #e9eeeb; }
+td { border-top: 1px solid #e6eae7; }
+details { margin-top: 1.25rem; }
+summary { cursor: pointer; }
+pre { overflow: auto; padding: 0.75rem; background: #e9eeeb; }
+:focus-visible { outline: 3px solid #007a73; outline-offset: 3px; }
+
+@media (max-width: 42rem) {
+  .diagnostics { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 30rem) {
+  .images { grid-template-columns: minmax(0, 1fr); }
+}

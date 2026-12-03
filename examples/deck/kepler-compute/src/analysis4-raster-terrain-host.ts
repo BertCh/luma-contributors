@@ -70,14 +70,22 @@ export type TerrainActionResult = Readonly<{
 
 export type DerivedGridReader = Readonly<{
   isAvailable(): boolean;
+  getRevision?(): string;
   read(): Promise<DerivedGridInput & {sourceId: string; operation: string}>;
 }>;
 
 export type RasterTerrainHostOptions = {
   getDevice(): Device | undefined;
   getTilesSource(rasterLayerId: string): NumericRasterSource | undefined;
+  getTilesRevision?(rasterLayerId: string): string | undefined;
   getDerivedGrid?(): DerivedGridReader | undefined;
-  publishTable(options: {table: arrow.Table; label: string; geometryColumn: string}): Promise<void>;
+  subscribeInputs?(listener: () => void): () => void;
+  publishTable(options: {
+    table: arrow.Table;
+    label: string;
+    geometryColumn: string;
+    isCurrent?(): boolean;
+  }): Promise<void>;
   /** Publishes the terrain of a TILES source as a GPU-resident dataset; no cell readback. */
   publishResident?(options: {
     source: NumericRasterSource;
@@ -87,6 +95,7 @@ export type RasterTerrainHostOptions = {
     azimuthDegrees?: number;
     altitudeDegrees?: number;
     label: string;
+    isCurrent?(): boolean;
   }): Promise<{rowCount: number; contributors: readonly string[]; readbackBytes: number}>;
 };
 
@@ -104,11 +113,74 @@ const EMPTY_RESULT = {validCellCount: 0, width: 0, height: 0, exportAvailable: f
 export function createRasterTerrainHost(options: RasterTerrainHostOptions) {
   let stored: StoredTerrainResult | undefined;
   let storedResident: StoredResidentRequest | undefined;
+  let requestRevision = 0;
+  let resultOwner: {result: TerrainActionResult; isCurrent: () => boolean} | undefined;
+  const listeners = new Set<() => void>();
+  const identities = new WeakMap<object, number>();
+  let nextIdentity = 0;
 
-  async function runTerrainAction(request: TerrainActionRequest): Promise<TerrainActionResult> {
-    const label = request.label ?? `Terrain ${request.operation}`;
+  function getIdentity(value: object | undefined): number | undefined {
+    if (!value) return undefined;
+    let identity = identities.get(value);
+    if (identity === undefined) {
+      identity = ++nextIdentity;
+      identities.set(value, identity);
+    }
+    return identity;
+  }
+
+  function getInputRevision(input: TerrainActionInput): string {
+    const device = options.getDevice();
+    const deviceRevision = device?.isLost ? null : getIdentity(device);
+    if (input.kind === 'tiles') {
+      const source = options.getTilesRevision
+        ? options.getTilesRevision(input.rasterLayerId)
+        : getIdentity(options.getTilesSource(input.rasterLayerId));
+      return JSON.stringify([input.kind, input.rasterLayerId, source, deviceRevision]);
+    }
+    const grid = options.getDerivedGrid?.();
+    return JSON.stringify([input.kind, grid?.isAvailable(), grid?.getRevision?.(), deviceRevision]);
+  }
+
+  function staleResult(request: TerrainActionRequest): TerrainActionResult {
+    return {
+      ...EMPTY_RESULT,
+      published: false,
+      label: request.label ?? `Terrain ${request.operation}`,
+      rowCount: 0,
+      reason: 'Terrain source or request changed'
+    };
+  }
+
+  async function runTerrainAction(
+    request: TerrainActionRequest,
+    isRequested: () => boolean = () => true
+  ): Promise<TerrainActionResult> {
+    const revision = ++requestRevision;
+    const inputRevision = getInputRevision(request.input);
+    const isCurrent = () =>
+      revision === requestRevision && isRequested() && getInputRevision(request.input) === inputRevision;
     stored = undefined;
     storedResident = undefined;
+    resultOwner = undefined;
+    listeners.forEach(listener => listener());
+    try {
+      const result = await computeTerrainAction(request, isCurrent);
+      if (!isCurrent()) return staleResult(request);
+      resultOwner = {result, isCurrent};
+      return result;
+    } catch (error) {
+      if (!isCurrent()) return staleResult(request);
+      throw error;
+    }
+  }
+
+  async function computeTerrainAction(
+    request: TerrainActionRequest,
+    isCurrent: () => boolean
+  ): Promise<TerrainActionResult> {
+    const label = request.label ?? `Terrain ${request.operation}`;
+    if (!isCurrent()) return staleResult(request);
     let residentFallbackReason: string | undefined;
     let source: NumericRasterSource | undefined;
     let sourceDescription: Record<string, unknown>;
@@ -134,6 +206,7 @@ export function createRasterTerrainHost(options: RasterTerrainHostOptions) {
           reason: 'Run IDW or kriging first; no derived grid is available'
         };
       const grid = await reader.read();
+      if (!isCurrent()) return staleResult(request);
       source = createNumericRasterSourceFromGrid({
         ...grid,
         id: `${grid.sourceId}-${grid.operation}`
@@ -160,8 +233,10 @@ export function createRasterTerrainHost(options: RasterTerrainHostOptions) {
           zFactor: request.zFactor,
           azimuthDegrees: request.azimuthDegrees,
           altitudeDegrees: request.altitudeDegrees,
-          label
+          label,
+          isCurrent
         });
+        if (!isCurrent()) return staleResult(request);
         // GeoTIFF export has no stored mosaic; it recomputes with a readback on demand.
         storedResident = {request, label};
         return {
@@ -178,6 +253,7 @@ export function createRasterTerrainHost(options: RasterTerrainHostOptions) {
           publicationReadbackBytes: resident.readbackBytes
         };
       } catch (error) {
+        if (!isCurrent()) return staleResult(request);
         // Resident publication failed; the table path below answers with a visible reason.
         residentFallbackReason =
           error instanceof Error ? error.message : 'Resident publication failed';
@@ -194,6 +270,7 @@ export function createRasterTerrainHost(options: RasterTerrainHostOptions) {
       device: options.getDevice(),
       engine: request.engine === 'cpu' ? 'cpu' : undefined
     });
+    if (!isCurrent()) return staleResult(request);
     let mosaic: TerrainMosaic;
     try {
       mosaic = createTerrainMosaic(run.source);
@@ -250,40 +327,54 @@ export function createRasterTerrainHost(options: RasterTerrainHostOptions) {
         rowCount: 0,
         reason: `More than ${TERRAIN_CELL_TABLE_LIMIT} valid cells; export the GeoTIFF instead`
       };
-    await options.publishTable({table, label, geometryColumn: 'geometry'});
+    await options.publishTable({table, label, geometryColumn: 'geometry', isCurrent});
     return {...base, published: true, rowCount: table.numRows};
   }
 
   /** GeoTIFF of the most recent terrain result. */
-  async function exportTerrainGeoTIFF(): Promise<{
+  async function exportTerrainGeoTIFF(expected = resultOwner?.result): Promise<{
     data: Uint8Array<ArrayBuffer>;
     filename: string;
   }> {
+    const owner = resultOwner;
+    const isCurrent = () => owner === resultOwner && owner?.result === expected && owner?.isCurrent() === true;
+    if (!isCurrent()) throw new Error('Run a current terrain operation before exporting');
     // A resident publication keeps no CPU mosaic; the export recomputes with the readback it needs.
     if (!stored && storedResident) {
-      await runTerrainAction({
-        ...storedResident.request,
-        publication: 'table',
-        publish: false,
-        label: storedResident.label
-      });
+      await computeTerrainAction(
+        {...storedResident.request, publication: 'table', publish: false, label: storedResident.label},
+        isCurrent
+      );
     }
-    // Usage error: export needs a prior run.
-    if (!stored) throw new Error('Run a terrain operation before exporting');
+    if (!stored || !isCurrent()) throw new Error('Terrain source or request changed before export');
+    const exportResult = stored;
     const data = await encodeTerrainMosaicGeoTIFF(
-      stored.mosaic,
-      stored.operation,
-      stored.provenance
+      exportResult.mosaic,
+      exportResult.operation,
+      exportResult.provenance
     );
-    return {data, filename: `${stored.filenameBase}.tif`};
+    if (!isCurrent()) throw new Error('Terrain source or request changed during export');
+    return {data, filename: `${exportResult.filenameBase}.tif`};
   }
 
   return {
     runTerrainAction,
     exportTerrainGeoTIFF,
-    hasResult: () => Boolean(stored || storedResident),
+    getInputRevision,
+    getRequestRevision: () => requestRevision,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      const unsubscribe = options.subscribeInputs?.(listener);
+      return () => {
+        listeners.delete(listener);
+        unsubscribe?.();
+      };
+    },
+    isResultCurrent: (result: TerrainActionResult) =>
+      resultOwner?.result === result && resultOwner.isCurrent(),
+    hasResult: () => Boolean(resultOwner?.isCurrent() && (stored || storedResident)),
     isDerivedGridAvailable: () => Boolean(options.getDerivedGrid?.()?.isAvailable()),
-    getResultMosaic: () => stored?.mosaic
+    getResultMosaic: () => resultOwner?.isCurrent() ? stored?.mosaic : undefined
   };
 }
 

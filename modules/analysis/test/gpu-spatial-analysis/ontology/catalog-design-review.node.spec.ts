@@ -313,10 +313,10 @@ it('discovers permutation status at the scopes that publish each field', () => {
 it('counts tier evidence across the two registration paths and keeps audited tiers', () => {
   expect(
     GPU_SPATIAL_ANALYSIS_OPERATORS.filter(operator => operator.tier === 'unknown')
-  ).toHaveLength(243);
-  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(232);
-  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(71);
-  expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(498);
+  ).toHaveLength(244);
+  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(291);
+  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(91);
+  expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(500);
   expect(getGPUAnalysisOperator('GPUTrajectoryHampel')?.tier).toBe('unknown');
   expect(getGPUAnalysisOperator('GPUHDBSCAN')?.tier).toBe('scale');
   expect(getGPUAnalysisOperator('GPUPredictionReconciliation')?.tier).toBe('scale');

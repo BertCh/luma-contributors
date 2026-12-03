@@ -3,12 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import * as arrow from 'apache-arrow';
+import {prepareKeplerGeoParquetMapRoles, readKeplerGeoParquetColumns} from './geoparquet-map-geometry';
 import type {CoordinateRoles} from './point-position-source';
 import type {SourceCandidate} from './source-workspace-panel';
 import {routeArrowTable} from './source-type-routes';
 
 /**
- * Remote and local file ingestion into an Arrow table without any GPU upload.
+ * Remote and local previews into an Arrow table before explicit GPU upload.
  * Decoders reused from the installed dependency tree: `d3-dsv` (CSV), `parquet-wasm` (Parquet,
  * including GeoParquet WKB geometry through `@loaders.gl/arrow-geometry`) and `apache-arrow`
  * (IPC file and stream). GeoJSON is parsed with `JSON.parse` and flattened here.
@@ -27,10 +28,17 @@ export type RemoteLoadOptions = {
 export type SourceTypeRoutingOptions = {
   /** Retain IPC source types for explicit preparation instead of converting wide integers to labels. */
   preserveArrowTypes?: boolean;
+  signal?: AbortSignal;
 };
 
 export const REMOTE_SOURCE_MAXIMUM_BYTES = 128 * 1024 * 1024;
-export const REMOTE_SOURCE_FILE_ACCEPT = '.arrow,.feather,.ipc,.csv,.tsv,.geojson,.json,.parquet';
+export const REMOTE_SOURCE_FILE_ACCEPT = '.arrow,.feather,.ipc,.csv,.tsv,.geojson,.json,.parquet,.geoparquet';
+
+export type KeplerParquetSource = Readonly<{
+  bytes?: Uint8Array;
+  pointGeometryColumns: ReadonlyMap<string, string>;
+  blockedGeometryColumns: ReadonlySet<string>;
+}>;
 
 const EXTENSION_FORMATS: Readonly<Record<string, RemoteSourceFormat>> = {
   csv: 'csv',
@@ -188,25 +196,49 @@ export function detectDelimiter(text: string): string {
 }
 
 export async function decodeCsvToArrowTable(bytes: Uint8Array): Promise<arrow.Table> {
+  return makeArrowTableFromCsvRows(await decodeCsvRows(bytes));
+}
+
+async function decodeCsvRows(bytes: Uint8Array): Promise<string[][]> {
   const {dsvFormat} = await import('d3-dsv');
   const text = new TextDecoder().decode(bytes).replace(/^﻿/, '');
-  return makeArrowTableFromCsvRows(dsvFormat(detectDelimiter(text)).parseRows(text));
+  return dsvFormat(detectDelimiter(text)).parseRows(text);
 }
 
 /** Shared by the whole-buffer and the incremental (resumable) CSV paths: header row plus data rows. */
 export function makeArrowTableFromCsvRows(rows: readonly string[][]): arrow.Table {
+  return makeInferredCsvTable(rows.slice(1), getCsvColumnNames(rows));
+}
+
+function getCsvColumnNames(rows: readonly string[][]): string[] {
   if (!rows.length) throw new Error('CSV has no header row');
   const used = new Set<string>();
-  const names = rows[0].map((name, index) =>
-    makeUniqueName(used, name.trim() || `column_${index}`)
-  );
+  return rows[0].map((name, index) => makeUniqueName(used, name.trim() || `column_${index}`));
+}
+
+function makeInferredCsvTable(rows: readonly string[][], names: readonly string[]): arrow.Table {
   const columns: Record<string, arrow.Vector> = {};
   names.forEach((name, columnIndex) => {
-    columns[name] = makeColumnFromText(
-      rows.slice(1).map(row => (columnIndex < row.length ? row[columnIndex] : undefined))
-    );
+    columns[name] = makeColumnFromText(rows.map(row => row[columnIndex]));
   });
   return new arrow.Table(columns);
+}
+
+/** Keep field lexemes available until the user chooses which column supplies polygon identity. */
+export function makeCsvSourceCandidate(rows: readonly string[][], label: string): SourceCandidate {
+  const names = getCsvColumnNames(rows);
+  const dataRows = rows.slice(1);
+  return {
+    ...makeSourceCandidateFromTable(makeInferredCsvTable(dataRows, names), label, 'csv'),
+    readCsvTextColumn(name) {
+      const columnIndex = names.indexOf(name);
+      if (columnIndex < 0) return null;
+      return arrow.vectorFromArray(
+        dataRows.map(row => (isMissingText(row[columnIndex]) ? null : row[columnIndex])),
+        new arrow.Utf8()
+      );
+    }
+  };
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -288,12 +320,58 @@ export function decodeGeoJsonToArrowTable(bytes: Uint8Array): arrow.Table {
   return new arrow.Table(columns);
 }
 
-export async function decodeParquetToArrowTable(bytes: Uint8Array): Promise<arrow.Table> {
+export async function decodeParquetToArrowTable(
+  bytes: Uint8Array,
+  footerGeo?: string
+): Promise<arrow.Table> {
   const parquet = await import('parquet-wasm/esm');
   const wasmUrl = (await import('parquet-wasm/esm/parquet_wasm_bg.wasm?url')).default;
   await parquet.default(wasmUrl);
   const wasmTable = parquet.readParquet(bytes);
-  return arrow.tableFromIPC(wasmTable.intoIPCStream());
+  const table = arrow.tableFromIPC(wasmTable.intoIPCStream());
+  return footerGeo === undefined ? table : withGeoParquetFooter(table, footerGeo);
+}
+
+function withGeoParquetFooter(table: arrow.Table, geo: string): arrow.Table {
+  if (table.schema.metadata.get('geo') === geo) return table;
+  const metadata = new Map(table.schema.metadata);
+  metadata.set('geo', geo);
+  return new arrow.Table(new arrow.Schema(table.schema.fields, metadata), table.batches);
+}
+
+export async function openKeplerParquetSource(file: Blob) {
+  const {ParquetSource} = await import('@loaders.gl/tables/parquet/bundled');
+  return new ParquetSource(file, {core: {worker: false}, parquet: {preserveBinary: true}});
+}
+
+async function decodeGeoParquetPreview(
+  bytes: Uint8Array,
+  signal?: AbortSignal
+): Promise<{geo?: string; table?: arrow.Table}> {
+  let geo: string | undefined;
+  try {
+    signal?.throwIfAborted();
+    const fileBytes = bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : new Uint8Array(bytes);
+    const source = await openKeplerParquetSource(new Blob([fileBytes]));
+    try {
+      const footer = await source.getMetadata({signal});
+      geo = footer.keyValueMetadata['geo'];
+      if (geo === undefined || !hasGeoParquetPointColumn(geo)) return {geo};
+      const batches: arrow.RecordBatch[] = [];
+      for await (const batch of source.read({signal})) batches.push(batch);
+      const table = new arrow.Table(batches);
+      if (table.numRows !== footer.rowCount || !batches.length) return {geo};
+      return {geo, table: withGeoParquetFooter(table, geo)};
+    } finally {
+      await source.close();
+    }
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof Error && error.name === 'AbortError') throw error;
+    return {geo};
+  }
 }
 
 /** GeoParquet "geo" file metadata names the WKB geometry columns. */
@@ -308,6 +386,36 @@ function readGeoParquetColumns(table: arrow.Table): string[] {
   } catch {
     return [];
   }
+}
+
+function hasGeoParquetPointColumn(geo: string): boolean {
+  return Array.from(readKeplerGeoParquetColumns(geo).values()).some(({metadata}) =>
+    metadata?.encoding === 'WKB' &&
+    metadata.geometryTypes.length === 1 &&
+    metadata.geometryTypes[0] === 'Point'
+  );
+}
+
+function useDerivedWkbRoles(
+  table: arrow.Table,
+  wkbColumns: ReadonlySet<string>,
+  mapColumns: ReadonlySet<string>
+): arrow.Table {
+  let changed = false;
+  const fields = table.schema.fields.map(field => {
+    if (!wkbColumns.has(field.name)) return field;
+    const encoding = field.metadata.get('ARROW:extension:name');
+    const derive = mapColumns.has(field.name);
+    if (derive ? encoding !== 'geoarrow.wkb' : encoding !== undefined) return field;
+    // Both decoders expose the same roles. Keep table-only WKB as binary and derive map
+    // geometry only from columns with an admitted CRS. The original table stays untouched.
+    const metadata = new Map(field.metadata);
+    if (derive) metadata.delete('ARROW:extension:name');
+    else metadata.set('ARROW:extension:name', 'geoarrow.wkb');
+    changed = true;
+    return field.clone({metadata});
+  });
+  return changed ? new arrow.Table(new arrow.Schema(fields, table.schema.metadata), table.batches) : table;
 }
 
 export async function decodeRemoteBytesToArrowTable(
@@ -346,6 +454,14 @@ export async function makeSourceCandidateFromBytes(
   options: SourceTypeRoutingOptions = {}
 ): Promise<SourceCandidate> {
   const format = sniffRemoteSourceFormat(label, contentType, bytes);
+  if (format === 'csv') return makeCsvSourceCandidate(await decodeCsvRows(bytes), label);
+  if (format === 'parquet') {
+    const preview = await decodeGeoParquetPreview(bytes, options.signal);
+    options.signal?.throwIfAborted();
+    const decoded = preview.table ?? await decodeParquetToArrowTable(bytes, preview.geo);
+    options.signal?.throwIfAborted();
+    return makeSourceCandidateFromTable(decoded, label, format, options, bytes);
+  }
   return makeSourceCandidateFromTable(
     await decodeRemoteBytesToArrowTable(bytes, format),
     label,
@@ -359,25 +475,49 @@ export function makeSourceCandidateFromTable(
   decoded: arrow.Table,
   label: string,
   format: RemoteSourceFormat,
-  options: SourceTypeRoutingOptions = {}
+  options: SourceTypeRoutingOptions = {},
+  parquetBytes?: Uint8Array
 ): SourceCandidate {
   // Explicit IPC preparation can retain Int64/Uint64 and let the analytics adapter enforce the
   // chosen Float32 error budget. The default import still keeps every digit as a category label.
+  const parquetColumns = readKeplerGeoParquetColumns(
+    format === 'parquet' ? decoded.schema.metadata.get('geo') : undefined
+  );
+  const wkbColumns = new Set(readGeoParquetColumns(decoded));
+  const mapColumns = new Set(
+    [...wkbColumns].filter(name => format !== 'parquet' || parquetColumns.get(name)?.mapProjection)
+  );
+  const routingSource = format === 'parquet'
+    ? useDerivedWkbRoles(decoded, wkbColumns, mapColumns)
+    : decoded;
   const routed =
     format === 'arrow' && options.preserveArrowTypes
       ? {table: decoded, routes: []}
-      : routeArrowTable(decoded, {wkbGeometryColumns: readGeoParquetColumns(decoded)});
-  const table = routed.table;
+      : routeArrowTable(routingSource, {wkbGeometryColumns: [...mapColumns]});
+  const {table, blockedGeometryColumns, pointGeometryColumns} = prepareKeplerGeoParquetMapRoles(
+    routed,
+    parquetColumns
+  );
   const geometryName =
     format === 'geojson'
       ? table.schema.fields.find(field => field.name === 'geometry')?.name
-      : routed.routes.find(route => route.kind === 'derived-geometry' && route.isDerived)?.name;
-  const coordinates = geometryName ? undefined : suggestCoordinates(table);
+      : routed.routes.find(route =>
+          route.kind === 'derived-geometry' && route.isDerived &&
+          !blockedGeometryColumns.has(route.name)
+        )?.name;
+  const coordinates = geometryName || parquetColumns.size ? undefined : suggestCoordinates(table);
   return {
     table,
     originalTable: decoded,
     label,
     isCurrent: () => true,
+    ...(parquetColumns.size
+      ? {parquetSource: {
+          bytes: pointGeometryColumns.size ? parquetBytes : undefined,
+          pointGeometryColumns,
+          blockedGeometryColumns
+        }}
+      : {}),
     ...(geometryName ? {suggestedGeometryColumn: geometryName} : {}),
     ...(coordinates ? {suggestedCoordinates: coordinates} : {})
   };
@@ -398,7 +538,7 @@ export async function loadRemoteSource(
   options: RemoteLoadOptions = {}
 ): Promise<SourceCandidate> {
   const {bytes, contentType} = await fetchRemoteBytes(url, options);
-  return makeSourceCandidateFromBytes(bytes, getLabelFromUrl(url), contentType);
+  return makeSourceCandidateFromBytes(bytes, getLabelFromUrl(url), contentType, {signal: options.signal});
 }
 
 /** Local file counterpart used by the file input; same decoders and routing as URLs. */

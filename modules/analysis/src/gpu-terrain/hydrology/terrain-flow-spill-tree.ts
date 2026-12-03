@@ -4,7 +4,7 @@
 
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
 import {createContributorTransientView} from '../../raster-analysis/cost-distance/raster-grid-utils';
-import {createRasterGatedLoopNodes} from '../../raster-analysis/cost-distance/raster-relaxation';
+import {createGatedLoopNodes} from '../../analysis-core/kernels/iteration-gate/index';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -187,7 +187,7 @@ export function createTerrainFlowSpillTreeNodes<Parameters>(
     enabledBindings: props.enabledBindings,
     enabledExpression: props.enabledExpression
   });
-  const rankRounds = createRasterGatedLoopNodes<Parameters>(graph, {
+  const rankRounds = createGatedLoopNodes<Parameters>(graph, {
     id: `${props.id}-spill-tree-rank-round`,
     gateId: `${props.id}-spill-tree-rank-gate`,
     operation: props.operation,
@@ -263,7 +263,7 @@ export function createTerrainFlowSpillTreeNodes<Parameters>(
     enabledBindings: props.enabledBindings,
     enabledExpression: props.enabledExpression
   });
-  const pathRounds = createRasterGatedLoopNodes<Parameters>(graph, {
+  const pathRounds = createGatedLoopNodes<Parameters>(graph, {
     id: `${props.id}-spill-tree-path-round`,
     gateId: `${props.id}-spill-tree-path-gate`,
     operation: props.operation,

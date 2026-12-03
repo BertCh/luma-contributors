@@ -12,7 +12,7 @@ import {
   GPUCostDistance,
   type GPUCostDistanceProps
 } from '../../../src/raster-analysis/cost-distance/index';
-import {createRasterGateSlotTable} from '../../../src/raster-analysis/cost-distance/raster-relaxation';
+import {createIterationGateSlotTable} from '../../../src/analysis-core/kernels/iteration-gate/index';
 import {
   makeGPURasterBand,
   makeGPURasterMetadata
@@ -30,9 +30,17 @@ const CELLS = WIDTH * HEIGHT;
 const GRID = makeGPURasterMetadata({width: WIDTH, height: HEIGHT});
 const STATE_LENGTH = getGPURasterRelaxationContinuationStateLength(GRID);
 
-function buildNodes(overrides: Partial<GPUCostDistanceProps> = {}, continued = true) {
-  const graph = new GPUCommandGraph(createNullWebGPUDevice());
-  const nodes = new GPUCostDistance({
+function createProps(graph: GPUCommandGraph, continued = true, stateLength = STATE_LENGTH) {
+  const importView = <Format extends 'uint32' | 'float32'>(
+    id: string,
+    format: Format,
+    length: number
+  ) =>
+    graph.createDataView(
+      graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}),
+      {format, length}
+    );
+  return {
     grid: GRID,
     friction: makeGPURasterBand(createTransientView(graph, 'friction', 'float32', CELLS), GRID, {
       id: 'friction'
@@ -43,8 +51,8 @@ function buildNodes(overrides: Partial<GPUCostDistanceProps> = {}, continued = t
     ...(continued
       ? {
           continuation: {
-            state: createTransientView(graph, 'state', 'uint32', STATE_LENGTH),
-            values: createTransientView(graph, 'values', 'float32', CELLS)
+            state: importView('state', 'uint32', stateLength),
+            values: importView('values', 'float32', CELLS)
           }
         }
       : {}),
@@ -54,10 +62,16 @@ function buildNodes(overrides: Partial<GPUCostDistanceProps> = {}, continued = t
         converged: createTransientView(graph, 'converged', 'uint32', 1),
         iterationCount: createTransientView(graph, 'iteration-count', 'uint32', 1)
       }
-    },
-    ...overrides
-  }).getCommandNodes(graph);
-  return {graph, nodes};
+    }
+  } satisfies GPUCostDistanceProps;
+}
+
+function buildNodes(overrides: Partial<GPUCostDistanceProps> = {}, continued = true) {
+  const graph = new GPUCommandGraph(createNullWebGPUDevice());
+  const nodes = new GPUCostDistance({...createProps(graph, continued), ...overrides}).getCommandNodes(
+    graph
+  );
+  return {nodes};
 }
 
 const getRoundIds = (ids: string[]) => ids.filter(id => /^cost-distance-relax-\d+$/.test(id));
@@ -133,7 +147,9 @@ it('without continuation the node list and defaults are unchanged', () => {
   expect(ids).not.toContain('cost-distance-publish');
   // Nothing but the relaxation rounds, gates and the unresolved pass is conditional.
   for (const id of ['relax-reset', 'tile-reset', 'initialize', 'seed']) {
-    expect(nodes.find(node => node.id === `cost-distance-${id}`)?.condition, id).toBeUndefined();
+    const node = nodes.find(candidate => candidate.id === `cost-distance-${id}`);
+    if (!node) throw new Error(`Missing cost-distance-${id}`);
+    expect(node.condition, id).toBeUndefined();
   }
   const sources = getParsedKernelSources(nodes);
   expect(sources.get('cost-distance-relax-0')).toMatch(/tileStamps\[tileStampsOffset/);
@@ -233,34 +249,67 @@ it('every continued kernel parses as WGSL and stays within the core limits', () 
 });
 
 it('rejects unsupported or malformed continuations', () => {
-  const make = (overrides: Partial<GPUCostDistanceProps>, stateLength = STATE_LENGTH) => {
-    const graph = new GPUCommandGraph(createNullWebGPUDevice());
-    return new GPUCostDistance({
-      grid: GRID,
-      friction: makeGPURasterBand(createTransientView(graph, 'friction', 'float32', CELLS), GRID, {
-        id: 'friction'
-      }),
-      parameters: createTransientView(graph, 'settings', 'float32', 8),
-      sources: createTransientView(graph, 'sources', 'uint32', 3),
-      continuation: {
-        state: createTransientView(graph, 'state', 'uint32', stateLength),
-        values: createTransientView(graph, 'values', 'float32', CELLS)
-      },
-      output: {costs: createTransientView(graph, 'costs', 'float32', CELLS)},
-      ...overrides
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = createProps(graph);
+    expect(() => new GPUCostDistance(props)).not.toThrow();
+    const malformed = createProps(new GPUCommandGraph(device), true, STATE_LENGTH - 1);
+    expect(() => new GPUCostDistance(malformed)).toThrow(/continuation.state has the wrong length/);
+    expect(
+      () =>
+        new GPUCostDistance({
+          ...props,
+          output: {...props.output, backLinks: createTransientView(graph, 'links', 'uint32', CELLS)}
+        })
+    ).toThrow(/does not support output.backLinks/);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('requires persistent storage for state, working costs, and settlement stamps on continuation', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = createProps(graph);
+    const {continuation, output} = props;
+    if (!continuation) throw new Error('Expected continuation fixture');
+    const state = createTransientView(graph, 'transient-state', 'uint32', STATE_LENGTH);
+    const values = createTransientView(graph, 'transient-working', 'float32', CELLS);
+    const settledAt = createTransientView(graph, 'transient-settled-at', 'uint32', CELLS);
+    expect(() => new GPUCostDistance({...props, continuation: {...continuation, state}})).toThrow(
+      /^cost-distance continuation\.state must use imported persistent storage with continuation$/
+    );
+    expect(() => new GPUCostDistance({...props, continuation: {...continuation, values}})).toThrow(
+      /^cost-distance continuation\.values must use imported persistent storage with continuation$/
+    );
+    expect(() => new GPUCostDistance({...props, output: {...output, settledAt}})).toThrow(
+      /^cost-distance output\.settledAt must use imported persistent storage with continuation$/
+    );
+    expect(
+      () => new GPUCostDistance({...props, continuation: undefined, output: {...output, settledAt}})
+    ).not.toThrow();
+
+    const persistentStamps = graph.createDataView(
+      graph.importBuffer({id: 'settled-at', byteLength: CELLS * 4, usage: Buffer.STORAGE}),
+      {format: 'uint32', length: CELLS}
+    );
+    const destinations = {...output, settledAt: persistentStamps};
+    const initialContinuation = {...continuation};
+    const contributor = new GPUCostDistance({
+      ...props,
+      continuation: initialContinuation,
+      output: destinations
     });
-  };
-  expect(() => make({})).not.toThrow();
-  expect(() => make({}, STATE_LENGTH - 1)).toThrow(/continuation.state has the wrong length/);
-  const graph = new GPUCommandGraph(createNullWebGPUDevice());
-  expect(() =>
-    make({
-      output: {
-        costs: createTransientView(graph, 'costs2', 'float32', CELLS),
-        backLinks: createTransientView(graph, 'links', 'uint32', CELLS)
-      }
-    })
-  ).toThrow(/does not support output.backLinks/);
+    Object.assign(initialContinuation, {state, values});
+    destinations.settledAt = settledAt;
+    expect(contributor.props.continuation?.state).toBe(continuation.state);
+    expect(contributor.props.continuation?.values).toBe(continuation.values);
+    expect(contributor.props.output.settledAt).toBe(persistentStamps);
+  } finally {
+    device.destroy();
+  }
 });
 
 // ---- CPU model of resume semantics ------------------------------------------------------------
@@ -480,7 +529,7 @@ it('model: a converged run and a restart request start from scratch, and inputs 
 
 it('raster gate slot table rejects slots outside its group with a named limit', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
-  const table = createRasterGateSlotTable(graph, {
+  const table = createIterationGateSlotTable(graph, {
     id: 'slots',
     operation: 'GPUCostDistance',
     groupSize: 4

@@ -11,6 +11,7 @@ import {
 } from './interpolation-neighborhood-loss';
 
 import {snapshotInterpolationConstructionProps} from './interpolation-construction-snapshot';
+import {validateOption} from '../../analysis-core/kernels/analysis-validation-error';
 
 import {validateInterpolationOutputsDisjointFromInputs} from './interpolation-view-validation';
 
@@ -79,6 +80,9 @@ import {
   type InterpolationSampleIndex
 } from './interpolation-sample-index';
 import {
+  GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_STRUCTURE_COUNT,
+  GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_VARIABLE_COUNT,
+  LOCAL_KRIGING_LAYOUTS,
   getGPULocalKrigingParameterLength,
   getGPULocalKrigingParameterValues,
   getPerFramePredictionCovarianceWGSL,
@@ -91,6 +95,11 @@ import {
   createLocalKrigingParameterNodes,
   type LocalKrigingParameterState
 } from './local-kriging-parameters';
+import {
+  createLocalKrigingFitParameterNode,
+  snapshotLocalKrigingCoregionalizationFit,
+  type LocalKrigingCoregionalizationFit
+} from './local-kriging-fit-parameters';
 
 export {getPredictionCovarianceWGSL, validatePredictionCovariance};
 export type {GPUPredictionCovariance};
@@ -202,9 +211,14 @@ export type GPULocalKrigingProps<
   supportCount?: number;
   mode: 'simple' | 'ordinary' | 'universal' | 'external-drift' | 'co-kriging';
   /**
+   * Compile-time. 'standard' (default) supports up to four variables and structures.
+   * 'extended' is co-kriging only and supports up to eight of each.
+   */
+  layout?: GPULocalKrigingSettings['layout'];
+  /**
    * Initial covariance of the univariate modes and of the two-by-two `coregionalization`
-   * shortcut. Required unless `parameters` is supplied, in which case it is ignored. Update with
-   * `setCovariance` between submitted frames; the compiled shader does not change.
+   * shortcut. Alternatively supply `parameters`, `coregionalizationModels` or an extended
+   * `coregionalizationFit`. Update convenience values with `setCovariance` between submissions.
    */
   covariance?: GPUPredictionCovariance;
   /**
@@ -215,17 +229,23 @@ export type GPULocalKrigingProps<
    */
   parameters?: GraphDataView<'float32'>;
   /**
-   * Covariance structures in `parameters`, 1..4, for co-kriging. Compile time. Defaults to the
-   * length of `coregionalizationModels`, else 1.
+   * Resident LMC source in the extended layout. Pass `GPUCoregionalizationFit.props` directly.
+   * Replaces the other covariance sources. Reads converged, valid fits over their usable bins;
+   * invalid or unfinished fits produce prediction status 1. View contents are per-frame.
+   */
+  coregionalizationFit?: LocalKrigingCoregionalizationFit;
+  /**
+   * Covariance structures, 1..4 by default or 1..8 in the extended layout. Compile-time.
+   * Defaults to the fit shape, the length of `coregionalizationModels`, or 1.
    */
   covarianceStructureCount?: number;
   /** Known means for simple or known-mean co-kriging. Defaults to zero. */
   means?: readonly number[];
-  /** Number of response variables for co-kriging, 2..4. */
+  /** Co-kriging variables, 2..4 by default or 2..8 in the extended layout. Defaults to the fit shape or 2. */
   variableCount?: number;
   /** Separate unknown constant for every variable, or supplied known means (default). */
   coKrigingMean?: 'known' | 'ordinary';
-  /** Sum of up to four PSD covariance structures, with row-major square loading factors. */
+  /** PSD covariance structures with row-major square loading factors. */
   coregionalizationModels?: readonly {
     covariance: GPUPredictionCovariance;
     loadings: readonly number[];
@@ -318,7 +338,7 @@ type PackedLocalKrigingProps = Omit<GPULocalKrigingProps, 'supports' | 'queryDri
  * No readback or CPU solve occurs.
  *
  * Compile-time: row counts, `neighborCount`, `supportCount`, `mode`, `driftCount`,
- * `variableCount`, `sampleIndex`, `solver`, `spatialContext`, `searchRadius`, `means`, and which optional
+ * `layout`, `variableCount`, `sampleIndex`, `solver`, `spatialContext`, `searchRadius`, `means`, and which optional
  * views exist, and the covariance structure count. Supports, query drift and outputs may be
  * chunked, with complete support/drift/weight groups in each query chunk. Shared sample views
  * stay packed. A single sample grid build is reused by every internal/external query chunk;
@@ -326,8 +346,9 @@ type PackedLocalKrigingProps = Omit<GPULocalKrigingProps, 'supports' | 'queryDri
  * the covariance model (write `parameters` or call `setCovariance`). Convenience parameter buffers
  * are owned by the compiled graph and freed when it is destroyed.
  * Universal drift defaults to affine [1, x, y], centered/scaled locally, or uses up to eight
- * caller-supplied columns. Co-kriging sums up to four PSD structures over two to four variables
- * with supplied known means or one unknown constant for each variable. With unknown constants, a
+ * caller-supplied columns. Co-kriging supports up to four PSD structures and four variables by
+ * default, or eight of each with `layout: 'extended'`. Both layouts support supplied known means
+ * or one unknown constant per variable. With unknown constants, a
  * secondary variable that has no sample in a neighbourhood drops out of that neighbourhood's
  * system (with every secondary variable absent the result is ordinary kriging of the target), and
  * the system needs only as many retained samples as constraints kept, so one target sample alone
@@ -379,17 +400,19 @@ export class GPULocalKriging<
   constructor(
     props: GPULocalKrigingProps<SupportRows, ValueRows, StatusRows, WeightRows, DriftRows>
   ) {
-    this.props = props = snapshotInterpolationConstructionProps(
+    const snapshot = snapshotInterpolationConstructionProps(
       props,
       [
         'coKrigingMean',
         'coregionalization',
+        'coregionalizationFit',
         'coregionalizationModels',
         'covariance',
         'covarianceStructureCount',
         'driftCount',
         'emptyNeighborhood',
         'id',
+        'layout',
         'means',
         'mode',
         'neighborCount',
@@ -415,7 +438,38 @@ export class GPULocalKriging<
       ],
       ['values', 'status', 'weights']
     );
-    this.id = props.id ?? 'local-kriging';
+    this.id = snapshot.id ?? 'local-kriging';
+    const layout = snapshot.layout ?? 'standard';
+    validateOption(this.id, 'layout', layout, LOCAL_KRIGING_LAYOUTS);
+    const extended = layout === 'extended';
+    validateRequirement(
+      this.id,
+      !extended || snapshot.mode === 'co-kriging',
+      "layout 'extended' requires mode 'co-kriging'"
+    );
+    const fit = snapshot.coregionalizationFit;
+    validateRequirement(
+      this.id,
+      fit === undefined || extended,
+      "coregionalizationFit requires layout 'extended'"
+    );
+    validateRequirement(
+      this.id,
+      fit === undefined ||
+        (snapshot.parameters === undefined &&
+          snapshot.covariance === undefined &&
+          snapshot.coregionalization === undefined &&
+          snapshot.coregionalizationModels === undefined),
+      'coregionalizationFit must be the only covariance source'
+    );
+    this.props = props =
+      fit === undefined
+        ? snapshot
+        : Object.freeze({
+            ...snapshot,
+            coregionalizationFit: snapshotLocalKrigingCoregionalizationFit(this.id, fit)
+          });
+    const fitSource = props.coregionalizationFit;
     validateInterpolationPorts({id: this.id, contributor: 'GPULocalKriging'}, props, {
       positions: {required: true, viewType: 'data', formats: ['float32x2']},
       observations: {required: true, viewType: 'data', formats: ['float32x4']},
@@ -436,7 +490,103 @@ export class GPULocalKriging<
     );
     this.neighborCount = props.neighborCount ?? 16;
     this.supportCount = props.supportCount ?? 1;
-    this.variableCount = props.mode === 'co-kriging' ? (props.variableCount ?? 2) : 1;
+    this.variableCount =
+      props.mode === 'co-kriging' ? (props.variableCount ?? fitSource?.variableCount ?? 2) : 1;
+    this.covarianceStructureCount =
+      props.covarianceStructureCount ??
+      fitSource?.structureCount ??
+      props.coregionalizationModels?.length ??
+      1;
+    if (extended) {
+      validateCapacity(
+        this.id,
+        'variableCount',
+        this.variableCount,
+        2,
+        GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_VARIABLE_COUNT
+      );
+      validateCapacity(
+        this.id,
+        'covarianceStructureCount',
+        this.covarianceStructureCount,
+        1,
+        GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_STRUCTURE_COUNT
+      );
+      if (props.coregionalizationModels) {
+        validateCapacity(
+          this.id,
+          'coregionalizationModels.length',
+          props.coregionalizationModels.length,
+          1,
+          GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_STRUCTURE_COUNT
+        );
+      }
+      if (props.parameters) {
+        const length = getGPULocalKrigingParameterLength(
+          this.covarianceStructureCount,
+          this.variableCount
+        );
+        validateRequirement(
+          this.id,
+          props.parameters.length >= length,
+          `parameters.length must be at least ${length} for the extended layout`
+        );
+      }
+    }
+    if (fitSource) {
+      validateRequirement(
+        this.id,
+        fitSource.variableCount === this.variableCount,
+        'coregionalizationFit.variableCount must match variableCount'
+      );
+      validateRequirement(
+        this.id,
+        fitSource.structureCount === this.covarianceStructureCount,
+        'coregionalizationFit.structureCount must match covarianceStructureCount'
+      );
+      validateInterpolationPorts({id: this.id, contributor: 'GPULocalKriging'}, props, {
+        'coregionalizationFit.parameters': {required: true, viewType: 'data', formats: ['float32']},
+        'coregionalizationFit.output.matrices': {
+          required: true,
+          viewType: 'data',
+          formats: ['float32']
+        },
+        'coregionalizationFit.output.status.validity': {
+          required: true,
+          viewType: 'data',
+          formats: ['uint32']
+        },
+        'coregionalizationFit.output.status.converged': {
+          required: true,
+          viewType: 'data',
+          formats: ['uint32']
+        },
+        'coregionalizationFit.output.status.iterationLimitReached': {
+          required: true,
+          viewType: 'data',
+          formats: ['uint32']
+        }
+      });
+      const parameterLength = 1 + 4 * this.covarianceStructureCount;
+      const matrixLength = this.covarianceStructureCount * this.variableCount ** 2;
+      validateRequirement(
+        this.id,
+        fitSource.parameters.length >= parameterLength,
+        `coregionalizationFit.parameters.length must be at least ${parameterLength}`
+      );
+      validateRequirement(
+        this.id,
+        fitSource.output.matrices.length >= matrixLength,
+        `coregionalizationFit.output.matrices.length must be at least ${matrixLength}`
+      );
+      for (const [field, view] of Object.entries(fitSource.output.status)) {
+        validateRequirement(
+          this.id,
+          view.length >= 1,
+          `coregionalizationFit.output.status.${field}.length must be at least 1`
+        );
+      }
+    }
     this.suppliedDrift =
       props.mode === 'external-drift' ||
       (props.mode === 'universal' && Boolean(props.sampleDrift || props.queryDrift));
@@ -481,9 +631,11 @@ export class GPULocalKriging<
       validateFiniteNumber(this.id, `means[${index}]`, mean);
     if (props.neighborhoods && !props.neighborhoodOffsets)
       validateCapacity(this.id, 'neighborhoodCapacity', props.neighborhoodCapacity ?? 0);
-    this.covarianceStructureCount =
-      props.covarianceStructureCount ?? props.coregionalizationModels?.length ?? 1;
-    if (!props.parameters && !(props.mode === 'co-kriging' && props.coregionalizationModels)) {
+    if (
+      !fitSource &&
+      !props.parameters &&
+      !(props.mode === 'co-kriging' && props.coregionalizationModels)
+    ) {
       validateRequirement(
         this.id,
         Boolean(props.covariance),
@@ -494,6 +646,7 @@ export class GPULocalKriging<
     validateRequirement(
       this.id,
       !(
+        !extended &&
         props.parameters &&
         (props.parameters.format !== 'float32' ||
           !Number.isInteger(this.covarianceStructureCount) ||
@@ -558,6 +711,7 @@ export class GPULocalKriging<
       this.id,
       !(
         props.mode === 'co-kriging' &&
+        !fitSource &&
         !props.parameters &&
         !props.coregionalization &&
         !props.coregionalizationModels
@@ -576,7 +730,7 @@ export class GPULocalKriging<
       this.id,
       !(
         this.variableCount < (props.mode === 'co-kriging' ? 2 : 1) ||
-        this.variableCount > 4 ||
+        (!extended && this.variableCount > 4) ||
         !Number.isInteger(this.variableCount) ||
         !Number.isInteger(props.targetVariable ?? 0) ||
         (props.targetVariable ?? 0) < 0 ||
@@ -586,10 +740,13 @@ export class GPULocalKriging<
         (props.mode === 'co-kriging' &&
           this.variableCount !== 2 &&
           !structures &&
+          !fitSource &&
           !props.parameters) ||
-        (structures && (structures.length < 1 || structures.length > 4))
+        (!extended && structures && (structures.length < 1 || structures.length > 4))
       ),
-      `variableCount must be an integer in [2, 4] for co-kriging or 1 otherwise; targetVariable must be an integer in [0, variableCount); means must cover variableCount; coKrigingMean must be known or ordinary; 1..4 coregionalizationModels are required above 2 variables without parameters`
+      extended
+        ? 'targetVariable must be an integer in [0, variableCount); means must cover variableCount; coKrigingMean must be known or ordinary; above 2 variables supply parameters, coregionalizationFit or coregionalizationModels'
+        : `variableCount must be an integer in [2, 4] for co-kriging or 1 otherwise; targetVariable must be an integer in [0, variableCount); means must cover variableCount; coKrigingMean must be known or ordinary; 1..4 coregionalizationModels are required above 2 variables without parameters`
     );
     for (const structure of structures ?? []) {
       validatePredictionCovariance(structure.covariance, this.id);
@@ -710,6 +867,9 @@ export class GPULocalKriging<
     validateDisjointWritableViews(this.id, props.output);
     validateInterpolationOutputsDisjointFromInputs(this.id, Object.values(props.output), [
       ...Object.values(sharedInputs),
+      ...(fitSource
+        ? [fitSource.parameters, fitSource.output.matrices, ...Object.values(fitSource.output.status)]
+        : []),
       props.supports,
       props.queryDrift
     ]);
@@ -742,9 +902,10 @@ export class GPULocalKriging<
     this.estimatedCommandNodeCount =
       INTERPOLATION_GRID_COMMAND_NODE_ALLOWANCE +
       dispatchCount +
+      (fitSource ? 2 : 0) + // Fit adaptation and optional observation/parameter packing.
       lossViews.length * this.chunkPlan.nonemptyChunkCount;
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
-    if (!props.parameters) {
+    if (!props.parameters && !fitSource) {
       this.covarianceParameters = {
         values: getGPULocalKrigingParameterValues({
           covariance: props.covariance,
@@ -752,6 +913,7 @@ export class GPULocalKriging<
             ? {
                 coregionalization: props.coregionalization,
                 coregionalizationModels: props.coregionalizationModels,
+                layout,
                 variableCount: this.variableCount
               }
             : {})
@@ -770,7 +932,7 @@ export class GPULocalKriging<
   /**
    * Replace convenience covariance values without recompiling. Structure and variable counts
    * stay fixed. Submit preceding encodings before calling, as with `GPUParameterBuffer.write`.
-   * With caller-owned `parameters`, write that buffer instead.
+   * With caller-owned `parameters` or a resident fit, update the input views instead.
    */
   setCovariance(settings: GPULocalKrigingSettings): void {
     const state = this.covarianceParameters;
@@ -779,15 +941,27 @@ export class GPULocalKriging<
       Boolean(state),
       'setCovariance requires convenience covariance props'
     );
-    const values = getGPULocalKrigingParameterValues(settings);
+    const layout = this.props.layout ?? 'standard';
+    const snapshot = snapshotInterpolationConstructionProps(
+      settings,
+      ['layout', 'covariance', 'coregionalization', 'coregionalizationModels', 'variableCount'],
+      []
+    );
     validateRequirement(
       this.id,
-      values.length === state!.values.length &&
-        (settings.variableCount ??
-          (settings.coregionalization || settings.coregionalizationModels ? 2 : 1)) ===
-          this.variableCount,
+      snapshot.layout === undefined || snapshot.layout === layout,
+      'setCovariance must preserve layout'
+    );
+    const structureCount = snapshot.coregionalizationModels?.length ?? 1;
+    const variableCount =
+      snapshot.variableCount ??
+      (snapshot.coregionalization || snapshot.coregionalizationModels ? 2 : 1);
+    validateRequirement(
+      this.id,
+      structureCount === this.covarianceStructureCount && variableCount === this.variableCount,
       'setCovariance must preserve covarianceStructureCount and variableCount'
     );
+    const values = getGPULocalKrigingParameterValues({...snapshot, layout});
     state!.values = values;
     for (const buffer of state!.buffers) buffer.write(values);
   }
@@ -796,6 +970,17 @@ export class GPULocalKriging<
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {props, id, driftCount} = this;
+    const fit = props.coregionalizationFit;
+    const fitInputs = fit
+      ? {
+          'coregionalizationFit.parameters': fit.parameters,
+          'coregionalizationFit.output.matrices': fit.output.matrices,
+          'coregionalizationFit.output.status.validity': fit.output.status.validity,
+          'coregionalizationFit.output.status.converged': fit.output.status.converged,
+          'coregionalizationFit.output.status.iterationLimitReached':
+            fit.output.status.iterationLimitReached
+        }
+      : {};
     validateGraphChunkBindingRanges(graph, id, {
       positions: props.positions,
       observations: props.observations,
@@ -805,8 +990,10 @@ export class GPULocalKriging<
       neighborhoods: props.neighborhoods,
       neighborhoodOffsets: props.neighborhoodOffsets,
       parameters: props.parameters,
+      ...fitInputs,
       ...props.output
     });
+    if (fit) validateGraphViewsBelongToGraph(id, graph, Object.values(fitInputs));
     const bindingCount =
       6 +
       (this.suppliedDrift ? 2 : 0) +
@@ -818,7 +1005,7 @@ export class GPULocalKriging<
       this.solver === 'tiled' ? LOCAL_KRIGING_TILED_MAXIMUM_STORAGE_BINDINGS : Infinity
     );
     const shouldPackObservations =
-      Boolean(this.covarianceParameters) && bindingCount > storageBindingLimit;
+      Boolean(this.covarianceParameters || fit) && bindingCount > storageBindingLimit;
     if (this.solver === 'tiled')
       validateMaximumCount(
         id,
@@ -842,7 +1029,9 @@ export class GPULocalKriging<
         graph.device.limits.maxComputeWorkgroupStorageSize
       );
     const observationLength = props.observations.length * 4;
-    const parameterLength = props.parameters?.length ?? this.covarianceParameters!.values.length;
+    const parameterLength = fit
+      ? getGPULocalKrigingParameterLength(this.covarianceStructureCount, this.variableCount)
+      : props.parameters?.length ?? this.covarianceParameters!.values.length;
     const packedLength = observationLength + parameterLength;
     validateGPUStorageBindingByteLength(
       graph.device,
@@ -910,8 +1099,9 @@ export class GPULocalKriging<
     const uploaded = this.covarianceParameters
       ? createLocalKrigingParameterNodes(graph, id, this.covarianceParameters)
       : undefined;
-    const parameters = props.parameters ?? uploaded!.parameters;
-    const nodes: GPUCommandNode<Parameters>[] = [...(uploaded?.nodes ?? [])];
+    const fitted = fit ? createLocalKrigingFitParameterNode(graph, id, fit) : undefined;
+    const parameters = props.parameters ?? fitted?.parameters ?? uploaded!.parameters;
+    const nodes: GPUCommandNode<Parameters>[] = fitted ? [fitted.node] : [...(uploaded?.nodes ?? [])];
     let packedObservations: GraphDataView<'float32'> | undefined;
     if (shouldPackObservations) {
       packedObservations = createTransientView(
@@ -1138,9 +1328,11 @@ for (var variable = 0u; variable < DRIFT_COUNT; variable++) {
       ? `(observationsOffset + ${props.observations.length * 4}u)`
       : 'paramsOffset';
     const parameterBinding = packedObservations ? 'observations' : 'params';
+    const extended = props.layout === 'extended';
     const covarianceWGSL = getPerFramePredictionCovarianceWGSL(
       this.covarianceStructureCount,
-      this.variableCount
+      this.variableCount,
+      {extended, readCoefficientsFromStorage: extended && !tiled}
     )
       .replace(/\bparamsOffset\b/g, parameterOffset)
       .replace(/\bparams\b/g, parameterBinding);

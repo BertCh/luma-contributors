@@ -7,7 +7,8 @@ export type {
   GPUProbabilisticGeometryOutput,
   GPUProbabilisticGeometryPolygon,
   GPUProbabilisticGeometryPredicate,
-  GPUProbabilisticGeometryProps
+  GPUProbabilisticGeometryProps,
+  GPUProbabilisticGeometryVertexUncertainty
 } from './gpu-probabilistic-geometry';
 export {
   getGPUProbabilisticGeometryParameterValues,

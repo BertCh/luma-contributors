@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {PrepareArrowTableForGPUAnalyticsOptions} from '@luma-contributors/analysis/analysis-core';
+import {copyKeplerOwnRecord, isKeplerPlainRecord} from './kepler-plain-record';
 import {
   parseKeplerAnalysisRecipe,
   type KeplerAnalysisRecipe,
@@ -317,12 +318,10 @@ function canonical(value: unknown): string {
   return JSON.stringify(sort(json));
 }
 function object(value: unknown, keys?: readonly string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype)
-    throw new Error('Expected a plain sandbox object');
-  const result = value as Record<string, unknown>;
-  if (keys && Object.keys(result).some(key => !keys.includes(key)))
+  if (!isKeplerPlainRecord(value)) throw new Error('Expected a plain sandbox object');
+  if (keys && Object.keys(value).some(key => !keys.includes(key)))
     throw new Error('Unknown sandbox property');
-  return result;
+  return copyKeplerOwnRecord(value);
 }
 function array(value: unknown): unknown[] {
   if (!Array.isArray(value)) throw new Error('Expected a sandbox array');

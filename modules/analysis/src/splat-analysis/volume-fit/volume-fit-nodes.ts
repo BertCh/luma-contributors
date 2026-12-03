@@ -54,9 +54,9 @@ const OPERATION = 'GPUVolumeSplatFit';
 // Published inclusive scans and reductions do not expose their command count.
 const SCAN_NODE_ALLOWANCE = 32;
 const WIDE_SCAN_NODE_ALLOWANCE = 2 * SCAN_NODE_ALLOWANCE + 2;
-const REDUCTION_NODE_ALLOWANCE = 8;
+export const VOLUME_SPLAT_FIT_REDUCTION_NODE_ALLOWANCE = 8;
 export const VOLUME_SPLAT_FIT_NODE_ALLOWANCE =
-  10 + SCAN_NODE_ALLOWANCE + WIDE_SCAN_NODE_ALLOWANCE + 2 * REDUCTION_NODE_ALLOWANCE;
+  10 + SCAN_NODE_ALLOWANCE + WIDE_SCAN_NODE_ALLOWANCE + 2 * VOLUME_SPLAT_FIT_REDUCTION_NODE_ALLOWANCE;
 export const VOLUME_SPLAT_FIT_NODES_PER_ITERATION = 7;
 export const VOLUME_SPLAT_FIT_FINAL_CHECK_NODES = 3;
 
@@ -69,6 +69,18 @@ export type VolumeSplatFitLayout = {
   batchCount: number;
 };
 
+/** The flag and weights share one binding so warm initialization fits the WebGPU binding floor. */
+type VolumeSplatFitWarmStart = {
+  previousFit: GraphDataView<'float32'>;
+  initialize: boolean;
+  retain: boolean;
+};
+
+type VolumeSplatFitSequenceViews = {
+  tileScaledSquares: GraphDataView<'float32'>;
+  warmStart?: VolumeSplatFitWarmStart;
+};
+
 const read = getWGSLKernelBinding;
 const write = (name: string, view: GraphDataView) => getWGSLKernelBinding(name, view, 'read_write');
 
@@ -78,11 +90,13 @@ export function getVolumeSplatFitNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
   props: Readonly<GPUVolumeSplatFitProps>,
-  layout: VolumeSplatFitLayout
+  layout: VolumeSplatFitLayout,
+  sequence?: VolumeSplatFitSequenceViews
 ): readonly GPUCommandNode<Parameters>[] {
   const {volume, parameters, dimensions, output, splatCount, maximumIterations} = props;
   const {voxelCount, batchCount, weightCount} = layout;
   const {status} = output;
+  const warmStart = sequence?.warmStart;
   const termCount = weightCount + 1;
   const pairCount = batchCount * splatCount;
   const [columns, rows, layers] = dimensions;
@@ -147,6 +161,18 @@ export function getVolumeSplatFitNodes<Parameters>(
   });
   const encodedErrors = words('encoded-errors', voxelCount);
 
+  const initializeFromPreviousFit = warmStart?.initialize
+    ? `
+  if (previousFit[previousFitOffset] != 0.0) {
+    let base = weightsOffset + index * WEIGHTS_PER_SPLAT;
+    let previousBase = previousFitOffset + 1u + index * WEIGHTS_PER_SPLAT;
+    for (var parameter = 0u; parameter < WEIGHTS_PER_SPLAT - 1u; parameter++) {
+      weights[base + parameter] = previousFit[previousBase + parameter];
+    }
+    weights[base + 6u] = select(0.0, previousFit[previousBase + 6u], state == 2u);
+    return;
+  }`
+    : '';
   const maskBinding = volume.validity ? [read('inputValidity', volume.validity)] : [];
   const nodes: GPUCommandNode<Parameters>[] = [
     kernel('classify-density', {
@@ -277,6 +303,7 @@ export function getVolumeSplatFitNodes<Parameters>(
         readPeak,
         readEligiblePrefix,
         read('importancePrefix', importancePrefix),
+        ...(warmStart?.initialize ? [read('previousFit', warmStart.previousFit)] : []),
         write('weights', weights)
       ],
       declarations:
@@ -295,7 +322,7 @@ export function getVolumeSplatFitNodes<Parameters>(
         INITIAL_AMPLITUDE_SCALE: Math.fround(1 / splatCount)
       },
       body: `let state = runState[runStateOffset];
-  if (state == 0u) { return; }
+  if (state == 0u) { return; }${initializeFromPreviousFit}
   let last = VOXEL_COUNT - 1u;
   let eligibleCount = eligiblePrefix[eligiblePrefixOffset + last];
   var voxel: u32;
@@ -518,9 +545,25 @@ export function getVolumeSplatFitNodes<Parameters>(
       optimizerInvalid,
       peak,
       density,
-      encodedErrors
+      encodedErrors,
+      sequence?.tileScaledSquares
     )
   );
+  if (warmStart?.retain) {
+    nodes.push(
+      kernel('retain-accepted-fit', {
+        invocationCount: weightCount,
+        bindings: [
+          read('fitValidity', status.validity),
+          read('weights', weights),
+          write('previousFit', warmStart.previousFit)
+        ],
+        body: `if (fitValidity[fitValidityOffset] == 0u) { return; }
+  previousFit[previousFitOffset + 1u + index] = weights[weightsOffset + index];
+  if (index == 0u) { previousFit[previousFitOffset] = 1.0; }`
+      })
+    );
+  }
   return nodes;
 }
 
@@ -534,12 +577,16 @@ function getPublicationNodes<Parameters>(
   optimizerInvalid: GraphDataView<'uint32'>,
   peak: GraphDataView<'float32'>,
   density: GraphDataView<'float32'>,
-  encodedErrors: GraphDataView<'uint32'>
+  encodedErrors: GraphDataView<'uint32'>,
+  tileScaledSquares?: GraphDataView<'float32'>
 ): readonly GPUCommandNode<Parameters>[] {
   const {output, parameters, splatCount, maximumIterations} = props;
   const {splats, status, error} = output;
   const [columns, rows, layers] = props.dimensions;
   const settings = read('settings', parameters);
+  const publishTileScaledSquares = tileScaledSquares
+    ? '\n  tileScaledSquares[tileScaledSquaresOffset + index] = scaledSquares;'
+    : '';
   const kernel = (
     name: string,
     definition: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation' | 'variant'>
@@ -691,7 +738,8 @@ function getPublicationNodes<Parameters>(
         write('rootMeanSquaredError', error.rootMeanSquaredError),
         write('peakSignalToNoiseRatio', error.peakSignalToNoiseRatio),
         write('validCount', error.validCount),
-        write('precisionLimited', error.precisionLimited)
+        write('precisionLimited', error.precisionLimited),
+        ...(tileScaledSquares ? [write('tileScaledSquares', tileScaledSquares)] : [])
       ],
       declarations:
         GET_NAN_WGSL + VOLUME_FIT_GRID_WGSL + VOLUME_FIT_TILE_WGSL + '\noverride LAYERS: u32;\n',
@@ -727,7 +775,7 @@ function getPublicationNodes<Parameters>(
     }
   }
   validCount[validCountOffset + index] = count;
-  precisionLimited[precisionLimitedOffset + index] = u32(limited);
+  precisionLimited[precisionLimitedOffset + index] = u32(limited);${publishTileScaledSquares}
   if (count == 0u || limited) {
     maximumError[maximumErrorOffset + index] = getNaN();
     rootMeanSquaredError[rootMeanSquaredErrorOffset + index] = getNaN();

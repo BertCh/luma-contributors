@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {expect, test} from 'vitest';
 import {fromRecordedLensFile} from '../../src/computation-lenses/registry';
 import {extractLensViewModel} from '../../../../website/src/lens/extract-lens-view-model';
@@ -50,6 +51,26 @@ function getModelComparison(model: LensViewModel) {
     totalBytesKind: model.resources.totalBytesKind
   };
 }
+
+test('the published cumulative viewshed places all six observer centres and retains its image', () => {
+  const id = 'gpu-terrain.terrain-cumulative-viewshed';
+  const file = `${id}.json`;
+  const published: LensViewModel = JSON.parse(readFileSync(new URL(file, modelsDirectory), 'utf8'));
+  const fresh = extractLensViewModel(id, readRecord(file));
+  const expectedCentres = [
+    0.7109, 0.7734, 0.7891, 0.8203, 0.3047, 0.6797,
+    0.0703, 0.1641, 0.8828, 0.7422, 0.1641, 0.2734
+  ];
+  for (const model of [fresh, published]) {
+    expect(model.map?.layers.find(layer => layer.name === 'cumulativeObservers')?.positions)
+      .toEqual(expectedCentres);
+    const raster = model.map?.raster;
+    if (!raster) throw new Error('Expected the cumulative viewshed raster');
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+    expect(hash(raster.grid)).toBe('04ad7b11b39623344b6317c8fc77875abad38315fe161cc6b2cf1a4cdc702286');
+    expect(hash(raster.png)).toBe('6ac1b15763257b9285553f469d4524af6e270a1d2de7d8d0601279020b5b94e4');
+  }
+});
 
 type SummaryComparisonInput = Pick<
   LensSummary,

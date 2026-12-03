@@ -30,7 +30,8 @@ import {
 import {getErosionReductionShapes} from '../hydraulic-erosion/terrain-hydraulic-erosion-nodes';
 import {
   getRunoffGeometryWGSL,
-  getRunoffGridWGSL
+  getRunoffGridWGSL,
+  RUNOFF_DEPTH_ARITHMETIC_WGSL
 } from '../surface-runoff/terrain-surface-runoff-kernels';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import type {GPUTerrainSedimentTransportProps} from './gpu-terrain-sediment-transport';
@@ -38,8 +39,11 @@ import {
   getSedimentDurationWGSL,
   getSedimentFaceBody,
   getSedimentInitializeBody,
+  getSedimentPostSourceProposalBody,
   getSedimentPrepareFlowBody,
+  getSedimentPublishCellsBody,
   getSedimentTrialBody,
+  getSedimentTrialWGSL,
   SEDIMENT_APPLY_EXCHANGE_BODY,
   SEDIMENT_APPLY_EXCHANGE_WGSL,
   SEDIMENT_COMMIT_BODY,
@@ -48,15 +52,31 @@ import {
   SEDIMENT_FLOW_WGSL,
   SEDIMENT_FLOW_WORDS,
   SEDIMENT_NODATA_WGSL,
-  SEDIMENT_PUBLISH_CELLS_BODY,
   SEDIMENT_SETTINGS_WGSL,
   SEDIMENT_SPACING_WGSL,
   SEDIMENT_STATE_WGSL,
   SEDIMENT_STATE_WORDS,
-  SEDIMENT_TRIAL_WGSL,
   SEDIMENT_TRIAL_WORDS
 } from './terrain-sediment-transport-kernels';
-import {SEDIMENT_MASS_FIELDS, SEDIMENT_OPERATION} from './terrain-sediment-transport-parameters';
+import {
+  SEDIMENT_EXTERNAL_MASS_FIELDS,
+  SEDIMENT_MASS_FIELDS,
+  SEDIMENT_OPERATION,
+  SEDIMENT_SOURCE_VIEW_FIELDS
+} from './terrain-sediment-transport-parameters';
+import {
+  getSedimentAccumulateSourcesBody,
+  getSedimentWaterSourcesBody,
+  SEDIMENT_BED_EXCHANGE,
+  SEDIMENT_EXTENDED_LEDGER_INDEX,
+  SEDIMENT_EXTENDED_MATERIAL_BIN_WORDS,
+  SEDIMENT_PUBLISH_SOURCED_MATERIAL_BODY,
+  SEDIMENT_SOURCED_ADVECTION_WGSL,
+  SEDIMENT_SOURCED_FACE_BODY,
+  SEDIMENT_SOURCED_FLOW_WGSL,
+  SEDIMENT_SOURCED_FLOW_WORDS,
+  SEDIMENT_SOURCED_WATER_LIMIT_WGSL
+} from './terrain-sediment-water-sources-wgsl';
 
 export function getSedimentTransportNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -68,12 +88,18 @@ export function getSedimentTransportNodes<Parameters>(
 ): GPUCommandNode<Parameters>[] {
   const {elevation, grid, output, flowSteps} = props;
   const {status} = output;
+  const hasWaterSources = flowSteps.some(flow => flow.waterSources);
+  const extraMassFields = SEDIMENT_EXTERNAL_MASS_FIELDS.filter(name => status.massBalance[name]);
+  const bedExchangeLedger = status.massBalance.bedExchange ? SEDIMENT_BED_EXCHANGE : undefined;
+  const materialBinWords = extraMassFields.length
+    ? SEDIMENT_EXTENDED_MATERIAL_BIN_WORDS
+    : EROSION_MATERIAL_BIN_WORDS;
   const reductionShapes = getErosionReductionShapes(cellCount);
   const shapes = [[cellCount], [faceCount], ...reductionShapes] as const;
   validateMaximumCount(
     id,
     'sediment storage bindings per shader stage',
-    7,
+    hasWaterSources ? 8 : 7,
     graph.device.limits.maxStorageBuffersPerShaderStage,
     'maxStorageBuffersPerShaderStage'
   );
@@ -90,8 +116,11 @@ export function getSedimentTransportNodes<Parameters>(
   validateTerrainBindings(graph, id, views, {
     'sediment state': wordBytes * SEDIMENT_STATE_WORDS * cellCount,
     'sediment validation flags': wordBytes * cellCount,
-    'sediment material bins': wordBytes * EROSION_MATERIAL_BIN_WORDS,
+    'sediment material bins': wordBytes * materialBinWords,
     'sediment flow cells': flowSteps.length ? wordBytes * SEDIMENT_FLOW_WORDS * cellCount : 0,
+    ...(hasWaterSources
+      ? {'sediment sourced flow cells': wordBytes * SEDIMENT_SOURCED_FLOW_WORDS * cellCount}
+      : {}),
     'sediment face transfers': flowSteps.length ? wordBytes * SEDIMENT_FACE_WORDS * faceCount : 0,
     'sediment trial state': flowSteps.length ? wordBytes * SEDIMENT_TRIAL_WORDS * cellCount : 0,
     'sediment dispatch table': wordBytes * 3 * shapes.length
@@ -116,7 +145,7 @@ export function getSedimentTransportNodes<Parameters>(
   const flags = scratch('cell-failure', 'uint32', cellCount);
   const failure = scratch('any-cell-failure', 'uint32', 1);
   const control = scratch('control', 'uint32', SEDIMENT_CONTROL_WORDS);
-  const materialBins = scratch('material-bins', 'uint32', EROSION_MATERIAL_BIN_WORDS);
+  const materialBins = scratch('material-bins', 'uint32', materialBinWords);
   const accumulateMaterial = read('materialBins', materialBins, 'atomic');
   const dispatch = createWGSLDispatchGate(graph, {
     id: `${internalId}-dispatch`,
@@ -161,7 +190,7 @@ export function getSedimentTransportNodes<Parameters>(
       geometry +
       SEDIMENT_SPACING_WGSL +
       EROSION_ACCUMULATE_MATERIAL_WGSL,
-    body: getSedimentInitializeBody(elevation)
+    body: getSedimentInitializeBody(elevation, bedExchangeLedger)
   });
   nodes.push(...reduceFailure('check-initial-state'));
   append('initialize-run', {
@@ -185,15 +214,24 @@ export function getSedimentTransportNodes<Parameters>(
 
   if (flowSteps.length) {
     const flowCells = scratch('flow-cells', 'float32', SEDIMENT_FLOW_WORDS * cellCount);
+    const sourcedCells = hasWaterSources
+      ? scratch('sourced-flow-cells', 'float32', SEDIMENT_SOURCED_FLOW_WORDS * cellCount)
+      : undefined;
     const faces = scratch('faces', 'float32', SEDIMENT_FACE_WORDS * faceCount);
     const trial = scratch('trial', 'float32', SEDIMENT_TRIAL_WORDS * cellCount);
     const cellGate = dispatch.getGate(0);
     for (const [step, flow] of flowSteps.entries()) {
       const name = `step-${step}`;
-      const {depth} = flow;
+      const {depth, waterSources} = flow;
       const duration = flow.timeStep ? [read('durationValues', flow.timeStep)] : [];
       const durationWGSL = getSedimentDurationWGSL(Boolean(flow.timeStep));
       const usesVelocity = flow.velocity !== undefined;
+      const usesSources = waterSources !== undefined;
+      const sourcesAfterAdvection = waterSources?.sourceOrder === 'after-advection';
+      const depthRemainder = sourcesAfterAdvection ? waterSources?.depthRemainder : undefined;
+      const sourcesBeforeAdvection = usesSources && !sourcesAfterAdvection;
+      const stepFlowCells = sourcesBeforeAdvection && sourcedCells ? sourcedCells : flowCells;
+      const flowWGSL = sourcesBeforeAdvection ? SEDIMENT_SOURCED_FLOW_WGSL : SEDIMENT_FLOW_WGSL;
       append(`${name}-prepare-flow`, {
         invocationCount: cellCount,
         bindings: [
@@ -201,42 +239,89 @@ export function getSedimentTransportNodes<Parameters>(
           read('depthValues', depth.storage.values),
           ...(depth.validity ? [read('depthMask', depth.validity)] : []),
           ...(flow.velocity ? [read('velocityValues', flow.velocity)] : []),
+          ...(depthRemainder ? [read('depthRemainder', depthRemainder)] : []),
           settings,
           write('flow', flowCells)
         ],
         declarations: SEDIMENT_SETTINGS_WGSL + SEDIMENT_NODATA_WGSL + SEDIMENT_STATE_WGSL,
-        body: getSedimentPrepareFlowBody(depth, usesVelocity),
+        body: getSedimentPrepareFlowBody(depth, usesVelocity, usesSources, Boolean(depthRemainder)),
         ...cellGate
       });
+      const appendWaterSources = () => {
+        if (!waterSources || !sourcedCells) return;
+        append(`${name}-apply-water-sources`, {
+          invocationCount: cellCount,
+          bindings: [
+            settings,
+            ...duration,
+            read('flow', flowCells),
+            write('sourcedFlow', sourcedCells),
+            ...SEDIMENT_SOURCE_VIEW_FIELDS.flatMap(field => {
+              if (sourcesAfterAdvection && field === 'depthRemainder') return [];
+              const view = waterSources[field];
+              return view ? [read(field, view)] : [];
+            })
+          ],
+          declarations:
+            SEDIMENT_SETTINGS_WGSL + SEDIMENT_FLOW_WGSL + durationWGSL + RUNOFF_DEPTH_ARITHMETIC_WGSL +
+            SEDIMENT_SOURCED_WATER_LIMIT_WGSL,
+          body: getSedimentWaterSourcesBody(waterSources),
+          ...cellGate
+        });
+      };
+      if (sourcesBeforeAdvection) appendWaterSources();
       append(`${name}-face-flux`, {
         invocationCount: faceCount,
         bindings: [
           settings,
           ...duration,
           read('state', state),
-          read('flow', flowCells),
+          read('flow', stepFlowCells),
           ...(flow.faceDischarge ? [read('waterDischarge', flow.faceDischarge)] : []),
           write('faces', faces)
         ],
-        declarations: simulation + SEDIMENT_FLOW_WGSL + durationWGSL,
-        body: getSedimentFaceBody(usesVelocity),
+        declarations:
+          simulation + flowWGSL + durationWGSL + (usesSources ? SEDIMENT_SOURCED_ADVECTION_WGSL : ''),
+        body: usesSources ? SEDIMENT_SOURCED_FACE_BODY : getSedimentFaceBody(usesVelocity),
         ...dispatch.getGate(1)
       });
-      append(`${name}-trial`, {
+      append(`${name}-${sourcesAfterAdvection ? 'advect' : 'trial'}`, {
         invocationCount: cellCount,
         bindings: [
           settings,
           ...duration,
           read('state', state),
-          read('flow', flowCells),
+          sourcesAfterAdvection ? write('flow', stepFlowCells) : read('flow', stepFlowCells),
           read('faces', faces),
-          write('trial', trial),
-          write('flags', flags)
+          ...(sourcesAfterAdvection ? [] : [write('trial', trial)]),
+          write('flags', flags),
+          ...(usesSources && flow.faceDischarge ? [read('waterDischarge', flow.faceDischarge)] : [])
         ],
-        declarations: simulation + SEDIMENT_FLOW_WGSL + SEDIMENT_TRIAL_WGSL + durationWGSL,
-        body: getSedimentTrialBody(usesVelocity),
+        declarations:
+          simulation + flowWGSL +
+          getSedimentTrialWGSL(usesSources ? SEDIMENT_SOURCED_ADVECTION_WGSL : undefined) + durationWGSL,
+        body: getSedimentTrialBody(usesVelocity, usesSources, sourcesAfterAdvection),
         ...cellGate
       });
+      if (sourcesAfterAdvection && sourcedCells) {
+        // Each cell has replaced its starting flow record with its transported water and sediment.
+        appendWaterSources();
+        append(`${name}-trial`, {
+          invocationCount: cellCount,
+          bindings: [
+            settings,
+            ...duration,
+            read('state', state),
+            read('flow', sourcedCells),
+            read('faces', faces),
+            write('trial', trial),
+            write('flags', flags)
+          ],
+          declarations: simulation + SEDIMENT_SOURCED_FLOW_WGSL + getSedimentTrialWGSL() + durationWGSL,
+          body: getSedimentPostSourceProposalBody(),
+          ...cellGate
+        });
+      }
       append(`${name}-apply-exchange`, {
         invocationCount: cellCount,
         bindings: [settings, read('state', state), write('trial', trial), write('flags', flags)],
@@ -268,6 +353,12 @@ export function getSedimentTransportNodes<Parameters>(
         bindings: [
           settings,
           ...duration,
+          ...(waterSources
+            ? [
+                read('runoffComplete', waterSources.status.complete),
+                read('runoffSteps', waterSources.status.iterationCount)
+              ]
+            : []),
           read('failure', failure),
           write('control', control),
           dispatch.binding
@@ -275,10 +366,15 @@ export function getSedimentTransportNodes<Parameters>(
         declarations: SEDIMENT_SETTINGS_WGSL + durationWGSL,
         body: /* wgsl */ `
   if (control[controlOffset] != 0u) { return; }
-  let code = failure[failureOffset];
-  if (code != 0u || !hasUsableDuration(getStepDuration())) {
+  let code = failure[failureOffset];${
+    usesSources
+      ? /* wgsl */ `
+  let runoffAccepted = runoffComplete[runoffCompleteOffset] == 1u && runoffSteps[runoffStepsOffset] == 1u;`
+      : ''
+  }
+  if (code != 0u || !hasUsableDuration(getStepDuration())${usesSources ? ' || !runoffAccepted' : ''}) {
     control[controlOffset] = 1u;
-    control[controlOffset + 3u] = u32(code == 2u);
+    control[controlOffset + 3u] = u32(code == 2u${usesSources ? ' && runoffAccepted' : ''});
     ${dispatch.disarmWGSL}
     return;
   }
@@ -287,8 +383,14 @@ export function getSedimentTransportNodes<Parameters>(
       });
       append(`${name}-commit`, {
         invocationCount: cellCount,
-        bindings: [read('trial', trial), write('state', state)],
-        body: SEDIMENT_COMMIT_BODY,
+        bindings: [
+          read('trial', trial),
+          write('state', state),
+          ...(usesSources && sourcedCells ? [settings, read('flow', sourcedCells), accumulateMaterial] : []),
+          ...(sourcesAfterAdvection ? [read('transportedFlow', flowCells)] : [])
+        ],
+        declarations: usesSources ? geometry + EROSION_ACCUMULATE_MATERIAL_WGSL : undefined,
+        body: (usesSources ? getSedimentAccumulateSourcesBody(sourcesAfterAdvection) : '') + SEDIMENT_COMMIT_BODY,
         ...cellGate
       });
     }
@@ -306,7 +408,7 @@ export function getSedimentTransportNodes<Parameters>(
     ],
     declarations:
       geometry + SEDIMENT_STATE_WGSL + SEDIMENT_NODATA_WGSL + EROSION_ACCUMULATE_MATERIAL_WGSL,
-    body: SEDIMENT_PUBLISH_CELLS_BODY
+    body: getSedimentPublishCellsBody(bedExchangeLedger)
   });
   append('publish-material', {
     invocationCount: 1,
@@ -317,8 +419,26 @@ export function getSedimentTransportNodes<Parameters>(
       ...SEDIMENT_MASS_FIELDS.map(name => write(name, status.massBalance[name]))
     ],
     declarations: SEDIMENT_SETTINGS_WGSL + EROSION_FINALIZE_MATERIAL_WGSL,
-    body: EROSION_PUBLISH_MATERIAL_BODY
+    body: hasWaterSources ? SEDIMENT_PUBLISH_SOURCED_MATERIAL_BODY : EROSION_PUBLISH_MATERIAL_BODY
   });
+  if (extraMassFields.length) {
+    append('publish-external-material', {
+      invocationCount: 1,
+      bindings: [
+        read('materialBins', materialBins),
+        ...extraMassFields.flatMap(name => {
+          const view = status.massBalance[name];
+          return view ? [write(name, view)] : [];
+        })
+      ],
+      declarations: EROSION_FINALIZE_MATERIAL_WGSL,
+      body: extraMassFields
+        .map(name =>
+          `${name}[${name}Offset] = bitcast<f32>(encodeMaterial(readMaterial(${SEDIMENT_EXTENDED_LEDGER_INDEX[name]}u)));`
+        )
+        .join('\n')
+    });
+  }
   append('publish-status', {
     invocationCount: 1,
     bindings: [

@@ -9,6 +9,8 @@ import {
 } from './workflow-analysis-template-parser';
 import type {WorkflowAnalysisTemplate} from './workflow-analysis-template';
 import type {KeplerJSONValue} from '../recipes/sandbox-state';
+import {isPlainRecordPrototype} from '@luma-contributors/analysis/analysis-core';
+import {hasKeplerPlainArrayPrototype} from '../recipes/kepler-plain-record';
 import {
   WORKFLOW_LIMITS,
   WORKFLOW_SCHEMA_VERSION,
@@ -45,7 +47,7 @@ function readObject(
     reject(path, 'must be an object');
   }
   const prototype = Object.getPrototypeOf(value) as object | null;
-  if (prototype !== null && prototype !== Object.prototype) {
+  if (prototype !== null && !isPlainRecordPrototype(prototype)) {
     const inheritedKey = Reflect.ownKeys(prototype)[0];
     reject(
       inheritedKey === undefined ? path : `${path}.${String(inheritedKey)}`,
@@ -81,7 +83,7 @@ function readArray(
   const length = value.length;
   // Reject counts before enumerating keys or allocating a copy of an untrusted array.
   if (limit) checkLimit(path, length, limit.name, limit.maximum);
-  if (Object.getPrototypeOf(value) !== Array.prototype)
+  if (!hasKeplerPlainArrayPrototype(Object.getPrototypeOf(value)))
     reject(path, 'inherited fields are not allowed');
   for (const key of Reflect.ownKeys(value)) {
     if (key === 'length') continue;

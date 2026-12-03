@@ -7,8 +7,10 @@ The value band contains intensive cell observations. Statistical weights are cov
 This is RS01's bounded planar distribution contract. All computation, sorting and grouping stays
 inside the command graph. Construction does not submit GPU work or read data back to the CPU.
 The input buffers or sampled textures and all outputs belong to the caller.
-`GPURasterFractionalZonalDistributionOperation` and `GPURasterFractionalZonalStatisticsOperation`
-keep their logical buffer-band contracts; gather a texture explicitly before those operation forms.
+
+`GPURasterFractionalZonalDistributionOperation` and `CPURasterFractionalZonalDistributionOperation`
+take logical graph value names and require buffer-backed bands. Gather a texture explicitly before
+using either operation form.
 
 ## Inputs and shapes
 
@@ -80,17 +82,37 @@ For valid cells of one zone, let `w` be coverage fraction times observation weig
 | `quantileValidity` | Same shape, uint32 | One for a valid finite quantile, otherwise zero. |
 | `validity` | `zoneCount` uint32 | One for a complete zone with supported finite mean/population results. Sample variance additionally needs sufficient sample support. |
 | `status` | `zoneCount` uint32 | Bit mask below; overwritten on every encoding. |
+| `zoneStatus` | `zoneCount` uint32 per requested field | Optional named flag columns derived from `status`. |
 
 A complete empty/all-nodata zone has zero support and area sums as appropriate, NaN distribution
 statistics and zero validity. Incomplete or malformed coverage yields NaN numeric outputs and zero
 validity, so a truncated set of tuples cannot appear to be a complete distribution.
 
-If weighted squared deviations risk float32 underflow, the GPU reduces them under a shared
-power-of-two exponent and divides the reduced moment once per estimator (population and sample),
-not per term. This preserves a variance that is representable even when the unscaled second
-moment rounds to zero. The mean uses ordinary float32 arithmetic, `anchor + sum(w*(x-anchor))/W`:
-when weighted centred terms underflow it can lose a small mean or its sign (see the roadmap row
-FRACTIONAL-MEAN-ANCHOR); exactly balanced zones keep a mean of exactly zero.
+### Mean and variance recovery
+
+The GPU normally recovers the weighted mean from the centered float32 sum. For a complete zone
+with finite positive support and a finite provisional mean, it switches to exact significand
+accumulation if a centered weighted product falls below the normal float32 range or if the
+reconstructed mean falls within the cancellation bound based on stripe length and reduction depth.
+The recovery pass sums exact products of the uncentered stored binary32 values and weights.
+It divides by the exact sum of those weights and publishes the rounded float32 word directly,
+including subnormal results. An exactly balanced first moment in this path produces positive zero.
+
+Near cancellation, if recovery changes the mean word or the centering round trip loses an
+observation, the variance reducers subtract the recovered mean from each original value. The CPU
+route keeps its float64 calibration and weights, uses exact binary64 significands near mean
+cancellation, and applies the same centering round-trip check. The CPU operation has no GPU-specific
+tuple, zone or probability caps.
+
+For underflow recovery around a nonzero anchor, the GPU can use the recovered mean offset even
+when the reported mean rounds to the anchor. If a value distinct from the reported mean has a
+zero anchored residual, the GPU sets `nonFiniteResult` and clears moment and quantile validity.
+For example, values `[-1, -1+2^-23, 1, 1+2^-23]` with weights `[2^-120, 2^-120, 1, 1]` hit this
+guard. The guard detects zero residuals only. Nonzero residuals remain subject to float32 rounding.
+
+When weighted squared deviations risk underflow, the GPU reduces them under a shared power-of-two
+exponent and divides the reduced moment once per estimator. This preserves a representable
+variance even when the unscaled second moment rounds to zero.
 
 ### Quantile convention
 
@@ -107,24 +129,34 @@ source cells when calculating `W2`, sample variance or effective support. The re
 calls the external library directly rather than reimplementing its quantile algorithm.
 
 `quantileMethod: 'inverse-cdf'` selects the first distinct value whose cumulative positive weight
-reaches `q*W` for interior probabilities. The endpoints select the minimum at `q=0` and the maximum
-at `q=1` among positive-weight observations, even when their weights are too small to change the
-rounded cumulative total. Direct exactextract `weighted_mean` and `weighted_variance`, NumPy 2.2.6
+reaches `q*W` for interior probabilities. For either method, the GPU and CPU select the observed
+maximum at `q=1` in a valid zone, even when the tiny weight at that value leaves the rounded
+cumulative total unchanged. Endpoints use finite positive-weight observations.
+
+Direct exactextract `weighted_mean` and `weighted_variance`, NumPy 2.2.6
 `quantile(method='inverted_cdf', weights=...)`, and `cov(aweights=...)` are executed by
 `raster-round-two.py`.
 
-### Status bits
+### Status bits and named flags
 
-`GPU_RASTER_FRACTIONAL_ZONAL_DISTRIBUTION_STATUS` exports these flags:
+The contributor and both graph operations require the packed per-zone `output.status` destination.
+Supply any subset of `output.zoneStatus` fields to also receive those flags as separate columns.
+For the command contributor, each field is a caller-owned packed `uint32` view with exactly
+`zoneCount` rows. The named columns can occupy disjoint subviews of one allocation. For either
+graph operation, each field names a distinct graph value with the same format and length. Each
+requested column is overwritten with 0 or 1 on every submission. The standalone array function
+returns the packed `status` array.
 
-| Bit | Name | Meaning |
-| --- | --- | --- |
-| 1 | `INCOMPLETE_COVERAGE` | Upstream tuple or candidate overflow, inconsistent active/required count, failed source-zone validity, or a non-axis-aligned effective ground-area frame. |
-| 2 | `INVALID_TUPLE` | Invalid fraction, cell or zone ID, or duplicate cell within a zone. |
-| 4 | `NO_VALID_SUPPORT` | No positive-weight finite observations. |
-| 8 | `INSUFFICIENT_SAMPLE_SUPPORT` | Fewer than two observed source cells or a nonpositive sample-variance denominator. A valid singleton still has valid population results. |
-| 16 | `NON_FINITE_RESULT` | Float32 arithmetic exceeded finite moment/support range. |
+| Mask | Packed constant | `output.zoneStatus` field | Set when |
+| --- | --- | --- | --- |
+| 1 | `INCOMPLETE_COVERAGE` | `incompleteCoverage` | Upstream tuple or candidate overflow, inconsistent active and required counts, failed source-zone validity, or an unsupported ground-area frame. |
+| 2 | `INVALID_TUPLE` | `invalidInput` | Invalid tuple or duplicate cell within the zone. An out-of-range zone ID sets this flag for every zone. |
+| 4 | `NO_VALID_SUPPORT` | `noValidSupport` | No finite observation has positive combined weight. |
+| 8 | `INSUFFICIENT_SAMPLE_SUPPORT` | `insufficientSampleSupport` | Fewer than two observed source cells or a nonpositive reliability sample divisor. A valid singleton can still have valid population results. |
+| 16 | `NON_FINITE_RESULT` | `nonFiniteResult` | A moment, support value or area exceeds the route's finite range, or the GPU detects a zero anchored variance residual for a value distinct from the reported mean during underflow recovery. |
 
+The masks are exported as `GPU_RASTER_FRACTIONAL_ZONAL_DISTRIBUTION_STATUS`. The public
+`RasterFractionalZonalDistributionZoneStatus` type describes the named destinations.
 Invalid probabilities are represented by `quantileValidity`, independently of valid moment outputs.
 
 ## Example
@@ -203,6 +235,10 @@ Per-zone moment scans stripe sums across 256 local partials and reduce a fixed t
 zone with 32 quantiles can dominate execution. Every pass respects the default eight-storage-buffer
 limit; sort scratch is graph-owned and proportional to tuple capacity. There is no claim of a
 browser speed advantage or production-scale envelope until dedicated GPU measurements are recorded.
+
+First-moment recovery uses 288 bytes of integer arrays per active invocation and one additional
+walk of the affected zone. `estimatedCommandNodeCount` is a construction-time upper bound that
+includes the raster-band and sort allowances and one publication node per requested named flag.
 
 ## Reference and verification
 

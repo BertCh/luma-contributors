@@ -4,6 +4,10 @@
 
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   createTransientView,
   validatePackedUint32View,
   type GPUCommandGraph,
@@ -243,11 +247,45 @@ export class GPUVariogram implements GPUCommandNodeProducer {
   /** Number of direction sectors (1 when omnidirectional). */
   readonly directionCount: number;
 
-  constructor(props: GPUVariogramProps) {
-    this.id = props.id ?? 'variogram';
-    this.props = props;
-    const id = this.id;
+  constructor(input: GPUVariogramProps) {
+    const captured = captureConstructionFields(input, [
+      'id',
+      'spatialContext',
+      'studyWindow',
+      'positions',
+      'values',
+      'parameters',
+      'gridSize',
+      'lagCount',
+      'directionCount',
+      'mask',
+      'output'
+    ]);
+    const id = captured.id ?? 'variogram';
+    const capturedOutput = captureConstructionFields(captured.output, [
+      'semivariances',
+      'pairCounts',
+      'meanDistances',
+      'robustSemivariances',
+      'statistics',
+      'status'
+    ]);
+    const props = {
+      ...captured,
+      gridSize: Object.freeze([...captured.gridSize] as const),
+      output: Object.freeze({
+        ...capturedOutput,
+        ...(capturedOutput.status && {
+          status: captureWritableStatusFields(id, capturedOutput.status, ['overflow'])
+        })
+      })
+    };
+    this.id = id;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext, SUPPORT);
+    this.props = Object.freeze({
+      ...props,
+      ...(props.spatialContext ? {spatialContext: this.spatialContext} : {})
+    });
     this.studyWindow = resolveGPUStudyWindow(id, props.studyWindow, this.spatialContext);
     validatePairStatisticsInputs(id, {
       ...props,
@@ -441,6 +479,10 @@ export class GPUVariogram implements GPUCommandNodeProducer {
       parameters,
       gridSize,
       values: props.values,
+      statisticsScratch: {
+        ownerId: id,
+        recordedGraphId: id === 'variogram' ? 'gpu-dataframe.variogram' : undefined
+      },
       mask: props.mask,
       studyWindow
     });

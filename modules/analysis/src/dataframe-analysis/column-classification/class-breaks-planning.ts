@@ -35,6 +35,10 @@ import {
   getNaturalBreaksSplitTileCount
 } from './divide-and-conquer-natural-breaks-nodes';
 import {NATURAL_BREAKS_SUMMARY_WORKGROUP_SIZE} from './divide-and-conquer-natural-breaks-wgsl';
+import {
+  CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS,
+  CLASSIFICATION_MAXIMUM_INTEGER_RANK_ROWS
+} from './order-statistic-wgsl';
 
 export type GPUClassBreaksShape = Pick<
   GPUClassBreaksProps,
@@ -80,7 +84,7 @@ const createRouteConstraint = (
   maximum: number,
   appliesWhen: string,
   alternative?: string
-): GPUAnalysisRoute =>
+): GPUAnalysisRoute & {maximum: number} =>
   Object.freeze({
     name,
     kind: 'hard-limit',
@@ -94,9 +98,28 @@ const createRouteConstraint = (
     source: SOURCE
   });
 
+const FLOAT_RANK_ROW_LIMIT = Object.freeze({
+  ...createRouteConstraint(
+    'rows',
+    CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS,
+    'compiled method sets other than quantile-only; total rows over all chunks',
+    "compile methods: ['quantile'] to use larger quantile ranks"
+  ),
+  accuracyImplications: 'Float32 rank and moment counts are bounded by the float32 row limit.'
+});
+const QUANTILE_ROW_LIMIT = Object.freeze({
+  ...createRouteConstraint(
+    'quantile-rows',
+    CLASSIFICATION_MAXIMUM_INTEGER_RANK_ROWS,
+    'only quantile is compiled; total rows over all chunks'
+  ),
+  accuracyImplications:
+    'Above 2^24 valid rows the rank is integer-exact before float32 interpolation.'
+});
+
 /** Conditional route limits, in addition to device-dependent binding/allocation constraints. */
 export const CLASS_BREAKS_LIMITS: readonly GPUAnalysisRoute[] = Object.freeze([
-  createRouteConstraint('rows', 2 ** 24, 'all methods; total rows over all chunks'),
+  FLOAT_RANK_ROW_LIMIT,
   createRouteConstraint(
     'materialized-rows',
     NATURAL_BREAKS_MAXIMUM_MATERIALIZED_ROWS,
@@ -147,7 +170,8 @@ export const CLASS_BREAKS_LIMITS: readonly GPUAnalysisRoute[] = Object.freeze([
       'natural-breaks enabled, exact mode, divide-and-conquer storage'
     ),
     accuracyImplications: DIVIDE_AND_CONQUER_ACCURACY
-  })
+  }),
+  QUANTILE_ROW_LIMIT
 ]);
 
 /** Shared by the planner and graph preflight, before any scratch is declared. @internal */
@@ -267,10 +291,12 @@ export function getClassBreaksExecutionPlan(
       shape.maximumClassCount <= maximumClassCount
   );
   const chunks = shape.chunkRowCounts ?? [shape.rowCount];
+  const rowLimit =
+    methods.length === 1 && methods[0] === 'quantile' ? QUANTILE_ROW_LIMIT : FLOAT_RANK_ROW_LIMIT;
   addConstraint(
-    {...CLASS_BREAKS_LIMITS[0], minimum: 1},
+    {...rowLimit, minimum: 1},
     shape.rowCount,
-    Number.isInteger(shape.rowCount) && shape.rowCount >= 1 && shape.rowCount <= 2 ** 24
+    Number.isInteger(shape.rowCount) && shape.rowCount >= 1 && shape.rowCount <= rowLimit.maximum
   );
   addConstraint(
     {

@@ -19,6 +19,7 @@ import {
   captureWritableStatusFields
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {SEGMENT_TABLE_STRIDE} from '../segment-intersection/segment-intersection-wgsl';
 import {
   validateCapacity,
   validateCommandNodeBudget,
@@ -30,11 +31,16 @@ import {
 import {
   GEOMETRY_QUANTIZATION_EXTENT_WORDS,
   GEOMETRY_QUANTIZATION_STAGING_WORDS_PER_VERTEX,
+  GPU_GEOMETRY_QUANTIZATION_MAXIMUM_COVERAGE_VERTICES,
   GPU_GEOMETRY_QUANTIZATION_MAXIMUM_BITS,
   GPU_GEOMETRY_QUANTIZATION_MAXIMUM_LEVELS,
   GPU_GEOMETRY_QUANTIZATION_MAXIMUM_VERTICES,
   GPU_GEOMETRY_QUANTIZATION_WORDS_PER_VERTEX
 } from './geometry-quantization-parameters';
+import {
+  GEOMETRY_COVERAGE_SETUP_NODE_COUNT,
+  GEOMETRY_COVERAGE_LEVEL_NODE_ALLOWANCE
+} from './geometry-quantization-coverage-nodes';
 import {
   captureGeometryQuantizationDecode,
   GEOMETRY_QUANTIZATION_DECODE_NODE_COUNT,
@@ -74,7 +80,7 @@ export type GPUGeometryQuantizationLevelOutput = {
   words: GraphDataView<'uint32'>;
   /** One word offset per input feature, plus a terminal word offset. */
   wordOffsets: GraphDataView<'uint32'>;
-  /** Bytes excluding word padding, one row per input feature. Zero means no payload. */
+  /** Bytes including the coverage version tag and excluding word padding. Zero means no payload. */
   byteCounts: GraphDataView<'uint32'>;
   /** Decoded float32 positions in input feature and part order. Capacity at least positions.length. */
   positions: GraphDataView<'float32x2'>;
@@ -101,14 +107,25 @@ export type GPUGeometryQuantizationOutput = {
   sourceFeatureRows: GraphDataView<'uint32'>;
   /**
    * invalidCount counts input features rejected for any reason. complete certifies all features
-   * were processed and the simplifier converged. approximation is always one for the lossy grid
-   * and simplification. The three iteration words describe the shared simplification pass.
+   * were processed and the simplifier converged. In coverage mode it also certifies that every
+   * level passed the topology checks and its measured error stayed within its tolerance.
+   * approximation is always one for the lossy grid and simplification. In coverage mode
+   * iterationCount counts level proposals on a usable tile, and iterationLimitReached records
+   * exhausted line or topology repair budgets. In coverage mode converged refers to those
+   * budgets and complete also accounts for topology and distance.
    */
   status: GPUGeometryQuantizationStatus;
 };
 
 export type GPUGeometryQuantizationProps = {
   mode?: 'round-trip';
+  /**
+   * Opt in to coverage-aware levels. Each input feature is one polygon, with a shell followed
+   * by its holes. Supply a valid, edge-matched planar coverage in one tile. Shared boundary
+   * coordinates must agree exactly. Coordinates must be normal float32 values or zero.
+   * One unsafe level can be withheld across the tile.
+   */
+  simplification?: 'coverage';
   id?: string;
   spatialContext?: GPUSpatialContext;
   /** Tile-local planar float32 positions ordered by feature, part and vertex. */
@@ -127,14 +144,25 @@ export type GPUGeometryQuantizationProps = {
 /**
  * Reference-tier planar geometry codec with bounded exhaustive boundary measurements.
  *
- * One Douglas–Peucker importance pass serves all levels. At each level, source vertices that
+ * In the default mode one Douglas–Peucker importance pass serves all levels. Source vertices that
  * survive simplification snap to the grid. Rings always retain the two strongest interior rows,
  * with ties by source row, together with the original endpoints. Quantization may create
  * coincident vertices or alter
  * topology. The GPU writes and decodes a ZigZag unsigned-varint stream for each feature.
  * Each stream starts at a word boundary with a zero delta predictor, which carries across parts.
  *
- * Compile-time: spatial context, view identities and lengths, level count, and bits per level.
+ * Coverage simplification proposes a keep mask per level and tests it alongside the original
+ * vertices on the same grid. It selects a route per component of features joined at source
+ * vertices, then checks the combined tile and the two uniform routes for new contacts or changed
+ * containment. If no tested route certifies topology the level has empty intervals and NaN errors.
+ * A topology-safe level over tolerance remains
+ * available with complete = 0. Coverage mode accepts up to 96 source vertices per tile.
+ * Coverage streams carry an in-band version 2 tag. Certification and version 2 decoding use
+ * exact lattice interpolation rounded once to float32, with midpoint ties rounded to even.
+ * Untagged streams use the original float32 interpolation.
+ *
+ * Compile-time: spatial context, simplification mode, view identities and lengths, level count,
+ * and bits per level.
  * Per-frame: positions, partitions, part kinds, extent and tolerances. An invalid partition
  * invalidates the whole batch. Invalid feature rows leave empty payload and decoded intervals.
  * In decode mode the saved extent, offsets and payload are per-frame inputs. Bits and view
@@ -165,6 +193,7 @@ export class GPUGeometryQuantization implements GPUCommandNodeProducer {
     }
     const {
       id = 'geometry-quantization',
+      simplification,
       spatialContext,
       positions,
       featureOffsets,
@@ -174,6 +203,7 @@ export class GPUGeometryQuantization implements GPUCommandNodeProducer {
       output
     } = captureConstructionFields(input, [
       'id',
+      'simplification',
       'spatialContext',
       'positions',
       'featureOffsets',
@@ -187,6 +217,11 @@ export class GPUGeometryQuantization implements GPUCommandNodeProducer {
       id,
       mode === undefined || mode === 'round-trip',
       'mode must be round-trip or decode'
+    );
+    validateRequirement(
+      id,
+      simplification === undefined || simplification === 'coverage',
+      'simplification must be coverage when supplied'
     );
     this.spatialContext = resolveGPUSpatialContext(`${id} spatialContext`, spatialContext, {
       ...GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
@@ -242,6 +277,7 @@ export class GPUGeometryQuantization implements GPUCommandNodeProducer {
     const status = captureWritableStatusFields(id, copiedOutput.status, STATUS_FIELDS);
     this.props = Object.freeze({
       id,
+      simplification,
       spatialContext: this.spatialContext,
       positions,
       featureOffsets,
@@ -266,6 +302,15 @@ export class GPUGeometryQuantization implements GPUCommandNodeProducer {
       GPU_GEOMETRY_QUANTIZATION_MAXIMUM_VERTICES
     );
     validateCapacity(id, 'partKinds rows', partCount, 1, vertexCount);
+    if (simplification === 'coverage') {
+      validateCapacity(
+        id,
+        'positions rows for coverage simplification',
+        vertexCount,
+        4 * partCount,
+        GPU_GEOMETRY_QUANTIZATION_MAXIMUM_COVERAGE_VERTICES
+      );
+    }
     validateCapacity(id, 'featureOffsets rows', featureOffsets.length, 2, partCount + 1);
     validateViewLength(id, 'partOffsets', partOffsets, partCount + 1);
     validateViewLength(
@@ -320,7 +365,12 @@ export class GPUGeometryQuantization implements GPUCommandNodeProducer {
     }
     validateCodecDestinations(id, outputs, inputs);
     this.views = Object.freeze({...inputs, ...outputs});
-    this.estimatedCommandNodeCount = SETUP_NODE_ALLOWANCE + LEVEL_NODE_ALLOWANCE * levels.length;
+    this.estimatedCommandNodeCount =
+      SETUP_NODE_ALLOWANCE +
+      LEVEL_NODE_ALLOWANCE * levels.length +
+      (simplification === 'coverage'
+        ? GEOMETRY_COVERAGE_SETUP_NODE_COUNT + GEOMETRY_COVERAGE_LEVEL_NODE_ALLOWANCE * levels.length
+        : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -347,6 +397,23 @@ export class GPUGeometryQuantization implements GPUCommandNodeProducer {
         Uint32Array.BYTES_PER_ELEMENT,
       'reduce positions.length'
     );
+    if (this.props.simplification === 'coverage') {
+      const implicitVertexCount = this.props.positions.length - this.props.partKinds.length;
+      validateGPUStorageBindingByteLength(
+        graph.device,
+        this.id,
+        'positions-derived coverage segment table',
+        implicitVertexCount * SEGMENT_TABLE_STRIDE * Uint32Array.BYTES_PER_ELEMENT,
+        'reduce positions.length'
+      );
+      validateGPUStorageBindingByteLength(
+        graph.device,
+        this.id,
+        'positions-derived coverage topology pair columns',
+        implicitVertexCount ** 2 * Uint32Array.BYTES_PER_ELEMENT,
+        'reduce positions.length'
+      );
+    }
     return getGeometryQuantizationNodes(graph, this.id, this.props);
   }
 }

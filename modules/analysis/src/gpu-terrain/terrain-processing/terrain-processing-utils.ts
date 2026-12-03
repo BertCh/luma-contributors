@@ -2,13 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  createTransientView,
-  type GraphDataView,
-  type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+import type {GraphDataView, GPUCommandGraph, GPUCommandNode} from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -166,7 +162,14 @@ export function createTerrainValidityMask<Parameters>(
   if (!validity) {
     return {values: props.values, nodes: []};
   }
-  const masked = createTransientView(graph, `${props.id}-masked`, 'float32', props.values.length);
+  const masked = createContributorTransientView(
+    graph,
+    props.operation,
+    props.id,
+    `${props.id}-masked`,
+    'float32',
+    props.values.length
+  );
   return {
     values: masked,
     nodes: [

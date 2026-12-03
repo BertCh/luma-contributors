@@ -39,6 +39,19 @@ export const PARTICLE_FOOTPRINT_TIME_QUANTA = 65536;
 /** Number of float32 rows written by the parameter packer. */
 export const GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH = 7;
 
+/** Direct parameter words followed by the maximum position error in pixels. */
+export const GPU_PARTICLE_FOOTPRINT_COMPOSITION_PARAMETER_LENGTH =
+  GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH + 1;
+
+/** Bounds the combined float32x2 short maps and per-particle scratch to a core storage binding. */
+export const GPU_PARTICLE_FOOTPRINT_MAXIMUM_COMPOSITION_ROWS = getCoreBindingElementLimit(8);
+
+/** @internal Four float32x2 rows hold position, Jacobian columns, error and validity. */
+export const PARTICLE_FOOTPRINT_COMPOSITION_ROWS_PER_PARTICLE = 4;
+
+/** @internal Index in the shared counter buffer of the number of resolved direct fallbacks. */
+export const PARTICLE_FOOTPRINT_COMPOSITION_FALLBACK_COUNTER = 5;
+
 // Require a normal half-step and leave headroom for all releases' dwell in one cell.
 const MINIMUM_TIME_STEP = 2 ** -125;
 const MAXIMUM_TIME_STEP = 2 ** 127 / (GPU_PARTICLE_FOOTPRINT_MAXIMUM_VISITS + 1);
@@ -54,6 +67,12 @@ export type GPUParticleFootprintParameterSettings = {
   /** Fixed interval between consecutive velocity slices in ticks. */
   sliceSpacing: number;
 };
+
+export type GPUParticleFootprintCompositionParameterSettings =
+  GPUParticleFootprintParameterSettings & {
+    /** Maximum trajectory discrepancy from direct RK2, measured in the raster pixel max norm. */
+    maximumError: number;
+  };
 
 /**
  * Packs `[timeStep, releaseTime, sliceSpacing, inverseColumnX, inverseColumnY,
@@ -85,6 +104,31 @@ export function getGPUParticleFootprintParameterValues(
   );
   const inverse = getParticleFootprintInverseAxes(operation, settings.affine);
   destination.set([timeStep, releaseTime, sliceSpacing, ...inverse]);
+  return destination;
+}
+
+/** Packs the seven direct-route words followed by the float32 composition error budget. */
+export function getGPUParticleFootprintCompositionParameterValues(
+  settings: GPUParticleFootprintCompositionParameterSettings,
+  destination = new Float32Array(GPU_PARTICLE_FOOTPRINT_COMPOSITION_PARAMETER_LENGTH)
+): Float32Array {
+  const operation = PARTICLE_FOOTPRINT_OPERATION;
+  validateRequirement(
+    operation,
+    destination.length >= GPU_PARTICLE_FOOTPRINT_COMPOSITION_PARAMETER_LENGTH,
+    `composition parameters destination must hold at least ${GPU_PARTICLE_FOOTPRINT_COMPOSITION_PARAMETER_LENGTH} float32 rows`
+  );
+  const maximumError = settings.maximumError;
+  const packedMaximumError = Math.fround(maximumError);
+  validateRequirement(
+    operation,
+    maximumError >= 0 &&
+      (maximumError === 0 || packedMaximumError >= MINIMUM_NORMAL_FLOAT32) &&
+      packedMaximumError <= GPU_PARTICLE_FOOTPRINT_MAXIMUM_GRID_AXIS,
+    `maximumError must be zero or in [${MINIMUM_NORMAL_FLOAT32}, ${GPU_PARTICLE_FOOTPRINT_MAXIMUM_GRID_AXIS}] after float32 rounding`
+  );
+  getGPUParticleFootprintParameterValues(settings, destination);
+  destination[GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH] = packedMaximumError;
   return destination;
 }
 

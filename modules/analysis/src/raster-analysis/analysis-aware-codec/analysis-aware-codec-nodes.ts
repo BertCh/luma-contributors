@@ -16,10 +16,12 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  createFillNode,
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPURasterBlockCodec} from '../block-codec/index';
+import {GPURasterBlockCompressedStatistics} from '../block-compressed-statistics/index';
 import type {AnalysisAwareCodecCandidatePlan} from './analysis-aware-codec-candidates';
 import {
   ANALYSIS_AWARE_CODEC_SELECT_WGSL,
@@ -57,25 +59,14 @@ export function getAnalysisAwareCodecNodes<Parameters>(
   const {nodes, result: reference} = getTaskNodes(graph, `${id}-reference`, grid, band, task);
   for (const [index, candidate] of candidates.entries()) {
     const candidateId = candidate.id;
+    const codecComplete = candidate.kind === 'uncompressed' ? undefined : candidate.complete;
     let result = reference;
-    let codecComplete: WordView | undefined;
-    if (candidate.kind !== 'uncompressed') {
-      let decodedBand: GPURasterBufferBand<'float32'>;
-      if (candidate.kind === 'bc4') {
-        const roundTrip = getBlockRoundTripNodes(
-          graph,
-          candidate,
-          grid,
-          band,
-          task.copyRaster === true
-        );
-        nodes.push(...roundTrip.nodes);
-        decodedBand = roundTrip.band;
-      } else {
-        decodedBand = candidate.band;
-        codecComplete = candidate.complete;
-      }
-      const decoded = getTaskNodes(graph, `${candidateId}-task`, grid, decodedBand, task);
+    if (candidate.kind === 'bc4') {
+      const evaluated = getBlockCodecTaskNodes(graph, candidate, grid, band, task);
+      nodes.push(...evaluated.nodes);
+      result = evaluated.result;
+    } else if (candidate.kind === 'decoded') {
+      const decoded = getTaskNodes(graph, `${candidateId}-task`, grid, candidate.band, task);
       nodes.push(...decoded.nodes);
       result = decoded.result;
     }
@@ -250,13 +241,13 @@ function getTaskNodes<Parameters>(
   return {nodes: [...nodes], result};
 }
 
-function getBlockRoundTripNodes<Parameters>(
+function getBlockCodecTaskNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   candidate: Extract<AnalysisAwareCodecCandidatePlan, {kind: 'bc4'}>,
   grid: Readonly<GPURasterMetadata>,
   band: GPURasterBufferBand<'float32'>,
-  copyRaster: boolean
-): {nodes: readonly GPUCommandNode<Parameters>[]; band: GPURasterBufferBand<'float32'>} {
+  task: GPUAnalysisAwareCodecTask
+): {nodes: GPUCommandNode<Parameters>[]; result: GPUAnalysisAwareCodecTaskResult} {
   const {id, layout} = candidate;
   const compressed = createTransientView(
     graph,
@@ -270,7 +261,26 @@ function getBlockRoundTripNodes<Parameters>(
     'float32',
     layout.blockCount
   );
-  const usage = Buffer.STORAGE | (copyRaster ? Buffer.COPY_SRC : 0);
+  const encoder = new GPURasterBlockCodec({
+    id: `${id}-encode`,
+    mode: 'encode',
+    grid,
+    band,
+    output: {compressed, maximumError}
+  });
+  const encodeNodes = encoder.getCommandNodes(graph);
+  if (task.compressedFocal !== undefined) {
+    const evaluated = getCompressedFocalTaskNodes(
+      graph,
+      `${id}-task`,
+      grid,
+      {compressed, maximumError},
+      layout.cellCount,
+      task.compressedFocal
+    );
+    return {nodes: [...encodeNodes, ...evaluated.nodes], result: evaluated.result};
+  }
+  const usage = Buffer.STORAGE | (task.copyRaster === true ? Buffer.COPY_SRC : 0);
   const values = createTransientView(graph, `${id}-decoded`, 'float32', layout.cellCount, usage);
   const validity = createTransientView(
     graph,
@@ -279,13 +289,6 @@ function getBlockRoundTripNodes<Parameters>(
     layout.cellCount,
     usage
   );
-  const encoder = new GPURasterBlockCodec({
-    id: `${id}-encode`,
-    mode: 'encode',
-    grid,
-    band,
-    output: {compressed, maximumError}
-  });
   const decoder = new GPURasterBlockCodec({
     id: `${id}-decode`,
     mode: 'decode',
@@ -293,9 +296,63 @@ function getBlockRoundTripNodes<Parameters>(
     compressed,
     output: {values, validity}
   });
+  const decodeNodes = decoder.getCommandNodes(graph);
+  const decoded = getTaskNodes(
+    graph,
+    `${id}-task`,
+    grid,
+    {id: band.id, format: 'float32', storage: {kind: 'buffer', values}, validity},
+    task
+  );
   return {
-    nodes: [...encoder.getCommandNodes(graph), ...decoder.getCommandNodes(graph)],
-    band: {id: band.id, format: 'float32', storage: {kind: 'buffer', values}, validity}
+    nodes: [...encodeNodes, ...decodeNodes, ...decoded.nodes],
+    result: decoded.result
+  };
+}
+
+function getCompressedFocalTaskNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  grid: Readonly<GPURasterMetadata>,
+  encoded: {compressed: WordView; maximumError: GraphDataView<'float32'>},
+  cellCount: number,
+  {radius, statistic}: NonNullable<GPUAnalysisAwareCodecTask['compressedFocal']>
+): {nodes: GPUCommandNode<Parameters>[]; result: GPUAnalysisAwareCodecTaskResult} {
+  const output = {
+    minimum: createTransientView(graph, `${id}-minimum`, 'float32', cellCount),
+    maximum: createTransientView(graph, `${id}-maximum`, 'float32', cellCount),
+    mean: createTransientView(graph, `${id}-mean`, 'float32', cellCount),
+    maximumError: createTransientView(graph, `${id}-maximum-error`, 'float32', cellCount),
+    validCount: createTransientView(graph, `${id}-valid-count`, 'uint32', cellCount),
+    validity: createTransientView(graph, `${id}-result-validity`, 'uint32', cellCount)
+  };
+  const complete = createTransientView(graph, `${id}-result-complete`, 'uint32', 1);
+  const focal = new GPURasterBlockCompressedStatistics({
+    id: `${id}-focal`,
+    grid,
+    ...encoded,
+    mode: 'focal',
+    radius,
+    output
+  });
+  return {
+    nodes: [
+      ...focal.getCommandNodes(graph),
+      // The scan writes every row. The separate candidate certificate still gates scoring.
+      createFillNode(graph, {
+        id: `${id}-complete`,
+        operation: OPERATION,
+        view: complete,
+        type: 'u32',
+        value: '1u'
+      })
+    ],
+    result: {
+      kind: 'statistic',
+      values: output[statistic],
+      validity: output.validity,
+      status: {complete}
+    }
   };
 }
 

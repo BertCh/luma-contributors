@@ -530,7 +530,7 @@ const POINT_DENSITY_BINDING: CatalogOperationBinding = {
   declaredBehavior: [
     ...GRID_BEHAVIOR,
     'Values are per-cell statistics, not intensity per area; they change with the cell size.',
-    'Both engines bin float32-uploaded coordinates and bounds. The maximum bound belongs to the last cell, and non-finite and outside coordinates are excluded. The CPU computes exact cell edges when a finite float32 bound has magnitude at least 2^125, uses round-to-nearest float32 arithmetic for ordinary bounds and accumulates weighted sums in float64. GPU division can put an interior boundary point in an adjacent cell. Each of the four GPU bounds must have magnitude below 2^125 after rounding to float32. Rebase or rescale positions and bounds together for larger magnitudes.'
+    'Both engines bin float32-uploaded coordinates and finite ordered float32 bounds. Non-finite and outside coordinates are excluded. On a nondegenerate axis, the inclusive maximum belongs to the last cell. When an axis has an encoded endpoint of magnitude at least 2^125, both engines use exact edge comparisons for that axis and assign an interior boundary to the upper cell. On ordinary axes, the CPU rounds to nearest float32 and GPU division can put an interior boundary point in an adjacent cell. The CPU accumulates weighted sums in float64. The GPU uses the same cell keys for rectangular counts and weight sums when any endpoint reaches the threshold. Grid capacity and GPU binding limits apply.'
   ],
   limitation: 'Square cells only; no smoothing, hexagons or histogram outputs.',
   run: (inputs, values) => {

@@ -8,30 +8,41 @@ import {getPlaneMomentTransferSource} from './pointcloud-plane-transfer';
 export const POINT_CLOUD_ICP_MERGE_BLOCK_COUNT = 256;
 
 /** Centered sufficient-statistic merge: no invocation loops over the complete cloud or block set. */
-export function getPointCloudICPMergeSource(pointToPlane: boolean): string {
+export function getPointCloudICPMergeSource(
+  centeredSystem: boolean,
+  inputCount = 'readDispatchParameter(0u)',
+  additionalMoments?: {
+    stride: number;
+    declarations: string;
+    accumulateCentroid: string;
+    accumulateMoments: string;
+    publish: string;
+  }
+): string {
+  const centeredStride = additionalMoments?.stride ?? 48;
   const bounds = `let mergeBegin = index * ${POINT_CLOUD_ICP_MERGE_BLOCK_COUNT}u;
-let mergeEnd = min(mergeBegin + ${POINT_CLOUD_ICP_MERGE_BLOCK_COUNT}u, readDispatchParameter(0u));
+let mergeEnd = min(mergeBegin + ${POINT_CLOUD_ICP_MERGE_BLOCK_COUNT}u, ${inputCount});
 `;
   return (
     bounds +
-    (pointToPlane
-      ? `var system:array<f32,42>;var count=0.0;var weight=0.0;var residualSum=0.0;var centroid=vec3f(0.0);
+    (centeredSystem
+      ? `var system:array<f32,42>;var count=0.0;var weight=0.0;var residualSum=0.0;var centroid=vec3f(0.0);${additionalMoments?.declarations ?? ''}
 for(var batchIndex=mergeBegin;batchIndex<mergeEnd;batchIndex++){
- let base=batchIndex*48u;let blockWeight=readPartials(base+1u);if(!(blockWeight>0.0)){continue;}
+ let base=batchIndex*${centeredStride}u;let blockWeight=readPartials(base+1u);if(!(blockWeight>0.0)){continue;}
  count+=readPartials(base);weight+=blockWeight;residualSum+=readPartials(base+2u);
- centroid+=(vec3f(readPartials(base+45u),readPartials(base+46u),readPartials(base+47u))-centroid)*(blockWeight/weight);
+ centroid+=(vec3f(readPartials(base+45u),readPartials(base+46u),readPartials(base+47u))-centroid)*(blockWeight/weight);${additionalMoments?.accumulateCentroid ?? ''}
 }
 for(var batchIndex=mergeBegin;batchIndex<mergeEnd;batchIndex++){
- let base=batchIndex*48u;if(!(readPartials(base+1u)>0.0)){continue;}
-${getPlaneMomentTransferSource('readPartials')}
+ let base=batchIndex*${centeredStride}u;if(!(readPartials(base+1u)>0.0)){continue;}
+${getPlaneMomentTransferSource('readPartials')}${additionalMoments?.accumulateMoments ?? ''}
 }
-let outputBase = index * 48u;
+let outputBase = index * ${centeredStride}u;
 writeMoments(outputBase, count); writeMoments(outputBase + 1u, weight); writeMoments(outputBase + 2u, residualSum);
 for (var row = 0u; row < 6u; row++) {
   for (var column = 0u; column < 6u; column++) { writeMoments(outputBase + 3u + row * 6u + column, system[row * 7u + column]); }
   writeMoments(outputBase + 39u + row, system[row * 7u + 6u]);
 }
-writeMoments(outputBase + 45u, centroid.x); writeMoments(outputBase + 46u, centroid.y); writeMoments(outputBase + 47u, centroid.z);
+writeMoments(outputBase + 45u, centroid.x); writeMoments(outputBase + 46u, centroid.y); writeMoments(outputBase + 47u, centroid.z);${additionalMoments?.publish ?? ''}
 `
       : `var count=0u;var weightSum=0.0;var residualSum=0.0;var sourceMean=vec3f(0.0);var targetMean=vec3f(0.0);
 var covariance=mat3x3f(vec3f(0.0),vec3f(0.0),vec3f(0.0));

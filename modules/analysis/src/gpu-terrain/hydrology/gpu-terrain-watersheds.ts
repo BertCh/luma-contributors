@@ -15,7 +15,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {createContributorTransientView} from '../../raster-analysis/cost-distance/raster-grid-utils';
-import {validateRasterIterations} from '../../raster-analysis/cost-distance/raster-relaxation';
+import {validateIterationBudget} from '../../analysis-core/kernels/iteration-gate/index';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -111,8 +111,8 @@ export type GPUTerrainWatershedsProps = {
   /**
    * Optional pour points as cell indices (`row * width + column`). Indices outside the grid and
    * indices of invalid cells are ignored. When several points share a cell the lowest point index
-   * wins. Length is compile-time, contents per-frame. Without pour points the contributor labels
-   * drainage basins.
+   * wins. Length is compile-time, contents per-frame. An empty view selects marker labeling
+   * with no markers. Omit the view to label drainage basins.
    */
   pourPoints?: GraphDataView<'uint32'>;
   /** Caller-owned outputs. */
@@ -211,7 +211,7 @@ export class GPUTerrainWatersheds implements GPUCommandNodeProducer {
     const {id} = this;
     const {output} = props;
     const cellCount = validateRasterGrid(id, props.grid);
-    validateRasterIterations(id, 'maximumIterations', props.maximumIterations ?? 32);
+    validateIterationBudget(id, 'maximumIterations', props.maximumIterations ?? 32);
     validateTerrainFlowDirectionEncoding(id, props.directionEncoding);
     validateTerrainTracingCellView(id, 'flowDirections', props.flowDirections, 'uint32', cellCount);
     validateTerrainTracingCellView(id, 'output.labels', output.labels, 'uint32', cellCount);
@@ -233,22 +233,24 @@ export class GPUTerrainWatersheds implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    validateTerrainBindings(graph, this.id, this.props, {
-      'pointer scratch': 4 * this.props.grid.width * this.props.grid.height,
-      'gate table': getTerrainGateScratchByteLength(this.props.maximumIterations ?? 32)
-    });
     const {id, props} = this;
-    const {output} = props;
+    const {output, pourPoints} = props;
     const {width, height} = props.grid;
+    const cellCount = width * height;
+    // A supplied empty view selects marker labeling but has no storage binding.
+    const markerInput = pourPoints?.length ? pourPoints : undefined;
+    validateTerrainBindings(graph, id, {...props, pourPoints: markerInput}, {
+      'pointer scratch': 4 * cellCount,
+      'gate table': getTerrainGateScratchByteLength(props.maximumIterations ?? 32)
+    });
     validateGraphViewsBelongToGraph(id, graph, [
       props.flowDirections,
-      props.pourPoints,
+      pourPoints,
       output.labels,
       output.status?.converged,
       output.status?.iterationLimitReached,
       output.status?.iterationCount
     ]);
-    const cellCount = width * height;
     const pointer = createContributorTransientView(
       graph,
       'GPUTerrainWatersheds',
@@ -259,7 +261,7 @@ export class GPUTerrainWatersheds implements GPUCommandNodeProducer {
     );
     const nodes: GPUCommandNode<Parameters>[] = [];
     let markers: GraphDataView<'uint32'> | undefined;
-    if (props.pourPoints) {
+    if (pourPoints) {
       markers = createContributorTransientView(
         graph,
         'GPUTerrainWatersheds',
@@ -275,24 +277,28 @@ export class GPUTerrainWatersheds implements GPUCommandNodeProducer {
           view: markers,
           type: 'u32',
           value: '0xffffffffu'
-        }),
-        createWGSLKernelNode<Parameters>(graph, {
-          id: `${id}-markers-mark`,
-          operation: OPERATION,
-          variant: 'mark-pour-points',
-          bindings: [
-            {name: 'pourPoints', view: props.pourPoints, type: 'u32', access: 'read'},
-            {name: 'flowDirections', view: props.flowDirections, type: 'u32', access: 'read'},
-            {name: 'markers', view: markers, type: 'atomic<u32>', access: 'read_write'}
-          ],
-          invocationCount: props.pourPoints.length,
-          declarations: `const CELL_COUNT: u32 = ${cellCount}u;`,
-          body: `let cell = pourPoints[pourPointsOffset + index];
+        })
+      );
+      if (markerInput) {
+        nodes.push(
+          createWGSLKernelNode<Parameters>(graph, {
+            id: `${id}-markers-mark`,
+            operation: OPERATION,
+            variant: 'mark-pour-points',
+            bindings: [
+              {name: 'pourPoints', view: markerInput, type: 'u32', access: 'read'},
+              {name: 'flowDirections', view: props.flowDirections, type: 'u32', access: 'read'},
+              {name: 'markers', view: markers, type: 'atomic<u32>', access: 'read_write'}
+            ],
+            invocationCount: markerInput.length,
+            declarations: `const CELL_COUNT: u32 = ${cellCount}u;`,
+            body: `let cell = pourPoints[pourPointsOffset + index];
   if (cell < CELL_COUNT && flowDirections[flowDirectionsOffset + cell] != 0xffffffffu) {
     atomicMin(&markers[markersOffset + cell], index);
   }`
-        })
-      );
+          })
+        );
+      }
     }
     nodes.push(
       ...createTerrainFlowPointerNodes(graph, {

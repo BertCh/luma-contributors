@@ -4,7 +4,11 @@
 
 import {getDenseCholeskyWGSL} from '../../analysis-core/kernels/dense-solve-wgsl';
 import {SMALLEST_SYMMETRIC_EIGEN_2_WGSL} from '../../analysis-core/kernels/symmetric-eigen-wgsl';
-import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {
+  REGISTRATION_PYRAMID_FINITE_WGSL,
+  REGISTRATION_PYRAMID_GRADIENT_WGSL,
+  REGISTRATION_PYRAMID_SAMPLE_WGSL
+} from '../similarity-registration/registration-pyramid-kernels';
 import {
   DENSE_DISPLACEMENT_LINEARIZATION_WORD_COUNT,
   DENSE_DISPLACEMENT_MOMENT_WORD_COUNT
@@ -32,13 +36,7 @@ fn clampCell(position: vec2<i32>) -> vec2<i32> {
 }
 `;
 
-export const DENSE_FINITE_WGSL = /* wgsl */ `
-${IS_FINITE_VALUE_WGSL}
-fn missingValue() -> f32 {
-  var missingBits = 0x7fc00000u;
-  return bitcast<f32>(missingBits);
-}
-`;
+export const DENSE_FINITE_WGSL = REGISTRATION_PYRAMID_FINITE_WGSL;
 
 export const DENSE_UPSAMPLE_WGSL = /* wgsl */ `
 override COARSE_WIDTH: u32;
@@ -88,37 +86,12 @@ export const DENSE_MEDIAN_BODY = /* wgsl */ `
   filtered[filteredOffset + 2u * index + 1u] = values[4].y;
 `;
 
-export const DENSE_BILINEAR_WGSL = /* wgsl */ `
-fn interpolate(first: f32, second: f32, ratio: f32) -> f32 {
-  // A missing value with exactly zero interpolation weight does not invalidate the result.
-  if (ratio == 0.0) { return first; }
-  if (!isFiniteValue(first) || !isFiniteValue(second)) { return missingValue(); }
-  return mix(first, second, ratio);
-}
-
-fn sampleDenseImage(position: vec2<f32>, dimensions: vec2<u32>, movingBand: bool) -> f32 {
-  let maximum = dimensions - vec2<u32>(1u);
-  let bounded = clamp(position, vec2<f32>(0.0), vec2<f32>(maximum));
-  let lower = vec2<u32>(floor(bounded));
-  let upper = min(lower + vec2<u32>(1u), maximum);
-  let ratio = fract(bounded);
-  let upperRow = interpolate(
-    denseImageValue(lower.y * dimensions.x + lower.x, movingBand),
-    denseImageValue(lower.y * dimensions.x + upper.x, movingBand), ratio.x);
-  if (ratio.y == 0.0) { return upperRow; }
-  let lowerRow = interpolate(
-    denseImageValue(upper.y * dimensions.x + lower.x, movingBand),
-    denseImageValue(upper.y * dimensions.x + upper.x, movingBand), ratio.x);
-  return interpolate(upperRow, lowerRow, ratio.y);
-}
-`;
-
 export const DENSE_WARP_WGSL = /* wgsl */ `
 fn denseImageValue(index: u32, movingBand: bool) -> f32 {
   _ = movingBand;
   return moving[movingOffset + index];
 }
-${DENSE_BILINEAR_WGSL}
+${REGISTRATION_PYRAMID_SAMPLE_WGSL}
 `;
 
 export const DENSE_WARP_BODY = /* wgsl */ `
@@ -188,28 +161,25 @@ fn writeLinearization(index: u32, value: LocalLinearization) {
 }
 override INCLUDE_RESIDUAL: u32;
 
-fn warpedValue(position: vec2<i32>) -> f32 {
+fn readGradientCell(position: vec2<i32>) -> f32 {
   return warped[warpedOffset + cellIndex(position)];
 }
+
+${REGISTRATION_PYRAMID_GRADIENT_WGSL}
 
 fn linearize(index: u32) -> LocalLinearization {
   let position = cellPosition(index);
   let referenceValue = reference[referenceOffset + index];
   let movingCenter = warped[warpedOffset + index];
-  let before = clampCell(position - vec2<i32>(1));
-  let after = clampCell(position + vec2<i32>(1));
-  let top = warpedValue(vec2<i32>(position.x, before.y));
-  let bottom = warpedValue(vec2<i32>(position.x, after.y));
-  let left = warpedValue(vec2<i32>(before.x, position.y));
-  let right = warpedValue(vec2<i32>(after.x, position.y));
+  let stencil = getRegistrationGradientStencil(position, vec2<i32>(i32(WIDTH), i32(HEIGHT)));
   if (!(isFiniteValue(referenceValue) && isFiniteValue(movingCenter) &&
-      isFiniteValue(top) && isFiniteValue(bottom) &&
-      isFiniteValue(left) && isFiniteValue(right))) {
+      isRegistrationGradientValid(stencil))) {
     return LocalLinearization(vec2<f32>(0.0), 0.0, 0.0, 0);
   }
   // Scale operands before subtracting or multiplying. Keeping their magnitudes within 2^32
   // leaves headroom for the flow-weighted error and for accumulating normal products.
-  var magnitude = max(max(abs(top), abs(bottom)), max(abs(left), abs(right)));
+  let absolute = abs(stencil.neighbors);
+  var magnitude = max(max(absolute.x, absolute.y), max(absolute.z, absolute.w));
   if (INCLUDE_RESIDUAL != 0u) {
     magnitude = max(magnitude, max(abs(referenceValue), abs(movingCenter)));
   }
@@ -219,13 +189,11 @@ fn linearize(index: u32) -> LocalLinearization {
     exponent = frexp(magnitude).exp - 32;
     scale = ldexp(1.0, -exponent);
   }
-  let rowGradient = (bottom * scale - top * scale) / f32(after.y - before.y);
-  let columnGradient = (right * scale - left * scale) / f32(after.x - before.x);
+  let gradient = getRegistrationGradient(stencil, scale).yx;
   // A flat cell carries valid support without imposing a scale on its neighbors.
-  if (rowGradient == 0.0 && columnGradient == 0.0) {
+  if (gradient.x == 0.0 && gradient.y == 0.0) {
     return LocalLinearization(vec2<f32>(0.0), 0.0, 1.0, 0);
   }
-  let gradient = vec2<f32>(rowGradient, columnGradient);
   var error = 0.0;
   if (INCLUDE_RESIDUAL != 0u) {
     let flowAddress = flowOffset + 2u * index;

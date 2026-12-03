@@ -50,22 +50,33 @@ export function quantizeRingVertexCoordinate(value: number, tolerance: number): 
 export function getRingQuantizerWGSL(
   toleranceLiteral: string,
   atomicCounters: boolean,
-  extentIndex: number
+  extentIndex: number,
+  quarterExtentIndex?: number,
+  rawEndpointWords = false
 ): string {
   const tolerance = Float32Array.of(Number(toleranceLiteral));
   const toleranceBits = new Uint32Array(tolerance.buffer)[0] & 0x7fffffff;
-  const load = atomicCounters
-    ? `atomicLoad(&counters[countersOffset + ${extentIndex}u])`
-    : `counters[countersOffset + ${extentIndex}u]`;
+  const load = (index: number) =>
+    atomicCounters
+      ? `atomicLoad(&counters[countersOffset + ${index}u])`
+      : `counters[countersOffset + ${index}u]`;
+  const defaultTolerance = `ringFrameExtent() * ${GPU_RING_DEFAULT_TOLERANCE_SCALE}`;
+  const resolvedTolerance = quarterExtentIndex === undefined
+    ? defaultTolerance
+    : `max(${defaultTolerance}, bitcast<f32>(${load(quarterExtentIndex)}) * ${4 * GPU_RING_DEFAULT_TOLERANCE_SCALE})`;
+  const origin = rawEndpointWords
+    ? 'vec2f(bitcast<f32>(endpoints[endpointsOffset]), bitcast<f32>(endpoints[endpointsOffset + 1u]))'
+    : 'vec2f(endpoints[endpointsOffset], endpoints[endpointsOffset + 1u])';
   return `${IS_FINITE_VALUE_WGSL}
 const TOLERANCE_BITS: u32 = ${toleranceBits}u;
 const CELL_BIAS: u32 = ${CELL_BIAS}u;
 // Kept for the ring assembly and contact-peeling callers' shared signature.
-fn ringOrigin() -> vec2f { return vec2f(endpoints[endpointsOffset], endpoints[endpointsOffset + 1u]); }
-fn ringFrameExtent() -> f32 { return bitcast<f32>(${load}); }
+fn ringOrigin() -> vec2f { return ${origin}; }
+fn ringFrameExtent() -> f32 { return bitcast<f32>(${load(extentIndex)}); }
+fn ringDefaultTolerance() -> f32 { return ${resolvedTolerance}; }
 fn ringCellToleranceBits() -> u32 {
   if (TOLERANCE_BITS != 0u) { return TOLERANCE_BITS; }
-  return bitcast<u32>(ringFrameExtent() * ${GPU_RING_DEFAULT_TOLERANCE_SCALE});
+  return bitcast<u32>(ringDefaultTolerance());
 }
 fn ringQuantize(value: f32, _origin: f32) -> u32 {
   let bits = bitcast<u32>(value);

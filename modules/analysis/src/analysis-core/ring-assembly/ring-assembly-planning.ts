@@ -9,6 +9,7 @@ import {
 } from '../kernels/gpu-contributor-utils';
 import {getOutputViews} from './ring-output-validation';
 import {RING_SHELL_RECORD_WORDS} from './ring-shell-index';
+import {RING_COUNTER_WORDS} from './ring-wide-arithmetic-wgsl';
 
 /** Validates every assembler scratch binding before graph mutation. @internal */
 export function getRingAssemblyPlan<Parameters>(
@@ -40,7 +41,7 @@ export function getRingAssemblyPlan<Parameters>(
   };
   // Endpoint storage bounds per-segment sort/scan words. Ring words can be wider when callers
   // reserve more output rings than input segments; include every fixed/derived allocation.
-  validateScratch('ring counters scratch', 6 * Uint32Array.BYTES_PER_ELEMENT);
+  validateScratch('ring counters scratch', RING_COUNTER_WORDS * Uint32Array.BYTES_PER_ELEMENT);
   validateScratch('segment word scratch', segments * Uint32Array.BYTES_PER_ELEMENT);
   validateScratch('ring word scratch', ringCapacity * Uint32Array.BYTES_PER_ELEMENT);
   if (output.ringShells || output.polygons) {

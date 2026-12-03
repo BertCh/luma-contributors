@@ -181,7 +181,22 @@ parameters.write(getGPUColumnQuantilesParameterValues({
     summary:
       'Choropleth class breaks on the GPU every frame: equal interval, quantile, natural breaks and more.',
     explanation:
-      'Classifies a column for a map without reading data back. Switch among compiled methods per frame. Approximate natural breaks returns zero classes for nonconstant ranges containing only zero and subnormal values.',
+      'Classifies a column for a map without reading data back and switches among compiled methods per frame.',
+    interpretation: {
+      summary:
+        'The graph classifies a column for a map without reading data back. Switch among compiled methods per frame.',
+      cautions: [
+        {
+          text: 'Approximate natural breaks returns zero classes for nonconstant ranges containing only zero and subnormal values.'
+        },
+        {
+          text: 'The Kepler compute example can opt into a WebGPU worker for up to 16,384 packed finite Float32 values and 128 requested classes. Kepler resident palettes support 1–63 colors.'
+        },
+        {
+          text: 'The worker returns interior thresholds using double-single scores. Float64 scoring can yield different cuts.'
+        }
+      ]
+    },
     dataTypes: {input: ['table'], output: ['table']},
     useCases: ['classify'],
     domains: ['cartography', 'spatial-statistics'],
@@ -2647,6 +2662,110 @@ graph.add(new GPUKeyLookup({
     maturity: 'stable'
   },
   {
+    id: 'as-of-join',
+    symbol: 'GPUAsOfJoin',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Ordered As-of Join',
+    summary: 'Finds the latest eligible right timestamp at or before each left timestamp on the GPU.',
+    explanation:
+      'Use shared-unit float32 ticks or signed Int64 words, with optional groups and inclusive tolerance. Sort eligible right times within each group; the last eligible duplicate wins. Keep each side within 2,147,483,616 rows and device buffer and binding limits.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['relate'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'leftTimestamps',
+        type: "GraphDataView<'float32' | 'uint32x2'>",
+        required: true,
+        description: 'Relative float32 ticks or signed Int64 words, low word first.'
+      },
+      {
+        name: 'rightTimestamps',
+        type: "GraphDataView<'float32' | 'uint32x2'>",
+        required: true,
+        description: 'Same format and epoch as the left. Sort eligible times within each group.'
+      },
+      {
+        name: 'leftGroupIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Supply together with rightGroupIds. 0xffffffff denotes a missing group.'
+      },
+      {
+        name: 'rightGroupIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Matching group IDs for right rows. Groups can interleave.'
+      },
+      {
+        name: 'leftMask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero marks excluded left rows, including null Int64 times.'
+      },
+      {
+        name: 'rightMask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero marks excluded right rows, including null Int64 times.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32' | 'uint32'>",
+        description: 'Inclusive tolerance. Use one float32 or two uint32 words. Omit for no limit.'
+      },
+      {
+        name: 'temporalContext',
+        type: 'GPUTemporalContext',
+        description: 'Common encoding, time unit and epoch for both inputs.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'rightRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Original right view row for each left row, or 0xffffffff for a miss.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a match, zero for a miss.'
+      },
+      {
+        name: 'leftIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional copy of leftSourceIds, including excluded and unmatched rows.'
+      },
+      {
+        name: 'rightIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional matched rightSourceIds, or 0xffffffff on a miss.'
+      },
+      {
+        name: 'status.count',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of left rows written, including misses.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUAsOfJoin, getGPUAsOfJoinParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
+
+// The inputs use float32 ticks. Eligible right rows are sorted within each group.
+const tolerance = new GPUParameterBuffer(device, {id: 'tolerance', format: 'float32', length: 1});
+graph.add(new GPUAsOfJoin({
+  leftTimestamps, rightTimestamps, leftGroupIds, rightGroupIds,
+  parameters: tolerance.importToGraph(graph),
+  output: {rightRows, validity, status: {count}}
+}));
+tolerance.write(getGPUAsOfJoinParameterValues(2));`,
+    preview: {
+      kind: 'time-series',
+      seed: 9112,
+      caption: 'Links connect lower query dots to earlier or equal upper timestamps.'
+    },
+    related: ['key-join', 'time-window-filter'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'calendar-buckets',
     symbol: 'GPUCalendarBuckets',
     kind: 'class',
@@ -2816,9 +2935,9 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     importPath: '@luma-contributors/analysis/dataframe-analysis',
     title: 'Streaming Window Aggregation',
     summary:
-      'Maintains exact grouped counts, sums and extrema as rows enter and leave a time window.',
+      'Maintains grouped counts, sums and extrema for signed integer or float32 observations over a moving time window.',
     explanation:
-      'Submit batches of signed 32-bit observations with Int64 times to an inclusive window. The window moves forward between resets, with bounded row storage per group. Future rows or exhausted capacity leave the last committed results in place.',
+      'Submit signed 32-bit or float32 observations with Int64 times to a forward-moving inclusive window. Float32 sums and sums of squares are rounded once, with unmasked nonfinite observations counted and skipped. A future row, exhausted capacity or float32 sum overflow preserves the last committed results.',
     dataTypes: {input: ['time-series', 'table'], output: ['table']},
     useCases: ['summarize'],
     domains: ['data-engineering', 'urban'],
@@ -2831,9 +2950,9 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       },
       {
         name: 'values',
-        type: "GraphDataView<'sint32'>",
+        type: "GraphDataView<'sint32'> | GraphDataView<'float32'>",
         required: true,
-        description: 'Signed 32-bit observations aligned with timestamps.'
+        description: 'Signed 32-bit or float32 observations aligned with timestamps.'
       },
       {
         name: 'batchRowCounts',
@@ -2876,21 +2995,29 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       {name: 'count', type: "GraphDataView<'uint32'>", description: 'Retained rows per group.'},
       {
         name: 'sum',
-        type: "GraphDataView<'uint32x3'>",
-        description: 'Exact signed 96-bit sum per group, low word first.'
+        type: "GraphDataView<'uint32x3'> | GraphDataView<'float32'>",
+        description: 'Signed 96-bit integer sum, low word first, or a once-rounded float32 sum.'
       },
       {
         name: 'sumOfSquares',
-        type: "GraphDataView<'uint32x3'>",
-        description: 'Exact unsigned 96-bit sum of squares per group, low word first.'
+        type: "GraphDataView<'uint32x3'> | GraphDataView<'float32'>",
+        description: 'Unsigned 96-bit or once-rounded float32 sum of squares per group.'
       },
-      {name: 'minimum', type: "GraphDataView<'sint32'>", description: 'Smallest retained value.'},
-      {name: 'maximum', type: "GraphDataView<'sint32'>", description: 'Largest retained value.'},
+      {
+        name: 'minimum',
+        type: "GraphDataView<'sint32'> | GraphDataView<'float32'>",
+        description: 'Smallest retained value in the observation format.'
+      },
+      {
+        name: 'maximum',
+        type: "GraphDataView<'sint32'> | GraphDataView<'float32'>",
+        description: 'Largest retained value in the observation format.'
+      },
       {name: 'validity', type: "GraphDataView<'uint32'>", description: 'One for a nonempty group.'},
       {
         name: 'status',
-        type: 'GPUStreamingWindowAggregationStatus',
-        description: 'Scalar complete, candidateOverflow and input validity flags.'
+        type: 'GPUStreamingWindowAggregationStatus | GPUStreamingWindowAggregationFloatStatus',
+        description: 'Float32 adds invalidCount and sumOverflow to the shared status flags.'
       }
     ],
     example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
@@ -3870,7 +3997,21 @@ parameters.write(getGPUSpatialCorrelogramParameterValues({
     summary:
       'Exact 3D radius neighborhoods with nearest-k capacity, optional grid acceleration and observable truncation.',
     explanation:
-      'Find the full radius population and retain up to 64 nearest neighbors per query, or 256 with cooperative-wide. Indexed wide search requires finite float32 grid-relative offsets. Existing shape and filtering consumers accept up to 64 slots per query.',
+      'Count all neighbors within the inclusive radius and retain up to 64 nearest neighbors per query, or 256 with cooperative-wide. All three indexed strategies accept both finite float32 endpoints within the half-open grid.',
+    interpretation: {
+      summary:
+        'The count includes every neighbor within the inclusive radius. The retained list holds up to 64 nearest neighbors per query, or 256 with `cooperative-wide`.',
+      cautions: [
+        {text: 'Existing shape and filtering consumers accept up to 64 slots per query.'},
+        {
+          text: 'All three indexed strategies accept both finite float32 endpoints within the half-open grid. Queries below its origin report invalid-query status when supplied.'
+        },
+        {
+          text: 'The grid allows up to 2^24 cells per axis and 4,294,967,294 total cells, subject to storage binding limits.'
+        },
+        {text: 'Without a grid, work is limited to 2^27 query-point pairs.'}
+      ]
+    },
     dataTypes: {input: ['point-cloud'], output: ['table']},
     useCases: ['index', 'relate'],
     domains: ['three-d'],
@@ -4926,6 +5067,117 @@ graph.add(new GPUPointCloudSMRF({
     maturity: 'stable'
   },
   {
+    id: 'pointcloud-cloth-ground',
+    symbol: 'GPUPointCloudClothGround',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'Cloth Ground Filter',
+    summary: 'Classifies point-cloud ground returns and reports convergence or sweep budget exhaustion.',
+    explanation:
+      'Relaxes a four-neighbor cloth over inverted cell minima and compares each return with its containing cell. Packed planar XYZ needs calibrated positive-up Z with magnitude at most 2^120 and finite float32 XY offsets. Steep slopes, gaps, low outliers and float32 resolution can affect labels, and real-scene calibration remains open.',
+    dataTypes: {input: ['point-cloud'], output: ['point-cloud', 'terrain']},
+    useCases: ['classify', 'transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed XYZ with at most 1,431,655,743 rows before device binding limits.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'An aligned mask that excludes zero rows.'
+      },
+      {
+        name: 'grid',
+        type: "Pick<PointCloudRasterGrid, 'width' | 'height' | 'rowDirection'>",
+        required: true,
+        description: 'Fixed dimensions and row order. Axes ≤ 2^24 cells and total ≤ 2^32 − 2.'
+      },
+      {
+        name: 'gridParameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Four float32 words for the live XY origin and positive square-cell size.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Four words for gravityStep, stiffness, convergenceTolerance and threshold.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '128',
+        description: 'Sweep budget from 0 to 256. Exhaustion leaves labels provisional.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointCloudClothGroundOutput',
+        required: true,
+        description: 'Caller-owned cell, source-row and scalar views. Device binding limits apply.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'groundSurface',
+        type: "GraphDataView<'float32'>",
+        description: 'One terrain height per cell in the input datum.'
+      },
+      {
+        name: 'groundMask',
+        type: "GraphDataView<'uint32'>",
+        description: 'One flag per source row. The containing-cell threshold is inclusive.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One flag per source row admitted and classified, even on budget exit.'
+      },
+      {
+        name: 'status',
+        type: 'GPUPointCloudClothGroundStatus',
+        description: 'Five scalar views for completeness, convergence, sweeps, budget and estimate.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  getGPUPointCloudClothGroundParameterValues, getGPUPointCloudGridParameterValues,
+  GPUPointCloudClothGround, GPU_POINT_CLOUD_CLOTH_GROUND_PARAMETER_LENGTH,
+  GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/pointcloud-analysis';
+
+const clothParameters = new GPUParameterBuffer(device, {
+  id: 'cloth', format: 'float32', length: GPU_POINT_CLOUD_CLOTH_GROUND_PARAMETER_LENGTH,
+  values: getGPUPointCloudClothGroundParameterValues({threshold: 0.5})
+});
+const gridParameters = new GPUParameterBuffer(device, {
+  id: 'cloth-grid', format: 'float32', length: GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH,
+  values: getGPUPointCloudGridParameterValues({origin: [0, 0], cellSize: 1})
+});
+// groundSurface has 1024 rows. groundMask and validity align with positions.
+// Supply all five one-word status views on the same graph.
+graph.add(new GPUPointCloudClothGround({
+  positions, grid: {width: 32, height: 32},
+  gridParameters: gridParameters.importToGraph(graph),
+  parameters: clothParameters.importToGraph(graph),
+  output: {groundSurface, groundMask, validity, status: {
+    complete, converged, iterationCount, iterationLimitReached, approximation
+  }}
+}));`,
+    preview: {
+      kind: 'terrain',
+      seed: 15105,
+      caption: 'Cloth terrain and labels on a synthetic slope with a roof.'
+    },
+    related: ['pointcloud-smrf', 'pointcloud-ground', 'pointcloud-ground-height'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'pointcloud-icp',
     symbol: 'GPUPointCloudICP',
     kind: 'class',
@@ -4934,7 +5186,27 @@ graph.add(new GPUPointCloudSMRF({
     summary:
       'Aligns two point clouds with rigid ICP, with options for partial overlap and coarse initialization.',
     explanation:
-      'Matches nearest points within `maximumDistance` and refines a rigid pose with point-to-point or point-to-plane ICP. For partial overlap, fit a fixed fraction of source rows with unweighted point-to-point ICP, or use Huber or Tukey weights on the ordinary route. The optional sampled pose search can miss overlap or select an ambiguous pose.',
+      'Matches nearest points within an inclusive cutoff and refines a rigid pose with point-to-point, point-to-plane or generalized ICP in 1–100 iterations. Generalized ICP fits a covariance-weighted residual and supports optional Huber or Tukey weights. The optional target grid accepts both finite float32 endpoints.',
+    interpretation: {
+      summary:
+        'The rigid fit uses 1–100 point-to-point, point-to-plane or generalized iterations and depends on the conditioning of the float32 positions.',
+      cautions: [
+        {
+          text: 'The optional half-open target grid accepts both finite float32 endpoints and accounts for cancellation in the inclusive distance cutoff.'
+        },
+        {
+          text: 'The grid allows up to 2^24 cells per axis and 4,294,967,294 total cells, subject to storage binding limits.'
+        },
+        {text: 'Without a grid, work is limited to 2^27 source-target pairs.'},
+        {
+          text: 'For partial overlap, fit a fixed fraction of source rows with unweighted point-to-point ICP, or use Huber or Tukey weights on the ordinary route.'
+        },
+        {text: 'The optional sampled pose search can miss overlap or select an ambiguous pose.'},
+        {
+          text: 'Generalized ICP uses up to 100 scratch bytes per source row and supports at most 16,777,216 source rows and 715,827,872 target rows, subject to device limits.'
+        }
+      ]
+    },
     dataTypes: {input: ['point-cloud'], output: ['table']},
     useCases: ['detect-change', 'transform'],
     domains: ['three-d', 'remote-sensing'],
@@ -4959,20 +5231,19 @@ graph.add(new GPUPointCloudSMRF({
       },
       {
         name: 'metric',
-        type: "'point-to-point' | 'point-to-plane'",
+        type: "'point-to-point' | 'point-to-plane' | 'generalized'",
         default: "'point-to-point'",
-        description: 'Point-to-plane ICP requires a targetNormals view.'
+        description: 'Point-to-plane needs normals. Generalized ICP needs both covariance views.'
       },
       {
-        name: 'overlapRatio',
-        type: 'number',
-        description: 'Fixed source fraction in (0, 1] for unweighted point-to-point ICP.'
+        name: 'sourceCovariance',
+        type: "GraphDataView<'float32'>",
+        description: 'Six covariance words per source point, ordered xx, xy, xz, yy, yz, zz.'
       },
       {
-        name: 'globalAlignment',
-        type: 'boolean',
-        default: 'false',
-        description: 'Try bounded PCA and four-point poses before local ICP.'
+        name: 'targetCovariance',
+        type: "GraphDataView<'float32'>",
+        description: 'Six covariance words per target point, ordered as in sourceCovariance.'
       },
       {name: 'maximumIterations', type: 'number', description: 'Iteration budget.'},
       {
@@ -5001,7 +5272,7 @@ graph.add(new GPUPointCloudSMRF({
       {
         name: 'status',
         type: "GraphDataView<'uint32'>",
-        description: 'Codes 0–4 for convergence, budget, support, degeneracy or eigensolve.'
+        description: 'Codes 0–4 report fit status. Code 5 reports invalid covariance.'
       },
       {
         name: 'globalAlignment',

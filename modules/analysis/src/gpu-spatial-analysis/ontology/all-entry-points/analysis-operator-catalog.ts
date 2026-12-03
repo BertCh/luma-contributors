@@ -309,7 +309,12 @@ export function queryGPUAnalysisOperators(
   return ALL_OPERATORS.filter(operator => {
     if (!query.includeHelpers && operator.role === 'helper') return false;
     if (query.package && operator.package !== query.package) return false;
-    if (query.tier && operator.tier !== query.tier) return false;
+    if (
+      query.tier &&
+      operator.tier !== query.tier &&
+      !operator.routes?.some(route => route.tier === query.tier)
+    )
+      return false;
     if (query.readback && operator.readback !== query.readback) return false;
     if (query.dimensionality && operator.dimensionality !== query.dimensionality) return false;
     if (query.primaryCapability && operator.primaryCapability !== query.primaryCapability)

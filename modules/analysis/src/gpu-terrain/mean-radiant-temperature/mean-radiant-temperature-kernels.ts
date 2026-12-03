@@ -7,7 +7,10 @@ import {
   IS_FINITE_VALUE_WGSL
 } from '../../analysis-core/kernels/wgsl-common';
 import {
+  DIRECTIONAL_SURFACE_ROW_COUNT,
+  DIRECTIONAL_SURFACE_WORDS_PER_ROW,
   MAXIMUM_IRRADIANCE,
+  MAXIMUM_TEMPERATURE_KELVIN,
   MEAN_RADIANT_TEMPERATURE_FIELDS
 } from './mean-radiant-temperature-parameters';
 
@@ -48,21 +51,135 @@ fn storeTemperature(index: u32, temperature: f32, validity: u32) {
 }
 `;
 
+const DIRECTIONAL_LONGWAVE_WGSL = /* wgsl */ `
+  let firstPanelWord = directionalValuesOffset +
+    index * ${DIRECTIONAL_SURFACE_ROW_COUNT * DIRECTIONAL_SURFACE_WORDS_PER_ROW}u;
+  let downwardTemperatureKelvin =
+    directionalValues[firstPanelWord + ${(DIRECTIONAL_SURFACE_ROW_COUNT - 1) * DIRECTIONAL_SURFACE_WORDS_PER_ROW}u];
+  if (!isInRange(downwardTemperatureKelvin, 0.0, ${MAXIMUM_TEMPERATURE_KELVIN}.0)) {
+    storeTemperature(index, invalidTemperature, 0u);
+    return;
+  }
+  let skyLongwave = thermalEmission(skyTemperatureKelvin, skyEmissivity);
+  let groundLongwave = thermalEmission(downwardTemperatureKelvin, groundEmissivity);
+  // All of the down panel and half of each cardinal panel see the lower hemisphere.
+  let lowerHemisphereWeight = VERTICAL_WEIGHT + 2.0 * CARDINAL_WEIGHT;
+  var weightedLongwave = lowerHemisphereWeight * groundLongwave;
+  var upwardSkyFraction = 0.0;
+  var upwardObstructionReflectance = 0.0;
+  var weightedCardinalSkyFraction = 0.0;
+  var weightedObstructionReflectance = 0.0;
+  for (var panel = 0u; panel < ${DIRECTIONAL_SURFACE_ROW_COUNT - 1}u; panel += 1u) {
+    let panelWord = firstPanelWord + panel * ${DIRECTIONAL_SURFACE_WORDS_PER_ROW}u;
+    let terrainFraction = directionalValues[panelWord];
+    let buildingFraction = directionalValues[panelWord + 1u];
+    let terrainTemperatureKelvin = directionalValues[panelWord + 2u];
+    let buildingTemperatureKelvin = directionalValues[panelWord + 3u];
+    let isUpward = panel == 0u;
+    let upperHemisphereFraction = select(0.5, 1.0, isUpward);
+    if (!isInRange(terrainFraction, 0.0, upperHemisphereFraction) ||
+        !isInRange(buildingFraction, 0.0, upperHemisphereFraction) ||
+        (terrainFraction > 0.0 && !isInRange(terrainTemperatureKelvin, 0.0, ${MAXIMUM_TEMPERATURE_KELVIN}.0)) ||
+        (buildingFraction > 0.0 && !isInRange(buildingTemperatureKelvin, 0.0, ${MAXIMUM_TEMPERATURE_KELVIN}.0))) {
+      storeTemperature(index, invalidTemperature, 0u);
+      return;
+    }
+    // Adding the fractions can round an overfill down to the panel limit. If the larger
+    // fraction is at least half the limit, subtracting it from the limit is exact.
+    // Otherwise both fractions fit in the panel.
+    let largerObstructionFraction = max(terrainFraction, buildingFraction);
+    let smallerObstructionFraction = min(terrainFraction, buildingFraction);
+    let remainingPanelFraction = upperHemisphereFraction - largerObstructionFraction;
+    if (smallerObstructionFraction > remainingPanelFraction) {
+      storeTemperature(index, invalidTemperature, 0u);
+      return;
+    }
+    let panelSkyFraction = remainingPanelFraction - smallerObstructionFraction;
+    let panelWeight = select(CARDINAL_WEIGHT, VERTICAL_WEIGHT, isUpward);
+    var panelLongwave = panelSkyFraction * skyLongwave;
+    if (terrainFraction > 0.0) {
+      panelLongwave += terrainFraction * thermalEmission(terrainTemperatureKelvin, groundEmissivity);
+    }
+    if (buildingFraction > 0.0) {
+      // Use open-sky irradiance for wall reflection on the upward and cardinal panels.
+      let buildingLongwave = thermalEmission(buildingTemperatureKelvin, wallEmissivity) +
+        (1.0 - wallEmissivity) * skyLongwave;
+      panelLongwave += buildingFraction * buildingLongwave;
+    }
+    weightedLongwave += panelWeight * panelLongwave;
+
+    let obstructionReflectance = terrainFraction * groundAlbedo + buildingFraction * wallAlbedo;
+    weightedObstructionReflectance += panelWeight * obstructionReflectance;
+    if (isUpward) {
+      upwardSkyFraction = panelSkyFraction;
+      upwardObstructionReflectance = obstructionReflectance;
+    } else {
+      weightedCardinalSkyFraction += CARDINAL_WEIGHT * panelSkyFraction;
+    }
+  }`;
+
+const DIRECTIONAL_REFLECTED_SHORTWAVE_WGSL = /* wgsl */ `
+    let obstructionIllumination =
+      0.5 * diffuseHorizontalIrradiance + directNormalIrradiance * horizontalSun / PI;
+    let shortwaveFromAbove =
+      horizontalShortwave + upwardObstructionReflectance * obstructionIllumination;
+    let shortwaveFromBelow = groundAlbedo * shortwaveFromAbove;
+    // Horizontal sky diffuse is already included in horizontalShortwave.
+    weightedShortwave += VERTICAL_WEIGHT * horizontalShortwave +
+      weightedCardinalSkyFraction * diffuseHorizontalIrradiance +
+      weightedObstructionReflectance * obstructionIllumination +
+      lowerHemisphereWeight * shortwaveFromBelow;`;
+
 export function getMeanRadiantTemperatureBody(
   hasHorizontalIrradiance: boolean,
   hasMaskValidity: boolean,
   maskNoDataValue: number | undefined,
-  terrainOnly: boolean
+  terrainOnly: boolean,
+  hasDirectionalSurfaces = false
 ): string {
-  const fields = MEAN_RADIANT_TEMPERATURE_FIELDS.flatMap(([name, minimum, maximum], lane) =>
-    terrainOnly && name.startsWith('wall') ? [] : [{name, minimum, maximum, lane}]
-  );
+  const fields = MEAN_RADIANT_TEMPERATURE_FIELDS.flatMap(([name, minimum, maximum], lane) => {
+    const uniformTemperature =
+      name === 'groundTemperatureKelvin' || name === 'wallTemperatureKelvin';
+    const unused = hasDirectionalSurfaces ? uniformTemperature : terrainOnly && name.startsWith('wall');
+    return unused ? [] : [{name, minimum, maximum, lane}];
+  });
   const readSettings = fields
     .map(({name, lane}) => `let ${name} = settings[settingsOffset + ${lane}u];`)
     .join('\n  ');
   const checkSettings = fields
     .map(({name, minimum, maximum}) => `!isInRange(${name}, ${minimum}.0, ${maximum}.0)`)
     .join(' ||\n      ');
+  const longwave = hasDirectionalSurfaces
+    ? DIRECTIONAL_LONGWAVE_WGSL
+    : /* wgsl */ `
+  let sideSkyFraction = getSideSkyFraction(skyFraction);
+  let sideObstructionFraction = 0.5 - sideSkyFraction;
+  let skyLongwave = thermalEmission(skyTemperatureKelvin, skyEmissivity);
+  let groundLongwave = thermalEmission(groundTemperatureKelvin, groundEmissivity);
+  let obstructionLongwave = ${
+    terrainOnly
+      ? 'groundLongwave'
+      : 'thermalEmission(wallTemperatureKelvin, wallEmissivity) + (1.0 - wallEmissivity) * skyLongwave'
+  };
+  let longwaveFromAbove = mix(obstructionLongwave, skyLongwave, skyFraction);
+  let longwaveFromSide = sideSkyFraction * skyLongwave +
+    sideObstructionFraction * obstructionLongwave + 0.5 * groundLongwave;
+  let weightedLongwave = VERTICAL_WEIGHT * (longwaveFromAbove + groundLongwave) +
+    4.0 * CARDINAL_WEIGHT * longwaveFromSide;`;
+  const reflectedShortwave = hasDirectionalSurfaces
+    ? DIRECTIONAL_REFLECTED_SHORTWAVE_WGSL
+    : /* wgsl */ `
+    // Isotropic diffuse and azimuth-mean direct illumination of an equivalent vertical surface.
+    let obstructionShortwave = ${terrainOnly ? 'groundAlbedo' : 'wallAlbedo'} *
+      (0.5 * diffuseHorizontalIrradiance + directNormalIrradiance * horizontalSun / PI);
+    let shortwaveFromAbove = horizontalShortwave + (1.0 - skyFraction) * obstructionShortwave;
+    // Eq. (4): ground reflects total downwelling shortwave, including the obstruction reflection.
+    let shortwaveFromBelow = groundAlbedo * shortwaveFromAbove;
+    let diffuseFromSide = sideSkyFraction * diffuseHorizontalIrradiance +
+      sideObstructionFraction * obstructionShortwave + 0.5 * shortwaveFromBelow;
+    weightedShortwave += VERTICAL_WEIGHT * (shortwaveFromAbove + shortwaveFromBelow) +
+      4.0 * CARDINAL_WEIGHT * diffuseFromSide;`;
+  const upwardSkyFraction = hasDirectionalSurfaces ? 'upwardSkyFraction' : 'skyFraction';
   return /* wgsl */ `
   let invalidTemperature = getQuietNaN(index);
   let building = buildingValues[buildingValuesOffset + index];
@@ -81,21 +198,7 @@ export function getMeanRadiantTemperatureBody(
     storeTemperature(index, invalidTemperature, 0u);
     return;
   }
-
-  let sideSkyFraction = getSideSkyFraction(skyFraction);
-  let sideObstructionFraction = 0.5 - sideSkyFraction;
-  let skyLongwave = thermalEmission(skyTemperatureKelvin, skyEmissivity);
-  let groundLongwave = thermalEmission(groundTemperatureKelvin, groundEmissivity);
-  let obstructionLongwave = ${
-    terrainOnly
-      ? 'groundLongwave'
-      : 'thermalEmission(wallTemperatureKelvin, wallEmissivity) + (1.0 - wallEmissivity) * skyLongwave'
-  };
-  let longwaveFromAbove = mix(obstructionLongwave, skyLongwave, skyFraction);
-  let longwaveFromSide = sideSkyFraction * skyLongwave +
-    sideObstructionFraction * obstructionLongwave + 0.5 * groundLongwave;
-  let weightedLongwave = VERTICAL_WEIGHT * (longwaveFromAbove + groundLongwave) +
-    4.0 * CARDINAL_WEIGHT * longwaveFromSide;
+${longwave}
 
   let altitude = altitudeDegrees * DEGREES_TO_RADIANS;
   let azimuth = azimuthDegrees * DEGREES_TO_RADIANS;
@@ -109,22 +212,12 @@ export function getMeanRadiantTemperatureBody(
     let horizontalShortwave = ${
       hasHorizontalIrradiance
         ? 'horizontalValues[horizontalValuesOffset + index]'
-        : 'directNormalIrradiance * visibility * max(sin(altitude), 0.0) + diffuseHorizontalIrradiance * skyFraction'
+        : `directNormalIrradiance * visibility * max(sin(altitude), 0.0) + diffuseHorizontalIrradiance * ${upwardSkyFraction}`
     };
     if (!isInRange(horizontalShortwave, 0.0, ${2 * MAXIMUM_IRRADIANCE}.0)) {
       storeTemperature(index, invalidTemperature, 0u);
       return;
-    }
-    // Isotropic diffuse and azimuth-mean direct illumination of an equivalent vertical surface.
-    let obstructionShortwave = ${terrainOnly ? 'groundAlbedo' : 'wallAlbedo'} *
-      (0.5 * diffuseHorizontalIrradiance + directNormalIrradiance * horizontalSun / PI);
-    let shortwaveFromAbove = horizontalShortwave + (1.0 - skyFraction) * obstructionShortwave;
-    // Eq. (4): ground reflects total downwelling shortwave, including the obstruction reflection.
-    let shortwaveFromBelow = groundAlbedo * shortwaveFromAbove;
-    let diffuseFromSide = sideSkyFraction * diffuseHorizontalIrradiance +
-      sideObstructionFraction * obstructionShortwave + 0.5 * shortwaveFromBelow;
-    weightedShortwave += VERTICAL_WEIGHT * (shortwaveFromAbove + shortwaveFromBelow) +
-      4.0 * CARDINAL_WEIGHT * diffuseFromSide;
+    }${reflectedShortwave}
   }
 
   // Lindberg, Holmer and Thorsson (2008), Eqs. (1)–(2), DOI 10.1007/s00484-008-0162-7.

@@ -2,20 +2,19 @@
 
 ## `GPURasterNeuralField`
 
-Fit a coordinate network to a multiband raster and evaluate it on a grid in the same planar
-coordinate frame. Import `GPURasterNeuralField` from `@luma-contributors/analysis/raster-analysis`,
-construct it with `mode: 'fit'` or `mode: 'decode'`, and add it to a `GPUCommandGraph` with
-`graph.add(producer)`. To keep the fit on the GPU, feed `output.weights` and
-`output.status.complete` to the decoder as `weights` and `fitComplete`.
+Fit a coordinate network to a multiband raster and evaluate it on a grid in the fitted frame.
+Import `GPURasterNeuralField` from `@luma-contributors/analysis/raster-analysis`, construct it
+with `mode: 'fit'` or `mode: 'decode'`, and add it to a `GPUCommandGraph` with `graph.add(producer)`.
 
 ### Model buffers and coordinates
 
-Both modes take a `model` with `bandCount`, `hiddenWidths` and `encoding`.
+Both modes take a `model` with `bandCount`, `hiddenWidths`, `encoding` and an optional
+`coordinateFrame`, which defaults to `'planar'`.
 
-- `{kind: 'fourier', frequencyCount}` encodes coordinates with interleaved cosine and sine
-  features from a fixed Gaussian basis. The optional hidden layers use tanh.
-- `{kind: 'siren'}` applies sine activations to normalized planar coordinates and requires at
-  least one hidden layer.
+- `{kind: 'fourier', frequencyCount}` encodes normalized planar coordinates with interleaved
+  cosine and sine features from a fixed Gaussian basis. The optional hidden layers use tanh.
+- `{kind: 'siren'}` applies sine activations and requires at least one hidden layer. Its input
+  is either normalized planar coordinates or a WGS84 unit vector.
 
 Both have a linear final layer. `initializeGPURasterNeuralField(model, settings)` returns
 `initialWeights`, `denseControls`, `minibatchParameters`, and `frequencies` for Fourier models.
@@ -26,10 +25,10 @@ to 0.5 cycles per normalized coordinate unit and accepts values in (0, 32]. SIRE
 limited to ±128 radians.
 
 `getGPURasterNeuralFieldLayout(model)` returns the packed buffer lengths. Each dense layer
-stores row-major weights followed by biases. Keep the trained weights, dense controls, fixed
-Fourier coefficients if present, model shape and training grid for later decoding.
+stores row-major weights followed by biases. The first unit-sphere SIREN layer reads three
+input components.
 
-Pack the six affine coefficients in `gridParameters` with
+For a planar model, pack the six affine coefficients in `gridParameters` with
 `getGPURasterNeuralFieldGridParameterValues(grid, referenceGrid)`. For fitting, omit
 `referenceGrid` to use the training grid itself. For decoding, use the destination as `grid`
 and supply the original training grid as `referenceGrid`. The affine controls row orientation,
@@ -37,6 +36,46 @@ rotation and shear. Both grids must share a CRS. Pixel-center shifts are applied
 pixels after composing the linear transforms. Cell centers lie inside the normalized training
 footprint for area and point rasters. Decode can sample outside that footprint within the
 encoding's phase limits. Reconstruction accuracy depends on the model and training samples.
+
+### Fit and decode a field on the unit sphere
+
+Set `model.encoding.kind` to `'siren'` and `model.coordinateFrame` to `'unit-sphere'`.
+Declare a grid affine whose first output is longitude and second output is WGS84 latitude,
+both in degrees. The optional grid CRS authority is `EPSG:4326` or `OGC:CRS84`. If you supply
+`spatialContext`, use `coordinateSpace: 'longitude-latitude'`, `metric: 'none'` and, if needed,
+a WGS84 datum declaration. The affine sets axis order, orientation and shear. Area grids add
+half a pixel on both axes. Point grids use the declared sample points.
+
+Call `getGPURasterNeuralFieldSphereGridParameterValues(grid)` for each fit or decode grid.
+The packer returns six float32 affine coefficients in longitude-first order and wraps the
+first center longitude into `[-180, 180)` before rounding. This preserves cell offsets even
+for large finite longitude origins. After that reduction, center longitudes must lie within
+±720 degrees and center latitudes within ±90 degrees. The shader wraps longitude before
+trigonometry and evaluates the unit vector
+`[cos(latitude) cos(longitude), cos(latitude) sin(longitude), sin(latitude)]`.
+The axes point through longitude 0 degrees, longitude 90 degrees east and the north pole,
+respectively. Both poles have zero horizontal components. A small-angle evaluation preserves
+the horizontal components near the poles. To allow for float32 affine rounding, the shader
+tolerates longitude overshoot of up to `2^-11` degrees and clamps outward latitude overshoot of
+up to `2^-14` degrees to the pole.
+
+On replay, the shader checks all six affine words for finiteness before applying the affine.
+Coefficients that contribute to an evaluated cell must have magnitude at most `2^100` degrees.
+Invalid coefficients or coordinates outside the supported angular ranges fail the evaluation.
+Check the named status before using the weights or predictions.
+
+### Reuse or store the fitted model
+
+The fit instance exposes `fittedModel`, which pairs the model shape and coordinate frame with
+the fitted weight, control and completeness views and any Fourier coefficients. Add the fit
+producer before the decode producer. After checking that `fit.fittedModel` is defined, spread
+it into the decode props and supply the destination grid, its packed `gridParameters` and
+the caller-owned decode output. A zero `fitComplete` suppresses decode.
+
+For storage, persist the model metadata with the fitted weight and control bytes and any
+Fourier coefficients. For planar storage, also persist `fittedModel.trainingGrid` and use it
+as `referenceGrid` when packing the destination grid. With the global unit-sphere frame,
+packing coordinates requires only the destination grid.
 
 ### Fit
 
@@ -100,6 +139,8 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterNeuralField
 - Packer: `getGPURasterNeuralFieldGridParameterValues(grid, referenceGrid?)`, writes the `float32` parameter view.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
   - `referenceGrid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+- Packer: `getGPURasterNeuralFieldSphereGridParameterValues(grid)`, writes the `float32` parameter view.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
 {/* /parameters */}
 
@@ -184,7 +225,36 @@ window, subject to device limits. Grid, topology, mode, view layouts, fit budget
 resolution are fixed at construction. The bound data, optimizer, error and time buffers may
 change on replay.
 
+The [reconstruction error lens](./representation-error.md#comparing-codec-size-and-error)
+compares this codec's single-update fit and decoded raster with a block codec round trip on
+the same synthetic field.
+
 {/* lens:GPURasterNeuralTileCodec */}
+
+### Neural Globe showcase
+
+The showcase fits five synthetic scalar frames on a 48 × 24 longitude–latitude grid spanning
+168° W to 168° E and 72° S to 72° N. The codec fits in planar tile coordinates with two 24 × 24
+cores, three-cell halos, three fixed Fourier frequencies, a single linear output, and up to 16
+Adam updates per tile. The first requested frame starts from a fixed initializer. Each later frame
+starts from the preceding frame's quantized tile weights with fresh Adam moments. The view plays
+discrete frames and shows source, decoded and absolute-error maps with cell samples across the
+tile seam. [Neural Globe example source](https://github.com/visgl/luma-contributors/blob/master/examples/deck/spatial-analysis-showcase/src/scenes/raster/neural-globe.scene.ts)
+
+`createNeuralGlobeFrames(device, options?)` yields CPU snapshots of the source, decoded values,
+validity, absolute error and packed model and validity words. It defaults to the full sequence
+and accepts a contiguous range via `startFrameIndex` and `frameCount`. An `AbortSignal` closes
+the iterator, with cleanup after active readbacks settle. The receiver uploads the packed words
+verbatim to a separate decode graph. An incomplete encode or decode stops publication, and the
+scene retains its last complete frame. A complete fit can use the full iteration budget.
+
+One standalone slice accounts for 204 bytes of model and validity words, dense controls and
+Fourier coefficients, compared with 4,608 bytes of float32 source values. With shared settings
+resident, the receiver uploads 168 bytes per frame. Both counts exclude grid metadata and
+container framing. RMSE and maximum absolute error describe the lossy reconstruction at source
+cell centers. The scene reports decode wall time from submission through values, validity and
+status readbacks, including preceding GPU queue delay. The host uses the live graphs for
+execution statistics, and the scene opts out of replay timing.
 
 {/* parameters: GPURasterNeuralTileCodec generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 

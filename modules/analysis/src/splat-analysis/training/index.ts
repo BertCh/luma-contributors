@@ -16,3 +16,19 @@ export {
   getGPUSplatTrainingStepWeightValues
 } from './splat-training-parameters';
 export type {GPUSplatTrainingSplat} from './splat-training-parameters';
+
+export {
+  GPUSplatTrainingProjection,
+  GPUSplatTrainingProjectionAdjoint,
+  GPU_SPLAT_TRAINING_PROJECTION_CAMERA_GRADIENT_LENGTH,
+  GPU_SPLAT_TRAINING_PROJECTION_COVARIANCE_LENGTH,
+  GPU_SPLAT_TRAINING_PROJECTION_GRADIENT_LENGTH,
+  GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS
+} from './projection/index';
+export type {
+  GPUSplatTrainingProjectionAdjointOutput,
+  GPUSplatTrainingProjectionAdjointProps,
+  GPUSplatTrainingProjectionOutput,
+  GPUSplatTrainingProjectionProps,
+  GPUSplatTrainingProjectionStatus
+} from './projection/index';

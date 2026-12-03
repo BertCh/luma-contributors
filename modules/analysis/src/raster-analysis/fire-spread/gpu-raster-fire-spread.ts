@@ -9,6 +9,8 @@ import type {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {GPURaster, type GPURasterBand, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {validateActiveSetDispatchCapacity} from '../../analysis-core/active-set/gpu-active-set';
+import {MAXIMUM_ACTIVE_SET_ROW_COUNT} from '../../analysis-core/active-set/index';
 import {
   getRasterGridGeoreference,
   validateRasterCellSizeMode,
@@ -16,6 +18,7 @@ import {
 } from '../../analysis-core/contracts/raster-grid';
 import type {
   GPUApproximationStatusPort,
+  GPUCandidateStatusPort,
   GPUIterationStatusPort
 } from '../../analysis-core/contracts/status';
 import {getGraphViewBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
@@ -42,26 +45,32 @@ import {
 } from '../raster-band-utils';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
-import {GPU_RASTER_FIRE_SPREAD_PARAMETER_LENGTH} from './fire-spread-parameters';
+import {
+  FIRE_FRONTIER_FIXED_NODE_ALLOWANCE,
+  FIRE_FRONTIER_NODES_PER_ROUND,
+  FIRE_FRONTIER_WORKGROUP_SIZE
+} from './fire-spread-frontier';
 import {getRasterFireSpreadNodes} from './fire-spread-kernels';
+import {GPU_RASTER_FIRE_SPREAD_PARAMETER_LENGTH} from './fire-spread-parameters';
 
 /** Cap graph growth to at most 1024 gated Jacobi relaxation rounds per execution. */
 export const GPU_RASTER_FIRE_SPREAD_MAXIMUM_ITERATIONS = 1024;
-
 const DEFAULT_MAXIMUM_ITERATIONS = 128;
 /** Each cell uses four scalar words in the precomputed physics binding, addressed by uint32. */
 const MAXIMUM_CELL_COUNT = 0x40000000;
-/** Covers band canonicalization, physics, seeds, gate reset and publication including approximation. */
-const FIXED_COMMAND_NODE_ALLOWANCE = 10;
+/** Covers band normalization, physics, seeds, gate reset, publication and approximation. */
+const DENSE_FIXED_NODE_ALLOWANCE = 10;
+
 const OPERATION = 'GPURasterFireSpread';
 /** The published neighborhood and texture converters dispatch in 8 × 8 workgroups. */
 const BAND_CONVERSION_WORKGROUP_SIDE = 8;
 const ITERATION_STATUS_FIELDS = ['iterationCount', 'converged', 'iterationLimitReached'] as const;
-const STATUS_FIELDS = [...ITERATION_STATUS_FIELDS, 'approximation'] as const;
+const STATUS_FIELDS = [...ITERATION_STATUS_FIELDS, 'approximation', 'candidateOverflow'] as const;
 
 /** Single-row uint32 flags. The iteration fields are required. */
 export type GPURasterFireSpreadStatus = Required<GPUIterationStatusPort> &
-  GPUApproximationStatusPort;
+  GPUApproximationStatusPort &
+  GPUCandidateStatusPort;
 
 /** Caller-owned outputs, each in a separate buffer disjoint from all inputs. */
 export type GPURasterFireSpreadOutput = {
@@ -80,16 +89,21 @@ export type GPURasterFireSpreadOutput = {
   spreadDirection: GraphDataView<'float32x2'>;
   /**
    * `iterationCount` includes the first unchanged round. `converged` certifies the discrete
-   * numerical fixed point. `iterationLimitReached` is its complement, including at zero budget.
+   * numerical fixed point. `iterationLimitReached` indicates the budget expired without
+   * convergence, including at zero budget. `candidateOverflow` reports that the compacted
+   * frontier could not fit. On overflow the last complete round is published (or just seeds),
+   * and both `converged` and `iterationLimitReached` are zero. Seed overflow is checked even at
+   * zero iterations. Dense mode writes zero for overflow.
    * Optional `approximation` is always one, since the stencil samples the continuous front.
    */
   status: GPURasterFireSpreadStatus;
 };
 
 /**
- * Compile-time: grid dimensions, cellSizeMode, stencil, maximumIterations, band metadata, and
- * view layouts/presence. Per-frame: the contents of all input views, including the ground scale
- * and scalar ellipse in parameters. Input and cell output views have exactly width * height rows.
+ * Compile-time: grid dimensions, cellSizeMode, stencil, maximumIterations, dispatchMode,
+ * frontierCapacity, band metadata, and view layouts/presence. Per-frame: the contents of all
+ * input views, including the ground scale and scalar ellipse in parameters. Input and cell output
+ * views have exactly width * height rows.
  */
 export type GPURasterFireSpreadProps = {
   id?: string;
@@ -113,6 +127,10 @@ export type GPURasterFireSpreadProps = {
   stencil?: 8 | 16;
   /** Gated relaxation rounds, 0 to 1024. Defaults to 128. Zero publishes ignitions only. */
   maximumIterations?: number;
+  /** Defaults to the original dense solver. Active-set mode supports at most 1,048,576 cells. */
+  dispatchMode?: 'whole-grid' | 'active-set';
+  /** Active-set only. Maximum distinct seeds or candidate destinations per round. Defaults to the cell count. */
+  frontierCapacity?: number;
   output: GPURasterFireSpreadOutput;
 };
 
@@ -137,6 +155,7 @@ export class GPURasterFireSpread implements GPUCommandNodeProducer {
   private readonly props: Readonly<GPURasterFireSpreadProps>;
   private readonly inputs: Readonly<Record<string, GraphDataView | undefined>>;
   private readonly outputs: Readonly<Record<string, GraphDataView | undefined>>;
+  private readonly frontierCapacity: number | undefined;
 
   constructor(input: GPURasterFireSpreadProps) {
     const captured = captureConstructionFields(input, [
@@ -151,6 +170,8 @@ export class GPURasterFireSpread implements GPUCommandNodeProducer {
       'parameters',
       'stencil',
       'maximumIterations',
+      'dispatchMode',
+      'frontierCapacity',
       'output'
     ]);
     const id = captured.id ?? 'raster-fire-spread';
@@ -190,19 +211,18 @@ export class GPURasterFireSpread implements GPUCommandNodeProducer {
       headRate,
       output: Object.freeze({...output, status})
     });
-    const cellCount = validateRasterGrid(id, grid);
-    validateMaximumCount(id, 'grid cell count', cellCount, MAXIMUM_CELL_COUNT);
-    validateRasterCellSizeMode(id, captured.cellSizeMode);
-    validateRasterGridAxisAligned(id, grid, captured.cellSizeMode);
-    validateRasterGridOrthogonal(id, grid);
-    if (captured.cellSizeMode === 'geographic') {
-      const {northEdge, southEdge} = getRasterGridGeoreference(grid);
-      validateRequirement(
-        id,
-        Math.abs(northEdge) <= 90 && Math.abs(southEdge) <= 90,
-        'grid.affine geographic row edges must lie in [-90, 90] degrees'
-      );
-    }
+    const {cellCount, maximumIterations, frontierCapacity, estimatedCommandNodeCount} =
+      resolveFireSpreadPlan(id, this.props, status.candidateOverflow !== undefined);
+    this.maximumIterations = maximumIterations;
+    this.frontierCapacity = frontierCapacity;
+    this.estimatedCommandNodeCount = estimatedCommandNodeCount;
+    validateRequirement(
+      id,
+      frontierCapacity === undefined ||
+        frontierCapacity === cellCount ||
+        status.candidateOverflow !== undefined,
+      'output.status.candidateOverflow must provide one uint32 row when frontierCapacity is smaller than grid cell count'
+    );
     validateFiniteNumber(id, 'headRate.scale', headRate.scale ?? 1);
     validateFiniteNumber(id, 'headRate.offset', headRate.offset ?? 0);
     validateRequirement(
@@ -216,22 +236,6 @@ export class GPURasterFireSpread implements GPUCommandNodeProducer {
     } else {
       new GPURaster({id: `${id} headRate`, metadata: grid, bands: [headRate]});
     }
-    validateRequirement(
-      id,
-      captured.stencil === undefined || captured.stencil === 8 || captured.stencil === 16,
-      'stencil must be 8 or 16'
-    );
-    this.maximumIterations = captured.maximumIterations ?? DEFAULT_MAXIMUM_ITERATIONS;
-    validateCapacity(
-      id,
-      'maximumIterations',
-      this.maximumIterations,
-      0,
-      GPU_RASTER_FIRE_SPREAD_MAXIMUM_ITERATIONS
-    );
-    this.estimatedCommandNodeCount = FIXED_COMMAND_NODE_ALLOWANCE + 2 * this.maximumIterations;
-    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
-
     this.inputs = {
       'headRate.values': headRate.storage.kind === 'buffer' ? headRate.storage.values : undefined,
       'headRate.validity': headRate.validity,
@@ -247,7 +251,8 @@ export class GPURasterFireSpread implements GPUCommandNodeProducer {
       'output.status.iterationCount': status.iterationCount,
       'output.status.converged': status.converged,
       'output.status.iterationLimitReached': status.iterationLimitReached,
-      'output.status.approximation': status.approximation
+      'output.status.approximation': status.approximation,
+      'output.status.candidateOverflow': status.candidateOverflow
     };
     for (const [name, view, format, length, optional] of [
       [
@@ -266,7 +271,8 @@ export class GPURasterFireSpread implements GPUCommandNodeProducer {
       ...ITERATION_STATUS_FIELDS.map(
         field => [`output.status.${field}`, status[field], 'uint32', 1, false] as const
       ),
-      ['output.status.approximation', status.approximation, 'uint32', 1, true]
+      ['output.status.approximation', status.approximation, 'uint32', 1, true],
+      ['output.status.candidateOverflow', status.candidateOverflow, 'uint32', 1, true]
     ] as const) {
       if (optional && view === undefined) continue;
       validateRequirement(
@@ -302,6 +308,7 @@ export class GPURasterFireSpread implements GPUCommandNodeProducer {
     const {id, props, maximumIterations} = this;
     const {width, height} = props.grid;
     const cellCount = width * height;
+    const frontierCapacity = this.frontierCapacity;
     const {headRate} = props;
     // An integer band with an offset must reach the physics kernel before conversion to float32.
     const calibrateIntegerRate = headRate.format !== 'float32' && (headRate.offset ?? 0) !== 0;
@@ -319,9 +326,20 @@ export class GPURasterFireSpread implements GPUCommandNodeProducer {
     validateRasterStorageBindings(graph, id, views, {
       'canonical head-rate band values or validity': needsConversion ? cellCount * 4 : 0,
       'fire physics': cellCount * 16,
-      'one fire relaxation state': cellCount * 12
+      'one fire relaxation state': cellCount * 12,
+      'fire frontier stamps or seed flags': frontierCapacity === undefined ? 0 : cellCount * 4,
+      'fire frontier proposals': (frontierCapacity ?? 0) * 12
     });
     const {limits} = graph.device;
+    if (frontierCapacity !== undefined) {
+      validateActiveSetDispatchCapacity(
+        graph.device,
+        id,
+        'frontierCapacity',
+        frontierCapacity,
+        FIRE_FRONTIER_WORKGROUP_SIZE
+      );
+    }
     if (headRate.storage.kind === 'texture' && !needsConversion) {
       validateMaximumCount(
         id,
@@ -366,7 +384,7 @@ export class GPURasterFireSpread implements GPUCommandNodeProducer {
       id,
       'storage bindings per fire kernel',
       Math.max(
-        6,
+        frontierCapacity === undefined ? 6 : 8,
         4 +
           Number(Boolean(props.barrierMask)) +
           Number(Boolean(props.lengthToBreadth)) +
@@ -387,7 +405,75 @@ export class GPURasterFireSpread implements GPUCommandNodeProducer {
       OPERATION,
       props,
       maximumIterations,
-      needsConversion
+      needsConversion,
+      frontierCapacity
     );
   }
+}
+
+type FireSpreadOptions = Pick<
+  GPURasterFireSpreadProps,
+  'grid' | 'cellSizeMode' | 'stencil' | 'maximumIterations' | 'dispatchMode' | 'frontierCapacity'
+>;
+
+/** Validates the compile-time shape shared by the standalone and ensemble fire models. @internal */
+export function resolveFireSpreadPlan(
+  id: string,
+  {
+    grid,
+    cellSizeMode,
+    stencil,
+    maximumIterations = DEFAULT_MAXIMUM_ITERATIONS,
+    dispatchMode = 'whole-grid',
+    frontierCapacity
+  }: FireSpreadOptions,
+  publishesOverflow: boolean
+) {
+  const cellCount = validateRasterGrid(id, grid);
+  validateMaximumCount(id, 'grid cell count', cellCount, MAXIMUM_CELL_COUNT);
+  validateRasterCellSizeMode(id, cellSizeMode);
+  validateRasterGridAxisAligned(id, grid, cellSizeMode);
+  validateRasterGridOrthogonal(id, grid);
+  if (cellSizeMode === 'geographic') {
+    const {northEdge, southEdge} = getRasterGridGeoreference(grid);
+    validateRequirement(
+      id,
+      Math.abs(northEdge) <= 90 && Math.abs(southEdge) <= 90,
+      'grid.affine geographic row edges must lie in [-90, 90] degrees'
+    );
+  }
+  validateCapacity(
+    id,
+    'maximumIterations',
+    maximumIterations,
+    0,
+    GPU_RASTER_FIRE_SPREAD_MAXIMUM_ITERATIONS
+  );
+  validateRequirement(
+    id,
+    stencil === undefined || stencil === 8 || stencil === 16,
+    'stencil must be 8 or 16'
+  );
+  validateRequirement(
+    id,
+    dispatchMode === 'whole-grid' || dispatchMode === 'active-set',
+    'dispatchMode must be whole-grid or active-set'
+  );
+  if (dispatchMode === 'active-set') {
+    validateMaximumCount(id, 'active-set grid cell count', cellCount, MAXIMUM_ACTIVE_SET_ROW_COUNT);
+    if (frontierCapacity === undefined) frontierCapacity = cellCount;
+    validateCapacity(id, 'frontierCapacity', frontierCapacity, 1, cellCount);
+  } else {
+    validateRequirement(
+      id,
+      frontierCapacity === undefined,
+      'frontierCapacity requires dispatchMode active-set'
+    );
+  }
+  const estimatedCommandNodeCount =
+    dispatchMode === 'active-set'
+      ? FIRE_FRONTIER_FIXED_NODE_ALLOWANCE + FIRE_FRONTIER_NODES_PER_ROUND * maximumIterations
+      : DENSE_FIXED_NODE_ALLOWANCE + Number(publishesOverflow) + 2 * maximumIterations;
+  validateCommandNodeBudget(id, estimatedCommandNodeCount);
+  return {cellCount, maximumIterations, frontierCapacity, estimatedCommandNodeCount};
 }

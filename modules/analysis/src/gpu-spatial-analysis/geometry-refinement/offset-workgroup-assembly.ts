@@ -2,19 +2,28 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 /** Use one workgroup to amortize dispatch overhead on moderate fragment tables. */
-export const MAXIMUM_OFFSET_WORKGROUP_FRAGMENT_CAPACITY = 65536;
-export const OFFSET_ASSEMBLY_WORKGROUP_SIZE = 64;
+const OFFSET_ASSEMBLY_WORKGROUP_SIZE = 64;
+const WIDE_OFFSET_ASSEMBLY_WORKGROUP_SIZE = 128;
+// Preserve the per-lane scan bound when widening the workgroup for the website river bend.
+const MAXIMUM_OFFSET_FRAGMENTS_PER_LANE = 1024;
+export const MAXIMUM_OFFSET_WORKGROUP_FRAGMENT_CAPACITY =
+  WIDE_OFFSET_ASSEMBLY_WORKGROUP_SIZE * MAXIMUM_OFFSET_FRAGMENTS_PER_LANE;
 export const MAXIMUM_OFFSET_WORKGROUP_ROUNDS_PER_DISPATCH = 32;
 
 /** Each lane visits at most ceil(capacity / workgroupSize) rows in a round. */
 export function getOffsetAssemblyWorkgroupWGSL(capacity: number) {
+  const workgroupSize =
+    capacity <= OFFSET_ASSEMBLY_WORKGROUP_SIZE * MAXIMUM_OFFSET_FRAGMENTS_PER_LANE
+      ? OFFSET_ASSEMBLY_WORKGROUP_SIZE
+      : WIDE_OFFSET_ASSEMBLY_WORKGROUP_SIZE;
   const declarations = `
 const FRAGMENT_CAPACITY:u32=${capacity}u;
-const LANES:u32=${OFFSET_ASSEMBLY_WORKGROUP_SIZE}u;
+const LANES:u32=${workgroupSize}u;
 const ROUNDS:u32=${MAXIMUM_OFFSET_WORKGROUP_ROUNDS_PER_DISPATCH}u;
 var<workgroup> liveRows:u32;
 `;
   return {
+    workgroupSize,
     declarations,
     cancelDeclarations: `
 var<workgroup> firstCandidate:u32;

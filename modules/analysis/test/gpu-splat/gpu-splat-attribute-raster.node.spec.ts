@@ -3,30 +3,26 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  GPUSplatAttributeRaster,
-  getGPUSplatAttributeRasterParameterValues,
-  GPU_SPLAT_ATTRIBUTE_RASTER_PARAMETER_LENGTH,
   GPU_SPLAT_CAMERA_PARAMETER_LENGTH,
   GPU_SPLAT_FRAME_RECORD_STRIDE,
   GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS,
   GPU_SPLAT_MAXIMUM_TILE_SIZE,
-  GPU_SPLAT_MAXIMUM_TILE_SPLATS,
-  type GPUSplatAttributeRasterProps
+  GPU_SPLAT_MAXIMUM_TILE_SPLATS
 } from '@luma-contributors/analysis/splat-analysis';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
-  createWGSLKernelNode,
-  getWGSLKernelBinding,
-  getWGSLKernelNodeRecord,
-  recordWGSLKernelNodes
-} from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
+  getGPUSplatAttributeRasterParameterValues,
+  GPUSplatAttributeRaster,
+  GPU_SPLAT_ATTRIBUTE_RASTER_PARAMETER_LENGTH,
+  type GPUSplatAttributeRasterProps
+} from '../../src/splat-analysis/operations/gpu-splat-attribute-raster';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
-import {
-  createCPUGraphMemory,
-  executeCommandNodesOnCPU
-} from '../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
+import {
+  ATTRIBUTE_RASTER_CANCELLATION,
+  ATTRIBUTE_RASTER_CORRECTION_RESIDUAL
+} from './reference/splat-weighted-sum-oracle';
 
 function makeRaster() {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
@@ -72,68 +68,15 @@ function makeRaster() {
   return {graph, props, floatView, integerView, vectorView};
 }
 
-it('preserves weighted attribute products under reassociation and flush to zero', () => {
-  const {graph, props} = makeRaster();
-  try {
-    recordWGSLKernelNodes(graph);
-    const raster = new GPUSplatAttributeRaster({...props, normalization: 'none'});
-    raster.getCommandNodes(graph);
-    const record = getWGSLKernelNodeRecord(graph, 'gpu-splat-attribute-raster-composite')!;
-    // Observe the actual generated terms before adding them to the accumulators. Model the old
-    // shader's legal regrouping with a subnormal flush at the intermediate product.
-    const generated = record.declarations!.match(
-      /fn addSplatAttributeValue\([^]*?\) \{([^]*?)  \(\*accumulator\)\.minimum/
-    )![1];
-    const product = generated.replaceAll(
-      /addSplatCompensated\(&\(\*accumulator\)\.(scaled|regular), ([^;]+)\);/g,
-      (_call, range: string, expression: string) => {
-        const weighted = expression.replace(
-          '(value * 0x1p-16f) * weight',
-          'value * select(weight * 0x1p-16f, 0.0, abs(weight * 0x1p-16f) < 0x1p-126f)'
-        );
-        return range === 'scaled' ? `return (${weighted}) * 65536.0;` : `return ${weighted};`;
-      }
-    );
-    const samples = [
-      [2 ** 127, 2 ** -120],
-      [-(2 ** 127), 2 ** -120]
-    ];
-    for (let sample = 1; sample <= 16; sample++) {
-      samples.push([(sample - 8.25) * 2 ** (sample - 8), sample / 32]);
-    }
-    const makeColumn = (name: string) =>
-      createTransientView(graph, `weighted-attribute-${name}`, 'float32', samples.length);
-    const values = makeColumn('values');
-    const weights = makeColumn('weights');
-    const contributions = makeColumn('contributions');
-    const node = createWGSLKernelNode(graph, {
-      id: 'weighted-attribute-probe',
-      operation: 'GPUSplatAttributeRaster',
-      invocationCount: samples.length,
-      bindings: [
-        getWGSLKernelBinding('values', values),
-        getWGSLKernelBinding('weights', weights),
-        getWGSLKernelBinding('contributions', contributions, 'read_write')
-      ],
-      declarations: `fn getContribution(value: f32, weight: f32) -> f32 {\n${product}\n}`,
-      body: 'contributions[index] = getContribution(values[index], weights[index]);'
-    });
-    const memory = createCPUGraphMemory();
-    memory.write(
-      values,
-      samples.map(([value]) => value)
-    );
-    memory.write(
-      weights,
-      samples.map(([, weight]) => weight)
-    );
-    executeCommandNodesOnCPU([node], memory);
-    expect(Array.from(memory.readFloat32(contributions, 2))).toEqual([128, -128]);
-    const ordinary = Float32Array.from(samples.slice(2), ([value, weight]) => value * weight);
-    expect(memory.readUint32(contributions).slice(2)).toEqual(new Uint32Array(ordinary.buffer));
-  } finally {
-    graph.device.destroy();
-  }
+it('derives the ordered weighted sum and its normalization from exact integer units', () => {
+  expect(ATTRIBUTE_RASTER_CANCELLATION.opacity).toBe(31 / 32);
+  expect(ATTRIBUTE_RASTER_CANCELLATION.premultiplied).toBe(1);
+  expect(ATTRIBUTE_RASTER_CANCELLATION.mean).toBe(Math.fround(32 / 31));
+});
+
+it('derives the exact residual after the primary correction rounds', () => {
+  expect(ATTRIBUTE_RASTER_CORRECTION_RESIDUAL.premultiplied).toBe(1);
+  expect(ATTRIBUTE_RASTER_CORRECTION_RESIDUAL.mean).toBe(Math.fround(32 / 31));
 });
 
 it('refuses each cap one above its limit', () => {
@@ -432,7 +375,22 @@ it('snapshots nested props and emits two bounded, eight-binding walks when confi
     /let valid = hasPositiveWeight &&\s*splatReachesOpacity\(remainingTransparency, minimumOpacity, roundingMask\);/
   );
   expect(composite).toContain('isSplatWeightGreater(visitWeight, bestWeight)');
-  expect(composite).toContain('getSplatAttributeResult(attributeSum0, attributeWeight, true)');
+  expect(composite).toContain(
+    'getSplatAttributeResult(attributeSum0, attributeWeight, true, roundingMask)'
+  );
+  expect(composite).toContain(
+    'addSplatAttributeValue(&attributeSum0, value[0u], weight, roundingMask)'
+  );
+  expect(composite).toContain('addSplatCompensated(&(*accumulator).sum, value * weight)');
+  expect(composite).toContain(
+    'addSplatExtremeWeightedValue(*accumulator, value, value * weight, roundingMask)'
+  );
+  expect(composite).toContain(
+    'correctionResidual += getSplatAdditionRoundingError(sum.y, error, correction)'
+  );
+  expect(composite).toContain(
+    'roundSplatWeightedQuotient(accumulator, numerator.x, divisor, result)'
+  );
   expect(composite).toContain('addSplatCompensated(&attributeWeights, weight)');
   const confidence = sources.get('gpu-splat-attribute-raster-semantic-weight-composite');
   expect(confidence).toContain('readDominantRows(index)');

@@ -18,12 +18,16 @@ import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-co
 import {classifyAdaptiveS2PredicateRows} from './cpu-s2-predicate';
 import {
   validateAdaptiveS2PredicateOptions,
-  type AdaptiveS2PredicateKind
+  validateAdaptiveS2SignConvention,
+  type AdaptiveS2PredicateKind,
+  type AdaptiveS2SignConvention
 } from './s2-predicate-parameters';
 
 export type CPUAdaptiveS2PredicateOperationProps = {
   id?: string;
   predicate: AdaptiveS2PredicateKind;
+  /** Defaults to geometric. Use 's2-symbolic' to resolve exact degeneracies as S2 does. */
+  signConvention?: AdaptiveS2SignConvention;
   spatialContext?: GPUSpatialContext;
   rowCount: number;
   /** Names of the packed float32x3 input vectors. */
@@ -44,6 +48,7 @@ export function prepareAdaptiveS2PredicateOperation(
   const captured = captureConstructionFields(inputProps, [
     'id',
     'predicate',
+    'signConvention',
     'spatialContext',
     'rowCount',
     'first',
@@ -53,6 +58,7 @@ export function prepareAdaptiveS2PredicateOperation(
     'output'
   ]);
   const {id = 'adaptive-s2-predicate', rowCount, predicate, fourth} = captured;
+  const signConvention = validateAdaptiveS2SignConvention(id, captured.signConvention);
   const spatialContext = validateAdaptiveS2PredicateOptions(
     id,
     rowCount,
@@ -91,14 +97,14 @@ export function prepareAdaptiveS2PredicateOperation(
     invalidCount: status.invalidCount
   };
   validateOperationGraphNames(id, inputs, names);
-  return {id, predicate, spatialContext, rowCount, inputs, names};
+  return {id, predicate, signConvention, spatialContext, rowCount, inputs, names};
 }
 
 export function getAdaptiveS2PredicateCPUOperationProps(
   prepared: ReturnType<typeof prepareAdaptiveS2PredicateOperation>,
   band?: string
 ) {
-  const {id, rowCount, inputs, names} = prepared;
+  const {id, rowCount, inputs, names, signConvention} = prepared;
   return {
     id: band === undefined ? id : `${id}-resolve`,
     inputs: {...inputs, ...(band === undefined ? {} : {band})},
@@ -121,7 +127,8 @@ export function getAdaptiveS2PredicateCPUOperationProps(
               ? undefined
               : getCPUOperationFloat32Rows(id, values, 'fourth', 'float32x3')
         },
-        band === undefined ? undefined : getCPUOperationInt32Rows(id, values, 'band')
+        band === undefined ? undefined : getCPUOperationInt32Rows(id, values, 'band'),
+        signConvention
       );
       return {
         [names.relation]: result.relation,

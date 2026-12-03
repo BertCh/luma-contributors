@@ -44,6 +44,31 @@ export type {
   GPUGraphSignalFilterTopology
 } from './graph-signal-filter/index';
 export {
+  GPUGraphFourier,
+  GPU_GRAPH_FOURIER_BASIS_NORM_TOLERANCE,
+  GPU_GRAPH_FOURIER_MAXIMUM_BASIS_ELEMENT_COUNT,
+  GPU_GRAPH_FOURIER_MAXIMUM_VERTEX_COUNT
+} from './graph-signal-filter/index';
+export type {
+  GPUGraphFourierBasis,
+  GPUGraphFourierOutput,
+  GPUGraphFourierProps,
+  GPUGraphFourierStatus
+} from './graph-signal-filter/index';
+export {
+  GPUGraphNeuralOperator,
+  GPU_GRAPH_NEURAL_OPERATOR_MAXIMUM_CHANNEL_COUNT,
+  GPU_GRAPH_NEURAL_OPERATOR_MAXIMUM_OPERAND_MAGNITUDE
+} from './graph-signal-filter/index';
+export type {
+  GPUGraphNeuralOperatorActivation,
+  GPUGraphNeuralOperatorOutput,
+  GPUGraphNeuralOperatorProps,
+  GPUGraphNeuralOperatorStatus,
+  GPUGraphNeuralOperatorTopology,
+  GPUGraphNeuralOperatorWeights
+} from './graph-signal-filter/index';
+export {
   GPUGraphCoarsening,
   GPU_GRAPH_COARSENING_DEFAULT_MATCHING_ITERATIONS,
   GPU_GRAPH_COARSENING_MAXIMUM_EDGE_CAPACITY,
@@ -69,6 +94,13 @@ export type {
   GPUNetworkNearestPOIsProps,
   GPUStreetStatisticsOutput,
   GPUStreetStatisticsProps
+} from './network-capabilities/index';
+export {GPUStreetSimplification, GPUStreetTurnAngles} from './network-capabilities/index';
+export type {
+  GPUStreetSimplificationOutput,
+  GPUStreetSimplificationProps,
+  GPUStreetTurnAnglesOutput,
+  GPUStreetTurnAnglesProps
 } from './network-capabilities/index';
 export * from './network-centrality/index';
 export * from './network-coarsening/index';
@@ -103,5 +135,11 @@ export type {
   GPUTensorFieldStreetTracingStatus,
   GPUTensorStreetBasis,
   GPUTensorStreetNetworkOutput
+} from './tensor-street-tracing/index';
+export {GPUStreetParcelExtraction} from './tensor-street-tracing/index';
+export type {
+  GPUStreetParcelExtractionOutput,
+  GPUStreetParcelExtractionProps,
+  GPUStreetParcelExtractionStatus
 } from './tensor-street-tracing/index';
 export * from './road-extraction/index';

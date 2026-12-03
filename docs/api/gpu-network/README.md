@@ -40,6 +40,8 @@ for the bounded expansion APIs, their result contracts and reference checks.
 
 - [GPUNetworkLouvain](./louvain.md)
 - [Graph signal filtering](./operators.md#gpugraphsignalfilter)
+- [Explicit graph Fourier coefficients](./operators.md#gpugraphfourier)
+- [Graph neural operator](./operators.md#gpugraphneuraloperator)
 - [Visibility graph and network centrality](./visibility-graph.md)
 - [Network structure, routes and spatial topology extensions](./expansion.md)
 - [Network point processes](./point-process.md)

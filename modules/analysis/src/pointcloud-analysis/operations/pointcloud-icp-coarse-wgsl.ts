@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {HORN_MATRIX_WGSL, HORN_ROTATION_WGSL} from '../../analysis-core/kernels/horn-rotation-wgsl';
 import {getSymmetricEigenWGSL} from '../../analysis-core/kernels/symmetric-eigen-wgsl';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {
-  POINT_CLOUD_ICP_HORN_MATRIX_WGSL,
-  POINT_CLOUD_ICP_HORN_ROTATION_WGSL
-} from './pointcloud-icp-horn-wgsl';
 
 // At most 16 ordered samples per cloud, four source bases and 16^4 target tuples per base.
 export const POINT_CLOUD_ICP_COARSE_SAMPLE_CAPACITY = 16;
@@ -193,13 +190,13 @@ fn getFourPointCoarsePose(hypothesis: u32, maximumDistance: f32) -> CoarsePose {
     covariance += mat3x3f(sourceBase[row] * targetBase[row].x, sourceBase[row] * targetBase[row].y,
                           sourceBase[row] * targetBase[row].z);
   }
-  ${POINT_CLOUD_ICP_HORN_MATRIX_WGSL}
+  ${HORN_MATRIX_WGSL}
   let largest = decomposition.values[3];
   if (decomposition.status != 0u ||
       !(largest - decomposition.values[2] > max(abs(largest) * 1e-6, 1e-30))) {
     return CoarsePose();
   }
-  ${POINT_CLOUD_ICP_HORN_ROTATION_WGSL}
+  ${HORN_ROTATION_WGSL}
   // Reject reflected or loosely congruent tuples that the proper rigid fit places outside tolerance.
   for (var row = 0u; row < 4u; row++) {
     let residual = deltaRotation * sourceBase[row] - targetBase[row];

@@ -2,8 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  NEURAL_FIELD_LATITUDE_ROUNDING_TOLERANCE,
+  NEURAL_FIELD_LONGITUDE_ROUNDING_TOLERANCE,
+  NEURAL_FIELD_MAXIMUM_LONGITUDE,
+  type GPURasterNeuralFieldCoordinateFrame
+} from './neural-field-parameters';
+
 /** Bindings are either a direct grid or compacted, cyclic minibatch indices. */
-export function getNeuralFieldCoordinatesWGSL(width: number, fit: boolean): string {
+export function getNeuralFieldCoordinatesWGSL(
+  width: number,
+  fit: boolean,
+  coordinateFrame: GPURasterNeuralFieldCoordinateFrame
+): string {
   return `${
     fit
       ? `
@@ -17,12 +28,82 @@ export function getNeuralFieldCoordinatesWGSL(width: number, fit: boolean): stri
       : 'let cell = index;'
   }
   let column = f32(cell % ${width}u);
-  let row = f32(cell / ${width}u);
+  let row = f32(cell / ${width}u);${
+    coordinateFrame === 'unit-sphere'
+      ? NEURAL_FIELD_SPHERE_COORDINATES_WGSL
+      : `
   coordinates[coordinatesOffset + 2u * index] = column * grid[gridOffset]
     + row * grid[gridOffset + 1u] + grid[gridOffset + 2u];
   coordinates[coordinatesOffset + 2u * index + 1u] = column * grid[gridOffset + 3u]
-    + row * grid[gridOffset + 4u] + grid[gridOffset + 5u];`;
+    + row * grid[gridOffset + 4u] + grid[gridOffset + 5u];`
+  }`;
 }
+
+/** Send a finite placeholder downstream and propagate invalidity through an integer flag. */
+export const NEURAL_FIELD_SPHERE_COORDINATE_DECLARATIONS = /* wgsl */ `
+fn writeInvalidSphereCoordinate(coordinateOffset: u32) {
+  atomicStore(&coordinateInvalid[coordinateInvalidOffset], 1u);
+  coordinates[coordinateOffset] = 0.0;
+  coordinates[coordinateOffset + 1u] = 0.0;
+  coordinates[coordinateOffset + 2u] = 0.0;
+}
+`;
+
+const NEURAL_FIELD_SPHERE_COORDINATES_WGSL = /* wgsl */ `
+  let coordinateOffset = coordinatesOffset + 3u * index;
+  let longitudeWords = vec3u(grid[gridOffset], grid[gridOffset + 1u], grid[gridOffset + 2u]);
+  let latitudeWords = vec3u(grid[gridOffset + 3u], grid[gridOffset + 4u], grid[gridOffset + 5u]);
+  const MAXIMUM_FINITE_BITS: u32 = 0x7f7fffffu;
+  // 2^100 leaves room for both products by indices below 2^20 and their sum with the origin.
+  // A zero-index term can have any finite coefficient because its product is zero.
+  const MAXIMUM_ACTIVE_COEFFICIENT_BITS: u32 = 0x71800000u;
+  let activeTerms = vec3<bool>(column != 0.0, row != 0.0, true);
+  let coefficientLimits = select(
+    vec3u(MAXIMUM_FINITE_BITS), vec3u(MAXIMUM_ACTIVE_COEFFICIENT_BITS), activeTerms
+  );
+  const MAGNITUDE_MASK: vec3u = vec3u(0x7fffffffu);
+  if (any((longitudeWords & MAGNITUDE_MASK) > coefficientLimits) ||
+      any((latitudeWords & MAGNITUDE_MASK) > coefficientLimits)) {
+    writeInvalidSphereCoordinate(coordinateOffset);
+    return;
+  }
+  let longitudeAffine = bitcast<vec3f>(select(vec3u(0u), longitudeWords, activeTerms));
+  let latitudeAffine = bitcast<vec3f>(select(vec3u(0u), latitudeWords, activeTerms));
+  let longitude = column * longitudeAffine.x + row * longitudeAffine.y + longitudeAffine.z;
+  let latitude = column * latitudeAffine.x + row * latitudeAffine.y + latitudeAffine.z;
+  const LATITUDE_TOLERANCE: f32 = ${NEURAL_FIELD_LATITUDE_ROUNDING_TOLERANCE};
+  const LONGITUDE_LIMIT: f32 = ${NEURAL_FIELD_MAXIMUM_LONGITUDE + NEURAL_FIELD_LONGITUDE_ROUNDING_TOLERANCE};
+  if (abs(longitude) > LONGITUDE_LIMIT || abs(latitude) > 90.0 + LATITUDE_TOLERANCE) {
+    writeInvalidSphereCoordinate(coordinateOffset);
+    return;
+  }
+  if (abs(latitude) >= 90.0) {
+    coordinates[coordinateOffset] = 0.0;
+    coordinates[coordinateOffset + 1u] = 0.0;
+    coordinates[coordinateOffset + 2u] = sign(latitude);
+    return;
+  }
+  // Reduce longitude before converting to radians. The quadrant formulas keep trig arguments
+  // within [-pi/2, pi/2] and give the same coordinates at both spellings of the seam.
+  let remainder = longitude % 360.0;
+  let wrappedLongitude = remainder - select(0.0, 360.0, remainder >= 180.0)
+    + select(0.0, 360.0, remainder < -180.0);
+  let absoluteLongitude = abs(wrappedLongitude);
+  let acuteLongitude = min(absoluteLongitude, 180.0 - absoluteLongitude);
+  const RADIANS_PER_DEGREE: f32 = 0.017453292519943295;
+  let colatitude = (90.0 - abs(latitude)) * RADIANS_PER_DEGREE;
+  // Near a pole, sin(t) = t within t^3/6. For t <= 2^-12 this is below 2.5e-12,
+  // so even small nonzero components are resolved without relying on sin's absolute error bound.
+  var radial = colatitude;
+  if (colatitude > 0.000244140625) {
+    radial = sin(colatitude);
+  }
+  let cosineLongitude = select(1.0, -1.0, absoluteLongitude > 90.0)
+    * sin((90.0 - acuteLongitude) * RADIANS_PER_DEGREE);
+  let sineLongitude = sign(wrappedLongitude) * sin(acuteLongitude * RADIANS_PER_DEGREE);
+  coordinates[coordinateOffset] = radial * cosineLongitude;
+  coordinates[coordinateOffset + 1u] = radial * sineLongitude;
+  coordinates[coordinateOffset + 2u] = sin(latitude * RADIANS_PER_DEGREE);`;
 
 export const NEURAL_FIELD_MASKED_RESIDUAL_WGSL = /* wgsl */ `
   let activeCount = min(eligibleCount[eligibleCountOffset], BATCH_SIZE);

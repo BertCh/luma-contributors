@@ -12,6 +12,18 @@ export {
   TERRAIN_BRANCHING_MAXIMUM_WALK_LENGTH
 } from './gpu-terrain-branching-flow';
 export type {GPUTerrainBranchingFlowProps} from './gpu-terrain-branching-flow';
+export {
+  TERRAIN_BRANCHING_MAXIMUM_PERIMETER_COUNT,
+  TERRAIN_BRANCHING_MAXIMUM_TILE_SIZE,
+  TerrainPagedBranchingFlow
+} from './branching-flow-paging/index';
+export type {
+  TerrainBranchingFlowTileInput,
+  TerrainBranchingFlowTileOutput,
+  TerrainPagedBranchingFlowOutput,
+  TerrainPagedBranchingFlowProps,
+  TerrainPagedBranchingFlowStatus
+} from './branching-flow-paging/index';
 export {GPUTerrainDepressionHierarchy} from './gpu-terrain-depression-hierarchy';
 export type {
   GPUTerrainDepressionHierarchyOutput,

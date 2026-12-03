@@ -280,13 +280,45 @@ clip vertices are removed. Every successful leaf has at most `maximumVertices`
 vertices and carries feature/polygon provenance. Incomplete status invalidates
 any claim that the output union reconstructs the entire input.
 
-Offset component scratch is explicit: with `S = segmentCapacity`,
-`C = 6 * original.positions.length + 2`, cut parameters and shared coordinates occupy `12SC` bytes and fragments
-plus provenance occupy `32S(C - 1)` bytes, in addition to noding storage. Selection
-and component assembly scan this bounded storage; callers should use capacities
-appropriate to the workload. Reservations of 8,192 through 65,536 fragments use up to 32 cancellation or traversal rounds per workgroup dispatch. If clipping or traversal cannot finish within its bounds, word 6 (`iterationLimitReached`) is set and the readable component and vertex counts are zero. Use `decodeGPUOffsetCurveComponentsStatus` to read the status rows. The signed distance belongs to raw-offset generation;
-the selector assumes those directed raw offsets were generated from the aligned
-source lines. It does not repair arbitrary unrelated linework.
+Offset component scratch is explicit. With `S = segmentCapacity` and
+`C = 6 * original.positions.length + 2`, cut parameters and shared coordinates
+occupy `12SC` bytes, and fragments plus provenance occupy `32S(C - 1)` bytes.
+Noding requires additional storage. Size these capacities to the workload.
+The selector expects directed raw offsets generated from the aligned source
+lines at the same signed distance. Distance-band clipping retains the
+coordinate-dependent float32 rounding floor.
+
+`maximumIterations` is an optional compile-time budget for fragment commits
+across all components. The contributor, both operation forms and
+`computeOffsetCurveComponentsOnCPU` accept integers from 0 through 4,294,967,295.
+The GPU defaults to the reserved fragment count and clamps the budget to that
+count. The CPU defaults to the generated fragment count and clamps to that
+count. Clipping and cancellation have separate bounds. Both operation forms
+require a positive integer `lineCount` and exactly `lineCount + 1` rows in each
+original and raw line-offset view, including the terminal offset.
+
+A component can close after the final permitted commit. A zero budget yields
+an empty result and exhausts the budget if a surviving fragment still needs
+traversal. On exhaustion, packed status word 6 (zero-based,
+`iterationLimitReached`) is set and both written counts are cleared.
+`requiredComponents` then counts components finished before exhaustion, and
+`requiredVertices` includes vertices reached in any unfinished component.
+An invalid GPU clipping span also sets word 6 and clears the written counts.
+Read geometry within the written counts and use
+`decodeGPUOffsetCurveComponentsStatus` to check `complete` and the separate
+noding-loss and output-overflow flags.
+
+The GPU uses a reference route at up to 256 reserved fragments. The workgroup
+route covers 8,192 through 131,072 slots and runs up to 32 cancellation or
+traversal rounds per dispatch, with at most 1,024 rows per lane per scan.
+The workgroup uses 64 lanes through 65,536 slots and 128 lanes above that.
+Other reservations above 256 slots use the split-dispatch route, subject to
+the GPU's storage limits. The GPU writes indirect dispatch dimensions so
+subsequent traversal dispatches on the continuation routes launch zero
+workgroups after completion or exhaustion. The host still encodes the fixed
+schedule of gate updates and indirect commands. Assembly compute passes
+record at most 2,048 dispatches each.
+
 CPU and GPU selection retain each noded fragment's recorded raw edge when mapping it through
 `rowsPerVertex` to the original source edge. Coincident or retraced raw traversals keep their
 own identity: if raw edges 0 and 1 cancel and edge 2 survives, its vertices report source edge 2
@@ -302,8 +334,10 @@ partial ordering. Component/vertex requirements after noding loss describe the r
 result, not the missing complete geometry. Adjacent segments meeting only at their shared
 vertex consume no pair capacity; adjacent overlaps do. The standalone
 `computeOffsetCurveComponentsOnCPU` accepts both capacities optionally and remains
-uncapped when they are omitted. Its exact rational noding does not impose the GPU's
-storage-binding limits or successor-scan bound.
+uncapped when they are omitted. Its exact rational noding skips degenerate edges before checking adjacency.
+The GPU looks ahead up to 1,024 raw vertex slots for the next usable segment.
+Across a longer run of duplicate vertices, the GPU can charge a shared
+endpoint to the intersection-pair budget.
 
 The vector skeleton uses 76 bytes per internal wavefront slot and one 4-byte count
 per polygon. When source-position ranges use fewer slots than maximum-vertex

@@ -10,6 +10,9 @@ import type {
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
+  getGPUDatumKey,
+  GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT,
+  GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
@@ -49,9 +52,11 @@ import {
   NEURAL_FIELD_GRID_PARAMETER_LENGTH,
   NEURAL_FIELD_MAXIMUM_BATCH_SIZE,
   NEURAL_FIELD_MAXIMUM_ITERATIONS,
+  packNeuralFieldSphereGrid,
   RASTER_NEURAL_FIELD_ID,
   planRasterNeuralField,
   validateNeuralFieldGrid,
+  type GPURasterNeuralFieldCoordinateFrame,
   type GPURasterNeuralFieldLayout,
   type GPURasterNeuralFieldModel
 } from './neural-field-parameters';
@@ -108,7 +113,7 @@ type NeuralFieldCommonProps = {
   grid: GPURasterMetadata;
   spatialContext?: GPUSpatialContext;
   model: GPURasterNeuralFieldModel;
-  /** Six floats from getGPURasterNeuralFieldGridParameterValues. Decode uses the training reference. */
+  /** Six floats from the grid packer for the model's coordinate frame. */
   gridParameters: FloatView;
   /** Dense controls from initializeGPURasterNeuralField. Keep the same controls when decoding. */
   denseControls: FloatView;
@@ -143,6 +148,16 @@ export type GPURasterNeuralFieldProps =
   | GPURasterNeuralFieldFitProps
   | GPURasterNeuralFieldDecodeProps;
 
+/** Host descriptor retaining caller-owned GPU views and the model frame for decode or storage. */
+export type GPURasterNeuralFieldFittedModel = Readonly<
+  Pick<GPURasterNeuralFieldDecodeProps, 'weights' | 'denseControls' | 'frequencies'> & {
+    model: GPURasterNeuralFieldModel & {readonly coordinateFrame: GPURasterNeuralFieldCoordinateFrame};
+    fitComplete: WordView;
+    /** Planar fits include the training grid. Persist it as the planar decode packer's reference. */
+    trainingGrid?: Readonly<GPURasterMetadata>;
+  }
+>;
+
 export type GPURasterNeuralFieldCompression = Readonly<{
   cellCount: number;
   sourceValueCount: number;
@@ -159,14 +174,15 @@ type NeuralFieldShape = Readonly<{
 }>;
 
 /**
- * Fits a small coordinate network on jointly valid planar raster cells or decodes a fitted
- * network at the centers of a caller's grid. Approximation is one for both modes. A valid
- * budget exit retains the latest model and sets iterationLimitReached. Decode permits
- * extrapolation and makes no accuracy guarantee outside the training extent.
+ * Fits a small coordinate network on jointly valid raster cells or decodes a fitted
+ * network at the centers of a caller's grid. SIREN also supports the WGS84 unit sphere.
+ * Approximation is one for both modes. A valid budget exit retains the latest model and
+ * sets iterationLimitReached. Decode may extrapolate outside the training extent.
  *
- * Compile-time: mode, model, raster dimensions and band metadata, batch size, iteration
- * budget and port layouts. Per-frame: all buffer contents, including the normalized grid
- * transform, input values, validity, model data, minibatch seed and optimizer controls.
+ * Compile-time: mode, model (including coordinate frame), spatial context, grid and band
+ * metadata, batch size, iteration budget and port layouts. Per-frame: all buffer contents,
+ * including the grid transform, input values, validity, model data, minibatch seed and
+ * optimizer controls.
  * Each fit starts from initialWeights with zero moments and a fresh loss history.
  */
 export class GPURasterNeuralField implements GPUCommandNodeProducer {
@@ -174,6 +190,8 @@ export class GPURasterNeuralField implements GPUCommandNodeProducer {
   readonly layout: GPURasterNeuralFieldLayout;
   readonly estimatedCommandNodeCount: number;
   readonly compression?: GPURasterNeuralFieldCompression;
+  /** Available on fit instances. Save its model and planar training grid with the weight and control bytes. */
+  readonly fittedModel?: GPURasterNeuralFieldFittedModel;
   private readonly props: Readonly<GPURasterNeuralFieldProps>;
   private readonly shape: NeuralFieldShape;
   private readonly views: Readonly<Record<string, GraphDataView | undefined>>;
@@ -197,10 +215,19 @@ export class GPURasterNeuralField implements GPUCommandNodeProducer {
       common.mode === 'fit' || common.mode === 'decode',
       'mode must be fit or decode'
     );
-    const spatialContext = resolveGPUSpatialContext(id, common.spatialContext, {
-      coordinateSpaces: ['planar'],
-      metrics: ['native', 'none']
-    });
+    const plan = planRasterNeuralField(id, common.model, true);
+    const {layout, bandCount, layers, denseLayout, coordinateFrame} = plan;
+    const unitSphere = coordinateFrame === 'unit-sphere';
+    const spatialContext = unitSphere
+      ? resolveGPUSpatialContext(
+          id,
+          common.spatialContext ?? GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT,
+          GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT_SUPPORT
+        )
+      : resolveGPUSpatialContext(id, common.spatialContext, {
+          coordinateSpaces: ['planar'],
+          metrics: ['native', 'none']
+        });
     validateRequirement(id, Boolean(common.grid), 'grid must supply dimensions and an affine');
     const capturedGrid = captureConstructionFields(common.grid, [
       'width',
@@ -218,8 +245,14 @@ export class GPURasterNeuralField implements GPUCommandNodeProducer {
     );
     const grid = snapshotRasterGrid(capturedGrid);
     const cellCount = validateNeuralFieldGrid(id, grid);
-    const plan = planRasterNeuralField(id, common.model);
-    const {layout, bandCount, layers, denseLayout} = plan;
+    if (unitSphere) {
+      validateRequirement(
+        id,
+        spatialContext.datum === undefined || getGPUDatumKey(spatialContext.datum) === 'EPSG:4326',
+        'spatialContext.datum must identify WGS84 for a unit-sphere coordinateFrame'
+      );
+      packNeuralFieldSphereGrid(id, grid);
+    }
     this.layout = layout;
     this.shape = {cellCount, plan};
     const shared = {
@@ -379,6 +412,14 @@ export class GPURasterNeuralField implements GPUCommandNodeProducer {
         bands: Object.freeze(bands),
         output
       });
+      this.fittedModel = Object.freeze({
+        model: Object.freeze({...plan.model, coordinateFrame}),
+        weights: output.weights,
+        fitComplete: output.status.complete,
+        denseControls: shared.denseControls,
+        frequencies: shared.frequencies,
+        ...(unitSphere ? {} : {trainingGrid: grid})
+      });
       this.compression = Object.freeze({
         cellCount,
         sourceValueCount: cellCount * bandCount,
@@ -429,7 +470,7 @@ export class GPURasterNeuralField implements GPUCommandNodeProducer {
       for (const key of DECODE_STATUS_KEYS) outputs[`output.status.${key}`] = output.status[key];
       this.props = Object.freeze({...shared, ...decode, mode: 'decode', output});
       rowCount = cellCount;
-      this.estimatedCommandNodeCount = 10 + 2 * layers.length;
+      this.estimatedCommandNodeCount = 10 + 2 * layers.length + Number(unitSphere);
     }
     for (const [name, view] of Object.entries(outputs)) {
       if (name.startsWith('output.status.')) validateFittingView(id, name, view, 'uint32', 1);

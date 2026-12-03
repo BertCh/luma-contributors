@@ -32,7 +32,7 @@ Capabilities already listed in the workaround register are not repeated here. Th
 | Former extension | Current outcome |
 | --- | --- |
 | `getPhysicalBuffer`, `getAdjacencyVectors` from algorithms-utils | No analysis replacement; they have no consumer. Computation capture uses copy nodes rather than physical-buffer access. |
-| `createGPUGraphAlgorithmsIterationGate` | No separate graph-algorithm gate. Raster iteration uses `createRasterIterationGateNode` in `modules/analysis/src/raster-analysis/cost-distance/raster-relaxation.ts`. |
+| `createGPUGraphAlgorithmsIterationGate` | No separate graph-algorithm gate. Raster iteration uses the shared [`createIterationGateNode`](../modules/analysis/src/analysis-core/kernels/iteration-gate/index.ts). |
 | `addDirectLocalClusteringToGraph` | No local extension or consumer; the published class is `GPUGraphAlgorithmsLocalClusteringCoefficient`. |
 | `kernel-dispatch` (`declareKernelConstants`, `dispatchHandlerKernel`, `KernelConstants`) | No consumer or replacement. |
 | `rigid-body-dispatch` (`getRigidBodyDispatchCount`, `RIGID_BODY_LINEAR_WORKGROUP_SIZE`) | No consumer or replacement; physics is outside the analysis scope. |

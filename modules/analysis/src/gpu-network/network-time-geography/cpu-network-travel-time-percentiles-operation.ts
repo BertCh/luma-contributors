@@ -12,24 +12,33 @@ import {
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
 import {
-  computeNetworkTimeRoutingFloat64,
+  prepareNetworkTimeRoutingFloat64,
   validateNetworkTimeRoutingOperationProps,
   type CPUNetworkTimeRoutingInput
 } from '../network-optimization/cpu-network-time-routing-operation';
+import {
+  getNetworkTimeRoutingCostRowsPerTransition,
+  validateNetworkTimeRoutingBudget,
+  validateNetworkTimeRoutingOptions,
+  type NetworkTimeRoutingSchedule
+} from '../network-optimization/network-time-routing-parameters';
 import type {NetworkTravelTimePercentilesOperationProps} from './gpu-network-travel-time-percentiles-operation';
 import {getNetworkTravelTimePercentilesOperationPorts} from './network-travel-time-percentiles-operation-ports';
 import {getNetworkTravelTimePercentileRank} from './network-travel-time-percentile-rank';
 
-/** Packed inputs for regular-window FIFO travel-time percentiles. */
+/** Packed inputs for regular-window travel-time percentiles. */
 export type CPUNetworkTravelTimePercentilesInput = Omit<
   CPUNetworkTimeRoutingInput,
   'endpoints' | 'departure'
 > & {
+  /** Closed departure windows or timetable legs on the same clock as `window`. */
+  schedule?: NetworkTimeRoutingSchedule;
   vertexCount: number;
   departureCount: number;
   /** Percentages in (0, 100], not fractions: probability .95 is percentile 95. */
   percentiles: readonly number[];
   initialState: Uint32Array;
+  /** First relative departure and signed step. Individual negative departures are invalid. */
   window: Float32Array;
 };
 
@@ -75,9 +84,13 @@ export type CPUNetworkTravelTimePercentilesResult = {
  *
  * What differs from the GPU contributor:
  * - Routing state, transition, sample and round caps are dropped, as are the 60-departure and
- *   16-percentile caps. Explicit maximumRelaxations still bounds each departure's sweeps.
- * - Departures and elapsed routing labels stay float64 until final float32
- *   output; the GPU rounds at its intermediate buffers and shader operations.
+ *   16-percentile caps. `maximumRelaxations` or `schedule.maximumIterations` still bounds each
+ *   departure's sweeps.
+ * - FIFO departures and all CPU routing labels use float64 until final float32 output.
+ *   Scheduled departures round the step product and then the sum to nearest-even float32,
+ *   matching the GPU window generation.
+ *   The CPU boards using float64 absolute arrival labels and the GPU uses stored float32
+ *   labels, so an interpolated arrival near a transfer boundary can change reachability.
  * - Float32 output overflow does not clear valid. A budget exit reports [1, 0]; invalid input
  *   contents retain the GPU's [0, 0] routing status.
  *
@@ -86,10 +99,44 @@ export type CPUNetworkTravelTimePercentilesResult = {
 export function computeNetworkTravelTimePercentilesOnCPU(
   input: CPUNetworkTravelTimePercentilesInput
 ): CPUNetworkTravelTimePercentilesResult {
-  validatePercentileOptions('network-travel-time-percentiles', input);
-  if (input.initialState.length !== 1) throw new Error('initialState must hold one row');
-  if (input.window.length !== 2) throw new Error('window must hold first departure and step');
+  const id = 'network-travel-time-percentiles';
+  validatePercentileOptions(id, input);
+  validateNetworkTimeRoutingOptions(id, input);
+  validateNetworkTimeRoutingBudget(id, input, input.stateVertices.length, 0xffffffff);
+  const sampleCount = getNetworkTimeRoutingCostRowsPerTransition(input);
+  validateRequirement(
+    id,
+    input.costModel !== 'piecewise-arrival' || (Number.isInteger(sampleCount) && sampleCount >= 2),
+    'samplesPerTransition must be at least two for piecewise costs'
+  );
+  const maximumIterations =
+    input.schedule?.maximumIterations ?? input.maximumRelaxations ?? input.stateVertices.length;
+  return solveNetworkTravelTimePercentiles(id, input, sampleCount, maximumIterations);
+}
+
+function solveNetworkTravelTimePercentiles(
+  id: string,
+  input: CPUNetworkTravelTimePercentilesInput,
+  sampleCount: number,
+  maximumIterations: number
+): CPUNetworkTravelTimePercentilesResult {
+  validateRequirement(id, input.initialState.length === 1, 'initialState must hold one row');
+  validateRequirement(id, input.window.length === 2, 'window must hold first departure and step');
   const {vertexCount, departureCount, percentiles, window} = input;
+  const solveDeparture = prepareNetworkTimeRoutingFloat64(
+    id,
+    {
+      stateVertices: input.stateVertices,
+      transitions: input.transitions,
+      costs: input.costs,
+      costModel: input.costModel,
+      schedule: input.schedule,
+      endpoints: Uint32Array.of(input.initialState[0], 0),
+      departure: window.subarray(0, 1)
+    },
+    sampleCount,
+    maximumIterations
+  );
   const ranks = percentiles.map(percentile =>
     getNetworkTravelTimePercentileRank(percentile, departureCount)
   );
@@ -97,23 +144,11 @@ export function computeNetworkTravelTimePercentilesOnCPU(
     new Float64Array(departureCount).fill(Infinity)
   );
   const status = new Uint32Array(departureCount * 2);
-  const endpoints = new Uint32Array([input.initialState[0], 0]);
   for (let departure = 0; departure < departureCount; departure++) {
-    const time = window[0] + departure * window[1];
-    const result = computeNetworkTimeRoutingFloat64(
-      {
-        stateVertices: input.stateVertices,
-        transitions: input.transitions,
-        costs: input.costs,
-        costModel: input.costModel,
-        maximumRelaxations: input.maximumRelaxations,
-        samplesPerTransition: input.samplesPerTransition,
-        waitingPolicy: input.waitingPolicy,
-        endpoints,
-        departure: window.subarray(0, 1)
-      },
-      time
-    );
+    const time = input.schedule
+      ? Math.fround(window[0] + Math.fround(departure * window[1]))
+      : window[0] + departure * window[1];
+    const result = solveDeparture(time);
     status[departure * 2] = result.valid;
     status[departure * 2 + 1] = result.converged;
     if (result.valid)
@@ -157,6 +192,9 @@ export class CPUNetworkTravelTimePercentilesOperation extends GPUCPUOperation {
     const id = props.id ?? 'network-travel-time-percentiles';
     validatePercentileOptions(id, props);
     validateNetworkTimeRoutingOperationProps(id, props);
+    const sampleCount = getNetworkTimeRoutingCostRowsPerTransition(props);
+    const maximumIterations =
+      props.schedule?.maximumIterations ?? props.maximumRelaxations ?? props.stateCount;
     for (const [port, output] of Object.entries(plan.outputs))
       validateCapacity(id, `outputs.${port}.length`, output.length);
     super({
@@ -175,20 +213,23 @@ export class CPUNetworkTravelTimePercentilesOperation extends GPUCPUOperation {
           throw new Error(`${id} stateVertices length must equal stateCount`);
         if (transitions.length !== props.transitionCount * 2)
           throw new Error(`${id} transitions length must equal transitionCount * 2`);
-        const result = computeNetworkTravelTimePercentilesOnCPU({
-          stateVertices,
-          transitions,
-          costs: getCPUOperationFloat32Rows(id, inputs, 'costs', 'float32x2'),
-          initialState: getCPUOperationUint32Rows(id, inputs, 'initialState'),
-          window: getCPUOperationFloat32Rows(id, inputs, 'window'),
-          vertexCount: props.vertexCount,
-          departureCount: props.departureCount,
-          percentiles: props.percentiles,
-          costModel: props.costModel,
-          maximumRelaxations: props.maximumRelaxations,
-          samplesPerTransition: props.samplesPerTransition,
-          waitingPolicy: props.waitingPolicy
-        });
+        const result = solveNetworkTravelTimePercentiles(
+          id,
+          {
+            stateVertices,
+            transitions,
+            costs: getCPUOperationFloat32Rows(id, inputs, 'costs', 'float32x2'),
+            initialState: getCPUOperationUint32Rows(id, inputs, 'initialState'),
+            window: getCPUOperationFloat32Rows(id, inputs, 'window'),
+            vertexCount: props.vertexCount,
+            departureCount: props.departureCount,
+            percentiles: props.percentiles,
+            costModel: props.costModel,
+            schedule: props.schedule
+          },
+          sampleCount,
+          maximumIterations
+        );
         if (props.output.status === undefined && result.status.some(word => word === 0)) {
           result.travelTimes.fill(NaN);
           result.reachedCounts.fill(0);

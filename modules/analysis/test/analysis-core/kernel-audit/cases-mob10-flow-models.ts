@@ -56,23 +56,28 @@ export const MOB10_FLOW_MODELS_AUDIT_CASES: readonly KernelAuditCase[] = [
       );
     }
   },
-  {
-    exportName: 'GPUKernelFlowSmoothing',
-    name: 'maximum zones, dense matrix, with radii',
-    build: ({graph, view}) =>
-      graph.add(
-        new GPUKernelFlowSmoothing({
-          positions: view('float32x2', SMOOTHING_ZONES),
-          locationWeights: view('float32', SMOOTHING_ZONES),
-          flows: {kind: 'matrix', matrix: view('float32', SMOOTHING_ZONES * SMOOTHING_ZONES)},
-          parameters: view('float32', 4),
-          output: {
-            smoothed: view('float32', SMOOTHING_ZONES * SMOOTHING_ZONES),
-            radii: view('float32', SMOOTHING_ZONES)
-          }
-        })
-      )
-  },
+  ...([
+    [1024, '1,024-zone reference route, dense matrix, with radii'],
+    [SMOOTHING_ZONES, 'maximum zones, dense matrix, with radii']
+  ] as const).map(
+    ([zoneCount, name]): KernelAuditCase => ({
+      exportName: 'GPUKernelFlowSmoothing',
+      name,
+      build: ({graph, view}) =>
+        graph.add(
+          new GPUKernelFlowSmoothing({
+            positions: view('float32x2', zoneCount),
+            locationWeights: view('float32', zoneCount),
+            flows: {kind: 'matrix', matrix: view('float32', zoneCount ** 2)},
+            parameters: view('float32', 4),
+            output: {
+              smoothed: view('float32', zoneCount ** 2),
+              radii: view('float32', zoneCount)
+            }
+          })
+        )
+    })
+  ),
   ...(['producer', 'producer-without-candidate-word', 'legacy-import'] as const).map(
     (mode): KernelAuditCase => ({
       exportName: 'GPUKernelFlowSmoothing',

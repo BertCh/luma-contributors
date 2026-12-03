@@ -107,7 +107,8 @@ function interpolateRankMarkovRow(
  * What differs from the GPU contributor:
  * - Mobility and diagnostics use float64 arithmetic before rounding the outputs. Use 2e-6
  *   relative tolerance for float outputs from the same ranked panel.
- * - The GPU pairwise 64-row, diagnostic 64-state and 65,536-period caps are dropped. The CPU retains
+ * - The GPU pairwise 64-row and 65,536-period caps, dense device binding limits and diagnostic
+ *   command-node budget do not apply. The CPU retains
  *   its 65,535-state dense-square bound. Dense output sizes and total
  *   transition opportunities must fit uint32.
  * - Sorting replaces pairwise ranking. The tie and missing-data rules are the same. Interpolated

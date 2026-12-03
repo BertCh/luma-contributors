@@ -15,10 +15,10 @@ width, height = 5, 4
 elevation = np.array([0, 2, 1, -3, 0, 1, 4, -2, 0, 2, 3, 1, 5, -1, 0, 4, 2, -3, 1, 3], dtype=np.float32)
 friction = np.array([1, 3, 2, 4, 1, 2, 0, 3, 1, 4, 3, 2, 1, 4, 2, 1, 4, 2, 3, 1], dtype=np.float32) / 8
 sources = [0, 19]
+# Exactly float32-representable, perpendicular anisotropic axes.
+column_x, row_x, column_y, row_y = 10, 0.8125, 1, -8.125
 cases = []
 for kind in ["grass", "tobler"]:
-    # Exactly float32-representable parameters, with sheared anisotropic grid axes.
-    column_x, row_x, column_y, row_y = 10., 2., 1., -8.
     graph = np.full((width * height, width * height), np.inf)
     np.fill_diagonal(graph, 0)
     for source in range(width * height):
@@ -65,7 +65,7 @@ for mode, affine in [
 
 Path(__file__).with_suffix(".json").write_text(json.dumps({
     "oracle": "scipy.sparse.csgraph.floyd_warshall on the explicit directed graph",
-    "width": width, "height": height, "affine": [10, 2, 0, 1, -8, 32],
+    "width": width, "height": height, "affine": [column_x, row_x, 0, column_y, row_y, 32],
     "elevation": elevation.tolist(), "friction": friction.tolist(), "sources": sources, "cases": cases,
     "groundOracle": "pyproj.Geod WGS84 inverse over a short parallel arc near 60 degrees north",
     "groundCases": ground_cases

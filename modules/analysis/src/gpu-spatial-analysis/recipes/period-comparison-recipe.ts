@@ -5,7 +5,7 @@
 import {addPreparedRecipe} from './prepared-recipe';
 
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {validateWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUClassBreaks, GPUColorScale} from '../../dataframe-analysis/column-classification/index';
@@ -243,15 +243,15 @@ function declarePeriodComparisonRecipe<Parameters>(
         `scratch.${period}.${retired} was renamed to ${current}`
       );
     }
-    const status = provided.status;
-    if (status) {
-      validateWritableStatusFields(
+    const givenStatus = provided.status;
+    const status =
+      givenStatus &&
+      captureWritableStatusFields(
         id,
-        status,
-        PERIOD_COMPARISON_STATUS_FIELDS,
+        givenStatus,
+        ['candidateOverflow', 'count', 'sumOverflow', 'overflow', 'requiredCount'],
         `scratch.${period}.status`
       );
-    }
     const candidateOverflow = status?.candidateOverflow;
     for (const column of ['sum', 'minimum', 'maximum'] as const) {
       validateRequirement(
@@ -309,17 +309,16 @@ function declarePeriodComparisonRecipe<Parameters>(
     };
   });
 
-  // The preparation snapshot preserves inherited fields and accessors for status validation.
   const given = props.output?.comparison ?? {};
-  const comparisonStatus = given.status;
-  if (comparisonStatus) {
-    validateWritableStatusFields(
+  const givenComparisonStatus = given.status;
+  const comparisonStatus =
+    givenComparisonStatus &&
+    captureWritableStatusFields(
       id,
-      comparisonStatus,
+      givenComparisonStatus,
       PERIOD_COMPARISON_STATUS_FIELDS,
       'output.comparison.status'
     );
-  }
   const mask = getOrCreateView(graph, `${id}-union-mask`, 'uint32', unionCapacity, given.mask);
   const comparison: GPUCellTableCompareOutput = {
     cells: getOrCreateView(graph, `${id}-union-cells`, 'uint32x2', unionCapacity, given.cells),

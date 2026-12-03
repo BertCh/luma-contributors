@@ -266,11 +266,12 @@ test('reports the font atlas as pending when text first appears after startup', 
 test('snapshot and verification refuse capture when the harness reports a pending startup afterRun', async () => {
   const runId = 'delayed-readback';
   const advanceFrame = stubAnimationFrames();
+  const canvas = {width: 320, height: 200, style: {height: ''}};
   vi.stubGlobal('window', {addEventListener() {}});
   vi.stubGlobal('location', {search: `?id=${runId}&poster`});
   vi.stubGlobal('document', {
     documentElement: {dataset: {}},
-    querySelector: () => ({width: 320, height: 200})
+    querySelector: () => canvas
   });
   vi.mocked(createGpuDevice).mockResolvedValue(createDevice());
   const afterRun = vi.fn(() => new Promise<never>(() => {}));
@@ -287,6 +288,7 @@ test('snapshot and verification refuse capture when the harness reports a pendin
   try {
     await import('../../../../website/src/gpu/runs/harness');
     await yieldToMicrotasks();
+    expect(canvas).toEqual({width: 320, height: 180, style: {height: '180px'}});
     expect(afterRun).toHaveBeenCalledOnce();
     expect(window.runHarness.state.status).toBe('loading');
     for (let frame = 1; frame <= RUN_SETTLEMENT_FRAME_LIMIT; frame++) await advanceFrame(frame);

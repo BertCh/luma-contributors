@@ -63,6 +63,61 @@ export type PointIndex = {
   distanceTo(index: number, x: number, y: number): number;
 };
 
+/** A resolved row and its search context, used to seed a replacement scene's first pick. */
+type StickyPointChoice = {
+  kind: 'point';
+  x: number;
+  y: number;
+  count: number;
+  candidate: number;
+  candidateDistance: number;
+  selected: number;
+  selectedDistance: number;
+};
+
+export type StickyVertexChoice = {
+  kind: 'polygon-vertex';
+  x: number;
+  y: number;
+  featureCount: number;
+  feature: number;
+  vertex: number;
+  base: PickPoint;
+};
+
+export type StickyPick = StickyPointChoice | StickyVertexChoice;
+
+let stickyPickScope: {previous: StickyPick[]; choices: StickyPick[]} | undefined;
+
+/** Collects choices made by one synchronous gesture resolve, including calls through run helpers. */
+export function resolveWithStickyPicks<Result>(
+  resolve: () => Result,
+  previous: readonly StickyPick[] = []
+): {result: Result; choices: StickyPick[]} {
+  const parent = stickyPickScope;
+  const choices: StickyPick[] = [];
+  stickyPickScope = {previous: [...previous], choices};
+  try {
+    return {result: resolve(), choices};
+  } finally {
+    stickyPickScope = parent;
+  }
+}
+
+/** Takes the matching choice once per resolve so repeated searches can keep distinct handles. */
+export function takeRestoredStickyPick<Choice extends StickyPick>(
+  matches: (choice: StickyPick) => choice is Choice
+): Choice | undefined {
+  const previous = stickyPickScope?.previous;
+  const choice = previous?.find(matches);
+  if (previous && choice) previous.splice(previous.indexOf(choice), 1);
+  return choice;
+}
+
+export function recordStickyPick(getChoice: () => StickyPick): void {
+  stickyPickScope?.choices.push(getChoice());
+}
+
 /**
  * A uniform grid over packed (x, y) positions. Build it once in `createInputs`; lookups are fast
  * enough to run on every pointer move for tens of thousands of points.
@@ -147,6 +202,44 @@ export function chooseSticky(
   margin = 0.15
 ): number {
   const candidate = index.nearest(x, y);
+  const scope = stickyPickScope;
+  if (!scope || candidate < 0) return selectStickyPoint(index, x, y, previous, candidate, margin);
+
+  const candidateDistance = index.distanceTo(candidate, x, y);
+  // Reuse a row only when the replacement has the same search and both rows still match.
+  const restored = takeRestoredStickyPick(
+    (choice): choice is StickyPointChoice =>
+      choice.kind === 'point' &&
+      choice.x === x &&
+      choice.y === y &&
+      choice.count === index.count &&
+      choice.candidate === candidate &&
+      choice.candidateDistance === candidateDistance &&
+      choice.selectedDistance === index.distanceTo(choice.selected, x, y)
+  );
+  if (restored) previous = restored.selected;
+  const selected = selectStickyPoint(index, x, y, previous, candidate, margin);
+  scope.choices.push({
+    kind: 'point',
+    x,
+    y,
+    count: index.count,
+    candidate,
+    candidateDistance,
+    selected,
+    selectedDistance: index.distanceTo(selected, x, y)
+  });
+  return selected;
+}
+
+function selectStickyPoint(
+  index: PointIndex,
+  x: number,
+  y: number,
+  previous: number,
+  candidate: number,
+  margin: number
+): number {
   if (previous < 0 || previous >= index.count || candidate === previous) return candidate;
   if (candidate < 0) return previous;
   return index.distanceTo(candidate, x, y) < index.distanceTo(previous, x, y) * (1 - margin)

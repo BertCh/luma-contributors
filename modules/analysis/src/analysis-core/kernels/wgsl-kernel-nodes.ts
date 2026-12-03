@@ -29,6 +29,7 @@ import {
   type GraphResourceUse,
   type GraphTextureView
 } from '@luma.gl/graph/gpu-core';
+import {createContributorTransientView} from './contributor-transient-view';
 import {validateKernelNamespace} from './kernel-namespace';
 import type {GPUCompactOutput} from './gpu-contributor-types';
 import {
@@ -206,12 +207,14 @@ export function createWGSLDispatchGate<Parameters>(
       maximumWorkgroupsPerDimension
     )
   );
-  const view = createTransientView(
+  const view = createContributorTransientView(
     graph,
+    props.operation,
+    id,
     id,
     'uint32',
     3 * layouts.length,
-    Buffer.STORAGE | Buffer.INDIRECT
+    {usage: Buffer.STORAGE | Buffer.INDIRECT}
   );
   return {
     view,

@@ -40,7 +40,8 @@ it.each([
       }
     };
     const contributor = new GPURasterWalkingCost(props);
-    const expectedNodeCount = reportInvalid ? 32768 : 32767;
+    // The single parameter check writes the optional diagnostic as part of the same dispatch.
+    const expectedNodeCount = 32768;
     expect(contributor.estimatedCommandNodeCount).toBe(expectedNodeCount);
     expect(contributor.getCommandNodes(graph)).toHaveLength(expectedNodeCount);
     expect(() => new GPURasterWalkingCost({...props, maximumIterations: 26208})).toThrow(

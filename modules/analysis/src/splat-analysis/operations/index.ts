@@ -4,6 +4,8 @@
 
 export {
   getGPUSplatCameraParameterValues,
+  getGPUSplatPerspectiveCameraCalibration,
+  getGPUSplatPerspectiveCameraFromCalibration,
   getRasterGridAffineFromSplatGrid,
   getSplatLookAtCamera,
   getSplatNadirCamera,
@@ -190,6 +192,20 @@ export type {
   GPUSplatDepthSettings,
   GPUSplatDepthStatistic
 } from './gpu-splat-depth';
+export {
+  GPUSplatDepthCamera,
+  GPUSplatDepthCameraOperation,
+  GPU_SPLAT_DEPTH_CAMERA_PARAMETER_LENGTH,
+  getGPUSplatDepthCameraParameterValues
+} from './splat-depth-camera/index';
+export type {
+  GPUSplatDepthCameraOutput,
+  GPUSplatDepthCameraProps,
+  GPUSplatDepthCameraRaycast,
+  GPUSplatDepthCameraSettings,
+  GPUSplatDepthCameraStatus,
+  SplatDepthCameraOperationProps
+} from './splat-depth-camera/index';
 export {GPUSplatDepthToPointCloud} from './gpu-splat-depth-to-point-cloud';
 export type {
   GPUSplatDepthToPointCloudOutput,
@@ -504,6 +520,20 @@ export type {
   GPUSplatTransformProps,
   GPUSplatTransformSettings
 } from './gpu-splat-transform';
+export {
+  GPUSplatFromTriplet,
+  GPUSplatToTriplet,
+  GPU_SPLAT_TRIPLET_MAXIMUM_ROWS
+} from './splat-triplet/index';
+export type {
+  GPUSplatFromTripletOutput,
+  GPUSplatFromTripletProps,
+  GPUSplatToTripletOutput,
+  GPUSplatToTripletProps,
+  GPUSplatTripletIdentity,
+  GPUSplatTripletInput,
+  GPUSplatTripletScene
+} from './splat-triplet/index';
 export {
   GPUSplatTSDFFusion,
   GPU_SPLAT_TSDF_FUSION_PARAMETER_LENGTH,

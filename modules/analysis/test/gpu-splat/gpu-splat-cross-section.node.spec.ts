@@ -21,10 +21,12 @@ import {
   GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS,
   GPU_SPLAT_MAXIMUM_TILE_SIZE,
   GPU_SPLAT_MAXIMUM_TILE_SPLATS,
-  GPUSplatCrossSection,
-  type GPUSplatCrossSectionProps,
   type GPUSplatFramePort
 } from '@luma-contributors/analysis/splat-analysis';
+import {
+  GPUSplatCrossSection,
+  type GPUSplatCrossSectionProps
+} from '../../src/splat-analysis/operations/gpu-splat-cross-section';
 import {
   createWGSLKernelNode,
   getWGSLKernelNodeRecord,
@@ -38,6 +40,11 @@ import {
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
 import fieldOracle from './gpu-splat-cross-section-oracle.json';
 import {compositeSplatImageOnCPU, computeSplatFrameOnCPU} from './reference/splat-reference';
+import {
+  CROSS_SECTION_CANCELLATION,
+  CROSS_SECTION_OPPOSITE_WORD_CANCELLATION,
+  ROUNDED_PRODUCT_CANCELLATION
+} from './reference/splat-weighted-sum-oracle';
 import {makeSplatTestRandomScene, packSplatTestScene} from './reference/splat-test-scenes';
 
 function makeSection(rowCount = 2) {
@@ -104,6 +111,22 @@ function spellFloatLiteralsInDecimal(source: string): string {
   );
 }
 
+it('derives the post-overflow color residual and its mean from exact integer units', () => {
+  expect(CROSS_SECTION_CANCELLATION.numerator).toBe(2 ** -90);
+  expect(CROSS_SECTION_CANCELLATION.density).toBe(7);
+  expect(CROSS_SECTION_CANCELLATION.mean).toBe(Math.fround(2 ** -90 / 7));
+});
+
+it('derives the two rounding boundaries from exact dyadic inputs', () => {
+  expect(CROSS_SECTION_OPPOSITE_WORD_CANCELLATION.numerator).toBe(2 ** -103);
+  expect(CROSS_SECTION_OPPOSITE_WORD_CANCELLATION.density).toBe(9);
+  expect(CROSS_SECTION_OPPOSITE_WORD_CANCELLATION.mean).toBe(Math.fround(2 ** -103 / 9));
+  const {product} = ROUNDED_PRODUCT_CANCELLATION;
+  expect(Math.fround(product)).toBe(0.5);
+  expect(Math.fround(-product)).toBe(-0.5);
+  expect(0.5 - product).toBe(2 ** -47);
+});
+
 it.each([
   {
     name: 'visit-order cancellation below overflow',
@@ -116,6 +139,26 @@ it.each([
     red: [2 ** 127, 2 ** 127],
     alpha: [1, 1],
     expected: 2 ** 127
+  },
+  {
+    name: 'exact cancellation after rescaling followed by a tiny residual',
+    red: CROSS_SECTION_CANCELLATION.colors,
+    alpha: CROSS_SECTION_CANCELLATION.colors.map(() => 1),
+    expected: CROSS_SECTION_CANCELLATION.mean,
+    forceInexactNativeMean: true
+  },
+  {
+    name: 'restoring a residual above the rounding-correction exponent cutoff',
+    red: [...CROSS_SECTION_CANCELLATION.colors.slice(0, 4), 2 ** -78, 2 ** -103, -(2 ** -78)],
+    alpha: CROSS_SECTION_CANCELLATION.colors.map(() => 1),
+    expected: 2 ** -103 / 7
+  },
+  {
+    name: 'cancellation of opposite nonzero words after rescaling',
+    red: CROSS_SECTION_OPPOSITE_WORD_CANCELLATION.colors,
+    alpha: CROSS_SECTION_OPPOSITE_WORD_CANCELLATION.colors.map(() => 1),
+    expected: CROSS_SECTION_OPPOSITE_WORD_CANCELLATION.mean,
+    forceInexactNativeMean: true
   },
   {
     name: 'a correction carried through rescaling and cancellation',
@@ -141,7 +184,7 @@ it.each([
     alpha: [2 ** -120, 0.5],
     expected: 256
   }
-])('keeps finite section colors with $name', ({red, alpha, expected}) => {
+])('keeps finite section colors with $name', ({red, alpha, expected, forceInexactNativeMean}) => {
   const rowCount = red.length;
   const {graph, props} = makeSection(rowCount);
   try {
@@ -173,13 +216,21 @@ it.each([
 
     const nodes = section.getCommandNodes(graph);
     const composite = getWGSLKernelNodeRecord(graph, 'gpu-splat-cross-section-composite')!;
+    // Deliberately perturb the interpreter's otherwise correctly rounded native divide.
+    const body = forceInexactNativeMean
+      ? composite.body.replace(
+          'let mean = colorSum / totalDensity;',
+          'let mean = (colorSum / totalDensity) * 1.0000001f;'
+        )
+      : composite.body;
+    if (forceInexactNativeMean) expect(body).not.toBe(composite.body);
     // wgsl_reflect needs a for-loop initializer and scalar select conditions.
     const interpretedComposite = createWGSLKernelNode(graph, {
       ...composite,
       id: 'cross-section-cpu-composite',
       workgroupSize: composite.workgroupSize[0],
       declarations: spellFloatLiteralsInDecimal(composite.declarations!),
-      body: spellFloatLiteralsInDecimal(composite.body)
+      body: spellFloatLiteralsInDecimal(body)
         .replace('for (;', 'for (candidate = 0u;')
         .replace(
           'select(vec3f(0.0), sourceColor, finite)',
@@ -331,6 +382,11 @@ it('snapshots nested ports and emits an audited single walk with the exact node 
     'gpu-splat-cross-section-composite',
     'gpu-splat-cross-section-publish'
   ]);
+  const composite = sources.get('gpu-splat-cross-section-composite');
+  expect(composite).toContain('let weightedColor = rawAlpha * color;');
+  expect(composite).toContain('addSplatCompensatedValue(accumulator.sum, weighted)');
+  expect(composite).toContain('var term = getSplatRounded(weighted, roundingMask);');
+  expect(composite).toContain('roundSplatWeightedQuotient(redSum, red.x, totalDensity, mean.r)');
   expect(nodes).toHaveLength(section.estimatedCommandNodeCount);
   for (const node of nodes) {
     for (const {source, constants} of sources.getConfigurations(node.id)) {

@@ -31,3 +31,19 @@ export type {
 } from './cpu-sinkhorn-divergence-operation';
 export {GPUSinkhornDivergenceOperation} from './gpu-sinkhorn-divergence-operation';
 export type {SinkhornDivergenceOperationProps} from './gpu-sinkhorn-divergence-operation';
+
+export {
+  getGPUPointCloudSinkhornParameterValues,
+  GPUPointCloudSinkhorn,
+  GPU_POINT_CLOUD_SINKHORN_DEFAULT_MAXIMUM_ITERATIONS,
+  GPU_POINT_CLOUD_SINKHORN_DEFAULT_TOLERANCE,
+  GPU_POINT_CLOUD_SINKHORN_MASKED_LOG_MASS,
+  GPU_POINT_CLOUD_SINKHORN_MAXIMUM_ITERATIONS,
+  GPU_POINT_CLOUD_SINKHORN_MAXIMUM_POINT_COUNT,
+  GPU_POINT_CLOUD_SINKHORN_PARAMETER_LENGTH
+} from './point-cloud-sinkhorn/index';
+export type {
+  GPUPointCloudSinkhornOutput,
+  GPUPointCloudSinkhornProps,
+  GPUPointCloudSinkhornSettings
+} from './point-cloud-sinkhorn/index';

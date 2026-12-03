@@ -32,6 +32,7 @@ import {DYNAMICS_OPERATORS} from './operators/dynamics';
 import {GEOMETRY_OPERATORS} from './operators/geometry';
 import {JOINS_OPERATORS} from './operators/joins';
 import {LINES_OPERATORS} from './operators/lines';
+import {TRAJECTORY_RECURSIONS_OPERATOR} from '../../computation-lenses/scenarios/gpu-spatial-analysis/trajectory-intervals/operator';
 import {RECIPES_OPERATORS} from './operators/recipes';
 import {REGRESSION_OPERATORS} from './operators/regression';
 import {STATISTICS_OPERATORS} from './operators/statistics';
@@ -70,6 +71,7 @@ export const SPATIAL_FAMILY_OPERATORS: readonly SpatialFamilyOperators[] = [
   CELLS_OPERATORS,
   GEOMETRY_OPERATORS,
   LINES_OPERATORS,
+  {GPUTrajectoryRecursions: TRAJECTORY_RECURSIONS_OPERATOR},
   RECIPES_OPERATORS
 ];
 

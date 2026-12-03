@@ -141,7 +141,7 @@ bounded outputs and does not read back; the CPU libraries return unbounded geome
 | `clustersDbscan` | `GPUDBSCAN` |
 | `clustersKmeans` | `GPUSpatialKMeans` |
 | `randomPoint` inside polygons, `sample` | `GPURandomPointsInPolygon`, `GPUDotDensity` |
-| `hexbin`-style counting, `pointsWithinPolygon` + count | `GPUPointDensity`; `GPUCellAggregation` for H3 or Quadbin cells |
+| `hexbin`-style counting, `pointsWithinPolygon` + count | `GPUPointDensity`, or `GPUCellAggregation` for H3, Quadbin and S2 cells |
 | `standardDeviationalEllipse`, `centralMean`, `medianCenter` (turf-extra) | `GPUGeographicDistribution`, `GPUGroupGeometry` |
 | `union`, `intersect`, `difference`, `dissolve`, `voronoi`, `tin` | `GPUPolygonOverlay` for bounded Boolean overlay/dissolve; `GPUDelaunayTessellation` and `GPUVoronoiDiagram` for vector tessellation; coverage-only union is `GPUCoverageDissolve` and raster Voronoi is `GPUDistanceField` |
 | `concave` | [`GPUConcaveHull`, `GPUGroupConcaveHull`](./operators-geometry.md#hull-construction) select planar Delaunay triangles by circumradius; [`GPURatioConcaveHull`](../gpu-geometry-refinement.md) uses ratio erosion, whose parallel rounds can differ from GEOS largest-first erosion; point/collinear sets have no area boundary |

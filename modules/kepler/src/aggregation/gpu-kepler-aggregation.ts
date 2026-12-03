@@ -71,9 +71,8 @@ export type GPUKeplerAggregationPolygons = {
  * nonfinite weights contribute zero but still count. Supply validity to exclude missing weights
  * from both numerator and denominator. Means are sums/counts, with zero for an empty cell.
  * Deterministic sums use GPUPointDensity's documented fixed-point quantization, not f64 sums.
- * For rectangular grids, each of the four bounds must have magnitude below 2^125 after rounding
- * to float32, so counts and sums both use the published grid coordinate rule. Rebase or rescale
- * positions and bounds together for larger magnitudes.
+ * Rectangular grids accept finite float32 bounds and use exact edge keys for both counts and
+ * sums when an encoded endpoint reaches magnitude 2^125.
  *
  * Output row identity is always row * columns + column, including empty cells. No member list is
  * materialized. GPUColumnLayer/GPUGridCellLayer can borrow centers and values directly; their

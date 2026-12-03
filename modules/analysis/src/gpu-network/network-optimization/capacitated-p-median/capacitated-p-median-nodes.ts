@@ -35,6 +35,15 @@ import {
   CAPACITATED_P_MEDIAN_STATE_WORD_COUNT,
   getCapacitatedPMedianDeclarations
 } from './capacitated-p-median-parameters';
+import {
+  getUnsplitSearchBody,
+  getUnsplitSearchDeclarations,
+  getUnsplitSearchWordCount,
+  NEXT_FACILITY_MASK_WGSL,
+  PUBLISH_UNSPLIT_SEARCH_BODY,
+  PUBLISH_UNSPLIT_SEARCH_STATUS_BODY,
+  UNSPLIT_FEASIBILITY_WGSL
+} from './capacitated-p-median-unsplit';
 import type {GPUCapacitatedPMedianProps} from './gpu-capacitated-p-median';
 
 const OPERATION = 'GPUCapacitatedPMedian';
@@ -75,6 +84,7 @@ export function createCapacitatedPMedianNodes<Parameters>(
   props: GPUCapacitatedPMedianProps,
   roundCount: number,
   transportIterationLimit: number,
+  unsplitIterationLimit: number | undefined,
   lengths: ReturnType<typeof getCapacitatedPMedianScratchLengths>
 ): GPUCommandNode<Parameters>[] {
   const {costs, demand, capacities, costsComplete, costLimit, fixedFacilities, output} = props;
@@ -268,7 +278,7 @@ ${roundGate.armWGSL}
         // contract-allow: single-invocation -- reference incumbent validation checks at most 64 assignments, 16 facility loads and 1024 transportation arcs.
         invocationCount: 1,
         workgroupSize: SCALAR_WORKGROUP_SIZE,
-        declarations,
+        declarations: `${declarations}\n${UNSPLIT_FEASIBILITY_WGSL}`,
         bindings: [
           ...readBindings({...bindings, unsplitAssignments: props.unsplitAssignments}),
           ...writeBindings({state, bestAllocation})
@@ -387,7 +397,64 @@ const TRANSPORT_PACK_DISPATCH_X: u32 = ${transportPackDispatchX}u;`,
       body: PUBLISH_STATUS_BODY
     })
   );
-  if (output.unsplit) {
+  if (output.unsplit?.search && unsplitIterationLimit !== undefined) {
+    const {search} = output.unsplit;
+    const searchResult = createTransientView(
+      graph,
+      `${id}-unsplit-search-result`,
+      'uint32',
+      getUnsplitSearchWordCount(demand.length)
+    );
+    const searchDeclarations = `${declarations}\n${getUnsplitSearchDeclarations(unsplitIterationLimit)}`;
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-unsplit-search`,
+        operation: OPERATION,
+        variant: fixed ? 'fixed-unsplit-search' : 'joint-unsplit-search',
+        // contract-allow: single-invocation -- reference DFS is capped at 16,384 steps over at most 64 demand rows and 16 facilities.
+        invocationCount: 1,
+        workgroupSize: SCALAR_WORKGROUP_SIZE,
+        declarations: `${searchDeclarations}\n${UNSPLIT_FEASIBILITY_WGSL}\n${fixed ? '' : NEXT_FACILITY_MASK_WGSL}`,
+        bindings: [
+          ...readBindings({
+            ...bindings,
+            state,
+            ...(props.unsplitAssignments && {unsplitAssignments: props.unsplitAssignments})
+          }),
+          ...writeBindings({searchResult})
+        ],
+        body: getUnsplitSearchBody(fixed, Boolean(props.unsplitAssignments))
+      }),
+      createWGSLKernelNode(graph, {
+        id: `${id}-publish-unsplit-search`,
+        operation: OPERATION,
+        variant: 'publish-unsplit-search',
+        invocationCount: Math.max(demand.length, facilityCount),
+        workgroupSize: MATRIX_WORKGROUP_SIZE,
+        declarations: searchDeclarations,
+        bindings: [
+          ...readBindings({state, searchResult}),
+          ...writeBindings({
+            assignments: search.assignments,
+            selectedFacilities: search.selectedFacilities,
+            unsplitObjective: output.unsplit.objective,
+            unsplitGap: output.unsplit.optimalityGap
+          })
+        ],
+        body: PUBLISH_UNSPLIT_SEARCH_BODY
+      }),
+      createWGSLKernelNode(graph, {
+        id: `${id}-unsplit-search-status`,
+        operation: OPERATION,
+        variant: 'unsplit-search-status',
+        invocationCount: 1,
+        workgroupSize: SCALAR_WORKGROUP_SIZE,
+        declarations: searchDeclarations,
+        bindings: [...readBindings({state, searchResult}), ...writeBindings(search.status)],
+        body: PUBLISH_UNSPLIT_SEARCH_STATUS_BODY
+      })
+    );
+  } else if (output.unsplit) {
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-unsplit-certificate`,

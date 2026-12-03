@@ -117,16 +117,16 @@ export function getPanelPoint(
  * Pad over a panel: the pointer's position inside `rectangle` (clamped to it) sets the x and y
  * parameters. `rest` is the panel point of the defaults, so the poster matches the sliders.
  */
-export function createPanelPad<Inputs, Outputs>(options: {
+export function createPanelPad<Inputs, Outputs, Extra = unknown>(options: {
   hint: string;
-  rectangle: (state: RunInteractionState<Inputs, Outputs>) => Rectangle;
+  rectangle: (state: RunInteractionState<Inputs, Outputs, Extra>) => Rectangle;
   x: PanelAxis;
   y: PanelAxis;
   decorate: (
     values: Record<string, number>,
-    state: RunInteractionState<Inputs, Outputs>
+    state: RunInteractionState<Inputs, Outputs, Extra>
   ) => RunInteractionResult;
-}): RunInteraction<Inputs, Outputs> {
+}): RunInteraction<Inputs, Outputs, Extra> {
   const {x, y} = options;
   return {
     kind: 'pad',

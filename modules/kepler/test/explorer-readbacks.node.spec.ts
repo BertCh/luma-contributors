@@ -301,3 +301,110 @@ test('readPage captures requested columns before its count mapping suspends', as
     await fixture.destroy();
   }
 });
+
+test('a sliced permutation and derived fields share one enlarged staging slot', async () => {
+  const fixture = createExplorerFixture();
+  const permutationBuffer = fixture.device.createBuffer({
+    data: Uint32Array.of(99, 77, 1, 0),
+    usage: Buffer.COPY_SRC
+  });
+  const permutation = new GPUData({
+    buffer: permutationBuffer,
+    format: 'uint32',
+    byteOffset: 4,
+    length: 3
+  });
+  const request = {
+    permutation,
+    offset: 1,
+    length: 2,
+    snapshot: {revision: 1, submission: 0},
+    columns: ['value', 'derived']
+  };
+  const destroyGather = vi.fn();
+  const compile = vi.spyOn(GPUCommandGraph.prototype, 'compileAsync').mockResolvedValue({
+    encode: vi.fn(),
+    destroy: destroyGather
+  } as unknown as CompiledGPUCommandGraph);
+  const submit = vi.spyOn(fixture.device, 'submit');
+  const mapPermutation = vi.spyOn(permutationBuffer, 'readAsync');
+  const stagingBuffers: Buffer[] = [];
+  const createBuffer = fixture.device.createBuffer.bind(fixture.device);
+  let refuseLargerSlot = true;
+  const allocations = vi.spyOn(fixture.device, 'createBuffer').mockImplementation(props => {
+    if (
+      refuseLargerSlot &&
+      'usage' in props &&
+      Boolean((props.usage ?? 0) & Buffer.MAP_READ) &&
+      props.byteLength === 32
+    )
+      throw new Error('Larger staging allocation failed');
+    const buffer = createBuffer(props);
+    if (buffer.usage & Buffer.MAP_READ) stagingBuffers.push(buffer);
+    return buffer;
+  });
+  try {
+    await expect(fixture.explorer.readPermutationPage({...request, offset: 2})).rejects.toThrow(
+      'resident-explorer offset and length must select at most 2 rows inside the permutation'
+    );
+    const strided = new GPUData({
+      buffer: permutationBuffer,
+      format: 'uint32',
+      length: 2,
+      byteStride: 8
+    });
+    await expect(
+      fixture.explorer.readPermutationPage({...request, permutation: strided, offset: 0})
+    ).rejects.toThrow(
+      'resident-explorer permutation must be packed, aligned uint32 data in a COPY_SRC buffer on the explorer device'
+    );
+    expect(submit).not.toHaveBeenCalled();
+    expect(await fixture.explorer.readSelectedCount()).toMatchObject({selectedCount: 2});
+    submit.mockClear();
+    const borrowed = fixture.explorer['columns']['value'] as GPUVector<'uint32'>;
+    const derivedRequest = {
+      ...request,
+      additional: {columns: {derived: borrowed}, validity: {derived: borrowed}}
+    };
+    await expect(fixture.explorer.readPermutationPage(derivedRequest)).rejects.toMatchObject({
+      reason: 'device-out-of-memory'
+    });
+    expect(submit).not.toHaveBeenCalled();
+    expect(fixture.explorer.readbackByteLength).toBe(4);
+    refuseLargerSlot = false;
+    const page = await fixture.explorer.readPermutationPage(derivedRequest);
+    expect(page?.sourceRowIndices).toEqual(Uint32Array.of(1, 0));
+    expect(Object.keys(page!.columns)).toEqual(['value', 'derived']);
+    expect(Object.keys(page!.validity)).toEqual(['derived']);
+    expect(submit).toHaveBeenCalledOnce();
+    expect(mapPermutation).not.toHaveBeenCalled();
+    expect(stagingBuffers.map(buffer => buffer.byteLength)).toEqual([16, 32]);
+    expect(stagingBuffers[0].destroyed).toBe(true);
+    expect(fixture.explorer.readbackByteLength).toBe(4 + 32);
+    expect(destroyGather).toHaveBeenCalledTimes(2);
+
+    submit.mockClear();
+    let current = true;
+    const encode = vi.fn(() => {
+      current = false;
+    });
+    compile.mockResolvedValueOnce({
+      encode,
+      destroy: destroyGather
+    } as unknown as CompiledGPUCommandGraph);
+    expect(
+      await fixture.explorer.readPermutationPage({...derivedRequest, isCurrent: () => current})
+    ).toBeNull();
+    expect(encode).toHaveBeenCalledOnce();
+    expect(submit).not.toHaveBeenCalled();
+    expect(fixture.explorer.readbackByteLength).toBe(36);
+    expect(destroyGather).toHaveBeenCalledTimes(3);
+    expect(await fixture.explorer.readSelectedCount()).toMatchObject({selectedCount: 2});
+    expect(stagingBuffers).toHaveLength(2);
+  } finally {
+    allocations.mockRestore();
+    compile.mockRestore();
+    permutationBuffer.destroy();
+    await fixture.destroy();
+  }
+});

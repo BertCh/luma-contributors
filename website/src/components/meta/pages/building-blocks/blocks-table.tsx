@@ -7,13 +7,14 @@
 import {Link} from '@tanstack/react-router';
 import {getEntry} from '../../../../catalog';
 import {formatCount} from '../../../../lens/format';
+import type {BuildingBlockId} from './recorded-usage';
 import {RECORDED} from './toy-data';
 
 type BlockRow = {
   need: string;
   block: string;
   /** Key into the generated counts. */
-  key: 'reduction' | 'scan' | 'compaction' | 'sort' | 'gridIndex' | 'loadBalanced';
+  key: BuildingBlockId;
   /** Catalog id of an operator that uses the block (verified in its source). */
   example: string;
 };
@@ -47,7 +48,14 @@ const ROWS: readonly BlockRow[] = [
 ];
 
 export function BlocksTable() {
-  const {records, sourceFiles, recordCount} = RECORDED.blocks;
+  const {
+    uses,
+    sourceFiles,
+    recordCount,
+    unattributedKernelCount,
+    kernelsWithoutShaderText,
+    recordsWithoutCompiledGraphs
+  } = RECORDED.blocks;
   return (
     <div className="meta-scroll">
       <table className="building-blocks-table">
@@ -57,7 +65,10 @@ export function BlocksTable() {
             <th scope="col">Block</th>
             <th scope="col">For example</th>
             <th scope="col" className="building-blocks-table__number">
-              Records
+              Records with a use
+            </th>
+            <th scope="col" className="building-blocks-table__number">
+              Kernel nodes
             </th>
             <th scope="col" className="building-blocks-table__number">
               Source files
@@ -66,7 +77,11 @@ export function BlocksTable() {
         </thead>
         <tbody>
           {ROWS.map(row => {
-            const recorded = row.key === 'loadBalanced' ? undefined : records[row.key];
+            const usage = uses[row.key];
+            const missingKernelEvidence =
+              row.key === 'loadBalanced' ? kernelsWithoutShaderText : unattributedKernelCount;
+            const incompleteAttribution =
+              missingKernelEvidence > 0 || recordsWithoutCompiledGraphs > 0;
             return (
               <tr key={row.key}>
                 <td>{row.need}</td>
@@ -79,9 +94,15 @@ export function BlocksTable() {
                   </Link>
                 </td>
                 <td className="building-blocks-table__number">
-                  {recorded === undefined
-                    ? '–'
-                    : `${formatCount(recorded)} of ${formatCount(recordCount)}`}
+                  {formatCount(usage.recordCount)} of {formatCount(recordCount)} confirmed
+                  {usage.unknownRecordCount
+                    ? `, ${formatCount(usage.unknownRecordCount)} unknown`
+                    : ''}
+                </td>
+                <td className="building-blocks-table__number">
+                  {!incompleteAttribution || usage.kernelCount > 0
+                    ? `${incompleteAttribution ? 'At least ' : ''}${formatCount(usage.kernelCount)}`
+                    : 'Unknown'}
                 </td>
                 <td className="building-blocks-table__number">
                   {formatCount(sourceFiles[row.key])}

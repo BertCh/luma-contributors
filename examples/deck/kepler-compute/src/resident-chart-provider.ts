@@ -107,7 +107,7 @@ export class ResidentChartProvider {
   }
 
   getRevision(): string {
-    const current = !this.destroyed && this.props.explorer.isCurrent;
+    const current = this.isCurrent();
     return `${this.props.explorer.dataset.revision}:${this.props.explorer.currentRevision}:${this.props.selection?.currentRevision ?? 0}:${current ? 'current' : 'retired'}`;
   }
 
@@ -115,58 +115,67 @@ export class ResidentChartProvider {
     return this.props.subscribe(listener);
   }
 
-  read(nativeChart: NativeChartConfiguration): Promise<ResidentChartReadResult | null> {
-    if (this.destroyed || !this.props.explorer.isCurrent) return Promise.resolve(null);
+  private isCurrent(): boolean {
+    return !this.destroyed && !this.props.session.deviceLost && this.props.explorer.isCurrent;
+  }
+
+  /** Supply a distinct reader ID for each panel displaying the same native chart. */
+  read(
+    nativeChart: NativeChartConfiguration,
+    readerId = nativeChart.id
+  ): Promise<ResidentChartReadResult | null> {
+    if (!this.isCurrent()) return Promise.resolve(null);
     // Heatmap and pivot charts are a category summary with the Y axis as series (see resident-chart-grid).
     const chart = makeResidentGridSyntheticChart(nativeChart) ?? nativeChart;
-    const planned = planResidentChart(chart, this.datasetId, this.fields);
+    const planned = planResidentChart({...chart, id: readerId}, this.datasetId, this.fields);
     if (!planned.supported) {
-      void this.remove(chart.id);
+      void this.remove(readerId);
       return Promise.resolve({status: 'unsupported', reason: planned.reason});
     }
     const dataset = this.props.explorer.dataset;
+    const datasetRevision = dataset.revision;
     const wideMeasure = dataset.value.resident
       ? null
       : planResidentWideScalarMeasure(planned.plan, dataset.value.source);
-    if (wideMeasure) {
-      // Int64 and Uint64 measures are exact on the wide-word kernels; resident Float32 would round.
-      void this.remove(chart.id);
-      return this.wideScalar
-        .read({
-          device: this.props.session.device,
-          source: dataset.value.source,
-          measure: wideMeasure,
-          sourceRevision: dataset.revision
-        })
-        .then(({result, note}) =>
-          this.destroyed || !this.props.explorer.isCurrent
-            ? null
-            : {status: 'ready' as const, result, notes: [note]}
-        );
-    }
-    let entry = this.entries.get(chart.id);
+    let entry = this.entries.get(readerId);
     if (!entry) {
       // A remounted chart must not borrow its previous reader's named selection mask.
       // That reader removes the mask only after its pending read and GPU fence complete.
-      entry = {revision: 0, tail: this.chartRetirements.get(chart.id) ?? Promise.resolve()};
-      this.entries.set(chart.id, entry);
+      entry = {revision: 0, tail: this.chartRetirements.get(readerId) ?? Promise.resolve()};
+      this.entries.set(readerId, entry);
     }
     const currentEntry = entry;
     const requestRevision = ++entry.revision;
     entry.reader?.cancel();
     const key = getResidentChartPlanKey(planned.plan);
     const current = () =>
-      !this.destroyed &&
-      this.props.explorer.isCurrent &&
-      this.entries.get(chart.id) === currentEntry &&
+      this.isCurrent() &&
+      this.props.explorer.dataset.revision === datasetRevision &&
+      this.entries.get(readerId) === currentEntry &&
       currentEntry.revision === requestRevision;
     // Slow reads show in the memory manager; cancelling invalidates this request and stops the reader.
     const tracked = trackDeferredOperation(`Chart ${chart.id}`, () => {
-      currentEntry.revision++;
-      currentEntry.reader?.cancel();
+      if (current()) {
+        currentEntry.revision++;
+        currentEntry.reader?.cancel();
+      }
     });
     const pending = entry.tail.then(async (): Promise<ResidentChartReadResult | null> => {
       if (!current()) return null;
+      if (wideMeasure) {
+        // The wide-word summary is shared per column. Its delivery still belongs to this reader.
+        await currentEntry.reader?.destroy();
+        currentEntry.reader = undefined;
+        currentEntry.key = undefined;
+        if (!current()) return null;
+        const {result, note} = await this.wideScalar.read({
+          device: this.props.session.device,
+          source: dataset.value.source,
+          measure: wideMeasure,
+          sourceRevision: datasetRevision
+        });
+        return current() ? {status: 'ready', result, notes: [note]} : null;
+      }
       if (currentEntry.key !== key) {
         await currentEntry.reader?.destroy();
         currentEntry.reader = undefined;
@@ -281,6 +290,7 @@ export class ResidentChartProvider {
     this.destroyed = true;
     for (const chartId of this.entries.keys()) void this.remove(chartId);
     this.destruction = Promise.allSettled(this.retirements).then(async results => {
+      this.wideScalar.clear();
       const widened = await Promise.allSettled(this.widenedMeasures.values());
       this.widenedMeasures.clear();
       for (const result of widened) if (result.status === 'fulfilled') result.value.destroy();

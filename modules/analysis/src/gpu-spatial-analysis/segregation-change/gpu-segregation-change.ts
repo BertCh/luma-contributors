@@ -9,6 +9,7 @@ import type {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUStatusScalar} from '../../analysis-core/contracts/status';
+import {validateWritableImportHandles} from '../../analysis-core/counter-random-stream/validate-writable-import-handles';
 import {validateOption} from '../../analysis-core/kernels/analysis-validation-error';
 import {
   captureConstructionFields,
@@ -41,6 +42,10 @@ import {
   validateGPUSpatialWeights
 } from '../spatial-weights/spatial-weights';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
+import {
+  getPersonAllocationScratchLength,
+  PERSON_ALLOCATION_MAXIMUM_UNITS
+} from './person-allocation-parameters';
 import {getSegregationChangeNodes} from './segregation-change-kernels';
 import {
   getGPUSegregationChangeValueCount,
@@ -65,7 +70,7 @@ const INDEX_REDUCTION_LANES = 256;
 /** One seed word, as a construction default or a live caller-owned uint32 view. */
 type SegregationChangeSeed = number | GraphDataView<'uint32'>;
 
-/** Exchange complete unit-by-group population vectors between the two observed periods. */
+/** Select the exchangeability assumption for the two observed periods. */
 export type GPUSegregationChangeRandomization = {replicates: number} & (
   | {
       /** Baseline/final labels are independently exchangeable inside each matched unit. */
@@ -92,7 +97,32 @@ export type GPUSegregationChangeRandomization = {replicates: number} & (
       seed: SegregationChangeSeed;
       swaps?: undefined;
     }
+  | {
+      /** Independently reallocate people within each period, fixing its unit sizes and group totals. */
+      model: 'person-allocation';
+      seed: SegregationChangeSeed;
+      swaps?: undefined;
+    }
 );
+
+export type GPUSegregationChangePersonAllocationOutput = {
+  /** The uint32 seed used for this submission, including the value read from a live seed view. */
+  seed: GPUStatusScalar;
+  /** The number of requested replicate pairs, including unusable draws. */
+  drawCount: GPUStatusScalar;
+  /**
+   * Two uint32 words in baseline, final order. Bit 0 signals a nonfinite, negative or fractional
+   * count. Bit 1 signals an integer count or sum of accepted counts above the population limit.
+   * Zero means the margins are usable. An empty population is a usable allocation margin.
+   */
+  marginIssues: GraphDataView<'uint32'>;
+  /**
+   * Two uint32 flags per replicate, baseline then final. A zero flags an unusable margin or
+   * exhausted integer sampling attempts. A one certifies allocation only. See validCount for
+   * finite statistic differences and distribution for the affected cells.
+   */
+  validity: GraphDataView<'uint32'>;
+};
 
 export type GPUSegregationChangeRandomizationOutput = {
   /** Replicate-major final-minus-baseline differences, with valueCount elements per draw. */
@@ -107,6 +137,8 @@ export type GPUSegregationChangeRandomizationOutput = {
   validCount: GraphDataView<'uint32'>;
   /** Finite draws at least as extreme in magnitude as the observed change, or zero if undefined. */
   extremeCount: GraphDataView<'uint32'>;
+  /** Required exactly for the person-allocation model. */
+  personAllocation?: GPUSegregationChangePersonAllocationOutput;
 };
 
 export type GPUSegregationChangeOutput = {
@@ -184,8 +216,11 @@ function validateChangeView(
  *
  * The paired null conditions on unit identity. The pooled null conditions on the multiset of
  * complete rows and uses the shared Philox swap-or-not permutation. Its exchangeability
- * assumption includes locations, even for spatial scales. The two-sided tail includes ties
- * in the computed float32 magnitudes.
+ * assumption includes locations, even for spatial scales. The person-allocation reference route
+ * uses the observed baseline and final tables to declare separate fixed margins. It assigns
+ * each period's people uniformly to labelled slots in that period, with as many slots in each
+ * unit as its observed total. This route allows at most 1024 units and 1024 people per period.
+ * The two-sided tail includes ties in the computed float32 magnitudes.
  */
 export class GPUSegregationChange implements GPUCommandNodeProducer {
   readonly id: string;
@@ -351,8 +386,17 @@ export class GPUSegregationChange implements GPUCommandNodeProducer {
       );
       validateOption(id, 'randomization.model', model, [
         'paired-support-label-exchange',
-        'pooled-row-permutation'
+        'pooled-row-permutation',
+        'person-allocation'
       ]);
+      if (model === 'person-allocation') {
+        validateMaximumCount(
+          id,
+          'unitCount for randomization.model person-allocation',
+          unitCount,
+          PERSON_ALLOCATION_MAXIMUM_UNITS
+        );
+      }
       if (swaps !== undefined) {
         validateRequirement(
           id,
@@ -382,7 +426,8 @@ export class GPUSegregationChange implements GPUCommandNodeProducer {
       FIXED_NODE_ALLOWANCE +
       (4 + 2 * replicateCount) *
         (INDEX_FIXED_NODE_ALLOWANCE + INDEX_NODE_ALLOWANCE_PER_SCALE * scales.length) +
-      2 * replicateCount;
+      2 * replicateCount +
+      Number(randomization?.model === 'person-allocation');
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     validateRequirement(
@@ -412,14 +457,35 @@ export class GPUSegregationChange implements GPUCommandNodeProducer {
       randomization ? inference !== null && typeof inference === 'object' : inference === undefined,
       'output.randomization must be supplied exactly when randomization is supplied'
     );
-    const inferenceOutput =
+    const inferenceFields =
       inference &&
       captureConstructionFields(inference, [
         'distribution',
         'pValue',
         'validCount',
-        'extremeCount'
+        'extremeCount',
+        'personAllocation'
       ]);
+    const personAllocationFields = inferenceFields?.personAllocation;
+    const allocationPath = 'output.randomization.personAllocation';
+    validateRequirement(
+      id,
+      randomization?.model === 'person-allocation'
+        ? personAllocationFields !== null && typeof personAllocationFields === 'object'
+        : personAllocationFields === undefined,
+      `${allocationPath} must be supplied exactly for randomization.model person-allocation`
+    );
+    const personAllocation =
+      personAllocationFields &&
+      captureWritableStatusFields(
+        id,
+        personAllocationFields,
+        ['seed', 'drawCount', 'marginIssues', 'validity'],
+        allocationPath
+      );
+    const inferenceOutput =
+      inferenceFields &&
+      (personAllocation ? Object.freeze({...inferenceFields, personAllocation}) : inferenceFields);
     const output = Object.freeze({...outputFields, randomization: inferenceOutput, status});
     validateChangeView(id, 'output.indices', output.indices, 'float32', 4 * valueCount);
     validateChangeView(id, 'output.validity', output.validity, 'uint32', 4 * valueCount);
@@ -458,6 +524,24 @@ export class GPUSegregationChange implements GPUCommandNodeProducer {
         valueCount
       );
     }
+    if (personAllocation) {
+      validateChangeView(id, `${allocationPath}.seed`, personAllocation.seed, 'uint32', 1);
+      validateChangeView(id, `${allocationPath}.drawCount`, personAllocation.drawCount, 'uint32', 1);
+      validateChangeView(
+        id,
+        `${allocationPath}.marginIssues`,
+        personAllocation.marginIssues,
+        'uint32',
+        2
+      );
+      validateChangeView(
+        id,
+        `${allocationPath}.validity`,
+        personAllocation.validity,
+        'uint32',
+        2 * replicateCount
+      );
+    }
 
     const seed = randomization?.seed;
     const inputViews = {
@@ -493,10 +577,15 @@ export class GPUSegregationChange implements GPUCommandNodeProducer {
       'output.randomization.pValue': inferenceOutput?.pValue,
       'output.randomization.validCount': inferenceOutput?.validCount,
       'output.randomization.extremeCount': inferenceOutput?.extremeCount,
+      [`${allocationPath}.seed`]: personAllocation?.seed,
+      [`${allocationPath}.drawCount`]: personAllocation?.drawCount,
+      [`${allocationPath}.marginIssues`]: personAllocation?.marginIssues,
+      [`${allocationPath}.validity`]: personAllocation?.validity,
       'output.status.complete': status.complete,
       'output.status.approximation': status.approximation
     };
     validateGraphOutputsDisjointFromInputs(id, outputViews, inputViews);
+    validateWritableImportHandles(id, outputViews, inputViews);
     validateDisjointWritableViews(id, outputViews, {separateDispatches: true});
     validateDisjointWritableViews(id, {
       'output.indices': output.indices,
@@ -507,6 +596,13 @@ export class GPUSegregationChange implements GPUCommandNodeProducer {
       'output.randomization.validCount': inferenceOutput?.validCount,
       'output.randomization.extremeCount': inferenceOutput?.extremeCount
     });
+    if (personAllocation) {
+      validateDisjointWritableViews(id, {
+        [`${allocationPath}.seed`]: personAllocation.seed,
+        [`${allocationPath}.drawCount`]: personAllocation.drawCount,
+        [`${allocationPath}.marginIssues`]: personAllocation.marginIssues
+      });
+    }
     validateWritableBuffersDisjointFromReadOnly(
       id,
       {
@@ -568,7 +664,13 @@ export class GPUSegregationChange implements GPUCommandNodeProducer {
       'index sums': scales.length * termCount * 4,
       'index totals': scales.length * (groupCount + 1) * 4,
       'completeness scratch': valueCount * 4,
-      ...(props.randomization ? {'randomization count scratch': valueCount * 8} : {})
+      ...(props.randomization ? {'randomization count scratch': valueCount * 8} : {}),
+      ...(props.randomization?.model === 'person-allocation'
+        ? {
+            'person-allocation margin scratch':
+              getPersonAllocationScratchLength(unitCount, groupCount) * Uint32Array.BYTES_PER_ELEMENT
+          }
+        : {})
     });
     return getSegregationChangeNodes(graph, this, props.parameters ?? this.parameterValues);
   }

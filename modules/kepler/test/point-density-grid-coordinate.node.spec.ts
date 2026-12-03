@@ -6,10 +6,8 @@ import {Buffer} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import {GPUKeplerAggregation} from '../src/aggregation/gpu-kepler-aggregation';
-import {
-  computePointDensityField,
-  computePointDensityFieldGpu
-} from '../src/analysis/catalog-platform3-b-grids';
+import {computePointDensityField} from '../src/analysis/catalog-platform3-b-grids';
+import {validateKeplerPointDensityGpuBounds} from '../src/aggregation/point-density-bounds';
 import {getCatalogBinding, runCatalogOperation} from '../src/analysis/catalog-bindings';
 import {
   createPointDensityBoundarySample,
@@ -46,18 +44,13 @@ it('catalog CPU puts the review grid edge at zero and counts the points on eithe
   expect(Array.from(means.values)).toEqual([0, 1, 3]);
 });
 
-it('catalog GPU refuses the review grid even though its extent is below 2^126', async () => {
-  const device = createNullWebGPUDevice();
-  try {
-    await expect(
-      computePointDensityFieldGpu({device}, REVIEW_SAMPLE, REVIEW_GRID, 'mean', true)
-    ).rejects.toThrow(/catalog-point-density bounds.*below 2\^125/);
-  } finally {
-    device.destroy();
-  }
+it('the shared GPU bounds guard accepts the asymmetric review grid', () => {
+  expect(() =>
+    validateKeplerPointDensityGpuBounds('catalog-point-density', [-2 * REVIEW_UNIT, 0, REVIEW_UNIT, REVIEW_UNIT])
+  ).not.toThrow();
 });
 
-it('resident GPU refuses the review grid even though its extent is below 2^126', () => {
+it('resident GPU declares the exact-key review grid', () => {
   const device = createNullWebGPUDevice();
   const positions = makeReviewVector(device, 'float32x2', [-1, 0, 0, 0, 1, 0]);
   const weights = makeReviewVector(device, 'float32', [1, 2, 4]);
@@ -76,7 +69,7 @@ it('resident GPU refuses the review grid even though its extent is below 2^126',
         }
       });
       aggregation.destroy();
-    }).toThrow(/kepler-aggregation bounds.*below 2\^125/);
+    }).not.toThrow();
   } finally {
     weights.destroy();
     positions.destroy();
@@ -139,24 +132,17 @@ it.each([
   expect(result.values).toEqual(sums);
 });
 
-it('catalog GPU rejects a float32 grid extent of 2^126 before starting the session', async () => {
-  const device = createNullWebGPUDevice();
-  try {
-    await expect(
-      computePointDensityFieldGpu(
-        {device},
-        createPointDensityBoundarySample(),
-        {minX: 0, minY: 0, cellSize: 2 ** 125, columns: 2, rows: 1},
-        'count',
-        false
-      )
-    ).rejects.toThrow(/catalog-point-density bounds.*below 2\^125/);
-  } finally {
-    device.destroy();
+it('the shared GPU bounds guard accepts a wide finite extent and refuses invalid endpoints', () => {
+  expect(() =>
+    validateKeplerPointDensityGpuBounds('catalog-point-density', [0, 0, 2 ** 126, 1])
+  ).not.toThrow();
+  for (const bounds of [[0, 0, 2 ** 128, 1], [2, 0, 1, 1], [0, 0, NaN, 1]] as const) {
+    expect(() => validateKeplerPointDensityGpuBounds('catalog-point-density', bounds))
+      .toThrow(/^catalog-point-density bounds must be finite float32 ordered/);
   }
 });
 
-it('resident GPU aggregation rejects wider grids before building the graph', () => {
+it('resident GPU aggregation declares a rectangular grid wider than 2^126', () => {
   const device = createNullWebGPUDevice();
   const buffer = device.createBuffer({data: Float32Array.of(0, 0), usage: Buffer.STORAGE});
   const positions = new GPUVector({
@@ -179,7 +165,7 @@ it('resident GPU aggregation rejects wider grids before building the graph', () 
         }
       });
       aggregation.destroy();
-    }).toThrow(/kepler-aggregation bounds.*below 2\^125/);
+    }).not.toThrow();
   } finally {
     buffer.destroy();
     device.destroy();

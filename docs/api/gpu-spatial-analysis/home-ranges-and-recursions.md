@@ -209,14 +209,24 @@ Parameter-buffer settings packed by `getGPUUtilizationVolumeIsoplethsParameterVa
 ## `GPUTrajectoryRecursions`
 
 For a circle of radius `r` around each fix (several radii in one pass), after Bracis et al.
-(`recurse::getRecursions`, Ecography 2018). The path between fixes is the straight segment at
-constant speed. A float32 quadratic estimates the circle crossings and times are linearly
-interpolated between fixes. Long segments relative to the radius, or positions far from the
-origin, can lose crossings or time inside the circle (keep positions in a local frame; see the
-roadmap for the known extreme-magnitude cases). A tangent contact counts as a visit with zero
-residence time. The optional `output.status.candidateOverflow` must be exactly one uint32 row and,
-like every output, must not overlap the retained inputs; the named operation form declares it as
-a one-row uint32 output.
+(`recurse::getRecursions`, Ecography 2018). The path between fixes is a straight segment at
+constant speed. The GPU uses the float32 quadratic for ordinary crossings. For ill-scaled
+crossings or ambiguous discriminants, it computes and clips the chord of the closed disc and
+keeps time scaled until converting the clipped interval to residence or first passage time.
+Ambiguous stationary cases compare squared distances using the widened arithmetic. A tangent
+reached from outside counts as a visit with zero residence time.
+
+Recovery uses bounded dyadic arithmetic with 32 base-65,536 digits. Intermediates spanning more
+than 512 bits retain their leading bits, so endpoint membership can lose a small residual even
+for finite coordinates and times. A recovered subnormal time can flush to zero when converted
+to float32. The CPU recursion operation uses float64 unit-interval roots. If both roots round
+to the same value, it reports zero residence for that crossing even when its duration in the
+timestamp unit is representable.
+
+The GPU reference tier supports up to 32 radii and a `maximumTrackSegments` setting of up to
+65,536. The optional `output.status.candidateOverflow` must be exactly one uint32 row. Like every
+output, it must be disjoint from the retained inputs. The named operation form declares it as a
+one-row uint32 output.
 
 | Output | Definition |
 | --- | --- |
@@ -257,6 +267,23 @@ For bridge density, every grid cell is written; allocation capacity beyond these
 is outside the output contract.
 
 {/* lens:GPUTrajectoryRecursions */}
+
+The synthetic crossing uses a 2 m disc and a window of at most two segments per fix. Each fix
+examines its own track in a local planar metre frame. The moving track's first fix (row 2) has
+one revisit and 4 s of residence across two visits. Its forward passage takes 2 s. At the final
+fix on that track, passage is censored with zero time remaining. The contributor supports up to
+32 radii and uses a bounded reference-tier scan. The lens refuses to publish a result when the
+segment window truncates the search.
+
+::lens{scenario=gpu-spatial-analysis.trajectory-recursions rung=result caption="Visits and time inside a two-metre disc centred on each fix"}
+
+::lens{scenario=gpu-spatial-analysis.trajectory-recursions rung=datum datum=2 caption="The moving track's first fix has one revisit and four seconds of residence"}
+
+::lens{scenario=gpu-spatial-analysis.trajectory-recursions rung=formula datum=2 caption="Residence, revisits and forward passage from the disc intersection intervals"}
+
+::lens{scenario=gpu-spatial-analysis.trajectory-recursions rung=kernel caption="The kernels that count visits and find the first forward exit"}
+
+::lens{scenario=gpu-spatial-analysis.trajectory-recursions rung=graph caption="Fix-to-track bounds and the residence and exit calculations"}
 
 ## Operation forms
 

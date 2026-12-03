@@ -149,8 +149,12 @@ export type GPUSplatAttributeRasterProps = GPUSplatAttributeRasterSettings & {
  * A packed float32 cutoff of 0.99 means decimal 0.99. A finite walk cannot reach a cutoff of one.
  * Other pixels set validity bit 0. A requested attribute with no usable weight in the normal
  * float32 range is filled with zero and sets bit 3. A nonfinite result is filled with zero
- * and sets bit 2. Bounded compensated sums preserve small signed residuals. Normalized sums
- * divide before restoring the magnitude of large values and are bounded by the sample range.
+ * and sets bit 2. Each component accumulates weighted values in visit order with an
+ * integer-recovered rounding correction. The sum scales on imminent overflow and returns to
+ * its original scale after exact cancellation. Normalized sums divide before restoring scale
+ * and are bounded by the sample range. A component with a source magnitude above 2^111 carries
+ * a second correction word. Mixed-sign components on this path use nearest-even normalization
+ * for normal quotient operands and results.
  * Optional valueValidity is one only when a usable numeric tuple was written. A separate pass
  * publishes it from the validity word so the main walk stays within eight storage bindings.
  * A missing dominant class has confidence zero. Missing classes still contribute to total weight.
@@ -340,8 +344,14 @@ export class GPUSplatAttributeRaster implements GPUCommandNodeProducer {
     const normalize = normalization === 'opacity';
     const divisor = normalize ? 'attributeWeight' : '1.0';
     const componentResults = componentIndices.map(
-      component => `getSplatAttributeResult(attributeSum${component}, ${divisor}, ${normalize})`
+      component =>
+        `getSplatAttributeResult(attributeSum${component}, ${divisor}, ${normalize}, roundingMask)`
     );
+    const addComponents = componentIndices.map(component => {
+      const value = components === 1 ? 'value' : `value[${component}u]`;
+      const sum = `attributeSum${component}`;
+      return `addSplatAttributeValue(&${sum}, ${value}, weight, roundingMask);`;
+    });
     const finiteValue = (name: string) =>
       components === 1
         ? `isSplatFinite(${name})`
@@ -369,8 +379,7 @@ export class GPUSplatAttributeRaster implements GPUCommandNodeProducer {
         blend
           ? `${componentIndices
               .map(
-                component => `var attributeSum${component}: SplatAttributeAccumulator =
-  SplatAttributeAccumulator(vec2f(0.0), vec2f(0.0), 0x1.fffffep127f, -0x1.fffffep127f);`
+                component => `var attributeSum${component} = createSplatWeightedAccumulator();`
               )
               .join('\n')}
 var attributeWeights = vec2f(0.0);
@@ -388,7 +397,7 @@ var bestRow = 0xffffffffu;`
           ? `if (positiveWeight) {
   let value = readAttributeValues(row);
   if (${finiteValue('value')}) {
-    ${componentIndices.map(component => `addSplatAttributeValue(&attributeSum${component}, ${components === 1 ? 'value' : `value[${component}u]`}, weight);`).join('\n    ')}
+    ${addComponents.join('\n    ')}
     addSplatCompensated(&attributeWeights, weight);
   } else {
     skippedAttribute = true;

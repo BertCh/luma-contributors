@@ -21,9 +21,10 @@ import type {
 import type {GPUIterationStatusPort} from '../../analysis-core/contracts/status';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
-  createRasterIterationState,
-  getRasterIterationCondition
-} from '../cost-distance/raster-relaxation';
+  createIterationState,
+  getIterationCondition,
+  ITERATION_GATE_WORKGROUP_SIZE
+} from '../../analysis-core/kernels/iteration-gate/index';
 
 /**
  * Value of every `uint32` output word of {@link GPURasterPatchMetrics} and {@link GPURasterSieve}
@@ -177,8 +178,7 @@ export function createPatchUnresolvedNodes<Parameters>(
     return [];
   }
   const longest = Math.max(...outputs.map(output => output.view.length));
-  const gate = createRasterIterationState(graph, `${id}-unresolved`, operation, longest, id);
-  const {x, y, z} = gate.layout;
+  const unresolvedState = createIterationState(graph, `${id}-unresolved`, operation, longest, id);
   const armBindings: WGSLKernelBinding[] = [];
   const unfinished: string[] = [];
   if (input.status?.converged) {
@@ -194,7 +194,7 @@ export function createPatchUnresolvedNodes<Parameters>(
     armBindings.push({name: 'overflow', view: input.status?.overflow, type: 'u32', access: 'read'});
     unfinished.push('overflow[overflowOffset] != 0u');
   }
-  armBindings.push({name: 'dispatch', view: gate.dispatch, type: 'u32', access: 'read_write'});
+  armBindings.push(unresolvedState.gate.binding);
   const nodes: GPUCommandNode<Parameters>[] = [
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-unresolved-arm`,
@@ -203,14 +203,13 @@ export function createPatchUnresolvedNodes<Parameters>(
       bindings: armBindings,
       invocationCount: 1,
       body: `let unfinished = ${unfinished.join(' || ')};
-  dispatch[dispatchOffset] = select(0u, ${x}u, unfinished);
-  dispatch[dispatchOffset + 1u] = ${y}u;
-  dispatch[dispatchOffset + 2u] = ${z}u;`
+  ${unresolvedState.gate.armWGSL}
+  if (!unfinished) { ${unresolvedState.gate.disarmWGSL} }`
     })
   ];
   for (const [outputIndex, output] of outputs.entries()) {
-    const {condition, extraResources} = getRasterIterationCondition<Parameters>(
-      gate,
+    const {condition, extraResources} = getIterationCondition<Parameters>(
+      unresolvedState,
       `${id}-unresolved-${outputIndex}`
     );
     nodes.push(
@@ -221,8 +220,8 @@ export function createPatchUnresolvedNodes<Parameters>(
         bindings: [
           {name: 'unresolvedTarget', view: output.view, type: output.type, access: 'read_write'}
         ],
-        invocationCount: gate.invocationCount,
-        workgroupSize: 256,
+        invocationCount: unresolvedState.invocationCount,
+        workgroupSize: ITERATION_GATE_WORKGROUP_SIZE,
         // The quiet NaN is built at run time: a constant bitcast of it does not compile.
         body:
           output.type === 'f32'

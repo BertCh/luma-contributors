@@ -77,3 +77,9 @@ export type {
 export {REUSED_ANALYSIS_OPERATORS} from './reused-analysis-catalog';
 
 export * from './analysis-experience/index';
+
+export {
+  getGPUAnalysisModelCapability,
+  getGPUAnalysisModelCapabilityCatalog
+} from './model-catalog/index';
+export type {GPUAnalysisModelCapability} from './model-catalog/index';

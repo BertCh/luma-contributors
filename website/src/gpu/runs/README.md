@@ -28,9 +28,17 @@ src/gpu/runs/
 
 1. Read the operation's source in `modules/analysis/src` and a GPU test in `modules/analysis/test`
    that constructs real inputs for it. Adapt the test; keep the entry's own `example` in mind.
-2. Create `entries/<group>/<id>.parameters.ts` (skip it only if the run has no sliders).
+2. Create `entries/<group>/<id>.parameters.ts`. Export an empty `parameters` array for a run
+   without sliders.
 3. Create `entries/<group>/<id>.ts` with `export default defineOperationRun({...})`.
-4. Verify (below), read the screenshots in `site3/runs-report/<group>/`, fix.
+4. Verify the run and inspect the screenshots linked from its group report.
+
+The browser registry, catalog checker and run verifier use the same scene and `.parameters.ts`
+pairs and reject duplicate registered IDs. The catalog checker and run verifier require a recognized
+default scene export for every pair and a parameter file for every recognized scene. They accept
+calls to registered `RunScene` factories, including a `const` initialized by one of those calls,
+and explicitly recognize the direct
+radiosity scene. For another factory or direct scene, update `scripts/run-verification-inventory.mjs`.
 
 ### Parameters file
 
@@ -52,8 +60,8 @@ operation) loads lazily. Rules:
   `epsilon`, `facilityCount`), so the reader sees the same name as in the Parameters table. A
   parameter that exists only to vary the data is labelled `Data: noise`.
 - Enumerated props use `options` (value is the index). Booleans are `options: ['false', 'true']`.
-- Two to four parameters. Every slider must visibly change the picture (the verifier warns about
-  inert ones). Defaults must give a good-looking picture.
+- For runs with sliders, use two to four parameters. Every slider must visibly change the picture
+  (the verifier warns about inert ones). Defaults must give a good-looking picture.
 
 ### The spec
 
@@ -100,15 +108,34 @@ formats as `builder.upload`) and putting the returned `RunBuffer`s in `extra`. T
 that result and are destroyed when the next one replaces it, so create them inside `afterRun`, every
 time. One `afterRun` call is in flight at a time: runs that finish meanwhile get one follow-up call
 for the latest run, so under a moving pointer it is called less often than the graph runs, and the
-run that ends a burst always gets its call. The framework drops a result whose build a rebuild
-replaced and keeps the previous `extra` until the new one is ready. The harness `settle()` waits up to
-400 animation frames for runs, rebuilds, `afterRun`, peek readbacks, pointer settlement, font atlases
-for visible text, and the final range readback, including any follow-up. Both the snapshot and
-verification commands require a settled frame before each screenshot. If work is still pending at
-the deadline, they fail the run and report its ID and the pending work. The snapshot command keeps
-the existing poster, continues with the remaining jobs, and exits nonzero if any job fails.
-Interactive previews keep drawing the latest committed state. Destroying the scene stops settlement
-and drawing. `extra` is `undefined` for runs without `afterRun`.
+run that ends a burst always gets its call. The framework drops results from a superseded build
+and keeps the previous `extra` until the new one is ready. Settlement covers runs,
+rebuilds, `afterRun` and its follow-up, peek readbacks, pointer settlement, visible text atlases,
+and the final range readback. The verifier gives each GPU startup or interaction settlement up to
+60 seconds while the browser is responsive. A timer wakes a missing animation frame and reports
+the last observed pending work. The interaction's final presentation frame shares that budget.
+Calls without an elapsed-time budget, including the snapshot harness by default, use the
+400-frame limit. Both commands require settlement before capture and report pending work when
+settlement expires. The snapshot command keeps the existing poster, continues with the remaining
+jobs, and exits nonzero if any job fails. Interactive previews keep drawing the latest committed
+state. Destroying the scene stops settlement and drawing. `extra` is `undefined` for runs without
+`afterRun`.
+
+**Batched output reads.** The hook also receives `read(source, byteOffset?, byteLength?)`. Pass a
+`RunBuffer` or another object with a `buffer` from the run's device. The buffer must support
+`COPY_SRC` or `MAP_READ`. The offset defaults to zero and the length defaults to the remaining
+bytes. Both must be multiples of four and the range must fit in the buffer.
+
+Start independent reads before awaiting them, for example
+`await Promise.all([read(outputs.count, 0, 4), read(outputs.positions)])`. Same-turn copy requests
+share a staging submission and map when they fit. If both staging slots are busy, copyable
+sources can fall back to individual reads. Directly mappable buffers use one enclosing map per
+source and batch, and later requests for that source wait for the active map to release.
+
+Each request returns its own `Uint8Array`. Identical requests can reuse a successful snapshot
+within the same submitted execution. Restart and disposal reject pending requests and invalidate
+the snapshot. If the active execution's hook fails, the preview keeps the last committed `extra`
+and `debug.settle()` rejects until a successful result replaces it.
 
 ```ts
 defineOperationRun({
@@ -176,6 +203,22 @@ a render-only buffer) and when a `peek` readback arrives. It must be cheap. What
 
 `draw` receives `interaction` (the latest result) and `pointer`.
 
+Return auxiliary data from `afterRun` to make the latest committed result available as `extra` in
+`draw`, `interaction.rest` and `interaction.resolve`. For explicit types, pass the payload type as
+the third type argument to `defineOperationRun<Inputs, Outputs, Extra>`. `OperationRunSpec` and
+`RunInteractionState` default `Extra` to `undefined`. `bindAxes` and `aimAround` accept any payload
+by default and take an explicit third type argument when a callback needs its type.
+
+Set `interaction.resolveAfterRun: true` to refresh the current probe when new `extra` commits.
+That refresh skips parameter writes and another analysis execution. Startup awaits the pointer
+readbacks for its final startup execution.
+
+The relaxation record demos use `DiagramPlacement` to reserve fixed panels across rebuilds. Map
+every displayed node to a one-based iteration between one and `maximumIterations`. The resource
+timeline reserves rows and columns by declaration ID from the maximum-iteration graph. The
+current scheduled order still determines which resources are live at a hovered node. Placement
+uses the recorded graph and resource metadata as supplied.
+
 Rules:
 
 - The pointer drives a **real prop or a real input** of the operation, or reveals structure the
@@ -239,6 +282,33 @@ Patterns by gesture, with a finished example of each:
 | `time` | `bindAxes` with `x` on the time or iteration parameter | |
 | `pad` | `bindAxes` with `x` and `y` on two real props | |
 
+#### Steer a live function hero
+
+Tab to the live picture and use the arrow keys to move the gesture by 5% of the picture width or
+height. Focusing an untouched picture leaves it at rest. Home clears the saved position and
+returns the gesture to its poster rest point when the scene supports reset. The picture's
+accessible name includes the current readout when the scene provides one.
+
+To steer with touch, tap the picture or drag at least six CSS pixels horizontally with more
+horizontal than vertical movement. Captured motion can steer to the picture edge. Release,
+cancellation and lost capture end the drag. The surface allows vertical panning and pinch zoom,
+and card taps follow their links. A touch gesture completed during startup is applied when the
+scene attaches. A touch canceled during startup is discarded. A mouse click can pin the hero's
+gesture while you adjust its controls.
+
+`defineOperationRun` and demos wired to `createPointerDriver` use the optional
+`GpuSceneContext.pointerState` to restore the last resolved position as fractions of the picture
+after a theme, motion preference or visibility restart. The replacement scene starts with the
+retained control values and recomputes the gesture marks and readout. When a control clears the
+marks, its value remains in charge and the saved position still anchors the arrow keys. K-means
+stays in manual mode after a control edit, even if the values return to their defaults.
+
+Sticky point picks seed the next resolve with the previously selected row when the search
+coordinates, point count, candidate and row distances still match. Polygon drags seed the picker
+with the saved feature and shell vertex when the pointer coordinates, feature count and base vertex
+still match. The usual nearest-vertex and hold-radius rules then apply. A pointer-owned operation
+run starts a fresh debounce window for an outstanding rebuild.
+
 ### Layer descriptors
 
 All layers accept `alpha`, `context`, `color` (solid RGBA 0-1). `context: true` marks an **input**
@@ -271,6 +341,29 @@ the page background and gamma encoded, and a cell of opacity zero stays empty. W
 
 `count` may be a GPU-written `uint32` buffer, so the picture shows exactly what the operation
 produced. Charts plot a buffer's rows; set `range` for the y axis or leave `'auto'`.
+
+**Panel placement.** For `raster`, `image` and `chart`, pass `panel: [left, bottom, right, top]`.
+These are increasing, finite bounds in `[0, 1]` relative to the view's world rectangle, with y
+increasing upwards. Raster and image viewports account for the canvas letterbox and place row 0
+at the top. Charts use the corresponding world-space bounds. `panel` takes precedence over a
+chart's `rectangle`.
+
+**Per-segment colors.** Pass `segmentValues` on indexed `segments` or packed `lines` to color
+each edge or segment from a resident `float32` or `uint32` scalar and the usual ramp settings.
+Supply one row per drawable edge or line slot. On `segments`, choose either per-node `values` or
+`segmentValues`. Automatic ranges use the layer's drawable rows. For packed lines, the range
+uses the live prefix selected by `count`. A GPU count is read in the same batch as the values,
+which can still transfer the full value capacity. Range reads bypass the execution cache because
+render-only inputs can change on a pointer move. Unsigned ranges ignore `0xffffffff`, and float
+ranges use finite values with absolute magnitude below `1e20`. If no valid values remain, the
+default range is `[0, 1]` for a non-diverging ramp.
+
+**Highlighting.** On `raster`, `segments` and `lines`, use `highlight: {id, ids, color}` for exact
+uint32 ID matching. Omit `ids` to select by row number, or use `highlight: {mask, color}` to
+select nonzero mask words. An `undefined` ID disables selection, and `0xffffffff` is reserved.
+An `ids` or `mask` column must be `uint32` and cover all drawable rows. For a raster, place the
+nearest-cell highlight overlay after its base layer. Unselected cells are transparent by default.
+Unselected strokes retain their normal styling unless `otherColor` has nonzero alpha.
 
 ### Text
 
@@ -338,11 +431,33 @@ For the pointer gesture it visits five positions: the picture must change, the g
 recompile, and returning to rest must restore the first picture. It warns about a missing
 `interaction`, fewer than three distinct pictures, a missing readout and a `rest` that does not
 reproduce the defaults.
-It writes `.reports/runs/<group>.json`, a contact sheet `<group>.png`, pointer sheets
-`<group>-pointer-<page>.png` (eight runs per page, each at three pointer positions with its
-readouts), and full-size
-`<group>/<id>-<theme>.png` and `<group>/<id>-pointer-<0|1|2>.png`. **Read the screenshots**: passing
-checks do not mean the picture is clear or that the gesture explains the operation.
+
+`yarn verify-runs` runs the same verifier from `website`. Use `--group` or pass scene IDs such as
+`h3-cell-identities`. Both filters preserve group and filename order.
+
+`--run-timeout-ms` defaults to 180,000 ms for each scene and theme. It covers Chromium acquisition,
+page creation, startup, interaction evaluation, screenshot capture and saving, reload retries, and
+page close. The timer runs outside the renderer. On timeout the supervisor starts terminating
+Chromium. The next run's budget covers waiting for that process to exit and connecting to a
+replacement. Acquisition failures are recorded against the selected scene and theme. The
+supervisor logs the Chromium start and exit PIDs it owns.
+
+`--overall-timeout-ms` defaults to 7,200,000 ms. The supervisor enforces it independently of the
+worker across inventory discovery, data preparation, server startup, runs, publication, and
+cleanup. On expiry it signals termination of the worker process tree and its Chromium server.
+Both timeout flags accept integer milliseconds from 1 through 2,147,483,647. The exit code is 1
+for a failure or timeout and 2 when no scenes match or a timeout argument is invalid.
+
+The verifier writes `.reports/runs/<group>.progress.json` with the generation ID, expected jobs,
+completed count, results so far, and `complete: false`. After the selected jobs and sheets are
+complete, it publishes the scene PNGs, pointer PNGs, sheets, and a copy of the group JSON under
+`run-generations/<group>/<generation-id>/`. It then atomically replaces the top-level
+`<group>.json` and clears the checkpoint. Resolve `generation.contactSheet`,
+`generation.pointerSheets`, `artifacts.screenshot`, and `artifacts.pointerShots` relative to the
+report output directory. Older generations and legacy PNGs are retained. A forced stop can leave
+staged files or an unreferenced generation. **Read the screenshots** to judge whether the picture
+is clear and the gesture explains the operation.
+
 Also typecheck: `npx tsc -p website/tsconfig.json --noEmit`.
 
 Wiring into pages is done by the site, not by runs: `hasRun(id)`, `getRunScene(id)` (a loader for

@@ -2,10 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {ShaderModule} from '@luma.gl/shaders';
+import {validateRequirement} from './analysis-validation-error';
+import {UINT64_LESS_SHADER_MODULE} from './uint64-wgsl';
 import {validateWGSLIdentifier} from './wgsl-identifiers';
 
 /** Element type of the sorted storage array searched by {@link getBinarySearchWGSL}. @internal */
 export type BinarySearchKeyType = 'u32' | 'f32' | 'u64';
+
+const WGSL_IDENTIFIER_SUFFIX_PATTERN = /^[\p{XID_Continue}]+$/u;
+type BinarySearchComparison = (left: string, right: string) => string;
 
 /**
  * Returns WGSL for lower- and upper-bound binary search over a sorted storage binding declared
@@ -51,31 +57,23 @@ export function getBinarySearchWGSL(
 ): string {
   validateWGSLIdentifier('getBinarySearchWGSL', 'bindingName', bindingName);
   validateWGSLIdentifier('getBinarySearchWGSL', 'binding offset', `${bindingName}Offset`);
-  if (!/^[\p{XID_Continue}]+$/u.test(functionSuffix)) {
+  if (!WGSL_IDENTIFIER_SUFFIX_PATTERN.test(functionSuffix)) {
     throw new Error(
       `getBinarySearchWGSL bindingName and functionSuffix must be WGSL identifiers, got ${bindingName}, ${functionSuffix}`
     );
   }
-  const suffix = functionSuffix;
-  const element = (index: string): string =>
-    keyType === 'u64'
-      ? `vec2<u32>(${bindingName}[${bindingName}Offset + 2u * ${index} + 1u], ${bindingName}[${bindingName}Offset + 2u * ${index}])`
-      : `${bindingName}[${bindingName}Offset + ${index}]`;
-  const keyWGSL = keyType === 'u64' ? 'vec2<u32>' : keyType;
-  // `isBelow(a, b)` is a < b and `isAtMost(a, b)` is a <= b in the element order.
   let declarations = '';
-  let isBelow: (left: string, right: string) => string;
-  let isAtMost: (left: string, right: string) => string;
+  let isBelow: BinarySearchComparison;
+  let isAtMost: BinarySearchComparison;
   if (keyType === 'f32') {
-    declarations = `fn getBinarySearchOrderedKey${suffix}(value: f32) -> u32 {
+    const orderedKey = `getBinarySearchOrderedKey${functionSuffix}`;
+    declarations = `fn ${orderedKey}(value: f32) -> u32 {
   let bits = bitcast<u32>(value);
   return select(bits ^ 0x80000000u, ~bits, (bits & 0x80000000u) != 0u);
 }
 `;
-    isBelow = (left, right) =>
-      `getBinarySearchOrderedKey${suffix}(${left}) < getBinarySearchOrderedKey${suffix}(${right})`;
-    isAtMost = (left, right) =>
-      `getBinarySearchOrderedKey${suffix}(${left}) <= getBinarySearchOrderedKey${suffix}(${right})`;
+    isBelow = (left, right) => `${orderedKey}(${left}) < ${orderedKey}(${right})`;
+    isAtMost = (left, right) => `${orderedKey}(${left}) <= ${orderedKey}(${right})`;
   } else if (keyType === 'u64') {
     isBelow = (left, right) =>
       `(${left}.x < ${right}.x || (${left}.x == ${right}.x && ${left}.y < ${right}.y))`;
@@ -85,22 +83,98 @@ export function getBinarySearchWGSL(
     isBelow = (left, right) => `${left} < ${right}`;
     isAtMost = (left, right) => `${left} <= ${right}`;
   }
-  const search = (name: string, isLeft: (middle: string) => string): string => `
-fn ${name}${suffix}(first: u32, last: u32, key: ${keyWGSL}) -> u32 {
-  var low = first;
-  var high = max(first, last);
-  while (low < high) {
-    let middle = low + (high - low) / 2u;
-    let value = ${element('middle')};
-    if (${isLeft('value')}) {
-      low = middle + 1u;
+  const lowerBound = getBinarySearchFunctionWGSL(
+    bindingName,
+    keyType,
+    `lowerBound${functionSuffix}`,
+    isBelow
+  );
+  const upperBound = getBinarySearchFunctionWGSL(
+    bindingName,
+    keyType,
+    `upperBound${functionSuffix}`,
+    isAtMost
+  );
+  return /* wgsl */ `
+${declarations}${lowerBound}${upperBound}`;
+}
+
+/**
+ * Module for `lowerBound<functionSuffix>(first, last, key)` over packed uint64 keys.
+ * The kernel supplies `bindingName: array<u32>` and `bindingNameOffset` in uint32 words. Each
+ * stored key is `(low, high)`. Pass the query as `vec2<u32>(high, low)` in the shader.
+ * The insertion index is relative to the view, in `[first, last]`, and equals `first` for an
+ * empty or reversed range. The caller bounds the range by the view's live key count.
+ * Give each specialization in a shader a distinct function suffix. The assembler shares the
+ * comparison dependency across specializations.
+ * When also using raw `UINT64_WGSL` in the kernel, use the raw search generator instead.
+ * @internal
+ */
+export function getUint64LowerBoundShaderModule(
+  bindingName: string,
+  functionSuffix: string
+): ShaderModule {
+  const id = 'getUint64LowerBoundShaderModule';
+  validateWGSLIdentifier(id, 'bindingName', bindingName);
+  validateRequirement(
+    id,
+    WGSL_IDENTIFIER_SUFFIX_PATTERN.test(functionSuffix),
+    `functionSuffix must be a nonempty WGSL identifier suffix, received ${functionSuffix}`
+  );
+  const functionName = `lowerBound${functionSuffix}`;
+  validateRequirement(
+    id,
+    !['max', 'bool', 'u32', 'vec2', 'isLessUint64', functionName].includes(bindingName) &&
+      `${bindingName}Offset` !== functionName,
+    `bindingName and its generated offset must be distinct from the search function, comparison helper and WGSL built-ins, received ${bindingName}`
+  );
+  return {
+    name: `analysis-uint64-lower-bound-${bindingName}-${functionSuffix}`,
+    source: getBinarySearchFunctionWGSL(
+      bindingName,
+      'u64',
+      functionName,
+      (left, right) => `isLessUint64(${left}, ${right})`
+    ),
+    dependencies: [UINT64_LESS_SHADER_MODULE]
+  };
+}
+
+function getBinarySearchFunctionWGSL(
+  bindingName: string,
+  keyType: BinarySearchKeyType,
+  functionName: string,
+  comparison: BinarySearchComparison
+): string {
+  // A local or parameter takes precedence over the storage declaration with the same name.
+  const getLocalName = (name: string) => (name === bindingName ? `${name}_` : name);
+  const first = getLocalName('first');
+  const last = getLocalName('last');
+  const key = getLocalName('key');
+  const low = getLocalName('low');
+  const high = getLocalName('high');
+  const middle = getLocalName('middle');
+  const value = getLocalName('value');
+  const elementIndex = `${bindingName}Offset + ${keyType === 'u64' ? `2u * ${middle}` : middle}`;
+  const element =
+    keyType === 'u64'
+      ? `vec2<u32>(${bindingName}[${elementIndex} + 1u], ${bindingName}[${elementIndex}])`
+      : `${bindingName}[${elementIndex}]`;
+  const keyWGSL = keyType === 'u64' ? 'vec2<u32>' : keyType;
+  return /* wgsl */ `
+fn ${functionName}(${first}: u32, ${last}: u32, ${key}: ${keyWGSL}) -> u32 {
+  var ${low} = ${first};
+  var ${high} = max(${first}, ${last});
+  while (${low} < ${high}) {
+    let ${middle} = ${low} + (${high} - ${low}) / 2u;
+    let ${value} = ${element};
+    if (${comparison(value, key)}) {
+      ${low} = ${middle} + 1u;
     } else {
-      high = middle;
+      ${high} = ${middle};
     }
   }
-  return low;
+  return ${low};
 }
 `;
-  return /* wgsl */ `
-${declarations}${search('lowerBound', value => isBelow(value, 'key'))}${search('upperBound', value => isAtMost(value, 'key'))}`;
 }

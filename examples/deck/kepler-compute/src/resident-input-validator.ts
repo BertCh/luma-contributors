@@ -4,6 +4,10 @@
 
 import type {validateInputData} from '@kepler.gl/utils';
 import type * as arrow from 'apache-arrow';
+import {
+  getGroupedPolygonIdColumn,
+  readGroupedPolygonId
+} from './geometry-preparation/grouped-polygons/grouped-polygon-identity';
 
 const EXPLICIT_ARROW_FIELDS = Symbol('resident-explicit-arrow-fields');
 type NativeInput = Parameters<typeof validateInputData>[0];
@@ -39,6 +43,7 @@ export function createResidentInputValidator(
       )
     )
       throw new Error('Resident Arrow field metadata does not match its source schema');
+    const groupedIds = new Set(table.schema.fields.map(getGroupedPolygonIdColumn));
     return {
       ...data,
       fields: data.fields.map((field, fieldIndex) => ({
@@ -49,7 +54,9 @@ export function createResidentInputValidator(
         type: field.type!,
         format: field.format ?? '',
         analyzerType: field.analyzerType || getAnalyzerType(field.type!),
-        valueAccessor: (row: {index: number}) => columns[fieldIndex].get(row.index)
+        valueAccessor: groupedIds.has(field.name)
+          ? (row: {index: number}) => readGroupedPolygonId(columns[fieldIndex], row.index)
+          : (row: {index: number}) => columns[fieldIndex].get(row.index)
       }))
     };
   };

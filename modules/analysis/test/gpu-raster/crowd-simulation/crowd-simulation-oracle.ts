@@ -6,11 +6,18 @@ import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUCrowdSimulationParameterOptions} from '../../../src/raster-analysis/crowd-simulation/crowd-simulation-parameters';
 
 type Point = readonly [number, number];
-type Agent = {position: Point; velocity: Point; goal: Point; arrived: boolean};
+type Agent = {
+  position: Point;
+  velocity: Point;
+  goal: Point;
+  arrived: boolean;
+  destinationRow: number;
+};
 
 export type CrowdFixture = {
   grid: GPURasterMetadata;
   navigation: readonly number[];
+  destinations?: {count: number; agentDestinationRows: readonly number[]};
   passability: readonly number[];
   navigationValidity?: readonly number[];
   passabilityValidity?: readonly number[];
@@ -25,6 +32,7 @@ export type CrowdFixture = {
 export function simulateCrowdOnCPU(fixture: CrowdFixture) {
   const {grid, options, navigation, passability} = fixture;
   const {width, height} = grid;
+  const cellCount = width * height;
   const [columnStep, , originX, , rowStep, originY] = grid.affine;
   const cellSize = Math.abs(columnStep);
   const area = cellSize ** 2;
@@ -35,53 +43,69 @@ export function simulateCrowdOnCPU(fixture: CrowdFixture) {
   const arrivalTolerance = options.arrivalTolerance ?? cellSize / 4;
   const jamDensity = options.jamDensity ?? 4 / area;
   const adaptation = Math.min(1, timeStep / (options.relaxationTime ?? timeStep));
-  const open = navigation.map(
-    (value, index) =>
+  // Split the packed inputs into ordinary per-destination rasters before stepping.
+  const fields = Array.from({length: fixture.destinations?.count ?? 1}, (_, destinationRow) => {
+    const start = destinationRow * cellCount;
+    return navigation.slice(start, start + cellCount).map((value, cell) =>
       Number.isFinite(value) &&
       value >= 0 &&
-      passability[index] !== 0 &&
-      (fixture.navigationValidity?.[index] ?? 1) !== 0 &&
-      (fixture.passabilityValidity?.[index] ?? 1) !== 0
-  );
+      passability[cell] !== 0 &&
+      (fixture.navigationValidity?.[start + cell] ?? 1) !== 0 &&
+      (fixture.passabilityValidity?.[cell] ?? 1) !== 0
+        ? value
+        : undefined
+    );
+  });
   const getCell = (position: Point): Point => [
     Math.floor((position[0] - originX) / columnStep + pixelShift),
     Math.floor((position[1] - originY) / rowStep + pixelShift)
   ];
-  const getCost = ([column, row]: Point) => {
-    const index = row * width + column;
-    return column >= 0 && column < width && row >= 0 && row < height && open[index]
-      ? navigation[index]
+  const getCost = (destinationRow: number, [column, row]: Point) => {
+    return column >= 0 && column < width && row >= 0 && row < height
+      ? fields[destinationRow]?.[row * width + column]
       : undefined;
   };
-  const isOpen = (position: Point) => getCost(getCell(position)) !== undefined;
   const speedLimit = (velocity: Point): Point => {
-    const speed = Math.hypot(...velocity);
-    return speed <= freeSpeed ? velocity : scale(velocity, freeSpeed / speed);
+    const largestComponent = Math.max(Math.abs(velocity[0]), Math.abs(velocity[1]));
+    if (largestComponent === 0) return [0, 0];
+    const direction = scale(velocity, 1 / largestComponent);
+    // Include the GPU's four-unit float32 margin below 1 in the cap. Without it a
+    // capped half-cell step can round onto a different side of a cell boundary.
+    const cap = Math.fround((freeSpeed / Math.hypot(...direction)) * (1 - 2 ** -22));
+    return largestComponent > cap ? scale(direction, cap) : velocity;
   };
   let agents = fixture.positions.map((position, index): Agent | undefined => {
     const goal = fixture.goals[index];
     const velocity = fixture.velocities[index];
+    const destinationRow = fixture.destinations
+      ? fixture.destinations.agentDestinationRows[index]
+      : 0;
     if (
       ![...position, ...goal, ...velocity].every(Number.isFinite) ||
-      !isOpen(position) ||
-      !isOpen(goal)
+      getCost(destinationRow, getCell(position)) === undefined ||
+      getCost(destinationRow, getCell(goal)) === undefined
     ) {
       return undefined;
     }
     const arrived = Math.hypot(...difference(goal, position)) <= arrivalTolerance;
-    return {position, goal, arrived, velocity: arrived ? [0, 0] : speedLimit(velocity)};
+    return {position, goal, arrived, velocity: arrived ? [0, 0] : speedLimit(velocity), destinationRow};
   });
   let candidateOverflow = 0;
   let stepCount = 0;
 
-  function downhill(position: Point, goal: Point, [column, row]: Point): Point {
+  function downhill(
+    destinationRow: number,
+    position: Point,
+    goal: Point,
+    [column, row]: Point
+  ): Point {
     if (samePoint([column, row], getCell(goal))) return unit(difference(goal, position));
-    const centerCost = getCost([column, row])!;
+    const centerCost = getCost(destinationRow, [column, row])!;
     const bestFall = (minus: Point, plus: Point) => {
       const downhillNeighbors = [minus, plus]
         .map((cell, index) => ({
           sign: index === 0 ? -1 : 1,
-          fall: centerCost - (getCost(cell) ?? centerCost)
+          fall: centerCost - (getCost(destinationRow, cell) ?? centerCost)
         }))
         .filter(neighbor => neighbor.fall > 0);
       downhillNeighbors.sort(
@@ -97,7 +121,11 @@ export function simulateCrowdOnCPU(fixture: CrowdFixture) {
   }
 
   type Axes = [boolean, boolean];
-  function walkSegment(start: Point, end: Point): {fraction: number; blocked: Axes} {
+  function walkSegment(
+    destinationRow: number,
+    start: Point,
+    end: Point
+  ): {fraction: number; blocked: Axes} {
     const firstCell = getCell(start);
     const lastCell = getCell(end);
     const movement = difference(end, start);
@@ -115,34 +143,34 @@ export function simulateCrowdOnCPU(fixture: CrowdFixture) {
       .sort((first, second) => first.time - second.time);
     if (events.length === 2 && events[0].time === events[1].time) {
       const blocked: Axes = [
-        getCost([lastCell[0], firstCell[1]]) === undefined,
-        getCost([firstCell[0], lastCell[1]]) === undefined
+        getCost(destinationRow, [lastCell[0], firstCell[1]]) === undefined,
+        getCost(destinationRow, [firstCell[0], lastCell[1]]) === undefined
       ];
       if (blocked.some(Boolean)) return {fraction: events[0].time, blocked};
-      if (getCost(lastCell) === undefined) {
+      if (getCost(destinationRow, lastCell) === undefined) {
         const preferColumn = Math.abs(movement[0]) >= Math.abs(movement[1]);
         return {fraction: events[0].time, blocked: [!preferColumn, preferColumn]};
       }
     }
     for (const event of events) {
       current[event.axis] += event.delta;
-      if (getCost(current) === undefined) {
+      if (getCost(destinationRow, current) === undefined) {
         return {fraction: event.time, blocked: [event.axis === 0, event.axis === 1]};
       }
     }
     return {fraction: 1, blocked: [false, false]};
   }
 
-  function roundWithinPath(start: Point, end: Point): Point {
+  function roundWithinPath(destinationRow: number, start: Point, end: Point): Point {
     const round = (point: Point): Point => [Math.fround(point[0]), Math.fround(point[1])];
     const candidate = round(end);
-    if (!walkSegment(start, candidate).blocked.some(Boolean)) return candidate;
+    if (!walkSegment(destinationRow, start, candidate).blocked.some(Boolean)) return candidate;
     // Restrict the returned float32 sample to the open segment. Search in world coordinates.
     let reachable = start;
     let closed = end;
     for (let refinement = 0; refinement < 24; refinement++) {
       const midpoint = scale(plus(reachable, closed), 0.5);
-      if (walkSegment(start, round(midpoint)).blocked.some(Boolean)) {
+      if (walkSegment(destinationRow, start, round(midpoint)).blocked.some(Boolean)) {
         closed = midpoint;
       } else {
         reachable = midpoint;
@@ -151,8 +179,8 @@ export function simulateCrowdOnCPU(fixture: CrowdFixture) {
     return round(reachable);
   }
 
-  function moveLeg(position: Point, proposed: Point, goal: Point) {
-    const {fraction, blocked} = walkSegment(position, proposed);
+  function moveLeg(destinationRow: number, position: Point, proposed: Point, goal: Point) {
+    const {fraction, blocked} = walkSegment(destinationRow, position, proposed);
     const segment = scale(difference(proposed, position), fraction);
     const length = Math.hypot(...segment);
     const direction = unit(segment);
@@ -160,12 +188,12 @@ export function simulateCrowdOnCPU(fixture: CrowdFixture) {
     const projection = goalOffset[0] * direction[0] + goalOffset[1] * direction[1];
     const closest = plus(position, scale(direction, Math.min(length, Math.max(0, projection))));
     if (Math.hypot(...difference(goal, closest)) <= arrivalTolerance) {
-      const arrival = roundWithinPath(position, closest);
+      const arrival = roundWithinPath(destinationRow, position, closest);
       if (Math.hypot(...difference(goal, arrival)) <= arrivalTolerance) {
         return {position: arrival, arrived: true, blocked};
       }
     }
-    const next = roundWithinPath(position, plus(position, segment));
+    const next = roundWithinPath(destinationRow, position, plus(position, segment));
     return {
       position: next,
       arrived: Math.hypot(...difference(goal, next)) <= arrivalTolerance,
@@ -181,11 +209,11 @@ export function simulateCrowdOnCPU(fixture: CrowdFixture) {
     );
     agents = agents.map((agent, index) => {
       if (!agent || agent.arrived) return agent;
-      const {position, goal, velocity} = agent;
+      const {position, goal, velocity, destinationRow} = agent;
       const cell = cells[index]!;
       const occupancy = cells.filter(other => other && samePoint(other, cell)).length;
       const preferredSpeed = freeSpeed * Math.max(0, 1 - occupancy / (area * jamDensity));
-      let desired = scale(downhill(position, goal, cell), preferredSpeed);
+      let desired = scale(downhill(destinationRow, position, goal, cell), preferredSpeed);
 
       if (interactionRadius > 0 && avoidanceStrength > 0) {
         // No hash, prefix offsets or sort in the spatial lookup. A stable row filter represents
@@ -219,25 +247,27 @@ export function simulateCrowdOnCPU(fixture: CrowdFixture) {
       }
       const adapted = speedLimit(plus(scale(velocity, 1 - adaptation), scale(desired, adaptation)));
       const proposed = plus(position, scale(adapted, timeStep));
-      let leg = moveLeg(position, proposed, goal);
+      let leg = moveLeg(destinationRow, position, proposed, goal);
       let {blocked} = leg;
       if (!leg.arrived && blocked[0] !== blocked[1]) {
         const slide = ([0, 1] as const).map(axis => {
           const canContinue = (proposed[axis] - leg.position[axis]) * adapted[axis] > 0;
           return !blocked[axis] && canContinue ? proposed[axis] : leg.position[axis];
         });
-        leg = moveLeg(leg.position, [slide[0], slide[1]], goal);
+        leg = moveLeg(destinationRow, leg.position, [slide[0], slide[1]], goal);
         blocked = [blocked[0] || leg.blocked[0], blocked[1] || leg.blocked[1]];
       }
       return {
         position: leg.position,
         velocity: leg.arrived ? [0, 0] : [blocked[0] ? 0 : adapted[0], blocked[1] ? 0 : adapted[1]],
         goal,
+        destinationRow,
         arrived: leg.arrived
       } satisfies Agent;
     });
   }
 
+  const open = passability.map((_, cell) => fields.some(field => field[cell] !== undefined));
   const density = open.map(value => (value ? 0 : NaN));
   for (const agent of agents) {
     if (!agent || agent.arrived) continue;

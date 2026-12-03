@@ -19,3 +19,16 @@ export type {
   GPURasterConnectedComponentsOutput,
   GPURasterConnectedComponentsProps
 } from './gpu-raster-connected-components';
+
+export {
+  getGPURasterOccupancyFrontiersParameterValues,
+  GPU_RASTER_OCCUPANCY_FREE,
+  GPU_RASTER_OCCUPANCY_FRONTIERS_PARAMETER_LENGTH,
+  GPU_RASTER_OCCUPANCY_UNKNOWN,
+  GPURasterOccupancyFrontiers
+} from './frontiers/index';
+export type {
+  GPURasterFrontierTable,
+  GPURasterOccupancyFrontiersOutput,
+  GPURasterOccupancyFrontiersProps
+} from './frontiers/index';

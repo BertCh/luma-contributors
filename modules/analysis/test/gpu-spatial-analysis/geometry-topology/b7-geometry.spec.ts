@@ -50,7 +50,7 @@ async function runFixture(createFixture: CreateGeometryFixture) {
       submitGraph(device, compiled, undefined);
       const parameters: Record<string, number[]> = {};
       const directParameters: Record<string, number[]> = {};
-      for (const [path, values] of Object.entries(fixture.expected)) {
+      for (const [path, values] of Object.entries({...fixture.expected, ...fixture.headlessExpected})) {
         const view = getOracleView(fixture.output, path);
         expect((view.length * view.rowByteLength) / 4, path).toBe(values.length);
         const buffer = buffers.get(view)!;
@@ -100,6 +100,6 @@ it.each([
   await runFixture((graph, allocate) => createRingBucketCase(graph, allocate, distant));
 });
 
-it('ring assembly reports overflow on the rectangle spanning opposite float32 extremes', async () => {
+it('ring assembly publishes the area of the rectangle spanning opposite float32 extremes', async () => {
   await runFixture(createRingExtentCase);
 });

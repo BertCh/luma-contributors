@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {SpatialFamilyOperators} from '../types';
+import {CHUNKED_SPATIAL_WEIGHTS_ALGEBRA_OPERATOR} from '../../../computation-lenses/scenarios/gpu-spatial-analysis/chunked-spatial-weights-algebra/operator';
 
 /** Spatial weights operators, with formulas scoped to the variants demonstrated by their cards. */
 const LEGACY_WEIGHTS_OPERATORS: SpatialFamilyOperators = {
@@ -302,9 +303,10 @@ const LEGACY_WEIGHTS_OPERATORS: SpatialFamilyOperators = {
   }
 };
 
-/** Own-name declarations retain the named executable whole-CSR family scenarios as evidence. */
+/** Chunked operators use their own scenario or a matching whole-CSR family example. */
 export const WEIGHTS_OPERATORS: SpatialFamilyOperators = {
   ...LEGACY_WEIGHTS_OPERATORS,
+  GPUChunkedSpatialWeightsAlgebra: CHUNKED_SPATIAL_WEIGHTS_ALGEBRA_OPERATOR,
   GPUChunkedSpatialWeightsValidation: {
     ...LEGACY_WEIGHTS_OPERATORS['GPUSpatialWeightsValidation'],
     formula: {

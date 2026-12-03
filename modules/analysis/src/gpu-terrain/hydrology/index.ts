@@ -32,6 +32,15 @@ export type {
   GPUTerrainHeightAboveDrainageStatus
 } from './gpu-terrain-height-above-drainage';
 export {
+  GPU_TERRAIN_POUR_POINT_SNAP_MAXIMUM_PIXEL_RADIUS,
+  GPUTerrainPourPointSnap
+} from './pour-point-snap/index';
+export type {
+  GPUTerrainPourPointSnapOutput,
+  GPUTerrainPourPointSnapProps,
+  GPUTerrainPourPointSnapStatus
+} from './pour-point-snap/index';
+export {
   GPU_TERRAIN_WATERSHED_NONE,
   GPU_TERRAIN_WATERSHED_UNRESOLVED,
   GPUTerrainWatersheds

@@ -3,9 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {validateWritableImportHandles} from '../../analysis-core/counter-random-stream/validate-writable-import-handles';
 import {captureUrbanLandscapeDestinations} from './urban-landscape-destinations';
 import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
-import {createRecipeKernelNode, getRecipeView} from '../recipes/expansion-recipe-utils';
+import {getRecipeView} from '../recipes/expansion-recipe-utils';
 import {RecipeBuilder} from '../recipes/recipe-utils';
 import {validateUrbanLandscapeRecipeViews} from './urban-landscape-recipe-validation';
 import {
@@ -13,7 +14,13 @@ import {
   validatePopulationSupportAlignmentViews,
   type GPUPopulationSupportAlignmentRecipeProps
 } from './gpu-population-support-alignment';
-import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {GPUSegregationCounterfactualTables} from './segregation-counterfactual-stages/gpu-segregation-counterfactual-tables';
+import {
+  SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT,
+  validateSegregationCounterfactualMethod,
+  validateSegregationCounterfactualScratch,
+  type SegregationCounterfactualMethod
+} from './segregation-counterfactual-stages/segregation-counterfactual-parameters';
 import {
   validateCapacity,
   validateRequirement,
@@ -25,12 +32,7 @@ import {
   type GPUSegregationDecompositionOutput
 } from './segregation-decomposition';
 
-/**
- * Most units: one thread insertion-sorts the units' shares and ranks every unit against all of
- * them, which is about this number squared steps (4 million at the limit), and the scratch holds
- * six floats per unit.
- */
-export const SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT = 2048;
+export {SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT} from './segregation-counterfactual-stages/segregation-counterfactual-parameters';
 
 // The recipe never forwards `distribution` and `inference`, so they are not accepted as outputs.
 export type GPUSegregationCounterfactualOutput = Omit<
@@ -56,8 +58,13 @@ export type GPUSegregationCounterfactualProps = {
   baseline: GraphDataView<'float32x2'>;
   final: GraphDataView<'float32x2'>;
   supportId: string;
-  /** PySAL empirical-CDF counterfactual conventions, including average ties and linear quantiles. */
-  method: 'composition' | 'dual-composition' | 'share';
+  /**
+   * PySAL empirical-CDF conventions, including average ties and linear quantiles. Share mode
+   * withholds a column when its mapped mass is zero. Composition recovers complements by
+   * subtraction and can lose a count when the total and mapped focal count round to the same
+   * value, as with an unchanged unit containing counts (2 ** 60, 1).
+   */
+  method: SegregationCounterfactualMethod;
   /**
    * Caller-owned result views. Any view that is absent is a graph-owned transient view, as before.
    * Formats and lengths are those of {@link GPUSegregationCounterfactualOutput}; the decomposition
@@ -66,27 +73,31 @@ export type GPUSegregationCounterfactualProps = {
   output?: Partial<GPUSegregationCounterfactualOutput>;
 };
 
-/** Generates both replacement orders before the existing Shapley decomposition, without host readback. */
+/**
+ * Generates both replacement orders before the existing Shapley decomposition. Each named
+ * scenario's complete word aliases its dissimilarity validity word in the packed destination.
+ */
 export function addSegregationCounterfactualRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUSegregationCounterfactualProps
 ) {
-  const id = props.id ?? 'segregation-counterfactual';
-  const count = props.baseline.length;
+  const captured = captureConstructionFields(props, [
+    'id',
+    'baseline',
+    'final',
+    'supportId',
+    'method',
+    'output'
+  ]);
+  const id = captured.id ?? 'segregation-counterfactual';
+  const count = captured.baseline.length;
   validateCapacity(id, 'baseline rows', count, 1, SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT);
-  validateViewLength(id, 'final', props.final, count);
-  validateSinglePackedView(props.baseline, ['float32x2'], `${id} baseline`);
-  validateSinglePackedView(props.final, ['float32x2'], `${id} final`);
-  validateRequirement(id, props.supportId.length > 0, 'supportId must not be empty');
-  // The nested decomposition rejects an empty method only after both scenario kernels are added.
-  validateRequirement(
-    id,
-    props.method === 'composition' ||
-      props.method === 'dual-composition' ||
-      props.method === 'share',
-    "method must be 'composition', 'dual-composition' or 'share'"
-  );
-  const output = captureUrbanLandscapeDestinations(id, {output: props.output}, [
+  validateViewLength(id, 'final', captured.final, count);
+  validateSinglePackedView(captured.baseline, ['float32x2'], `${id} baseline`);
+  validateSinglePackedView(captured.final, ['float32x2'], `${id} final`);
+  validateRequirement(id, captured.supportId.length > 0, 'supportId must not be empty');
+  validateSegregationCounterfactualMethod(id, captured.method);
+  const output = captureUrbanLandscapeDestinations(id, {output: captured.output}, [
     'compositionOnly',
     'spatialOnly',
     'indices',
@@ -94,7 +105,7 @@ export function addSegregationCounterfactualRecipe<Parameters>(
     'decomposition'
   ]);
   // Preflight all supplied layouts and bindings before reserving any transient resource IDs.
-  const inputs = {baseline: props.baseline, final: props.final};
+  const inputs = {baseline: captured.baseline, final: captured.final};
   validateUrbanLandscapeRecipeViews(
     graph,
     id,
@@ -113,6 +124,8 @@ export function addSegregationCounterfactualRecipe<Parameters>(
       {reads: {indices: output?.indices}, writes: {decomposition: output?.decomposition}}
     ]
   );
+  validateWritableImportHandles(id, output ?? {}, inputs);
+  validateSegregationCounterfactualScratch(graph.device, id, count);
   // Resolve every override before either scenario appends commands to the caller's graph.
   const indices = getRecipeView(
     graph,
@@ -149,65 +162,58 @@ export function addSegregationCounterfactualRecipe<Parameters>(
     count,
     output?.spatialOnly
   );
-  for (let scenario = 0; scenario < 2; scenario++) {
-    const own = scenario === 0 ? props.baseline : props.final;
-    const other = scenario === 0 ? props.final : props.baseline;
-    const output = scenario === 0 ? compositionOnly : spatialOnly;
-    const scratch = getRecipeView(graph, `${id}-scratch-${scenario}`, 'float32', 6 * count);
-    graph.add(
-      createRecipeKernelNode(graph, {
-        id: `${id}-quantile-${scenario}`,
-        operation: id,
-        invocationCount: 1,
-        workgroupSize: 2,
-        // Serial by design: one thread sorts and ranks all units, bounded by
-        // SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT. A GPUSort of the shares plus a rank
-        // search per unit would remove it.
-        declarations:
-          IS_FINITE_VALUE_WGSL +
-          `
-fn readOwn(unit:u32)->vec2<f32>{return vec2<f32>(scratch[scratchOffset+2u*unit],scratch[scratchOffset+2u*unit+1u]);}
-fn readOther(unit:u32,group:u32)->f32{return scratch[scratchOffset+${2 * count}u+2u*unit+group];}
-fn writeOther(unit:u32,group:u32,value:f32){scratch[scratchOffset+${2 * count}u+2u*unit+group]=value;}
-fn readMapped(unit:u32)->vec2<f32>{return vec2<f32>(scratch[scratchOffset+${4 * count}u+2u*unit],scratch[scratchOffset+${4 * count}u+2u*unit+1u]);}
-`,
-        bindings: [
-          {name: 'own', view: own, type: 'f32', access: 'read'},
-          {name: 'other', view: other, type: 'f32', access: 'read'},
-          {name: 'output', view: output, type: 'f32', access: 'read_write'},
-          {name: 'scratch', view: scratch, type: 'f32', access: 'read_write'}
-        ],
-        body: `var ownTotal=vec2<f32>(0.0);var otherTotal=vec2<f32>(0.0);var valid=true;
-for(var unit=0u;unit<${count}u;unit++){let first=vec2<f32>(own[ownOffset+2u*unit],own[ownOffset+2u*unit+1u]);let second=vec2<f32>(other[otherOffset+2u*unit],other[otherOffset+2u*unit+1u]);valid=valid&&all(first>=vec2<f32>(0.0))&&all(second>=vec2<f32>(0.0))&&isFiniteValue(first.x)&&isFiniteValue(first.y)&&isFiniteValue(second.x)&&isFiniteValue(second.y);ownTotal+=first;otherTotal+=second;}
-valid=valid&&all(ownTotal>vec2<f32>(0.0))&&all(otherTotal>vec2<f32>(0.0))&&isFiniteValue(ownTotal.x)&&isFiniteValue(ownTotal.y)&&isFiniteValue(otherTotal.x)&&isFiniteValue(otherTotal.y);
-for(var unit=0u;unit<${count}u;unit++){let first=vec2<f32>(own[ownOffset+2u*unit],own[ownOffset+2u*unit+1u]);let second=vec2<f32>(other[otherOffset+2u*unit],other[otherOffset+2u*unit+1u]);
-${props.method === 'share' ? 'let firstValue=first/ownTotal;let secondValue=second/otherTotal;' : 'let firstValue=select(vec2<f32>(0.0),first/(first.x+first.y),first.x+first.y>0.0);let secondValue=select(vec2<f32>(0.0),second/(second.x+second.y),second.x+second.y>0.0);'}
-scratch[scratchOffset+2u*unit]=firstValue.x;scratch[scratchOffset+2u*unit+1u]=firstValue.y;writeOther(unit,0u,secondValue.x);writeOther(unit,1u,secondValue.y);
-}
-for(var group=0u;group<2u;group++){for(var unit=1u;unit<${count}u;unit++){let value=readOther(unit,group);var insertion=unit;loop{if(insertion==0u||readOther(insertion-1u,group)<=value){break;}writeOther(insertion,group,readOther(insertion-1u,group));insertion--;}writeOther(insertion,group,value);}}
-var correction=vec2<f32>(0.0);
-for(var unit=0u;unit<${count}u;unit++){for(var group=0u;group<2u;group++){var less=0.0;var equal=0.0;let value=readOwn(unit)[group];for(var candidate=0u;candidate<${count}u;candidate++){less+=f32(readOwn(candidate)[group]<value);equal+=f32(readOwn(candidate)[group]==value);}let rank=(less+0.5*(equal+1.0))/${count}.0;let position=rank*${count - 1}.0;let lower=u32(floor(position));let upper=min(lower+1u,${count - 1}u);scratch[scratchOffset+${4 * count}u+2u*unit+group]=mix(readOther(lower,group),readOther(upper,group),fract(position));}correction+=readMapped(unit);}
-let missing=bitcast<f32>(0x7fc00000u | (index & 0u));
-for(var unit=0u;unit<${count}u;unit++){let total=own[ownOffset+2u*unit]+own[ownOffset+2u*unit+1u];var result=readMapped(unit)*total;
-${props.method === 'composition' ? 'result.y=total-result.x;' : props.method === 'share' ? 'result=readMapped(unit)/correction*ownTotal;' : ''}
-output[outputOffset+2u*unit]=select(missing,result.x,valid);output[outputOffset+2u*unit+1u]=select(missing,result.y,valid);}`
-      })
-    );
-  }
-  const result = addSegregationDecompositionRecipe(graph, {
-    id: `${id}-decomposition`,
-    populations: [props.baseline, compositionOnly, spatialOnly, props.final],
-    supportId: props.supportId,
-    counterfactualMethod: props.method,
-    output: {
-      indices,
-      validity,
-      decomposition
-    }
+  const builder = new RecipeBuilder(graph);
+  builder.add(
+    new GPUSegregationCounterfactualTables({
+      id,
+      baseline: captured.baseline,
+      final: captured.final,
+      method: captured.method,
+      output: {compositionOnly, spatialOnly}
+    })
+  );
+  const populations = [captured.baseline, compositionOnly, spatialOnly, captured.final] as const;
+  const decompositionOutput = {indices, validity, decomposition};
+  builder.addAdapter(target => {
+    addSegregationDecompositionRecipe(target, {
+      id: `${id}-decomposition`,
+      populations,
+      supportId: captured.supportId,
+      counterfactualMethod: captured.method,
+      output: decompositionOutput
+    });
   });
+  const stages = (['baseline', 'composition-only', 'spatial-only', 'final'] as const).map(
+    (stage, wordIndex) => ({
+      stage,
+      status: {
+        complete: graph.createDataView(validity.buffer, {
+          format: 'uint32',
+          length: 1,
+          byteOffset: validity.byteOffset + wordIndex * Uint32Array.BYTES_PER_ELEMENT
+        })
+      }
+    })
+  );
+  // The adapter can be deferred by an enclosing prepared recipe. Publish the resolved views now.
+  const result: ReturnType<typeof addSegregationDecompositionRecipe<Parameters>> = {
+    outputs: decompositionOutput,
+    randomization: undefined,
+    provenance: {
+      supportId: captured.supportId,
+      counterfactualMethod: captured.method,
+      populations,
+      statistic: 'dissimilarity',
+      decomposition: 'two-factor-shapley',
+      randomization: undefined
+    }
+  };
   return {
     ...result,
+    contributors: builder.contributors,
     outputs: {...result.outputs, compositionOnly, spatialOnly},
+    intermediates: {},
+    status: {stages},
     counterfactuals: {compositionOnly, spatialOnly},
     provenance: {
       ...result.provenance,

@@ -28,11 +28,11 @@ import {
   type RasterIterationStatusOutputs
 } from './raster-expansion-utils';
 import {
-  createRasterIterationGateNode,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  getRasterIterationCondition
-} from './cost-distance/raster-relaxation';
+  createIterationGateNode,
+  createIterationResetNode,
+  createIterationState,
+  getIterationCondition
+} from '../analysis-core/kernels/iteration-gate/index';
 import {GPU_DISTANCE_FIELD_MAXIMUM_DIMENSION} from './distance-field/distance-field-parameters';
 import {getRasterMedialAxisNodes} from './raster-medial-axis';
 
@@ -64,6 +64,8 @@ export class GPURasterSkeleton implements GPUCommandNodeProducer {
   readonly props: GPURasterSkeletonProps;
   /** Command nodes `getCommandNodes` returns; checked against the node budget. */
   readonly estimatedCommandNodeCount: number;
+  private readonly roundCount: number;
+
   constructor(props: GPURasterSkeletonProps) {
     this.id = props.id ?? 'raster-skeleton';
     this.props = props;
@@ -104,7 +106,8 @@ export class GPURasterSkeleton implements GPUCommandNodeProducer {
       'maximumIterations must be a positive integer'
     );
     // Initialize, reset, status and publish, plus two sub-iterations and one gate per iteration.
-    this.estimatedCommandNodeCount = 4 + 3 * (maximumIterations + 1);
+    this.roundCount = maximumIterations + 1;
+    this.estimatedCommandNodeCount = 4 + 3 * this.roundCount;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
   getCommandNodes<Parameters>(
@@ -119,15 +122,14 @@ export class GPURasterSkeleton implements GPUCommandNodeProducer {
       {'thinning planes': storageCellCount * 4, 'iteration state': 16}
     );
 
-    const {id, props} = this;
+    const {id, props, roundCount} = this;
     const {grid, output} = props;
     const count = grid.width * grid.height;
     validateRasterExpansionGraph(id, graph, [props.input, ...getGraphOutputViews(output)]);
     const first = createTransientView(graph, `${id}-first`, 'uint32', count);
     const second = createTransientView(graph, `${id}-second`, 'uint32', count);
     const operation = 'GPURasterSkeleton';
-    const roundCount = (props.maximumIterations ?? DEFAULT_MAXIMUM_ITERATIONS) + 1;
-    const state = createRasterIterationState<Parameters>(
+    const state = createIterationState<Parameters>(
       graph,
       `${id}-rounds`,
       operation,
@@ -178,7 +180,7 @@ fn shouldRemove(index: u32, phase: u32) -> bool {
         ],
         body: 'first[firstOffset+index]=u32(input[inputOffset+index]!=0u);'
       }),
-      createRasterIterationResetNode<Parameters>(graph, {id: `${id}-reset`, operation, state})
+      createIterationResetNode<Parameters>(graph, {id: `${id}-reset`, operation, state})
     ];
     // One extra iteration tests whether the final skeleton is a fixed point. Each iteration is
     // two dependent sub-iterations, so the loop gates per iteration, not per group of rounds.
@@ -190,7 +192,7 @@ fn shouldRemove(index: u32, phase: u32) -> bool {
       const verification = iteration === roundCount - 1;
       for (let phase = 0; phase < 2; phase++) {
         const nodeId = `${id}-${iteration}-${phase}`;
-        const {condition, extraResources} = getRasterIterationCondition<Parameters>(state, nodeId);
+        const {condition, extraResources} = getIterationCondition<Parameters>(state, nodeId);
         nodes.push(
           createWGSLKernelNode(graph, {
             id: nodeId,
@@ -227,7 +229,7 @@ fn shouldRemove(index: u32, phase: u32) -> bool {
         );
       }
       nodes.push(
-        createRasterIterationGateNode<Parameters>(graph, {
+        createIterationGateNode<Parameters>(graph, {
           id: `${id}-gate-${iteration}`,
           operation,
           state,

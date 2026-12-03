@@ -23,8 +23,8 @@ import {
   type GPUSnapshotArena
 } from '@luma-contributors/analysis/computation-record';
 import {GPUSpatialLag} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {GPUCommandNode} from '@luma.gl/graph/gpu-core';
-import type {RunBuffer, RunBuilder, RunLayer} from './define-run';
+import {GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {RunBufferSet, type RunBuffer, type RunBuilder, type RunLayer} from './define-run';
 import {
   createTracts,
   uploadSpatialWeights,
@@ -77,12 +77,16 @@ export type RelaxationOptions = {
   deviation?: boolean;
   /** Returns the tap to add after the iteration's last node. */
   tap?: (iteration: RelaxationIteration) => RelaxationTap | undefined;
+  /** Observes declared analysis commands while planning the record display. */
+  observeNode?: (node: GPUCommandNode<void>) => void;
 };
 
 export type Relaxation = {
   /** The initial noisy values (state 0). */
   initial: RunBuffer<'float32'>;
   iterations: RelaxationIteration[];
+  /** Display metadata for placing the same node in the same slot after a rebuild. */
+  iterationByNode: ReadonlyMap<string, number>;
 };
 
 const RESIDUAL_BODY =
@@ -103,7 +107,14 @@ export function buildRelaxation(
   const {recorder} = options;
   const weights = uploadSpatialWeights(builder, tracts.contiguity);
   const initial = builder.upload('state-0', 'float32', tracts.values);
-  const addNode = (node: GPUCommandNode<void>, annotation?: GPUComputationNodeAnnotation) => {
+  const iterationByNode = new Map<string, number>();
+  const addNode = (
+    node: GPUCommandNode<void>,
+    iteration: number,
+    annotation?: GPUComputationNodeAnnotation
+  ) => {
+    iterationByNode.set(node.id, iteration);
+    options.observeNode?.(node);
     if (recorder) recorder.addNode(graph, node, annotation);
     else graph.add(node);
   };
@@ -128,6 +139,7 @@ export function buildRelaxation(
     });
     addNode(
       node,
+      iteration,
       recorder &&
         createGPUKernelAnnotation({
           op: operation,
@@ -165,7 +177,7 @@ export function buildRelaxation(
         output: state.view
       });
       for (const node of lag.getCommandNodes(graph)) {
-        addNode(node, {
+        addNode(node, iteration, {
           loop: {id: 'relaxation', iteration: iteration - 1, maximumIterations: options.iterations}
         });
       }
@@ -208,9 +220,11 @@ export function buildRelaxation(
     iterations.push(entry);
     const tap = options.tap?.(entry);
     if (tap) {
+      const id = `tap-${iteration}`;
+      iterationByNode.set(id, iteration);
       graph.add(
         new GPUSnapshotTap({
-          id: `tap-${iteration}`,
+          id,
           arena: tap.arena,
           views: Object.fromEntries(
             Object.entries(tap.views).map(([name, buffer]) => [name, buffer.view])
@@ -224,7 +238,7 @@ export function buildRelaxation(
     }
     previous = state;
   }
-  return {initial, iterations};
+  return {initial, iterations, iterationByNode};
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -396,11 +410,160 @@ export type GraphLayout = {
   edges: {from: GraphBox; to: GraphBox; kind: GPUComputationEdge['kind']}[];
 };
 
+/** Optional fixed iteration panels. Map every node in the diagram to a one-based panel. */
+export type DiagramPlacement = {
+  iterationByNode: ReadonlyMap<string, number>;
+  maximumIterations: number;
+};
+
+export type RecordLifetimeSlots = {
+  nodeSlots: ReadonlyMap<string, number>;
+  resourceSlots: ReadonlyMap<string, number>;
+};
+
+/** Take ID slots from declaration order of the full layout, before the scheduler orders it. */
+export function createRecordLifetimeSlots(
+  nodes: Iterable<{id: string; resourceIds: readonly string[]}>
+): RecordLifetimeSlots {
+  const nodeSlots = new Map<string, number>();
+  const resourceSlots = new Map<string, number>();
+  for (const node of nodes) {
+    nodeSlots.set(node.id, nodeSlots.size);
+    for (const id of node.resourceIds) {
+      if (!resourceSlots.has(id)) resourceSlots.set(id, resourceSlots.size);
+    }
+  }
+  return {nodeSlots, resourceSlots};
+}
+
+/** Declare the maximum relaxation graph once to reserve IDs. Compiles and submits no GPU work. */
+export function planRelaxationLifetimeSlots(
+  builder: RunBuilder,
+  tracts: RecordTracts,
+  maximumIterations: number
+): RecordLifetimeSlots {
+  const buffers = new RunBufferSet();
+  const graph = new GPUCommandGraph<void>(builder.device, {id: builder.graph.id});
+  const nodes: {id: string; resourceIds: string[]}[] = [];
+  try {
+    buildRelaxation(buffers.createBuilder(builder.device, graph), tracts, {
+      iterations: maximumIterations,
+      deviation: true,
+      observeNode: node => {
+        const resourceIds: string[] = [];
+        for (const use of node.resources ?? []) {
+          if ('buffer' in use) {
+            const buffer = 'buffer' in use.buffer ? use.buffer.buffer : use.buffer;
+            resourceIds.push(buffer.id);
+          }
+        }
+        nodes.push({id: node.id, resourceIds});
+      }
+    });
+    return createRecordLifetimeSlots(nodes);
+  } finally {
+    buffers.destroy();
+  }
+}
+
+/** Project live schedule intervals onto fixed display slots, leaving gaps at non-live columns. */
+export function layoutRecordLifetimes(
+  graph: GPUComputationGraph,
+  area: Rectangle,
+  {nodeSlots, resourceSlots}: RecordLifetimeSlots
+) {
+  const order = new Map(graph.nodes.map((node, index) => [node.id, index]));
+  const nodeColumns = graph.nodes.map(node => {
+    const column = nodeSlots.get(node.id);
+    if (column === undefined) throw new Error(`record-lifetime missing node slot for ${node.id}`);
+    return column;
+  });
+  const columnWidth = (area.x1 - area.x0) / Math.max(1, nodeSlots.size);
+  const rowHeight = (area.y1 - area.y0) / Math.max(1, resourceSlots.size);
+  const rows = [...(graph.resources ?? [])].map(resource => {
+    const slot = resourceSlots.get(resource.id);
+    if (slot === undefined) throw new Error(`record-lifetime missing resource slot for ${resource.id}`);
+    const first = order.get(resource.firstNode ?? '') ?? 0;
+    const last = order.get(resource.lastNode ?? '') ?? first;
+    const liveColumns = nodeColumns.slice(first, last + 1).sort((left, right) => left - right);
+    const boxes: Rectangle[] = [];
+    for (const column of liveColumns) {
+      const x0 = area.x0 + column * columnWidth;
+      const x1 = area.x0 + (column + 1) * columnWidth;
+      const previous = boxes.at(-1);
+      if (previous?.x1 === x0) previous.x1 = x1;
+      else boxes.push({x0, x1, y0: area.y1 - (slot + 0.78) * rowHeight, y1: area.y1 - slot * rowHeight});
+    }
+    return {resource, slot, first, last, boxes};
+  }).sort((left, right) => left.slot - right.slot);
+  const markerByNode = new Map(graph.nodes.map((node, index) => [
+    node.id, area.x0 + (nodeColumns[index] + 0.5) * columnWidth
+  ]));
+  return {order, rows, markerByNode};
+}
+
 /**
  * Lays a described graph out in columns by dependency depth, left to right. Boxes sit in the
  * given area; rows in a column are centered on the area.
  */
-export function layoutGraph(graph: GPUComputationGraph, area: Rectangle): GraphLayout {
+export function layoutGraph(
+  graph: GPUComputationGraph,
+  area: Rectangle,
+  placement?: DiagramPlacement
+): GraphLayout {
+  const boxes = placement ? layoutIterations(graph, area, placement) : layoutGraphBoxes(graph, area);
+  const byId = new Map(boxes.map(box => [box.node.id, box]));
+  const pairs = new Map<string, GraphLayout['edges'][number]>();
+  for (const edge of graph.edges) {
+    const from = byId.get(edge.from);
+    const to = byId.get(edge.to);
+    if (!from || !to) continue;
+    const key = `${edge.from}\0${edge.to}`;
+    const existing = pairs.get(key);
+    if (!existing || edge.kind === 'explicit') pairs.set(key, {from, to, kind: edge.kind});
+  }
+  return {boxes, edges: [...pairs.values()]};
+}
+
+function layoutIterations(
+  graph: GPUComputationGraph,
+  area: Rectangle,
+  placement: DiagramPlacement
+): GraphBox[] {
+  const {iterationByNode, maximumIterations} = placement;
+  // Include the whole graph if it contains a node outside the declared panel layout.
+  if (
+    !Number.isSafeInteger(maximumIterations) ||
+    maximumIterations < 1 ||
+    graph.nodes.some(node => {
+      const iteration = iterationByNode.get(node.id) ?? 0;
+      return !Number.isSafeInteger(iteration) || iteration < 1 || iteration > maximumIterations;
+    })
+  ) {
+    return layoutGraphBoxes(graph, area);
+  }
+  const width = (area.x1 - area.x0) / maximumIterations;
+  const byId = new Map<string, GraphBox>();
+  for (let iteration = 1; iteration <= maximumIterations; iteration++) {
+    const nodes = graph.nodes.filter(node => iterationByNode.get(node.id) === iteration);
+    if (!nodes.length) continue;
+    const edges = graph.edges.filter(
+      edge => iterationByNode.get(edge.from) === iteration && iterationByNode.get(edge.to) === iteration
+    );
+    const boxes = layoutGraphBoxes(
+      {nodes, edges},
+      {...area, x0: area.x0 + (iteration - 1) * width, x1: area.x0 + iteration * width}
+    );
+    for (const box of boxes) byId.set(box.node.id, box);
+  }
+  // The public graph's scheduled order still controls the draw and probe order.
+  return graph.nodes.map(node => byId.get(node.id)!);
+}
+
+function layoutGraphBoxes(
+  graph: Pick<GPUComputationGraph, 'nodes' | 'edges'>,
+  area: Rectangle
+): GraphBox[] {
   const depth = new Map<string, number>();
   const predecessors = new Map<string, string[]>();
   for (const edge of graph.edges) {
@@ -426,7 +589,7 @@ export function layoutGraph(graph: GPUComputationGraph, area: Rectangle): GraphL
   const boxWidth = Math.min(cellWidth * 0.74, 0.16);
   const boxHeight = Math.min(cellHeight * 0.62, 0.075);
   const centerY = (area.y0 + area.y1) / 2;
-  const boxes: GraphBox[] = placed.map(({node, column, row}) => {
+  return placed.map(({node, column, row}) => {
     const centerX = area.x0 + (column + 0.5) * cellWidth;
     const rowCenter = centerY + ((rowsPerColumn[column] - 1) / 2 - row) * cellHeight;
     return {
@@ -439,17 +602,6 @@ export function layoutGraph(graph: GPUComputationGraph, area: Rectangle): GraphL
       y1: rowCenter + boxHeight / 2
     };
   });
-  const byId = new Map(boxes.map(box => [box.node.id, box]));
-  const pairs = new Map<string, GraphLayout['edges'][number]>();
-  for (const edge of graph.edges) {
-    const from = byId.get(edge.from);
-    const to = byId.get(edge.to);
-    if (!from || !to) continue;
-    const key = `${edge.from}\0${edge.to}`;
-    const existing = pairs.get(key);
-    if (!existing || edge.kind === 'explicit') pairs.set(key, {from, to, kind: edge.kind});
-  }
-  return {boxes, edges: [...pairs.values()]};
 }
 
 /** Draws the edges of a layout as arrows from the right of a box to the left of the next. */
@@ -495,9 +647,10 @@ export function createDiagram(
   graph: GPUComputationGraph,
   area: Rectangle,
   getValue: (node: GPUComputationNode) => number,
-  edgeFilter?: (edge: GraphLayout['edges'][number]) => boolean
+  edgeFilter?: (edge: GraphLayout['edges'][number]) => boolean,
+  placement?: DiagramPlacement
 ): Diagram {
-  const layout = layoutGraph(graph, area);
+  const layout = layoutGraph(graph, area, placement);
   const boxes = new ShapeBatch();
   for (const box of layout.boxes) boxes.addRectangle(box, getValue(box.node));
   const edges = new ShapeBatch();

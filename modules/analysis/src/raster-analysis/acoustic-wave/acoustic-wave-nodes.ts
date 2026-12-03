@@ -24,10 +24,16 @@ import {
   ACOUSTIC_WAVE_PREPARE_WGSL,
   ACOUSTIC_WAVE_PRESSURE_WGSL,
   ACOUSTIC_WAVE_REPORT_FAILURE_WGSL,
-  ACOUSTIC_WAVE_VELOCITY_WGSL
+  ACOUSTIC_WAVE_VELOCITY_WGSL,
+  ACOUSTIC_WAVE_VOLUME_AMPLITUDE_WGSL
 } from './acoustic-wave-kernels';
 import {ACOUSTIC_WAVE_PARAMETER_SLOTS, type getAcousticWavePlan} from './acoustic-wave-parameters';
-import type {GPUAcousticWaveFieldProps} from './gpu-acoustic-wave-field';
+import {
+  ACOUSTIC_WAVE_VOLUME_PREPARE_WGSL,
+  ACOUSTIC_WAVE_VOLUME_PRESSURE_WGSL,
+  ACOUSTIC_WAVE_VOLUME_VELOCITY_WGSL
+} from './acoustic-wave-volume-kernels';
+import type {AcousticWaveNodeProps} from './gpu-acoustic-wave-field';
 
 const OPERATION = 'GPUAcousticWaveField';
 const WORKGROUP_SIZE = 64;
@@ -69,21 +75,27 @@ export function getAcousticWaveDispatchWordCount(stepCount: number): number {
 export function createAcousticWaveNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: Readonly<GPUAcousticWaveFieldProps>,
+  props: Readonly<AcousticWaveNodeProps>,
   plan: ReturnType<typeof getAcousticWavePlan>,
   sourceCells: readonly number[],
   receiverCells: readonly number[]
 ): GPUCommandNode<Parameters>[] {
-  const {grid, soundSpeed, rigidWall, state, sources, stepCount, parameters, output} = props;
+  const {grid, volume, soundSpeed, rigidWall, state, sources, stepCount, parameters, output} = props;
   const {width, height} = grid;
   const {pressure, peakPressure, validity, receivers, status} = output;
   const {particleVelocity, elapsedStepCount} = state;
-  const cellCount = width * height;
+  const packedHeight = height * (volume?.depth ?? 1);
+  const cellCount = width * packedHeight;
+  const velocityWords = volume ? 3 : 2;
+  const commitLayerFace = volume
+    ? /* wgsl */ '\n  velocity[velocityOffset + faceWord + 2u] = trialVelocity[trialVelocityOffset + faceWord + 2u];'
+    : '';
+  // The upstream radius-zero calibration only uses the packed shape, without any cross-row taps.
   const speed = getRasterBufferBandNodes(
     graph,
     `${id}-sound-speed`,
     soundSpeed,
-    grid,
+    volume ? {...grid, height: packedHeight} : grid,
     'reuse-canonical'
   );
   const speedCoefficient = createTransientView(
@@ -138,7 +150,8 @@ export function createAcousticWaveNodes<Parameters>(
   const isRigid = /* wgsl */ `fn isRigid(cell: u32) -> bool {
   return ${rigidWall ? 'rigidWall[rigidWallOffset + cell] != 0u' : 'false'};
 }`;
-  const gridConstants = {WIDTH: width, HEIGHT: height};
+  const gridConstants: Record<string, number> = {WIDTH: width, HEIGHT: height};
+  if (volume) gridConstants['DEPTH'] = volume.depth;
   const sourceTable = getCellTable('SOURCE_CELLS', sourceCells);
   const receiverTable = getCellTable('RECEIVER_CELLS', receiverCells);
 
@@ -157,7 +170,7 @@ export function createAcousticWaveNodes<Parameters>(
         getWGSLKernelBinding('speedCoefficient', speedCoefficient, 'read_write'),
         getWGSLKernelBinding('invalidCells', invalidCells, 'read_write')
       ],
-      declarations: `${isRigid}\n${ACOUSTIC_WAVE_PREPARE_WGSL}`,
+      declarations: `${isRigid}\n${volume ? ACOUSTIC_WAVE_VOLUME_PREPARE_WGSL : ACOUSTIC_WAVE_PREPARE_WGSL}`,
       constants: {
         ...gridConstants,
         MINIMUM_SOUND_SPEED: plan.minimumSoundSpeed,
@@ -222,6 +235,28 @@ export function createAcousticWaveNodes<Parameters>(
     );
   }
 
+  const parameterConstants: Record<string, number> = {
+    STEP_COUNT: stepCount,
+    MAXIMUM_ELAPSED_STEPS: plan.maximumElapsedSteps,
+    MINIMUM_COURANT: plan.minimumCourant,
+    MAXIMUM_COLUMN_COURANT: plan.maximumColumnCourant,
+    MAXIMUM_ROW_COURANT: plan.maximumRowCourant,
+    MAXIMUM_SPONGE_WIDTH: plan.maximumSpongeWidth
+  };
+  if (plan.maximumLayerCourant !== undefined) {
+    parameterConstants['MAXIMUM_LAYER_COURANT'] = plan.maximumLayerCourant;
+  }
+  const layerParameterRead = volume
+    ? /* wgsl */ `
+  let layerCourant = parameters[parametersOffset + ${ACOUSTIC_WAVE_PARAMETER_SLOTS.layerCourant}u];`
+    : '';
+  // Every validated axis coefficient is at most its packed reference value. Their
+  // combined norm therefore stays within the CFL limit used to admit the reference grid.
+  const layerParameterCheck = volume
+    ? /* wgsl */ `
+    && isFiniteValue(layerCourant) && layerCourant >= MINIMUM_COURANT
+    && layerCourant <= MAXIMUM_LAYER_COURANT`
+    : '';
   nodes.push(
     createWGSLKernelNode(graph, {
       id: `${id}-initialize`,
@@ -248,27 +283,20 @@ override MAXIMUM_ELAPSED_STEPS: u32;
 override MINIMUM_COURANT: f32;
 override MAXIMUM_COLUMN_COURANT: f32;
 override MAXIMUM_ROW_COURANT: f32;
-override MAXIMUM_SPONGE_WIDTH: f32;
+override MAXIMUM_SPONGE_WIDTH: f32;${volume ? '\noverride MAXIMUM_LAYER_COURANT: f32;' : ''}
 
 fn hasUsableWaveParameters() -> bool {
   let columnCourant = parameters[parametersOffset + ${ACOUSTIC_WAVE_PARAMETER_SLOTS.columnCourant}u];
   let rowCourant = parameters[parametersOffset + ${ACOUSTIC_WAVE_PARAMETER_SLOTS.rowCourant}u];
-  let spongeWidth = parameters[parametersOffset + ${ACOUSTIC_WAVE_PARAMETER_SLOTS.spongeWidth}u];
+  let spongeWidth = parameters[parametersOffset + ${ACOUSTIC_WAVE_PARAMETER_SLOTS.spongeWidth}u];${layerParameterRead}
   return isFiniteValue(columnCourant) && columnCourant >= MINIMUM_COURANT
     && columnCourant <= MAXIMUM_COLUMN_COURANT
     && isFiniteValue(rowCourant) && rowCourant >= MINIMUM_COURANT
-    && rowCourant <= MAXIMUM_ROW_COURANT
+    && rowCourant <= MAXIMUM_ROW_COURANT${layerParameterCheck}
     && isFiniteValue(spongeWidth) && spongeWidth >= 0.0 && spongeWidth <= MAXIMUM_SPONGE_WIDTH
     && spongeWidth == floor(spongeWidth);
 }`,
-      constants: {
-        STEP_COUNT: stepCount,
-        MAXIMUM_ELAPSED_STEPS: plan.maximumElapsedSteps,
-        MINIMUM_COURANT: plan.minimumCourant,
-        MAXIMUM_COLUMN_COURANT: plan.maximumColumnCourant,
-        MAXIMUM_ROW_COURANT: plan.maximumRowCourant,
-        MAXIMUM_SPONGE_WIDTH: plan.maximumSpongeWidth
-      },
+      constants: parameterConstants,
       body: /* wgsl */ `
   let elapsedSteps = elapsed[elapsedOffset];
   if (elapsedSteps > MAXIMUM_ELAPSED_STEPS) { invalidCount[invalidCountOffset] += 1u; }
@@ -312,7 +340,7 @@ fn hasUsableWaveParameters() -> bool {
     const trialVelocity = createTransientView(
       graph,
       `${id}-trial-velocity`,
-      'float32x2',
+      volume ? 'float32x3' : 'float32x2',
       cellCount
     );
     const trialPressure = createTransientView(graph, `${id}-trial-pressure`, 'float32', cellCount);
@@ -344,7 +372,7 @@ fn hasUsableWaveParameters() -> bool {
             getWGSLKernelBinding('trialVelocity', trialVelocity, 'read_write'),
             controlAtomic
           ],
-          declarations: ACOUSTIC_WAVE_VELOCITY_WGSL,
+          declarations: volume ? ACOUSTIC_WAVE_VOLUME_VELOCITY_WGSL : ACOUSTIC_WAVE_VELOCITY_WGSL,
           body: /* wgsl */ `
   if (index < INVOCATION_COUNT && advanceVelocity(index)) { atomicOr(&workgroupFailed, 1u); }
   ${ACOUSTIC_WAVE_REPORT_FAILURE_WGSL}`
@@ -362,7 +390,7 @@ fn hasUsableWaveParameters() -> bool {
             trialPressureWrite,
             controlAtomic
           ],
-          declarations: ACOUSTIC_WAVE_PRESSURE_WGSL,
+          declarations: volume ? ACOUSTIC_WAVE_VOLUME_PRESSURE_WGSL : ACOUSTIC_WAVE_PRESSURE_WGSL,
           body: /* wgsl */ `
   if (index < INVOCATION_COUNT && advancePressure(index)) { atomicOr(&workgroupFailed, 1u); }
   ${ACOUSTIC_WAVE_REPORT_FAILURE_WGSL}`
@@ -387,7 +415,7 @@ fn hasUsableWaveParameters() -> bool {
             declarations: /* wgsl */ `
 ${sourceTable}
 ${ACOUSTIC_WAVE_CONTROL_WGSL}
-${ACOUSTIC_WAVE_AMPLITUDE_WGSL}
+${volume ? ACOUSTIC_WAVE_VOLUME_AMPLITUDE_WGSL : ACOUSTIC_WAVE_AMPLITUDE_WGSL}
 override SAMPLE_COUNT: u32;`,
             constants: {SAMPLE_COUNT: sources.sampleCount},
             body: /* wgsl */ `
@@ -452,9 +480,9 @@ override SAMPLE_COUNT: u32;`,
           body: /* wgsl */ `
   let pressureHere = trialPressure[trialPressureOffset + index];
   pressure[pressureOffset + index] = pressureHere;
-  let faceWord = 2u * index;
+  let faceWord = ${velocityWords}u * index;
   velocity[velocityOffset + faceWord] = trialVelocity[trialVelocityOffset + faceWord];
-  velocity[velocityOffset + faceWord + 1u] = trialVelocity[trialVelocityOffset + faceWord + 1u];
+  velocity[velocityOffset + faceWord + 1u] = trialVelocity[trialVelocityOffset + faceWord + 1u];${commitLayerFace}
   if (speedCoefficient[speedCoefficientOffset + index] > 0.0) {
     let peakWord = peakOffset + index;
     peak[peakWord] = max(peak[peakWord], abs(pressureHere));

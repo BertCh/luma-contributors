@@ -3,6 +3,7 @@
 
 import {expect, it, vi} from 'vitest';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {IS_FINITE_VALUE_WGSL} from '../../src/analysis-core/kernels/wgsl-common';
 import {
   GPUPointCloudSurfaces,
   getRasterMetadataFromPointCloudGrid
@@ -195,7 +196,7 @@ it('N1: change captures its nested alignment descriptor and keeps the validated 
   }
 });
 
-it('N2: runtime coverage uses exponent bits to distinguish missing values from finite zero', () => {
+it('N2: runtime coverage uses the shared finite predicate for ground and point coverage', () => {
   const {device, graph, view} = makeDeclarations();
   try {
     const contributor = new GPUPointCloudSurfaces({
@@ -213,12 +214,11 @@ it('N2: runtime coverage uses exponent bits to distinguish missing values from f
     const finalizer = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph)).find(
       kernel => kernel.id === 'gpu-pointcloud-surfaces-finalize'
     )!;
-    // The shared finiteness helper tests exponent bits, so NaN marks a missing value and zero stays finite.
-    expect(finalizer.source).toContain(
-      'fn isFiniteValue(value: f32) -> bool { return (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u; }'
-    );
+    // The runtime-grid case in pointcloud-coverage-validity-w3.spec.ts checks zero and empty cells.
+    expect(finalizer.source).toContain(IS_FINITE_VALUE_WGSL.trim());
     expect(finalizer.source).toContain('let hasGround = isFiniteValue(minimum);');
     expect(finalizer.source).toContain('let hasPoint = isFiniteValue(maximum);');
+    expect(finalizer.source).toContain('writeCoverage(index, u32(hasPoint) | (u32(hasGround) * 2u));');
   } finally {
     device.destroy();
   }

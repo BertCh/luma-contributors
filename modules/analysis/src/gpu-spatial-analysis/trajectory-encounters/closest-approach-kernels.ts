@@ -10,6 +10,12 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getTimestampSourceWGSL} from '../trajectory-analysis/trajectory-common';
+import {TRAJECTORY_CIRCLE_INTERVAL_WGSL} from './trajectory-circle-interval-wgsl';
+import {
+  getTrajectoryTimestampOrderWGSL,
+  getWideTrajectoryTimeWGSL,
+  TRAJECTORY_OVERLAP_POSITION_WGSL
+} from './trajectory-overlap-clock-wgsl';
 
 const OPERATION = 'GPUTrajectoryClosestApproach';
 
@@ -17,8 +23,10 @@ const OPERATION = 'GPUTrajectoryClosestApproach';
 export const CLOSEST_APPROACH_SEGMENT_WORDS = 8;
 /** u32 words per cell entry: segment row and the cell's `x, y, t` coordinates (i32 bits). @internal */
 export const CLOSEST_APPROACH_ENTRY_WORDS = 4;
-/** u32 words per hit: low track, high track, then enter, exit, minimum distance and closest time (f32 bits). @internal */
-export const CLOSEST_APPROACH_HIT_WORDS = 6;
+/** u32 words per hit: two tracks, then five f32 values stored as bits. @internal */
+export const CLOSEST_APPROACH_HIT_WORDS = 7;
+/** Sorted f32 hit values: enter, exit, minimum distance, closest time, recovered duration (-1 on the ordinary route). @internal */
+export const CLOSEST_APPROACH_HIT_VALUE_WORDS = CLOSEST_APPROACH_HIT_WORDS - 2;
 /** Largest number of space-time cells one segment may cover; more raises `entryOverflow`. @internal */
 export const CLOSEST_APPROACH_MAXIMUM_CELLS_PER_SEGMENT = 4096;
 
@@ -48,6 +56,7 @@ const PAIR_CAPACITY: u32 = ${shape.pairCapacity}u;
 const SEGMENT_WORDS: u32 = ${CLOSEST_APPROACH_SEGMENT_WORDS}u;
 const ENTRY_WORDS: u32 = ${CLOSEST_APPROACH_ENTRY_WORDS}u;
 const HIT_WORDS: u32 = ${CLOSEST_APPROACH_HIT_WORDS}u;
+const HIT_VALUE_WORDS: u32 = ${CLOSEST_APPROACH_HIT_VALUE_WORDS}u;
 const MAXIMUM_CELLS_PER_SEGMENT: u32 = ${CLOSEST_APPROACH_MAXIMUM_CELLS_PER_SEGMENT}u;
 const NONE: u32 = 0xffffffffu;
 // Cell coordinates are clamped to +-2^30 so ordered differences fit in u32.
@@ -146,6 +155,7 @@ export function createClosestApproachSegmentsNode<Parameters>(
     declarations: `${getShapeConstants(shape)}
 ${CELL_EXTENT_WGSL}
 ${getTimestampSourceWGSL(shape.isWordMode)}
+${getTrajectoryTimestampOrderWGSL(shape.isWordMode)}
 fn findTrack(row: u32) -> u32 {
   if (row < trackOffsets[trackOffsetsOffset] || row >= trackOffsets[trackOffsetsOffset + TRACK_COUNT]) {
     return NONE;
@@ -181,9 +191,12 @@ fn isFiniteNumber(value: f32) -> bool {
   if (!(isFiniteNumber(start.x) && isFiniteNumber(start.y) && isFiniteNumber(end.x) && isFiniteNumber(end.y))) {
     return;
   }
-  if (!(rowTimeDifference(index + 1u, index) > 0.0)) { return; }
-  let startTime = rowTimeDifference(index, 0u);
-  let endTime = rowTimeDifference(index + 1u, 0u);
+  if (!isIntervalTimestampFinite(index) || !isIntervalTimestampFinite(index + 1u) ||
+      !intervalTimestampPrecedes(index, index + 1u)) { return; }
+  // Saturation is monotone and only coarsens the broad phase. It also keeps the pad from
+  // producing Inf - Inf for segments entirely beyond the finite range relative to row 0.
+  let startTime = clamp(rowTimeDifference(index, 0u), -3.402823466e+38, 3.402823466e+38);
+  let endTime = clamp(rowTimeDifference(index + 1u, 0u), -3.402823466e+38, 3.402823466e+38);
   // Half the distance on each box (plus a relative margin for the f32 corners); the time pad
   // covers the rounding of times measured from row 0 (two roundings of 2^-24 relative).
   let halfDistance = 0.5 * radius;
@@ -366,8 +379,8 @@ ${CELL_EXTENT_WGSL}`,
  * distance is the quadratic `|V|^2 tau^2 + 2 (D . V) tau + |D|^2`: the closest approach is at
  * `tau = -(D . V) / |V|^2` clamped to the interval, and the time within the distance is the
  * interval between the roots of `quadratic - distance^2`, clamped (MobilityDB `tdwithin`). Times
- * are measured from the earlier segment row with `rowTimeDifference`, so word timestamps stay exact
- * until the final f32 difference, and are reported relative to the first sample of the lower track.
+ * are intersected in their source encoding and reported relative to the first sample of the lower
+ * track. Ill-scaled cases recover geometry and duration on a clock local to the overlap boundary.
  * @internal
  */
 export function createClosestApproachPairsNode<Parameters>(
@@ -404,6 +417,12 @@ export function createClosestApproachPairsNode<Parameters>(
     declarations: `${TRAJECTORY_SATURATED_COUNT_WGSL}
 ${getShapeConstants(shape)}
 ${getTimestampSourceWGSL(shape.isWordMode)}
+${getTrajectoryTimestampOrderWGSL(shape.isWordMode)}
+${TRAJECTORY_CIRCLE_INTERVAL_WGSL}
+${getWideTrajectoryTimeWGSL(shape.isWordMode ? 'words' : 'float32', 'getIntervalTimestampWords')}
+${TRAJECTORY_OVERLAP_POSITION_WGSL}
+// Leave two significand bits of headroom before a difference or publication can swallow a span.
+const CLOCK_RESOLUTION_RATIO: f32 = 4194304.0;
 fn getEntryCell(entry: u32) -> vec3<i32> {
   let base = entryRecordsOffset + entry * ENTRY_WORDS;
   return vec3<i32>(bitcast<i32>(entryRecords[base + 1u]), bitcast<i32>(entryRecords[base + 2u]),
@@ -429,6 +448,47 @@ fn getSegmentPosition(row: u32, origin: u32, time: f32) -> vec2<f32> {
   let fraction = clamp((time - startTime) / duration, 0.0, 1.0);
   return mix(getPosition(row), getPosition(row + 1u), fraction);
 }
+fn publishSegmentHit(low: u32, high: u32, values: vec4<f32>, duration: f32) {
+  let slot = reserveTrajectoryCount();
+  if (slot >= HIT_CAPACITY) { return; }
+  let hit = hitsOffset + slot * HIT_WORDS;
+  hits[hit] = segmentRecords[segmentRecordsOffset + low * SEGMENT_WORDS + 6u];
+  hits[hit + 1u] = segmentRecords[segmentRecordsOffset + high * SEGMENT_WORDS + 6u];
+  hits[hit + 2u] = bitcast<u32>(values.x);
+  hits[hit + 3u] = bitcast<u32>(values.y);
+  hits[hit + 4u] = bitcast<u32>(values.z);
+  hits[hit + 5u] = bitcast<u32>(values.w);
+  hits[hit + 6u] = bitcast<u32>(duration);
+}
+fn recoverSegmentHit(low: u32, high: u32, start: u32, end: u32, trackStart: u32, radius: f32) {
+  let lowSpan = getWideTrajectoryTimeDifference(low + 1u, low);
+  let highSpan = getWideTrajectoryTimeDifference(high + 1u, high);
+  let denominator = multiplyIntervalNumbers(lowSpan, highSpan);
+  let result = recoverTrajectoryCircle(getOverlapSeparation(low, high, start, lowSpan, highSpan),
+    getOverlapSeparation(low, high, end, lowSpan, highSpan), denominator, radius,
+    getWideTrajectoryTimeDifference(end, start));
+  if (result.hit == 0u) { return; }
+  let base = getWideTrajectoryTimeDifference(start, trackStart);
+  let entry = max(addIntervalClock(base, result.enter), 0.0);
+  var closest = addIntervalClock(base, result.closest);
+  if (result.closestAtEnd != 0u) {
+    closest = addIntervalClock(getWideTrajectoryTimeDifference(end, trackStart), PlanarDistanceValue(0.0, 0));
+  }
+  publishSegmentHit(low, high, vec4<f32>(entry, entry, convertPlanarDistanceValue(result.minimum), max(closest, 0.0)),
+    convertPlanarDistanceValue(result.duration));
+}
+fn needsSegmentPositionRecovery(row: u32, start: u32, end: u32, radius: f32) -> bool {
+  let interiorStart = intervalTimestampPrecedes(row, start) && intervalTimestampPrecedes(start, row + 1u);
+  let interiorEnd = intervalTimestampPrecedes(row, end) && intervalTimestampPrecedes(end, row + 1u);
+  if (!(interiorStart || interiorEnd)) { return false; }
+  let first = getPosition(row);
+  let next = getPosition(row + 1u);
+  let magnitude = max(abs(first), abs(next));
+  // Allow for several float32 roundings in an interior mix. At a fix there is no such error.
+  let error = magnitude * 9.5367431640625e-7;
+  return (first.x != next.x && error.x >= radius) ||
+    (first.y != next.y && error.y >= radius);
+}
 // Tests segments 'first' and 'second' of different tracks and appends a hit when they come within
 // the distance during their common time interval.
 fn testSegments(first: u32, second: u32, radius: f32) {
@@ -437,27 +497,65 @@ fn testSegments(first: u32, second: u32, radius: f32) {
   let lowIsFirst = firstTrack < secondTrack;
   let low = select(second, first, lowIsFirst);
   let high = select(first, second, lowIsFirst);
-  // Times are measured from the low segment's start row.
+  let start = select(low, high, intervalTimestampPrecedes(low, high));
+  let end = select(low + 1u, high + 1u, intervalTimestampPrecedes(high + 1u, low + 1u));
+  if (intervalTimestampPrecedes(end, start)) { return; }
+  let lowFirstRow = segmentRecords[segmentRecordsOffset + low * SEGMENT_WORDS + 7u];
+  let directSpan = rowTimeDifference(end, start);
+  let directBase = rowTimeDifference(start, lowFirstRow);
+  // Retain the ordinary rebase and arithmetic where it resolves the overlap, interpolation
+  // and publication. The raw timestamp rows decide admission on both paths.
   let lowEnd = rowTimeDifference(low + 1u, low);
   let highStart = rowTimeDifference(high, low);
   let highEnd = rowTimeDifference(high + 1u, low);
-  let commonStart = max(0.0, highStart);
-  let commonEnd = min(lowEnd, highEnd);
-  if (commonStart > commonEnd) { return; }
+  let commonStart = select(0.0, highStart, start == high);
+  let commonEnd = select(lowEnd, highEnd, end == high + 1u);
+  let span = commonEnd - commonStart;
+  let base = rowTimeDifference(low, lowFirstRow) + commonStart;
+  let clockExtent = max(max(abs(highStart), abs(highEnd)),
+    max(max(lowEnd, rowTimeDifference(high + 1u, high)), abs(base)));
+  let motion = max(getTrajectoryIntervalExtent(getPosition(low + 1u) - getPosition(low)),
+    getTrajectoryIntervalExtent(getPosition(high + 1u) - getPosition(high)));
+  if (!isTrajectoryIntervalFinite(clockExtent) || !isTrajectoryIntervalFinite(span) ||
+      (span <= 0.0 && intervalTimestampPrecedes(start, end)) ||
+      (directSpan > 0.0 && clockExtent >= CLOCK_RESOLUTION_RATIO * directSpan) ||
+      span != directSpan || base != directBase ||
+      !isTrajectoryIntervalFinite(motion) ||
+      needsSegmentPositionRecovery(low, start, end, radius) ||
+      needsSegmentPositionRecovery(high, start, end, radius)) {
+    recoverSegmentHit(low, high, start, end, lowFirstRow, radius);
+    return;
+  }
   let separationStart = getSegmentPosition(high, low, commonStart) - getSegmentPosition(low, low, commonStart);
   let separationEnd = getSegmentPosition(high, low, commonEnd) - getSegmentPosition(low, low, commonEnd);
-  let span = commonEnd - commonStart;
+  let extent = max(getTrajectoryIntervalExtent(separationStart), getTrajectoryIntervalExtent(separationEnd));
+  if (needsTrajectoryCircleRecovery(extent, motion, radius) ||
+      (motion > 0.0 && (span > 1.152921504606847e+18 || (span > 0.0 && span < 8.673617379884035e-19)))) {
+    recoverSegmentHit(low, high, start, end, lowFirstRow, radius);
+    return;
+  }
   var velocity = vec2<f32>(0.0);
   if (span > 0.0) { velocity = (separationEnd - separationStart) / span; }
   let a = dot(velocity, velocity);
   let b = dot(separationStart, velocity);
-  let c = dot(separationStart, separationStart) - radius * radius;
+  let radiusSquared = radius * radius;
+  let c = dot(separationStart, separationStart) - radiusSquared;
+  if (!isTrajectoryIntervalFinite(a) || !isTrajectoryIntervalFinite(b) || !isTrajectoryIntervalFinite(c) ||
+      (a == 0.0 && (isTrajectoryRadiusAmbiguous(c, radiusSquared) ||
+        (span > 0.0 && any(separationStart != separationEnd))))) {
+    recoverSegmentHit(low, high, start, end, lowFirstRow, radius);
+    return;
+  }
   var enter = 0.0;
   var exit = span;
   var closest = 0.0;
   if (a > 0.0) {
     closest = clamp(-b / a, 0.0, span);
     let discriminant = b * b - a * c;
+    if (isTrajectoryDiscriminantAmbiguous(discriminant, b * b, a * c)) {
+      recoverSegmentHit(low, high, start, end, lowFirstRow, radius);
+      return;
+    }
     if (discriminant < 0.0) { return; }
     let root = sqrt(discriminant);
     enter = max((-b - root) / a, 0.0);
@@ -466,21 +564,13 @@ fn testSegments(first: u32, second: u32, radius: f32) {
   } else if (c > 0.0) {
     return;
   }
+  if (exit > enter && base >= CLOCK_RESOLUTION_RATIO * (exit - enter)) {
+    recoverSegmentHit(low, high, start, end, lowFirstRow, radius);
+    return;
+  }
   let nearest = separationStart + velocity * closest;
-  let slot = reserveTrajectoryCount();
-  if (slot >= HIT_CAPACITY) { return; }
-  // Report times relative to the first sample of the lower track.
-  let lowTrack = segmentRecords[segmentRecordsOffset + low * SEGMENT_WORDS + 6u];
-  let lowFirstRow = segmentRecords[segmentRecordsOffset + low * SEGMENT_WORDS + 7u];
-  let base = rowTimeDifference(low, lowFirstRow) + commonStart;
-  let highTrack = segmentRecords[segmentRecordsOffset + high * SEGMENT_WORDS + 6u];
-  let hit = hitsOffset + slot * HIT_WORDS;
-  hits[hit] = lowTrack;
-  hits[hit + 1u] = highTrack;
-  hits[hit + 2u] = bitcast<u32>(max(base + enter, 0.0));
-  hits[hit + 3u] = bitcast<u32>(max(base + exit, 0.0));
-  hits[hit + 4u] = bitcast<u32>(length(nearest));
-  hits[hit + 5u] = bitcast<u32>(max(base + closest, 0.0));
+  publishSegmentHit(low, high, vec4<f32>(max(base + enter, 0.0), max(base + exit, 0.0),
+    length(nearest), max(base + closest, 0.0)), -1.0);
 }`,
     body: `let entryTotal = min(atomicLoad(&state[stateOffset + 1u]), ENTRY_CAPACITY);
   if (index >= entryTotal) { return; }
@@ -591,15 +681,17 @@ export function createClosestApproachSortedHitsNode<Parameters>(
   let activeCount = min(state[stateOffset], HIT_CAPACITY);
   if (index >= activeCount) {
     sortedHigh[sortedHighOffset + index] = NONE;
-    for (var word = 0u; word < 4u; word++) { sortedValues[sortedValuesOffset + index * 4u + word] = 0.0; }
+    for (var word = 0u; word < HIT_VALUE_WORDS; word++) {
+      sortedValues[sortedValuesOffset + index * HIT_VALUE_WORDS + word] = 0.0;
+    }
     flags[flagsOffset + index] = 0u;
     return;
   }
   let hit = hitsOffset + order[orderOffset + index] * HIT_WORDS;
   let high = hits[hit + 1u];
   sortedHigh[sortedHighOffset + index] = high;
-  for (var word = 0u; word < 4u; word++) {
-    sortedValues[sortedValuesOffset + index * 4u + word] = bitcast<f32>(hits[hit + 2u + word]);
+  for (var word = 0u; word < HIT_VALUE_WORDS; word++) {
+    sortedValues[sortedValuesOffset + index * HIT_VALUE_WORDS + word] = bitcast<f32>(hits[hit + 2u + word]);
   }
   // The first hit of each (low, high) run starts a pair. The previous high is read from the hit
   // table, not from sortedHigh, which other invocations are writing.
@@ -710,7 +802,8 @@ export function createClosestApproachReduceNodes<Parameters>(
   var end = start;
   if (isLive) {
     end = min(state[stateOffset], HIT_CAPACITY);
-    if (index + 1u < min(runCount[runCountOffset], PAIR_CAPACITY)) { end = runStarts[runStartsOffset + index + 1u]; }
+    // Compaction retains the boundary of the next run even when its output pair is omitted.
+    if (index + 1u < runCount[runCountOffset]) { end = runStarts[runStartsOffset + index + 1u]; }
   }
   // Hits of one pair are in enter-time order.
   var firstTime = 0.0;
@@ -718,18 +811,21 @@ export function createClosestApproachReduceNodes<Parameters>(
   var closestTime = 0.0;
   var duration = 0.0;
   if (isLive) {
-    firstTime = sortedValues[sortedValuesOffset + start * 4u];
+    firstTime = sortedValues[sortedValuesOffset + start * HIT_VALUE_WORDS];
     minimumDistance = 3.402823466e+38;
   }
   for (var hit = start; hit < end; hit++) {
-    let base = sortedValuesOffset + hit * 4u;
+    let base = sortedValuesOffset + hit * HIT_VALUE_WORDS;
     let hitDistance = sortedValues[base + 2u];
     let hitClosest = sortedValues[base + 3u];
-    if (hitDistance < minimumDistance || (hitDistance == minimumDistance && hitClosest < closestTime)) {
+    if (hitDistance < minimumDistance ||
+        (hitDistance == minimumDistance && (hit == start || hitClosest < closestTime))) {
       minimumDistance = hitDistance;
       closestTime = hitClosest;
     }
-    duration = duration + (sortedValues[base + 1u] - sortedValues[base]);
+    let recoveredDuration = sortedValues[base + 4u];
+    duration = duration + select(sortedValues[base + 1u] - sortedValues[base], recoveredDuration,
+      recoveredDuration >= 0.0);
   }
   ${statistics.map(([name, , value]) => `${name}[${name}Offset + index] = ${value};`).join('\n  ')}`
       })

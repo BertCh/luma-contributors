@@ -95,6 +95,20 @@ export const POINTCLOUD_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: gpu-pointcloud-smrf cut in cells must be an integer in \[0, 32\]$/
   },
   {
+    exportName: 'GPUPointCloudClothGround',
+    name: 'sweep budget one above the maximum',
+    kind: 'dispatch',
+    limit: 256,
+    rejects: /^Error: gpu-pointcloud-cloth-ground maximumIterations must be an integer in \[0, 256\]$/
+  },
+  {
+    exportName: 'GPUPointCloudClothGround',
+    name: 'cloth settings view one row short',
+    kind: 'binding',
+    limit: 4,
+    rejects: /^Error: gpu-pointcloud-cloth-ground parameters must have 4 rows$/
+  },
+  {
     exportName: 'GPUPointCloudICP',
     name: 'maximumIterations one above 100',
     kind: 'dispatch',

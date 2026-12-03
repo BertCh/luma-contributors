@@ -7,10 +7,14 @@ import {
   GPUAdjacencyMatrixOrder,
   GPUEdgeBundling,
   GPUFlowAggregation,
+  GPUGraphNeuralOperator,
+  GPU_GRAPH_NEURAL_OPERATOR_MAXIMUM_CHANNEL_COUNT,
   GPUGraphSignalFilter,
   GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_POLYNOMIAL_DEGREE,
   GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_ITERATIONS,
   GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_FILTER_COUNT,
+  GPUGraphFourier,
+  GPU_GRAPH_FOURIER_MAXIMUM_VERTEX_COUNT,
   GPUGraphCoarsening,
   GPU_GRAPH_COARSENING_MAXIMUM_EDGE_CAPACITY,
   GPU_GRAPH_COARSENING_MAXIMUM_NODE_COUNT,
@@ -25,6 +29,8 @@ import {
   GPUNetworkNoding,
   GPUNetworkStatistics,
   GPUStreetStatistics,
+  GPUStreetSimplification,
+  GPUStreetTurnAngles,
   GPUNetworkSubgraphFilter,
   getGPUNetworkStatisticsLength,
   getGPUNetworkSubgraphFilterParameterLength,
@@ -3335,6 +3341,61 @@ const NETWORK_NEAREST_POIS_CASES: KernelAuditCase[] = [
   )
 ];
 
+const GRAPH_NEURAL_OPERATOR_CASES: KernelAuditCase[] = [
+  {
+    name: 'masked weighted CSR, certified topology, maximum widths and ReLU',
+    vertexCount: 32,
+    edgeCount: 32 * 17,
+    channelCount: GPU_GRAPH_NEURAL_OPERATOR_MAXIMUM_CHANNEL_COUNT,
+    withMaskAndCertificate: true
+  },
+  {
+    name: 'edgeless self update without optional inputs',
+    vertexCount: 4,
+    edgeCount: 0,
+    channelCount: 2,
+    withMaskAndCertificate: false
+  }
+].map(({name, vertexCount, edgeCount, channelCount, withMaskAndCertificate}) => ({
+  exportName: 'GPUGraphNeuralOperator',
+  name,
+  build: ({device, graph, view, construct}) => {
+    Object.assign(device.limits, {
+      maxBindGroups: 4,
+      maxBindingsPerBindGroup: 1000,
+      minStorageBufferOffsetAlignment: 256
+    });
+    graph.add(
+      construct(GPUGraphNeuralOperator, {
+        topology: {
+          offsets: view('uint32', vertexCount + 1),
+          neighbors: view('uint32', edgeCount),
+          weights: view('float32', edgeCount),
+          ...(withMaskAndCertificate && {status: {complete: view('uint32', 1)}})
+        },
+        inputChannelCount: channelCount,
+        messageChannelCount: channelCount,
+        outputChannelCount: channelCount,
+        input: view('float32', vertexCount * channelCount),
+        ...(withMaskAndCertificate && {mask: view('uint32', vertexCount), activation: 'relu' as const}),
+        weights: {
+          message: view('float32', channelCount * channelCount),
+          update: view('float32', 2 * channelCount * channelCount),
+          updateBias: view('float32', channelCount)
+        },
+        output: {
+          values: view('float32', vertexCount * channelCount),
+          validity: view('uint32', vertexCount),
+          status: {
+            complete: view('uint32', 1),
+            inputIncomplete: view('uint32', 1)
+          }
+        }
+      })
+    );
+  }
+}));
+
 function streetStatisticsAuditProps(
   {view}: KernelAuditContext,
   segmentCount: number,
@@ -3379,6 +3440,122 @@ const STREET_STATISTICS_CASES: KernelAuditCase[] = [
   }
 ];
 
+function streetSimplificationAuditProps(
+  {view}: KernelAuditContext,
+  edgeCount: number,
+  chainCapacity: number
+) {
+  const nodeCount = edgeCount === 0 ? 0 : edgeCount + 1;
+  return {
+    edgeNodes: view('uint32x2', edgeCount),
+    edgeIds: view('uint32', edgeCount),
+    weights: view('float32x2', edgeCount),
+    nodePositions: view('float32x2', nodeCount),
+    preservedNodes: view('uint32', nodeCount),
+    output: {
+      ids: view('uint32', chainCapacity),
+      chainNodes: view('uint32x2', chainCapacity),
+      chainCosts: view('float32x2', chainCapacity),
+      endpointBearings: view('float32x4', chainCapacity),
+      chainOffsets: view('uint32', chainCapacity + 1),
+      sourceEdgeIds: view('uint32', edgeCount),
+      sourceEdgeRows: view('uint32', edgeCount),
+      sourceEdgeDirections: view('uint32', edgeCount),
+      status: {
+        count: view('uint32', 1),
+        requiredCount: view('uint32', 1),
+        overflow: view('uint32', 1),
+        invalidCount: view('uint32', 1),
+        complete: view('uint32', 1)
+      }
+    }
+  };
+}
+
+const STREET_SIMPLIFICATION_CASES: KernelAuditCase[] = [
+  ...[
+    {edgeCount: 0, chainCapacity: 0},
+    {edgeCount: 1024, chainCapacity: 0},
+    {edgeCount: 1024, chainCapacity: 1024}
+  ].map(
+    ({edgeCount, chainCapacity}): KernelAuditCase => ({
+      exportName: 'GPUStreetSimplification',
+      name: `${edgeCount} physical edges and chain capacity ${chainCapacity}`,
+      build: context => {
+        context.graph.add(
+          new GPUStreetSimplification(streetSimplificationAuditProps(context, edgeCount, chainCapacity))
+        );
+      }
+    })
+  ),
+  {
+    exportName: 'GPUStreetSimplification',
+    name: 'chain offsets missing terminal row',
+    build: context => {
+      const props = streetSimplificationAuditProps(context, 3, 3);
+      const output = {...props.output, chainOffsets: context.view('uint32', 3)};
+      context.graph.add(context.construct(GPUStreetSimplification, {...props, output}));
+    }
+  }
+];
+
+function streetTurnAnglesAuditProps(
+  {view}: KernelAuditContext,
+  turnCount: number,
+  signedAngleCount = turnCount
+) {
+  const chainCapacity = 256;
+  const groupCount = 5;
+  return {
+    streets: {
+      chainNodes: view('uint32x2', chainCapacity),
+      chainCosts: view('float32x2', chainCapacity),
+      endpointBearings: view('float32x4', chainCapacity),
+      status: {
+        count: view('uint32', 1),
+        requiredCount: view('uint32', 1),
+        overflow: view('uint32', 1),
+        invalidCount: view('uint32', 1),
+        complete: view('uint32', 1)
+      }
+    },
+    turnPairs: view('uint32x2', turnCount),
+    turnOffsets: view('uint32', groupCount + 1),
+    output: {
+      signedAngles: view('float32', signedAngleCount),
+      validCount: view('uint32', groupCount),
+      sum: view('float32', groupCount),
+      mean: view('float32', groupCount),
+      validity: view('uint32', groupCount),
+      status: {
+        complete: view('uint32', 1),
+        invalidCount: view('uint32', 1),
+        inputIncomplete: view('uint32', 1)
+      }
+    }
+  };
+}
+
+const STREET_TURN_ANGLES_CASES: KernelAuditCase[] = [
+  ...[0, 1024].map(
+    (turnCount): KernelAuditCase => ({
+      exportName: 'GPUStreetTurnAngles',
+      name: `five groups and ${turnCount} requested turns`,
+      build: context => {
+        context.graph.add(new GPUStreetTurnAngles(streetTurnAnglesAuditProps(context, turnCount)));
+      }
+    })
+  ),
+  {
+    exportName: 'GPUStreetTurnAngles',
+    name: 'signed angles shorter than turn pairs',
+    build: context => {
+      const props = streetTurnAnglesAuditProps(context, 4, 3);
+      context.graph.add(context.construct(GPUStreetTurnAngles, props));
+    }
+  }
+];
+
 export const NETWORK_CASES: KernelAuditCase[] = [
   ...K_SHORTEST_PATHS_AUDIT_CASES,
   ...ADJACENCY_MATRIX_CASES,
@@ -3402,11 +3579,54 @@ export const NETWORK_CASES: KernelAuditCase[] = [
   ...NETWORK_K_FUNCTION_CASES,
   ...NETWORK_COARSENING_CASES,
   ...GRAPH_SIGNAL_FILTER_CASES,
+  ...[
+    {
+      name: 'maximum vertex and basis counts with upstream status',
+      vertexCount: GPU_GRAPH_FOURIER_MAXIMUM_VERTEX_COUNT,
+      modeCount: 256,
+      withCertificate: true
+    },
+    {
+      name: 'maximum command-node schedule with 2,048 vertices and modes',
+      vertexCount: 2048,
+      modeCount: 2048,
+      withCertificate: false
+    }
+  ].map(
+    ({name, vertexCount, modeCount, withCertificate}): KernelAuditCase => ({
+      exportName: 'GPUGraphFourier',
+      name,
+      build: ({graph, view, construct}) => {
+        graph.add(
+          construct(GPUGraphFourier, {
+            signal: view('float32', vertexCount),
+            basis: {
+              vectors: view('float32', vertexCount * modeCount),
+              status: withCertificate ? {complete: view('uint32', 1)} : undefined
+            },
+            output: {
+              coefficients: view('float32', modeCount),
+              basisNormSquared: view('float32', modeCount),
+              validity: view('uint32', modeCount),
+              status: {
+                complete: view('uint32', 1),
+                invalidCount: view('uint32', 1),
+                inputIncomplete: view('uint32', 1)
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
+  ...GRAPH_NEURAL_OPERATOR_CASES,
   ...NETWORK_COST_WEIGHTS_CASES,
   ...NETWORK_LINE_GRAPH_CASES,
   ...NETWORK_NODING_CASES,
   ...NETWORK_STATISTICS_CASES,
   ...STREET_STATISTICS_CASES,
+  ...STREET_SIMPLIFICATION_CASES,
+  ...STREET_TURN_ANGLES_CASES,
   ...NETWORK_SUBGRAPH_FILTER_CASES,
   ...DRIVE_TIME_CATCHMENT_RECIPE_CASES
 ];

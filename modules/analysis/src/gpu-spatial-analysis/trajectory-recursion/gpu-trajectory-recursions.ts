@@ -49,6 +49,8 @@ import {
   getTrajectoryTimeMode,
   getTrajectoryTimeSource
 } from '../trajectory-analysis/trajectory-metrics-kernels';
+import {TRAJECTORY_CIRCLE_INTERVAL_WGSL} from '../trajectory-encounters/trajectory-circle-interval-wgsl';
+import {getWideTrajectoryTimeWGSL} from '../trajectory-encounters/trajectory-overlap-clock-wgsl';
 import {
   createRowBoundsNodes,
   MOVEMENT_SENTINEL_WGSL
@@ -126,9 +128,10 @@ export type GPUTrajectoryRecursionsProps = GPUTrajectoryGeometryFields & {
  * each fix, how often the track returns, how long it stays, and how long it takes to leave.
  *
  * The path between fixes is the straight segment traversed at constant speed. A float32 quadratic
- * estimates circle crossings and linear interpolation gives times between fixes. Long segments
- * relative to the radius can lose crossings or time inside the circle. See the roadmap for
- * the known extreme-magnitude cases. Definitions used:
+ * estimates ordinary circle crossings. Ill-scaled crossings recover the chord of the disc before
+ * converting it to a time interval. The chord calculation retains at most 512 significant bits in
+ * its integer intermediates, so endpoint membership can lose a residual beyond that span.
+ * Definitions used:
  * - A visit is a maximal part of the path inside the closed disc. The visit containing the focal
  *   fix always exists, so `revisits = visits - 1`. A segment that starts outside and touches the
  *   disc starts a visit.
@@ -313,6 +316,8 @@ export class GPUTrajectoryRecursions implements GPUCommandNodeProducer {
     const rowTracks = createTransientView(graph, `${id}-row-tracks`, 'uint32', rowCount);
     const timeMode = getTrajectoryTimeMode(props);
     const declarations = `${getTrajectoryTimeSource(timeMode)}
+${TRAJECTORY_CIRCLE_INTERVAL_WGSL}
+${getWideTrajectoryTimeWGSL(timeMode)}
 const RADIUS_COUNT: u32 = ${radiusCount}u;
 const CAP: u32 = ${maximumTrackSegments}u;
 fn fixPosition(row: u32) -> vec2<f32> {
@@ -332,17 +337,23 @@ fn getWindow(row: u32) -> vec2<u32> {
   return vec2<u32>(low, low + CAP);
 }
 
-// Parameters of the closed disc inside a segment: (first, last, 1) or (0, 0, 0) when it misses.
-fn getInsideInterval(pathStart: vec2<f32>, pathEnd: vec2<f32>, center: vec2<f32>, radius: f32) -> vec3<f32> {
+fn getRecursionQuadratic(pathStart: vec2<f32>, pathEnd: vec2<f32>, center: vec2<f32>, radius: f32) -> vec4<f32> {
   let step = pathEnd - pathStart;
   let offset = pathStart - center;
   let a = dot(step, step);
   let b = 2.0 * dot(offset, step);
   let c = dot(offset, offset) - radius * radius;
+  return vec4<f32>(a, b, c, b * b - 4.0 * a * c);
+}
+// Parameters of the closed disc inside a segment: (first, last, 1) or (0, 0, 0) when it misses.
+fn getInsideInterval(quadratic: vec4<f32>) -> vec3<f32> {
+  let a = quadratic.x;
+  let b = quadratic.y;
+  let c = quadratic.z;
   if (a == 0.0) {
     return select(vec3<f32>(0.0), vec3<f32>(0.0, 1.0, 1.0), c <= 0.0);
   }
-  let discriminant = b * b - 4.0 * a * c;
+  let discriminant = quadratic.w;
   if (discriminant < 0.0) {
     return vec3<f32>(0.0);
   }
@@ -350,6 +361,30 @@ fn getInsideInterval(pathStart: vec2<f32>, pathEnd: vec2<f32>, center: vec2<f32>
   let first = max((-b - root) / (2.0 * a), 0.0);
   let last = min((-b + root) / (2.0 * a), 1.0);
   return select(vec3<f32>(0.0), vec3<f32>(first, last, 1.0), first <= last);
+}
+fn needsRecursionRecovery(
+  start: vec2<f32>, end: vec2<f32>, center: vec2<f32>, radius: f32, segment: u32, span: f32,
+  quadratic: vec4<f32>
+) -> bool {
+  if (!isTrajectoryIntervalFinite(radius) ||
+      !isTrajectoryIntervalFinite(getTrajectoryIntervalExtent(start)) ||
+      !isTrajectoryIntervalFinite(getTrajectoryIntervalExtent(end)) ||
+      !isTrajectoryIntervalFinite(getTrajectoryIntervalExtent(center))) { return false; }
+  let extent = max(getTrajectoryIntervalExtent(start - center), getTrajectoryIntervalExtent(end - center));
+  let motion = getTrajectoryIntervalExtent(end - start);
+  return (!isTrajectoryIntervalFinite(span) || needsTrajectoryCircleRecovery(extent, motion, radius) ||
+      (quadratic.x == 0.0 && isTrajectoryRadiusAmbiguous(quadratic.z, radius * radius)) ||
+      (quadratic.x > 0.0 && isTrajectoryDiscriminantAmbiguous(quadratic.w, quadratic.y * quadratic.y,
+        4.0 * quadratic.x * quadratic.z))) &&
+    isWideTrajectoryTimeFinite(segment) && isWideTrajectoryTimeFinite(segment + 1u);
+}
+fn recoverRecursionInterval(
+  start: vec2<f32>, end: vec2<f32>, center: vec2<f32>, radius: f32, segment: u32
+) -> TrajectoryCircleInterval {
+  let origin = getIntervalPoint(center);
+  return recoverTrajectoryCircle(subtractIntervalPoints(getIntervalPoint(start), origin),
+    subtractIntervalPoints(getIntervalPoint(end), origin), getIntervalInteger(1u, 0, 0u), radius,
+    getWideTrajectoryTimeDifference(segment + 1u, segment));
 }`;
     const rowBounds = {name: 'rowStarts', view: rowStarts, type: 'u32', access: 'read'} as const;
     const rowEndsBinding = {name: 'rowEnds', view: rowEnds, type: 'u32', access: 'read'} as const;
@@ -409,16 +444,29 @@ fn getInsideInterval(pathStart: vec2<f32>, pathEnd: vec2<f32>, center: vec2<f32>
     let window = getWindow(row);
     for (var segment = window.x; segment < window.y; segment = segment + 1u) {
       let pathStart = fixPosition(segment);
+      let pathEnd = fixPosition(segment + 1u);
+      let duration = timeDifferenceRows(segment + 1u, segment);
+      let quadratic = getRecursionQuadratic(pathStart, pathEnd, center, radius);
+      if (needsRecursionRecovery(pathStart, pathEnd, center, radius, segment, duration, quadratic)) {
+        let interval = recoverRecursionInterval(pathStart, pathEnd, center, radius, segment);
+        let outside = interval.startOutside != 0u;
+        if ((segment == window.x && !outside) || (interval.hit != 0u && outside)) {
+          visits = visits + 1u;
+        }
+        if (interval.hit != 0u && duration > 0.0) {
+          residence = residence + convertPlanarDistanceValue(interval.duration);
+        }
+        continue;
+      }
       let outside = distance(pathStart, center) > radius;
       if (segment == window.x && !outside) {
         visits = visits + 1u;
       }
-      let interval = getInsideInterval(pathStart, fixPosition(segment + 1u), center, radius);
+      let interval = getInsideInterval(quadratic);
       if (interval.z != 0.0) {
         if (outside) {
           visits = visits + 1u;
         }
-        let duration = timeDifferenceRows(segment + 1u, segment);
         if (duration > 0.0) {
           residence = residence + (interval.y - interval.x) * duration;
         }
@@ -473,15 +521,23 @@ ${output.residenceTimes ? '  residenceTimes[residenceTimesOffset + index] = resi
     let last = min(window.y, trackEnd - 1u);
     var found = false;
     for (var segment = max(row, window.x); segment < last; segment = segment + 1u) {
+      let pathStart = fixPosition(segment);
       let pathEnd = fixPosition(segment + 1u);
-      if (distance(pathEnd, center) > radius) {
+      let duration = timeDifferenceRows(segment + 1u, segment);
+      let quadratic = getRecursionQuadratic(pathStart, pathEnd, center, radius);
+      if (needsRecursionRecovery(pathStart, pathEnd, center, radius, segment, duration, quadratic)) {
+        let interval = recoverRecursionInterval(pathStart, pathEnd, center, radius, segment);
+        if (interval.endOutside == 0u) { continue; }
+        passage = addIntervalClock(getWideTrajectoryTimeDifference(segment, row), interval.exit);
+      } else {
+        if (!(distance(pathEnd, center) > radius)) { continue; }
         // The segment starts inside the disc and ends outside: it leaves at the larger root.
-        let interval = getInsideInterval(fixPosition(segment), pathEnd, center, radius);
-        passage = timeDifferenceRows(segment, row) + interval.y * timeDifferenceRows(segment + 1u, segment);
-        isCensored = 0u;
-        found = true;
-        break;
+        let interval = getInsideInterval(quadratic);
+        passage = timeDifferenceRows(segment, row) + interval.y * duration;
       }
+      isCensored = 0u;
+      found = true;
+      break;
     }
     if (!found) {
       passage = timeDifferenceRows(last, row);

@@ -4,9 +4,8 @@
 
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 
-/** Exact sign of the sum of three finite float32 products. Inputs are the original IEEE words. */
-export const NORMAL_ORIENTATION_DOT_SIGN_WGSL = /* wgsl */ `
-${UINT64_WGSL}
+/** Exact sign of three float32 products, with UINT64_WGSL supplied by the caller. */
+export const NORMAL_ORIENTATION_DOT_SIGN_BODY_WGSL = /* wgsl */ `
 // The smallest nonzero product is 2^-298. This exponent orders zero below every product
 // and every nonzero difference of two products.
 const ZERO_PRODUCT_EXPONENT: i32 = -1000i;
@@ -92,3 +91,7 @@ fn isNormalInputDotNegative(first: vec3u, second: vec3u) -> bool {
   return select(opposingTermsDominate, loneTermDominates, loneCode == 2u);
 }
 `;
+
+/** Exact sign of the sum of three finite float32 products. Inputs are the original IEEE words. */
+export const NORMAL_ORIENTATION_DOT_SIGN_WGSL = /* wgsl */ `
+${UINT64_WGSL}${NORMAL_ORIENTATION_DOT_SIGN_BODY_WGSL}`;

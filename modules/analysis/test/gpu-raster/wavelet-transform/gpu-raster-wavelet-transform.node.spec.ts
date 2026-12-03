@@ -260,7 +260,9 @@ it('snapshots construction fields and declares bounded passes with the promised 
 
 it.each([
   {maximumWorkgroupSize: 128, maximumInvocations: 128},
-  {maximumWorkgroupSize: 128, maximumInvocations: 256}
+  {maximumWorkgroupSize: 128, maximumInvocations: 256},
+  {maximumWorkgroupSize: 192, maximumInvocations: 256},
+  {maximumWorkgroupSize: 256, maximumInvocations: 192}
 ])('bounds copy and lifting declarations by both device limits ($maximumWorkgroupSize, $maximumInvocations)', limits => {
   const {graph, props} = createFixture(129, 1);
   try {
@@ -293,6 +295,31 @@ it.each([
       ]);
       expect(node?.workload).toMatchObject({maximumInvocationCount: 129, maximumWorkgroupCount: 2});
     }
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('preflights the larger spatial axis before allocating scratch and allows retry', () => {
+  const {graph, props} = createFixture(129, 1);
+  try {
+    const contributor = new GPURasterWaveletTransform({...props, levelCount: 1});
+    const limits = {...graph.device.limits, maxComputeInvocationsPerWorkgroup: 192};
+    const allocate = vi.spyOn(graph, 'createTransientBuffer');
+    Object.defineProperty(graph.device, 'limits', {
+      configurable: true,
+      value: {...limits, maxComputeWorkgroupsPerDimension: 1}
+    });
+    expect(() => contributor.getCommandNodes(graph)).toThrow(
+      /^test-wavelet requires 2 workgroups, exceeding the 3D dispatch limit of 1/
+    );
+    expect(allocate).not.toHaveBeenCalled();
+
+    Object.defineProperty(graph.device, 'limits', {
+      value: {...limits, maxComputeWorkgroupsPerDimension: 2}
+    });
+    expect(contributor.getCommandNodes(graph)).toHaveLength(4);
+    expect(allocate).toHaveBeenCalledTimes(2);
   } finally {
     graph.device.destroy();
   }

@@ -28,10 +28,15 @@ export type CPUOffsetCurveComponentsInput = {
   raw: {positions: Float32Array; lineOffsets: Uint32Array; featureOffsets?: Uint32Array};
 };
 
-/** Output dimensions, geometric parameters and optional noding budgets (uncapped when omitted). */
+/** Output dimensions, geometric parameters and optional noding and traversal budgets. */
 export type CPUOffsetCurveComponentsOptions = Pick<
   OffsetCurveComponentsOperationProps,
-  'distance' | 'tolerance' | 'rowsPerVertex' | 'vertexCapacity' | 'componentCapacity'
+  | 'distance'
+  | 'tolerance'
+  | 'rowsPerVertex'
+  | 'vertexCapacity'
+  | 'componentCapacity'
+  | 'maximumIterations'
 > &
   Partial<Pick<OffsetCurveComponentsOperationProps, 'intersectionCapacity' | 'segmentCapacity'>>;
 
@@ -54,6 +59,7 @@ function validateOptions(id: string, options: CPUOffsetCurveComponentsOptions): 
   validateCapacity(id, 'vertexCapacity', options.vertexCapacity, 0);
   validateCapacity(id, 'componentCapacity', options.componentCapacity, 0);
   validateCapacity(id, 'rowsPerVertex', options.rowsPerVertex ?? 1);
+  validateCapacity(id, 'maximumIterations', options.maximumIterations ?? 0, 0);
   validateFiniteNumber(id, 'distance', options.distance);
   validateFiniteNumber(id, 'tolerance', options.tolerance, 0);
   if (options.intersectionCapacity !== undefined)
@@ -66,6 +72,8 @@ function validateOptions(id: string, options: CPUOffsetCurveComponentsOptions): 
  * Nodes raw planar offsets, trims their source-distance bands, cancels duplicate/opposite fragments,
  * and chains components in the contributor's seed/successor order. Preserves its geometric slack,
  * first-match ties, whole-component metadata publication and partial writes.
+ * An explicit maximumIterations bounds committed fragments across all components. Exhaustion
+ * clears both written counts when any fragment remains, including on an incomplete component.
  *
  * What differs from the GPU contributor:
  * - Arithmetic is float64, with fragment endpoints captured as float32; distance-band and cut decisions
@@ -74,7 +82,10 @@ function validateOptions(id: string, options: CPUOffsetCurveComponentsOptions): 
  *   retains a traversal-order prefix; optional intersectionCapacity suppresses geometry when its
  *   pair list is exhausted, since the GPU's spatial-index-dependent partial prefix is not replayed.
  *   Either loss sets incompleteNoding=1 without setting final-output overflow. Omitted budgets are
- *   uncapped. No uncertain-predicate status, 1024-successor scan or GPU binding limit is imposed.
+ *   uncapped. The CPU has no uncertain-predicate status or GPU storage-binding limits.
+ * - The CPU skips degenerate edges before checking adjacency. The GPU looks ahead at most
+ *   1,024 raw vertex slots for the next usable segment, so a longer run of duplicate vertices
+ *   can make a shared endpoint consume an intersection pair on the GPU.
  * - Intersections remain float64 through cut construction; fragment endpoints are rounded before
  *   topology assembly to match their published representation.
  * - Unused positions/sourceEdges are zeroed; the GPU leaves them untouched on reused buffers.
@@ -382,9 +393,10 @@ export function computeOffsetCurveComponentsOnCPU(
   };
   let consumed = 0;
   let iterationLimitReached = 0;
+  const maximumIterations = Math.min(options.maximumIterations ?? fragments.length, fragments.length);
   for (
     let componentRound = 0;
-    componentRound < fragments.length && consumed < fragments.length;
+    componentRound < fragments.length && consumed < maximumIterations;
     componentRound++
   ) {
     let seed: Fragment | undefined;
@@ -408,7 +420,7 @@ export function computeOffsetCurveComponentsOnCPU(
     const componentStart = vertexCount;
     writeVertex(seed.start, seed.source);
     let fragment: Fragment | undefined = seed;
-    for (; fragment && consumed < fragments.length; consumed++) {
+    for (; fragment && consumed < maximumIterations; consumed++) {
       fragment.state = 2;
       const finish: Point = fragment.end;
       writeVertex(finish, fragment.source);
@@ -458,6 +470,7 @@ export class CPUOffsetCurveComponentsOperation extends GPUCPUOperation {
       'rowsPerVertex',
       'intersectionCapacity',
       'segmentCapacity',
+      'maximumIterations',
       'vertexCapacity',
       'componentCapacity',
       'output'

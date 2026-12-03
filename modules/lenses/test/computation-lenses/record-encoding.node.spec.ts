@@ -7,6 +7,8 @@ import {
   compactLensRecordEnvelope,
   expandLensRecordEnvelope
 } from '../../src/computation-lenses/record-encoding';
+import {fromRecordedLensFile, toRecordedLensFile} from '../../src/computation-lenses/registry';
+import {makeY2Record} from '../computation-views/fixtures/y2-card-records';
 
 function base64Words(words: number[]): string {
   const bytes = new Uint8Array(words.length * 4);
@@ -114,6 +116,139 @@ test('interned strings inside plain graph objects are restored', () => {
     id: 'scan-level-0',
     nodes: [{id: 'scan-level-0', label: '~literal'}]
   });
+});
+
+test('metric rows share exact field layouts and preserve node order and optional fields', () => {
+  const nodes = {
+    'z-node': {cpuEncodeMs: 0, gpuTimeMs: 0, gpuBegin: 1e-7, gpuEnd: 1e-7, passIndex: 0},
+    'a-node': {cpuEncodeMs: 0.125, counters: {count: 7}},
+    '~:node': {cpuEncodeMs: 0.25, gpuTimeMs: 0.125, gpuBegin: 1, gpuEnd: 1.125, passIndex: 1},
+    'b-node': {cpuEncodeMs: 0.5, counters: {count: 2}}
+  };
+  const tiny = {nodes: {single: {cpuEncodeMs: 0}}};
+  const metrics = [
+    {graph: 'graph-z', nodes, series: [{name: 'rows', values: [7, 2, 7]}]},
+    {...tiny, graph: 'graph-a'}
+  ];
+  const original = {record: {metrics}};
+  const expectedJson = JSON.stringify(original);
+  const compacted = compactLensRecordEnvelope(original) as {
+    record: {metrics: {nodes: unknown}[]};
+  };
+  expect(compacted.record.metrics.map(metric => metric.nodes)).toEqual([
+    [
+      'rows:1',
+      [
+        ['cpuEncodeMs', 'gpuTimeMs', 'gpuBegin', 'gpuEnd', 'passIndex'],
+        ['cpuEncodeMs', 'counters']
+      ],
+      [
+        ['z-node', 0, 0, 0, 1e-7, 1e-7, 0],
+        ['a-node', 1, 0.125, {count: 7}],
+        ['~:node', 0, 0.25, 0.125, 1, 1.125, 1],
+        ['b-node', 1, 0.5, {count: 2}]
+      ]
+    ],
+    tiny.nodes
+  ]);
+  const expanded = expandLensRecordEnvelope(JSON.parse(JSON.stringify(compacted)));
+  expect(JSON.stringify(expanded)).toBe(expectedJson);
+  expect(JSON.stringify(original)).toBe(expectedJson);
+  expect(expandLensRecordEnvelope({...original, encoding: {}})).toEqual(JSON.parse(expectedJson));
+});
+
+test.each([
+  {nodes: ['rows:2', [], []], message: 'expected rows:1, shapes and rows'},
+  {
+    nodes: ['rows:1', [['gpuBegin', 'gpuBegin']], []],
+    message: 'shapes must contain unique field names'
+  },
+  {nodes: ['rows:1', [[]], [[0, 0]]], message: 'row must start with a node id'},
+  {nodes: ['rows:1', [[]], [['first', 1]]], message: 'row must match a declared shape'},
+  {
+    nodes: ['rows:1', [['cpuEncodeMs']], [['first', 0]]],
+    message: 'row must match a declared shape'
+  },
+  {nodes: ['rows:1', [[]], [['first', 0], ['first', 0]]], message: 'duplicate node id first'}
+])('rejects malformed metric rows with $message', ({nodes, message}) => {
+  const compacted = {encoding: {}, record: {metrics: [{nodes}]}};
+  expect(() => expandLensRecordEnvelope(compacted)).toThrow(
+    `Invalid lens record metric nodes: ${message}`
+  );
+});
+
+function makeMetricEnvelope(nodeIds: string[], nodes: unknown) {
+  const record = makeY2Record([]);
+  const graph = record.graphs[0];
+  return {
+    schema: 'luma.lens-record/1',
+    scenarioId: 'gpu-core.cards',
+    recordedAt: '2026-12-03T00:00:00Z',
+    adapterLabel: 'test',
+    encoding: {},
+    record: {
+      ...record,
+      graphs: [
+        {
+          ...graph,
+          nodes: nodeIds.map(id => ({
+            id,
+            label: id,
+            namespace: '',
+            kind: 'pass',
+            attrs: {},
+            reads: [],
+            writes: []
+          }))
+        }
+      ],
+      metrics: [
+        {
+          schema: 'luma.computation-metrics/1',
+          runId: record.runId,
+          graph: graph.id,
+          timebase: 'ms',
+          encoding: {coalesced: false, timestamped: true, taps: 0, lensTwin: false},
+          nodes
+        }
+      ]
+    }
+  };
+}
+
+test('the public codec preserves __proto__ as an own metric node id', () => {
+  const nodeIds = ['last', '__proto__', 'first'];
+  const shape = ['cpuEncodeMs', 'gpuTimeMs', 'gpuBegin', 'gpuEnd', 'passIndex'];
+  const rows = [
+    ['last', 0, 0, 1, 1, 2, 0],
+    ['__proto__', 0, 0.5, 2, 2, 4, 1],
+    ['first', 0, 1, 0, 4, 4, 2]
+  ];
+  const expected = {cpuEncodeMs: 0.5, gpuTimeMs: 2, gpuBegin: 2, gpuEnd: 4, passIndex: 1};
+  const {record, ...metadata} = fromRecordedLensFile(
+    makeMetricEnvelope(nodeIds, ['rows:1', [shape], rows])
+  );
+  const initialNodes = record.metrics![0].nodes;
+  expect(Object.hasOwn(initialNodes, '__proto__')).toBe(true);
+  expect(initialNodes['__proto__']).toEqual(expected);
+
+  const rewritten = JSON.parse(JSON.stringify(toRecordedLensFile(record, metadata)));
+  expect(rewritten.record.metrics[0].nodes).toEqual(['rows:1', [shape], rows]);
+  const restoredNodes = fromRecordedLensFile(rewritten).record.metrics![0].nodes;
+  expect(Object.keys(restoredNodes)).toEqual(nodeIds);
+  expect(Object.hasOwn(restoredNodes, '__proto__')).toBe(true);
+  expect(restoredNodes['__proto__']).toEqual(expected);
+});
+
+test.each([
+  {format: 'a tagged row with text', nodes: ['rows:1', [['cpuEncodeMs']], [['n', 0, '7']]]},
+  {format: 'a legacy map with text', nodes: {n: {cpuEncodeMs: '7'}}},
+  {format: 'a tagged row missing the duration', nodes: ['rows:1', [[]], [['n', 0]]]},
+  {format: 'a legacy map with a negative duration', nodes: {n: {cpuEncodeMs: -1}}}
+])('the public reader refuses invalid CPU timing in $format', ({nodes}) => {
+  expect(() => fromRecordedLensFile(makeMetricEnvelope(['n'], nodes))).toThrow(
+    /cpuEncodeMs.*Expected a finite nonnegative CPU encode duration in milliseconds/
+  );
 });
 
 test('UDF-04 delegates capture codec for every category and reads an existing archive', async () => {

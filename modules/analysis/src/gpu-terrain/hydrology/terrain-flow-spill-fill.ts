@@ -13,8 +13,10 @@ import {
   getRasterGridWGSL
 } from '../../raster-analysis/cost-distance/raster-grid-utils';
 import {
-  createRasterGatedLoopNodes,
-  createRasterIterationGateNode,
+  createGatedLoopNodes,
+  createIterationGateNode
+} from '../../analysis-core/kernels/iteration-gate/index';
+import {
   createRasterTiledRelaxation,
   createRasterTiledRelaxationNodes,
   getRasterRelaxationTileWGSL
@@ -716,7 +718,7 @@ fn loadSpillEdge(slot: u32) {
         enabledExpression: 'outer[outerOffset + 1u] == 1u && outer[outerOffset + 0u] != 0u'
       }),
       // Flatten the hook forests: after the doubling rounds every hook pointer is a root.
-      ...createRasterGatedLoopNodes<Parameters>(graph, {
+      ...createGatedLoopNodes<Parameters>(graph, {
         id: `${id}-spill-${prefix}-jump`,
         gateId: `${id}-spill-${prefix}-jump-gate`,
         operation: OPERATION,
@@ -768,7 +770,7 @@ fn loadSpillEdge(slot: u32) {
         `comp[compOffset + index] = hookPointer[hookPointerOffset + comp[compOffset + index]];`,
         nodesGate('apply')
       ),
-      createRasterIterationGateNode<Parameters>(graph, {
+      createIterationGateNode<Parameters>(graph, {
         id: `${id}-spill-${prefix}-gate`,
         operation: OPERATION,
         state: outerState,

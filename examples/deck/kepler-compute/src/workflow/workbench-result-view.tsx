@@ -824,6 +824,13 @@ export function WorkbenchResultView({store}: {store: WorkbenchStore}): React.JSX
     stepState?.status ?? (selected.disabled ? 'disabled' : operation ? 'ready' : 'not-configured');
   const issue = stepState?.issues.find(candidate => candidate.severity === 'error');
   const stale = result && result.key !== stepState?.key;
+  const resultRun = result
+    ? state.runLog.find(run =>
+        run.steps.some(
+          entry => entry.stepId === selected.id && entry.key === result.key && entry.status === 'done'
+        )
+      )
+    : undefined;
   const engineLabel =
     result?.engine === 'gpu'
       ? `GPU${result.dispatchedContributors.length ? ` · ${result.dispatchedContributors.join(', ')}` : ''}`
@@ -1043,28 +1050,48 @@ export function WorkbenchResultView({store}: {store: WorkbenchStore}): React.JSX
               .filter(
                 boundary => boundary.consumer === selected.id || boundary.producer === selected.id
               )
-              .map(boundary => (
-                <div
-                  key={`${boundary.producer}:${boundary.output}:${boundary.consumer}:${boundary.input}`}
-                >
-                  {boundary.producer}.{boundary.output} → {boundary.consumer}.{boundary.input}:{' '}
-                  {boundary.materialization === 'cpu-raster' ? 'CPU raster band' : 'CPU table'}
-                </div>
-              ))}
+              .map(boundary => {
+                const recordedInput = resultRun?.steps
+                  .find(
+                    entry =>
+                      entry.stepId === boundary.consumer &&
+                      entry.status === 'done' &&
+                      !entry.cacheHit
+                  )
+                  ?.inputs.find(
+                    input =>
+                      input.port === boundary.input &&
+                      input.stepId === boundary.producer &&
+                      input.output === boundary.output
+                  );
+                const candidate = boundary.residentCandidate;
+                const resident = recordedInput?.residentRaster;
+                const fallback =
+                  boundary.materialization === 'cpu-raster' ? 'CPU raster band' : 'CPU table';
+                return (
+                  <div
+                    key={`${boundary.producer}:${boundary.output}:${boundary.consumer}:${boundary.input}`}
+                  >
+                    {boundary.producer}.{boundary.output} → {boundary.consumer}.{boundary.input}:{' '}
+                    {candidate
+                      ? `GPU-resident raster candidate (${candidate.bytesPerCell} bytes per cell)`
+                      : fallback}
+                    {recordedInput && (candidate || resident) && (
+                      <div>
+                        Recorded run ·{' '}
+                        {resident
+                          ? `GPU-resident raster handoff (${resident.byteLength.toLocaleString()} bytes)`
+                          : `${fallback} handoff`}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
           </Disclosure>
         )}
-        {result &&
-          state.runLog
-            .filter(run =>
-              run.steps.some(
-                entry =>
-                  entry.stepId === selected.id &&
-                  entry.key === result.key &&
-                  entry.status === 'done'
-              )
-            )
-            .slice(0, 1)
-            .map(run => <WorkbenchRunTrace key={run.runId} run={run} registry={store.registry} />)}
+        {resultRun && (
+          <WorkbenchRunTrace key={resultRun.runId} run={resultRun} registry={store.registry} />
+        )}
       </Metadata>
     </ResultSurface>
   );

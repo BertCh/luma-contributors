@@ -11,41 +11,13 @@ import {
   GPU_EMPTY_SPACE_SKIP_TICKS_PER_CELL
 } from './empty-space-skip-parameters';
 
-/**
- * Returns WGSL for first-occupied-cell queries on a GPUEmptySpaceSkipField. The consumer
- * supplies `emptySpaceSkipReadDirection(word: u32) -> u32` and, when enabled,
- * `emptySpaceSkipReadChebyshev(cell: u32) -> u32` to load field words relative to each view.
- *
- * Call `traceEmptySpaceSkipField(start, end, dimensions, directionCount, fieldComplete, useSkip)`.
- * Start and end are vec3i lattice corner coordinates at 256 ticks per cell, with each component
- * in [-4194304, 4194304]. Dimensions are vec3u and must match the field. For a raster use depth
- * 1, directionCount 4 and endpoint z = 0. For a volume use directionCount 6, even at depth 1.
- * Pass the current output.status.complete word. Setting useSkip to false uses ordinary DDA.
- *
- * The segment begins at t = 0 and ends before t = 1. At a tied crossing, advance all tied axes,
- * admitting the cell occupied immediately after the crossing. Stationary axes use half-open
- * cells and a stationary segment inside the grid queries its containing cell once.
- *
- * The result has cellIndex (0xffffffff for no hit), iterationCount (cells inspected), and
- * complete (1 for a certified hit or miss, 0 when the field or query is unusable).
- * Include this source once per shader. Set includeUint64 to false if the shader already includes
- * the shared multiplyUint32Wide and compareUint64 implementations from analysis-core.
- */
-export function getGPUEmptySpaceSkipTraversalWGSL(
-  useChebyshevDistance = false,
-  includeUint64 = true
-): string {
+/** @internal Exact lattice ray geometry shared by dense and nested traversal. */
+export function getEmptySpaceSkipRayGeometryWGSL(includeUint64 = true): string {
   return /* wgsl */ `
 ${includeUint64 ? UINT64_WGSL : ''}
 
 const EMPTY_SPACE_SKIP_NO_HIT: u32 = ${GPU_EMPTY_SPACE_SKIP_MISSING}u;
 const EMPTY_SPACE_SKIP_TICKS: i32 = ${GPU_EMPTY_SPACE_SKIP_TICKS_PER_CELL}i;
-
-struct EmptySpaceSkipHit {
-  cellIndex: u32,
-  iterationCount: u32,
-  complete: u32,
-}
 
 struct EmptySpaceSkipRay {
   origin: vec3i,
@@ -56,6 +28,11 @@ struct EmptySpaceSkipRay {
 struct EmptySpaceSkipExit {
   time: vec2u,
   axis: u32,
+}
+
+struct EmptySpaceSkipInterval {
+  entry: vec2u,
+  exit: vec2u,
 }
 
 // A time is the numerator and positive denominator of a segment fraction, in that order.
@@ -120,6 +97,93 @@ fn getEmptySpaceSkipCellAt(
   return cell;
 }
 
+fn stepEmptySpaceSkipCell(ray: EmptySpaceSkipRay, cell: vec3i, time: vec2u) -> vec3i {
+  var next = cell;
+  // Advance every axis tied at this event, using the pre-step bounds on all three axes.
+  for (var axis = 0u; axis < 3u; axis++) {
+    if (ray.speeds[axis] != 0u) {
+      let face = cell[axis] + select(0i, 1i, ray.signs[axis] > 0i);
+      let faceTime = vec2u(u32(getEmptySpaceSkipFaceOffset(ray, axis, face)), ray.speeds[axis]);
+      if (compareEmptySpaceSkipTime(faceTime, time) == 0i) {
+        next[axis] += ray.signs[axis];
+      }
+    }
+  }
+  return next;
+}
+
+fn areEmptySpaceSkipEndpointsInRange(start: vec3i, end: vec3i) -> bool {
+  let endpointLimit = vec3i(${GPU_EMPTY_SPACE_SKIP_MAXIMUM_ENDPOINT_TICKS}i);
+  return all(start >= -endpointLimit) && all(start <= endpointLimit) &&
+    all(end >= -endpointLimit) && all(end <= endpointLimit);
+}
+
+fn makeEmptySpaceSkipRay(start: vec3i, end: vec3i) -> EmptySpaceSkipRay {
+  let delta = end - start;
+  return EmptySpaceSkipRay(start, sign(delta), vec3u(abs(delta)));
+}
+
+fn clipEmptySpaceSkipRay(ray: EmptySpaceSkipRay, dimensions: vec3u) -> EmptySpaceSkipInterval {
+  let empty = EmptySpaceSkipInterval(vec2u(1u, 1u), vec2u(1u, 1u));
+  var entry = vec2u(0u, 1u);
+  var exit = vec2u(1u, 1u);
+  for (var axis = 0u; axis < 3u; axis++) {
+    let size = i32(dimensions[axis]);
+    if (ray.speeds[axis] == 0u) {
+      if (ray.origin[axis] < 0i || ray.origin[axis] >= size * EMPTY_SPACE_SKIP_TICKS) {
+        return empty;
+      }
+      continue;
+    }
+    let positive = ray.signs[axis] > 0i;
+    let nearOffset = getEmptySpaceSkipFaceOffset(ray, axis, select(size, 0i, positive));
+    let farOffset = getEmptySpaceSkipFaceOffset(ray, axis, select(0i, size, positive));
+    if (farOffset <= 0i) {
+      return empty;
+    }
+    let nearTime = vec2u(u32(max(nearOffset, 0i)), ray.speeds[axis]);
+    let farTime = vec2u(u32(farOffset), ray.speeds[axis]);
+    if (compareEmptySpaceSkipTime(entry, nearTime) < 0i) { entry = nearTime; }
+    if (compareEmptySpaceSkipTime(farTime, exit) < 0i) { exit = farTime; }
+  }
+  return EmptySpaceSkipInterval(entry, exit);
+}
+`;
+}
+
+/**
+ * Returns WGSL for first-occupied-cell queries on a GPUEmptySpaceSkipField. The consumer
+ * supplies `emptySpaceSkipReadDirection(word: u32) -> u32` and, when enabled,
+ * `emptySpaceSkipReadChebyshev(cell: u32) -> u32` to load field words relative to each view.
+ *
+ * Call `traceEmptySpaceSkipField(start, end, dimensions, directionCount, fieldComplete, useSkip)`.
+ * Start and end are vec3i lattice corner coordinates at 256 ticks per cell, with each component
+ * in [-4194304, 4194304]. Dimensions are vec3u and must match the field. For a raster use depth
+ * 1, directionCount 4 and endpoint z = 0. For a volume use directionCount 6, even at depth 1.
+ * Pass the current output.status.complete word. Setting useSkip to false uses ordinary DDA.
+ *
+ * The segment begins at t = 0 and ends before t = 1. At a tied crossing, advance all tied axes,
+ * admitting the cell occupied immediately after the crossing. Stationary axes use half-open
+ * cells and a stationary segment inside the grid queries its containing cell once.
+ *
+ * The result has cellIndex (0xffffffff for no hit), iterationCount (cells inspected), and
+ * complete (1 for a certified hit or miss, 0 when the field or query is unusable).
+ * Include this source once per shader. Set includeUint64 to false if the shader already includes
+ * the shared multiplyUint32Wide and compareUint64 implementations from analysis-core.
+ */
+export function getGPUEmptySpaceSkipTraversalWGSL(
+  useChebyshevDistance = false,
+  includeUint64 = true
+): string {
+  return /* wgsl */ `
+${getEmptySpaceSkipRayGeometryWGSL(includeUint64)}
+
+struct EmptySpaceSkipHit {
+  cellIndex: u32,
+  iterationCount: u32,
+  complete: u32,
+}
+
 fn traceEmptySpaceSkipField(
   start: vec3i,
   end: vec3i,
@@ -128,10 +192,7 @@ fn traceEmptySpaceSkipField(
   fieldComplete: u32,
   useSkip: bool
 ) -> EmptySpaceSkipHit {
-  let endpointLimit = vec3i(${GPU_EMPTY_SPACE_SKIP_MAXIMUM_ENDPOINT_TICKS}i);
-  if (fieldComplete != 1u ||
-      any(start < -endpointLimit) || any(start > endpointLimit) ||
-      any(end < -endpointLimit) || any(end > endpointLimit) ||
+  if (fieldComplete != 1u || !areEmptySpaceSkipEndpointsInRange(start, end) ||
       any(dimensions == vec3u(0u)) ||
       any(dimensions > vec3u(${GPU_EMPTY_SPACE_SKIP_MAXIMUM_AXIS_CELLS}u)) ||
       (directionCount != 4u && directionCount != 6u) ||
@@ -142,29 +203,10 @@ fn traceEmptySpaceSkipField(
   if (planeSize > ${GPU_EMPTY_SPACE_SKIP_MAXIMUM_CELL_COUNT}u / dimensions.z) {
     return EmptySpaceSkipHit(EMPTY_SPACE_SKIP_NO_HIT, 0u, 0u);
   }
-  let delta = end - start;
-  let ray = EmptySpaceSkipRay(start, sign(delta), vec3u(abs(delta)));
-  var entry = vec2u(0u, 1u);
-  var exit = vec2u(1u, 1u);
-  for (var axis = 0u; axis < 3u; axis++) {
-    let size = i32(dimensions[axis]);
-    if (ray.speeds[axis] == 0u) {
-      if (start[axis] < 0i || start[axis] >= size * EMPTY_SPACE_SKIP_TICKS) {
-        return EmptySpaceSkipHit(EMPTY_SPACE_SKIP_NO_HIT, 0u, 1u);
-      }
-      continue;
-    }
-    let positive = ray.signs[axis] > 0i;
-    let nearOffset = getEmptySpaceSkipFaceOffset(ray, axis, select(size, 0i, positive));
-    let farOffset = getEmptySpaceSkipFaceOffset(ray, axis, select(0i, size, positive));
-    if (farOffset <= 0i) {
-      return EmptySpaceSkipHit(EMPTY_SPACE_SKIP_NO_HIT, 0u, 1u);
-    }
-    let nearTime = vec2u(u32(max(nearOffset, 0i)), ray.speeds[axis]);
-    let farTime = vec2u(u32(farOffset), ray.speeds[axis]);
-    if (compareEmptySpaceSkipTime(entry, nearTime) < 0i) { entry = nearTime; }
-    if (compareEmptySpaceSkipTime(farTime, exit) < 0i) { exit = farTime; }
-  }
+  let ray = makeEmptySpaceSkipRay(start, end);
+  let interval = clipEmptySpaceSkipRay(ray, dimensions);
+  let entry = interval.entry;
+  let exit = interval.exit;
   if (compareEmptySpaceSkipTime(entry, exit) >= 0i) {
     return EmptySpaceSkipHit(EMPTY_SPACE_SKIP_NO_HIT, 0u, 1u);
   }
@@ -226,17 +268,7 @@ fn traceEmptySpaceSkipField(
     if (compareEmptySpaceSkipTime(ordinary.time, jumpTime) < 0i) {
       cell = getEmptySpaceSkipCellAt(ray, dimensions, jumpTime);
     } else {
-      // Ordinary DDA increments every axis tied at this event. Use the pre-step bounds
-      // on all three axes, so a cell touched only at a corner is never visited.
-      for (var axis = 0u; axis < 3u; axis++) {
-        if (ray.speeds[axis] != 0u) {
-          let face = select(cell[axis], upper[axis], ray.signs[axis] > 0i);
-          let time = vec2u(u32(getEmptySpaceSkipFaceOffset(ray, axis, face)), ray.speeds[axis]);
-          if (compareEmptySpaceSkipTime(time, ordinary.time) == 0i) {
-            cell[axis] += ray.signs[axis];
-          }
-        }
-      }
+      cell = stepEmptySpaceSkipCell(ray, cell, ordinary.time);
     }
   }
   return EmptySpaceSkipHit(EMPTY_SPACE_SKIP_NO_HIT, limit, 0u);

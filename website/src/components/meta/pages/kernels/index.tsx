@@ -17,8 +17,11 @@ import {
 } from '../../page-kit';
 import type {TopicPageProps} from '../../topic-types';
 import {WorkgroupDemo} from '../../workgroup-demo';
+import {ExecutionFacts} from '../recorded-execution/execution-facts';
+import type {RecordedExecution} from '../recorded-execution/index';
 import {getRecordedDispatch, getRecordedGrid} from './dispatch-numbers';
 import {KernelDeclares} from './kernel-declares';
+import terrainDecodeExecution from './recorded-execution.json';
 import {SizingTable} from './sizing-table';
 import {Link} from '@tanstack/react-router';
 
@@ -78,6 +81,9 @@ export function Page({topic, models}: TopicPageProps) {
         >
           <KernelDemo />
         </Figure>
+      </Section>
+      <Section title="Recorded terrain decoder">
+        <ExecutionFacts execution={terrainDecodeExecution as RecordedExecution} />
       </Section>
       <Section title="A dispatch covers the data">
         <Prose>

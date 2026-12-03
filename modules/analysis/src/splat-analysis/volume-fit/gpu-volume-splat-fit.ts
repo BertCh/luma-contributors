@@ -124,6 +124,18 @@ const STATUS_FIELDS = [
   'approximation'
 ] as const;
 
+/** @internal Resolve the coordinate contract shared by standalone and sequence fits. */
+export function resolveVolumeSplatFitSpatialContext(
+  id: string,
+  spatialContext: GPUSpatialContext | undefined
+): GPUSpatialContext {
+  return resolveGPUSpatialContext(id, spatialContext, {
+    coordinateSpaces: ['planar'],
+    metrics: ['native'],
+    units: ['native']
+  });
+}
+
 /**
  * Fits a fixed budget of axis-aligned 3D Gaussians to scalar density with projected Adam on
  * mean squared error. The field is the sum of unnormalized Gaussians with nonnegative peak
@@ -148,221 +160,230 @@ export class GPUVolumeSplatFit implements GPUCommandNodeProducer {
   readonly spatialContext: GPUSpatialContext;
   readonly estimatedCommandNodeCount: number;
 
-  private readonly props: Readonly<GPUVolumeSplatFitProps>;
-  private readonly layout: VolumeSplatFitLayout;
-  private readonly bindings: Readonly<Record<string, GraphDataView | undefined>>;
+  private readonly plan: ReturnType<typeof prepareVolumeSplatFit>;
 
   constructor(inputProps: GPUVolumeSplatFitProps) {
-    const captured = captureConstructionFields(inputProps, [
-      'id',
-      'search',
-      'dimensions',
-      'spatialContext',
-      'volume',
-      'splatCount',
-      'batchSize',
-      'maximumIterations',
-      'parameters',
-      'output'
-    ]);
-    const id = captured.id ?? VOLUME_SPLAT_FIT_ID;
-    this.id = id;
-    validateRequirement(id, captured.search === 'exhaustive', "search must be 'exhaustive'");
-    this.spatialContext = resolveGPUSpatialContext(id, captured.spatialContext, {
-      coordinateSpaces: ['planar'],
-      metrics: ['native'],
-      units: ['native']
-    });
-
-    validateRequirement(
-      id,
-      Array.isArray(captured.dimensions) && captured.dimensions.length === 3,
-      'dimensions must have 3 axes'
-    );
-    const dimensions = Object.freeze([
-      captured.dimensions[0],
-      captured.dimensions[1],
-      captured.dimensions[2]
-    ] as const);
-    for (const [axis, dimension] of dimensions.entries()) {
-      validateCapacity(
-        id,
-        `dimensions[${axis}]`,
-        dimension,
-        1,
-        GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS,
-        'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'
-      );
-    }
-    const [columns, rows, layers] = dimensions;
-    const voxelCount = columns * rows * layers;
-    validateCapacity(
-      id,
-      'dimensions voxel count',
-      voxelCount,
-      1,
-      GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS,
-      'GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS'
-    );
-
-    const {splatCount, batchSize, maximumIterations, parameters} = captured;
-    validateCapacity(
-      id,
-      'splatCount',
-      splatCount,
-      1,
-      GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS,
-      'GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS'
-    );
-    validateCapacity(
-      id,
-      'batchSize',
-      batchSize,
-      1,
-      GPU_VOLUME_SPLAT_FIT_MAXIMUM_BATCH_SIZE,
-      'GPU_VOLUME_SPLAT_FIT_MAXIMUM_BATCH_SIZE'
-    );
-    validateCapacity(
-      id,
-      'maximumIterations',
-      maximumIterations,
-      0,
-      GPU_VOLUME_SPLAT_FIT_MAXIMUM_ITERATIONS,
-      'GPU_VOLUME_SPLAT_FIT_MAXIMUM_ITERATIONS'
-    );
-    this.estimatedCommandNodeCount =
-      VOLUME_SPLAT_FIT_NODE_ALLOWANCE +
-      maximumIterations * VOLUME_SPLAT_FIT_NODES_PER_ITERATION +
-      (maximumIterations > 0 ? VOLUME_SPLAT_FIT_FINAL_CHECK_NODES : 0);
-    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
-
-    validateRequirement(
-      id,
-      captured.volume != null && typeof captured.volume === 'object',
-      'volume must be given as an object'
-    );
-    const volume = captureConstructionFields(captured.volume, ['values', 'validity']);
-    validateRequirement(
-      id,
-      captured.output != null && typeof captured.output === 'object',
-      'output must be given as an object'
-    );
-    const outputFields = captureConstructionFields(captured.output, [
-      'splats',
-      'densityScale',
-      'error',
-      'status'
-    ]);
-    validateRequirement(
-      id,
-      outputFields.splats != null && typeof outputFields.splats === 'object',
-      'output.splats must be given as an object'
-    );
-    validateRequirement(
-      id,
-      outputFields.error != null && typeof outputFields.error === 'object',
-      'output.error must be given as an object'
-    );
-    validateRequirement(
-      id,
-      outputFields.status !== null && typeof outputFields.status === 'object',
-      'output.status must be an object'
-    );
-    const output = Object.freeze({
-      splats: captureConstructionFields(outputFields.splats, SPLAT_FIELDS),
-      densityScale: outputFields.densityScale,
-      error: captureConstructionFields(outputFields.error, ERROR_FIELDS),
-      status: captureWritableStatusFields(id, outputFields.status, STATUS_FIELDS)
-    });
-
-    const tileColumns = Math.ceil(columns / GPU_VOLUME_SPLAT_FIT_TILE_SIZE);
-    const tileRows = Math.ceil(rows / GPU_VOLUME_SPLAT_FIT_TILE_SIZE);
-    const tileCount = tileColumns * tileRows * Math.ceil(layers / GPU_VOLUME_SPLAT_FIT_TILE_SIZE);
-    const outputLayouts = [
-      ['output.splats.positions', output.splats.positions, 'float32x3', splatCount],
-      ['output.splats.scales', output.splats.scales, 'float32x3', splatCount],
-      ['output.splats.rotations', output.splats.rotations, 'float32x4', splatCount],
-      ['output.splats.opacities', output.splats.opacities, 'float32', splatCount],
-      ['output.densityScale', output.densityScale, 'float32', 1],
-      ...ERROR_FIELDS.map(
-        name =>
-          [
-            `output.error.${name}`,
-            output.error[name],
-            name === 'validCount' || name === 'precisionLimited' ? 'uint32' : 'float32',
-            tileCount
-          ] as const
-      ),
-      ...STATUS_FIELDS.map(
-        name => [`output.status.${name}`, output.status[name], 'uint32', 1] as const
-      )
-    ] as const;
-    for (const [name, view, format, length] of [
-      ['volume.values', volume.values, 'float32', voxelCount],
-      ...(volume.validity === undefined
-        ? []
-        : [['volume.validity', volume.validity, 'uint32', voxelCount] as const]),
-      ['parameters', parameters, 'float32', GPU_VOLUME_SPLAT_FIT_PARAMETER_LENGTH],
-      ...outputLayouts
-    ] as const) {
-      validateSinglePackedView(view, [format], `${id} ${name}`, id);
-      validateViewLength(id, name, view, length);
-    }
-
-    const inputs = {'volume.values': volume.values, 'volume.validity': volume.validity, parameters};
-    const outputs = Object.fromEntries(outputLayouts.map(([name, view]) => [name, view]));
-    validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
-    validateDisjointWritableViews(id, outputs);
-    validateWritableBuffersDisjointFromReadOnly(
-      id,
-      Object.fromEntries(SPLAT_FIELDS.map(name => [`output.splats.${name}`, output.splats[name]])),
-      {'output.status.validity': output.status.validity}
-    );
-    this.bindings = {...inputs, ...outputs};
-    this.layout = {
-      voxelCount,
-      tileCount,
-      tileColumns,
-      tileRows,
-      weightCount: splatCount * VOLUME_SPLAT_FIT_WEIGHTS_PER_SPLAT,
-      batchCount: Math.min(batchSize, voxelCount)
-    };
-    this.props = Object.freeze({
-      ...captured,
-      dimensions,
-      spatialContext: this.spatialContext,
-      volume,
-      output
-    });
+    this.plan = prepareVolumeSplatFit(inputProps);
+    this.id = this.plan.id;
+    this.spatialContext = this.plan.props.spatialContext;
+    this.estimatedCommandNodeCount = this.plan.estimatedCommandNodeCount;
   }
 
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, layout} = this;
-    validateGraphChunkBindingRanges(graph, id, this.bindings);
-    for (const [name, wordCount] of [
-      ['voxel scratch', layout.voxelCount],
-      ['batch terms scratch', layout.batchCount * (layout.weightCount + 1)],
-      ['packed importance prefix scratch', 2 * layout.voxelCount]
-    ] as const) {
-      const byteLength = wordCount * Float32Array.BYTES_PER_ELEMENT;
-      validateCapacity(
-        id,
-        `${name} byteLength`,
-        byteLength,
-        0,
-        graph.device.limits.maxBufferSize,
-        'device maxBufferSize'
-      );
-      validateGPUStorageBindingByteLength(
-        graph.device,
-        id,
-        name,
-        byteLength,
-        'reduce the fit size'
-      );
-    }
-    return getVolumeSplatFitNodes(graph, id, this.props, layout);
+    validateVolumeSplatFitGraph(graph, this.plan);
+    const {id, props, layout} = this.plan;
+    return getVolumeSplatFitNodes(graph, id, props, layout);
+  }
+}
+
+/** @internal Validate and snapshot the shared single-frame fit contract. */
+export function prepareVolumeSplatFit(inputProps: GPUVolumeSplatFitProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'search',
+    'dimensions',
+    'spatialContext',
+    'volume',
+    'splatCount',
+    'batchSize',
+    'maximumIterations',
+    'parameters',
+    'output'
+  ]);
+  const id = captured.id ?? VOLUME_SPLAT_FIT_ID;
+  validateRequirement(id, captured.search === 'exhaustive', "search must be 'exhaustive'");
+  const spatialContext = resolveVolumeSplatFitSpatialContext(id, captured.spatialContext);
+
+  validateRequirement(
+    id,
+    Array.isArray(captured.dimensions) && captured.dimensions.length === 3,
+    'dimensions must have 3 axes'
+  );
+  const dimensions = Object.freeze([
+    captured.dimensions[0],
+    captured.dimensions[1],
+    captured.dimensions[2]
+  ] as const);
+  for (const [axis, dimension] of dimensions.entries()) {
+    validateCapacity(
+      id,
+      `dimensions[${axis}]`,
+      dimension,
+      1,
+      GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS,
+      'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'
+    );
+  }
+  const [columns, rows, layers] = dimensions;
+  const voxelCount = columns * rows * layers;
+  validateCapacity(
+    id,
+    'dimensions voxel count',
+    voxelCount,
+    1,
+    GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS,
+    'GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS'
+  );
+
+  const {splatCount, batchSize, maximumIterations, parameters} = captured;
+  validateCapacity(
+    id,
+    'splatCount',
+    splatCount,
+    1,
+    GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS,
+    'GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS'
+  );
+  validateCapacity(
+    id,
+    'batchSize',
+    batchSize,
+    1,
+    GPU_VOLUME_SPLAT_FIT_MAXIMUM_BATCH_SIZE,
+    'GPU_VOLUME_SPLAT_FIT_MAXIMUM_BATCH_SIZE'
+  );
+  validateCapacity(
+    id,
+    'maximumIterations',
+    maximumIterations,
+    0,
+    GPU_VOLUME_SPLAT_FIT_MAXIMUM_ITERATIONS,
+    'GPU_VOLUME_SPLAT_FIT_MAXIMUM_ITERATIONS'
+  );
+  const estimatedCommandNodeCount =
+    VOLUME_SPLAT_FIT_NODE_ALLOWANCE +
+    maximumIterations * VOLUME_SPLAT_FIT_NODES_PER_ITERATION +
+    (maximumIterations > 0 ? VOLUME_SPLAT_FIT_FINAL_CHECK_NODES : 0);
+  validateCommandNodeBudget(id, estimatedCommandNodeCount);
+
+  validateRequirement(
+    id,
+    captured.volume != null && typeof captured.volume === 'object',
+    'volume must be given as an object'
+  );
+  const volume = captureConstructionFields(captured.volume, ['values', 'validity']);
+  validateRequirement(
+    id,
+    captured.output != null && typeof captured.output === 'object',
+    'output must be given as an object'
+  );
+  const outputFields = captureConstructionFields(captured.output, [
+    'splats',
+    'densityScale',
+    'error',
+    'status'
+  ]);
+  validateRequirement(
+    id,
+    outputFields.splats != null && typeof outputFields.splats === 'object',
+    'output.splats must be given as an object'
+  );
+  validateRequirement(
+    id,
+    outputFields.error != null && typeof outputFields.error === 'object',
+    'output.error must be given as an object'
+  );
+  validateRequirement(
+    id,
+    outputFields.status !== null && typeof outputFields.status === 'object',
+    'output.status must be an object'
+  );
+  const output = Object.freeze({
+    splats: captureConstructionFields(outputFields.splats, SPLAT_FIELDS),
+    densityScale: outputFields.densityScale,
+    error: captureConstructionFields(outputFields.error, ERROR_FIELDS),
+    status: captureWritableStatusFields(id, outputFields.status, STATUS_FIELDS)
+  });
+
+  const tileColumns = Math.ceil(columns / GPU_VOLUME_SPLAT_FIT_TILE_SIZE);
+  const tileRows = Math.ceil(rows / GPU_VOLUME_SPLAT_FIT_TILE_SIZE);
+  const tileCount = tileColumns * tileRows * Math.ceil(layers / GPU_VOLUME_SPLAT_FIT_TILE_SIZE);
+  const outputLayouts = [
+    ['output.splats.positions', output.splats.positions, 'float32x3', splatCount],
+    ['output.splats.scales', output.splats.scales, 'float32x3', splatCount],
+    ['output.splats.rotations', output.splats.rotations, 'float32x4', splatCount],
+    ['output.splats.opacities', output.splats.opacities, 'float32', splatCount],
+    ['output.densityScale', output.densityScale, 'float32', 1],
+    ...ERROR_FIELDS.map(
+      name =>
+        [
+          `output.error.${name}`,
+          output.error[name],
+          name === 'validCount' || name === 'precisionLimited' ? 'uint32' : 'float32',
+          tileCount
+        ] as const
+    ),
+    ...STATUS_FIELDS.map(
+      name => [`output.status.${name}`, output.status[name], 'uint32', 1] as const
+    )
+  ] as const;
+  for (const [name, view, format, length] of [
+    ['volume.values', volume.values, 'float32', voxelCount],
+    ...(volume.validity === undefined
+      ? []
+      : [['volume.validity', volume.validity, 'uint32', voxelCount] as const]),
+    ['parameters', parameters, 'float32', GPU_VOLUME_SPLAT_FIT_PARAMETER_LENGTH],
+    ...outputLayouts
+  ] as const) {
+    validateSinglePackedView(view, [format], `${id} ${name}`, id);
+    validateViewLength(id, name, view, length);
+  }
+
+  const inputs = {'volume.values': volume.values, 'volume.validity': volume.validity, parameters};
+  const outputs = Object.fromEntries(outputLayouts.map(([name, view]) => [name, view]));
+  validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
+  validateDisjointWritableViews(id, outputs);
+  validateWritableBuffersDisjointFromReadOnly(
+    id,
+    Object.fromEntries(SPLAT_FIELDS.map(name => [`output.splats.${name}`, output.splats[name]])),
+    {'output.status.validity': output.status.validity}
+  );
+  const layout: VolumeSplatFitLayout = {
+    voxelCount,
+    tileCount,
+    tileColumns,
+    tileRows,
+    weightCount: splatCount * VOLUME_SPLAT_FIT_WEIGHTS_PER_SPLAT,
+    batchCount: Math.min(batchSize, voxelCount)
+  };
+  const props = Object.freeze({
+    ...captured,
+    dimensions,
+    spatialContext,
+    volume,
+    output
+  });
+  return {id, props, layout, inputs, outputs, estimatedCommandNodeCount};
+}
+
+/** @internal Preflight one shared fit before the caller declares its graph nodes. */
+export function validateVolumeSplatFitGraph<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  {id, layout, inputs, outputs}: ReturnType<typeof prepareVolumeSplatFit>
+): void {
+  validateGraphChunkBindingRanges(graph, id, {...inputs, ...outputs});
+  for (const [name, wordCount] of [
+    ['voxel scratch', layout.voxelCount],
+    ['batch terms scratch', layout.batchCount * (layout.weightCount + 1)],
+    ['packed importance prefix scratch', 2 * layout.voxelCount]
+  ] as const) {
+    const byteLength = wordCount * Float32Array.BYTES_PER_ELEMENT;
+    validateCapacity(
+      id,
+      `${name} byteLength`,
+      byteLength,
+      0,
+      graph.device.limits.maxBufferSize,
+      'device maxBufferSize'
+    );
+    validateGPUStorageBindingByteLength(
+      graph.device,
+      id,
+      name,
+      byteLength,
+      'reduce the fit size'
+    );
   }
 }

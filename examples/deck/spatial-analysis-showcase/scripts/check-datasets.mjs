@@ -16,6 +16,9 @@ const SHOWCASE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 const DATA_ROOT = path.join(SHOWCASE_ROOT, 'public/data');
 const CATALOG_ROOT = path.join(SHOWCASE_ROOT, 'src/data/datasets');
 const ELEMENT_BYTES = {float64: 8, float32: 4, int32: 4, uint32: 4, int16: 2, uint16: 2, int8: 1, uint8: 1};
+const BIXI_LOCK = JSON.parse(fs.readFileSync(
+  new URL('../../../../scripts/data-cache/data-lock.json', import.meta.url), 'utf8'
+)).showcase['bixi-flows'];
 const reports = [];
 
 for (const filename of fs.readdirSync(CATALOG_ROOT).filter(name => name.endsWith('.dataset.ts')).sort()) {
@@ -36,7 +39,13 @@ for (const filename of fs.readdirSync(CATALOG_ROOT).filter(name => name.endsWith
   }
   report.bundled = true;
   try {
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const manifestBytes = fs.readFileSync(manifestPath);
+    const manifest = JSON.parse(manifestBytes);
+    const prepared = identifier === 'bixi-flows' ? BIXI_LOCK : undefined;
+    if (prepared) {
+      verifyPreparedFile('manifest.json', manifestBytes, manifestBytes.length, prepared, report);
+      report.notes.push('BIXI columns are prepared before serving or building the showcase.');
+    }
     if (manifest.id !== identifier) report.errors.push('Manifest id does not match catalog.');
     if (!isBounds(manifest.bbox)) report.errors.push('Manifest bbox must contain finite geographic bounds.');
     const remoteErrors = validateRemoteManifest(manifest);
@@ -49,7 +58,8 @@ for (const filename of fs.readdirSync(CATALOG_ROOT).filter(name => name.endsWith
       const assetPath = path.resolve(datasetDirectory, relativePath);
       if (!assetPath.startsWith(`${datasetDirectory}${path.sep}`)) throw new Error(`Asset escapes its dataset: ${relativePath}`);
       if (checkedFiles.has(relativePath)) return checkedFiles.get(relativePath);
-      if (liveFiles.has(relativePath) && !fs.existsSync(assetPath)) return undefined;
+      if ((liveFiles.has(relativePath) || (prepared && Object.hasOwn(prepared, relativePath))) &&
+          !fs.existsSync(assetPath)) return undefined;
       const bytes = fs.readFileSync(assetPath);
       checkedFiles.set(relativePath, bytes);
       report.files++;
@@ -65,6 +75,7 @@ for (const filename of fs.readdirSync(CATALOG_ROOT).filter(name => name.endsWith
       }
       const expectedBytes = column.length * components * ELEMENT_BYTES[column.dtype];
       if (bytes && bytes.length !== expectedBytes) report.errors.push(`Column ${name}: expected ${expectedBytes} bytes, found ${bytes.length}.`);
+      if (prepared) verifyPreparedFile(column.file, bytes, expectedBytes, prepared, report);
     }
     const rasters = {...manifest.rasters};
     if (manifest.raster) rasters['primary'] = manifest.raster;
@@ -101,7 +112,7 @@ for (const filename of fs.readdirSync(CATALOG_ROOT).filter(name => name.endsWith
         const actual = createHash('sha256').update(bytes).digest('hex');
         if (actual !== expected.toLowerCase()) report.errors.push(`SHA-256 mismatch: ${filename}.`);
       }
-    } else {
+    } else if (!prepared) {
       report.notes.push('No runtime artifact checksums declared.');
     }
     const builderDirectory = path.join(SHOWCASE_ROOT, 'scripts/data', identifier);
@@ -136,6 +147,15 @@ else {
   console.log(`${summary.provenanceNotes} provenance/remote-loader notes; inspect --json for details. Byte checks do not establish scientific validity.`);
 }
 process.exitCode = errors.length ? 1 : 0;
+
+function verifyPreparedFile(filename, bytes, expectedBytes, prepared, report) {
+  const entry = Object.hasOwn(prepared, filename) && prepared[filename];
+  if (!entry || entry.bytes !== expectedBytes || !/^[a-f0-9]{64}$/.test(entry.sha256)) {
+    report.errors.push(`Prepared asset ${filename} has no valid lock entry for ${expectedBytes} bytes.`);
+  } else if (bytes && createHash('sha256').update(bytes).digest('hex') !== entry.sha256) {
+    report.errors.push(`Prepared asset ${filename} differs from the data lock.`);
+  }
+}
 
 function isBounds(value) {
   return Array.isArray(value) && value.length === 4 && value.every(Number.isFinite) && value[0] >= -180 && value[2] <= 180 && value[1] >= -90 && value[3] <= 90 && value[1] <= value[3];

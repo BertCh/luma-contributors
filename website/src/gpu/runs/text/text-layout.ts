@@ -34,6 +34,8 @@ export type TextRole = 'tick' | 'label' | 'title' | 'value';
 
 export type TextTone = 'ink' | 'muted';
 
+type TextColor = readonly [number, number, number];
+
 export type RunLabel = {
   text: string;
   /** Position in `space`: world units by default (degrees for geographic runs). */
@@ -47,8 +49,13 @@ export type RunLabel = {
   role?: TextRole;
   /** Default by role: `muted` for ticks, `ink` otherwise. */
   tone?: TextTone;
+  /**
+   * RGB in [0, 1], indexed by Unicode code point in `text`, including spaces.
+   * Empty entries use the label tone.
+   */
+  glyphColors?: readonly (TextColor | null | undefined)[];
   /** A colored square before the text: a categorical index (theme colors) or RGB 0 to 1. */
-  swatch?: number | readonly [number, number, number];
+  swatch?: number | TextColor;
   /** Degrees counter-clockwise. 90 reads bottom to top (a y-axis title). */
   angle?: 0 | 90 | -90;
   /** Higher survives an overlap. Default: title 3, value 2, label 1, tick 0. */
@@ -149,33 +156,59 @@ const SUBSTITUTES: Record<string, string> = {
   '·': '⋅',
   µ: 'μ',
   '`': '′',
-  '²': '^2',
   '³': '^3',
+  '’': "'",
   '≠': '!=',
   ' ': ' ',
   ' ': ' '
 };
 const FALLBACK = '?'.codePointAt(0) as number;
+const SUPERSCRIPT_TWO = 0xb2;
+const DIGIT_TWO = 50;
 
-function getGlyphCodes(text: string): number[] {
-  const codes: number[] = [];
+type GlyphPlacement = {code: number; characterIndex: number; scale: number; rise: number};
+
+function getGlyphPlacements(text: string): GlyphPlacement[] {
+  const placements: GlyphPlacement[] = [];
+  let characterIndex = 0;
   for (const character of text) {
     const substitute = SUBSTITUTES[character];
     for (const part of substitute ?? character) {
       const code = part.codePointAt(0) as number;
-      codes.push(GLYPHS.has(code) ? code : FALLBACK);
+      if (code === SUPERSCRIPT_TWO && !GLYPHS.has(code)) {
+        // The KaTeX subset lacks ². Reuse the SDF cell for 2, with a smaller advance and raised
+        // baseline. At 70% scale, raising by 0.25 em puts its top near the cap line.
+        placements.push({code: DIGIT_TWO, characterIndex, scale: 0.7, rise: 0.25});
+      } else {
+        placements.push({
+          code: GLYPHS.has(code) ? code : FALLBACK,
+          characterIndex,
+          scale: 1,
+          rise: 0
+        });
+      }
     }
+    characterIndex++;
   }
-  return codes;
+  return placements;
+}
+
+function getKerning(first: GlyphPlacement, second: GlyphPlacement): number {
+  // The unscaled pair adjustment for 2 does not apply to its raised form.
+  if (first.scale !== 1 || second.scale !== 1) return 0;
+  return KERNING.get(first.code * 0x10000 + second.code) ?? 0;
 }
 
 /** Width of `text` in em. */
 export function measureText(text: string): number {
-  const codes = getGlyphCodes(text);
+  return measureGlyphPlacements(getGlyphPlacements(text));
+}
+
+function measureGlyphPlacements(placements: GlyphPlacement[]): number {
   let width = 0;
-  codes.forEach((code, index) => {
-    width += (GLYPHS.get(code) as Glyph).advance;
-    if (index + 1 < codes.length) width += KERNING.get(code * 0x10000 + codes[index + 1]) ?? 0;
+  placements.forEach((placement, index) => {
+    width += (GLYPHS.get(placement.code) as Glyph).advance * placement.scale;
+    if (index + 1 < placements.length) width += getKerning(placement, placements[index + 1]);
   });
   return width;
 }
@@ -328,14 +361,14 @@ function createCandidate(
   const tone = label.tone ?? role.tone;
   const color = tone === 'muted' ? palette.muted : palette.ink;
   const fontSize = role.size * scale;
-  const codes = getGlyphCodes(label.text);
+  const placements = getGlyphPlacements(label.text);
   // The box spans cap height above the baseline and a little below it, so digits and capitals
   // center visually; descenders may reach past it.
   const capHeight = FONT_METRICS.capHeight * fontSize;
   const below = 0.22 * fontSize;
   const swatchSize = label.swatch === undefined ? 0 : getSwatchSize(fontSize);
   const swatchGap = label.swatch === undefined || !label.text ? 0 : 0.4 * fontSize;
-  const textWidth = measureText(label.text) * fontSize;
+  const textWidth = measureGlyphPlacements(placements) * fontSize;
   const width = swatchSize + swatchGap + textWidth;
   const height = Math.max(capHeight + below, swatchSize);
   const angle = ((label.angle ?? 0) * Math.PI) / 180;
@@ -413,27 +446,30 @@ function createCandidate(
     }
     const roundedBaseline = Math.round(baseline);
     const texelSize = fontSize / FONT_METRICS.em;
-    codes.forEach((code, position) => {
+    placements.forEach((placement, position) => {
+      const {code, scale: glyphScale, rise, characterIndex} = placement;
       const glyph = GLYPHS.get(code) as Glyph;
+      const glyphFontSize = fontSize * glyphScale;
       if (code !== 32) {
+        const glyphColor = label.glyphColors?.[characterIndex];
         writer.push(
           pivot,
           [
-            penX + glyph.quadLeft * fontSize,
-            roundedBaseline - glyph.quadTop * fontSize,
-            glyph.atlasWidth * texelSize,
-            glyph.atlasHeight * texelSize
+            penX + glyph.quadLeft * glyphFontSize,
+            roundedBaseline - rise * fontSize - glyph.quadTop * glyphFontSize,
+            glyph.atlasWidth * (texelSize * glyphScale),
+            glyph.atlasHeight * (texelSize * glyphScale)
           ],
           [glyph.atlasX, glyph.atlasY, glyph.atlasWidth, glyph.atlasHeight],
           angle,
           KIND_GLYPH,
           weight,
-          ink
+          glyphColor ? [...glyphColor, alpha] : ink
         );
       }
-      penX += glyph.advance * fontSize;
-      if (position + 1 < codes.length) {
-        penX += (KERNING.get(code * 0x10000 + codes[position + 1]) ?? 0) * fontSize;
+      penX += glyph.advance * glyphFontSize;
+      if (position + 1 < placements.length) {
+        penX += getKerning(placement, placements[position + 1]) * fontSize;
       }
     });
   };

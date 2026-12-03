@@ -4,6 +4,16 @@
 
 First standalone version, split on 2026-11-07 from the luma.gl `map-contributors` branch.
 
+- Cell aggregation, pyramids, rollups and table comparison require `status.count` and
+  `status.overflow` on each cell table.
+  Each supplied cell-table status view must hold exactly one packed `uint32` row. Tiled
+  key unions likewise require one packed `uint32` row each for `count`, `overflow`
+  and any supplied `requiredCount`.
+- Import `GPURasterMaskPolygonSimplification`, `GPUMeshSignedDistanceField` and
+  `GPUMeshSignedDistanceFieldOperation` from `@luma-contributors/analysis/gpu-spatial-analysis`.
+- Added `GPUSpatialInterferenceSensitivity`, its graph forms and its host evaluator to the
+  `/gpu-spatial-analysis` export inventory. Compare direct and spillover effects and their exposure
+  support across caller-supplied mappings.
 - Refreshed the analysis export inventory for the NX additions, including the
   `@luma-contributors/analysis/testing/inverse-problem` entry. The new spatial panel-error,
   segregation-change and spatial regression operators use `/gpu-spatial-analysis`. Tensor-field

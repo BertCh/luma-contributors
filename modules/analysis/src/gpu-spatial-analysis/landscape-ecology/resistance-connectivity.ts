@@ -3,26 +3,36 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {captureUrbanLandscapeDestinations} from './urban-landscape-destinations';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {createRecipeKernelNode, getRecipeView} from '../recipes/expansion-recipe-utils';
+import type {GPUCommandGraph, GPUGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createRecipeKernelNode,
+  getRecipeView,
+  validateRecipeBoundary
+} from '../recipes/expansion-recipe-utils';
 import {validateProvidedRecipeViews} from './urban-landscape-recipe-validation';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
-  validateCapacity,
-  validateGraphViewsBelongToGraph,
   validateSinglePackedView,
   validateRequirement,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  createLegacyResistanceConnectivityStage,
+  type CPUResistanceConnectivityRecipeResult,
+  type ResistanceConnectivityOperationProps
+} from './resistance-solves/cpu-resistance-connectivity-operation';
+import {
+  getResistanceIterationOptions,
+  RESISTANCE_CONNECTIVITY_ID,
+  RESISTANCE_CONNECTIVITY_MAXIMUM_EDGE_COUNT,
+  validateResistanceTerminals
+} from './resistance-solves/resistance-parameters';
 
-/** Most vertices: the single solver thread keeps five private arrays of one float or word per vertex. */
-export const RESISTANCE_CONNECTIVITY_MAXIMUM_VERTEX_COUNT = 256;
-
-/** Most edges: the single solver thread sweeps all of them in every conjugate gradient iteration. */
-export const RESISTANCE_CONNECTIVITY_MAXIMUM_EDGE_COUNT = 65536;
-
-/** Most conjugate gradient iterations: they run inside the single solver thread. */
-export const RESISTANCE_CONNECTIVITY_MAXIMUM_ITERATIONS = 4096;
+export {
+  RESISTANCE_CONNECTIVITY_MAXIMUM_EDGE_COUNT,
+  RESISTANCE_CONNECTIVITY_MAXIMUM_ITERATIONS,
+  RESISTANCE_CONNECTIVITY_MAXIMUM_VERTEX_COUNT
+} from './resistance-solves/resistance-parameters';
 
 export type GPUResistanceConnectivityOutput = {
   /** `float32`, `vertexCount` rows: potential of every vertex that shares the sink's component. */
@@ -54,47 +64,58 @@ export type GPUResistanceConnectivityProps = {
 };
 
 /**
- * Bounded small-network grounded-Laplacian CG solve, with independently recomputed current residual.
+ * Bounded small-network grounded-Laplacian CG solve with independently recomputed current balance.
+ * A mixed GPUGraph with named ports uses binary64 arithmetic and the same packed output layouts.
+ * A GPUCommandGraph with bound views keeps the original stopping rule, masks and GPU node IDs.
  *
- * @deprecated Use {@link addSparseResistanceConnectivityRecipe}. This recipe solves the whole
- * system in one GPU thread, so it is limited to 256 vertices and 65,536 edges. The sparse recipe takes the same edges, conductances,
- * source and sink and also reports per-vertex currents; it is parallel, and its limits are 1,048,576
- * vertices and 2,097,152 edges. Its default tolerance is 1e-4 (this recipe's is 1e-5) and its
- * iterations are capped by `maximumIterations` (default 1,024; this recipe's is 256).
+ * @deprecated Use {@link addSparseResistanceConnectivityRecipe} for a GPU-resident solve or
+ * `CPUResistanceConnectivityOperation` in a mixed GPUGraph. The dense recipe bounds are
+ * 256 vertices and 65,536 edges. Both overloads default to tolerance 1e-5 and 256 iterations.
  */
+export function addResistanceConnectivityRecipe(
+  graph: GPUGraph,
+  props: ResistanceConnectivityOperationProps
+): CPUResistanceConnectivityRecipeResult;
+/** @deprecated Use {@link addSparseResistanceConnectivityRecipe} for a GPU-resident solve. */
 export function addResistanceConnectivityRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUResistanceConnectivityProps
+): ReturnType<typeof addLegacyResistanceConnectivityRecipe<Parameters>>;
+export function addResistanceConnectivityRecipe<Parameters>(
+  graph: GPUCommandGraph<Parameters> | GPUGraph,
+  props: GPUResistanceConnectivityProps | ResistanceConnectivityOperationProps
 ) {
-  const id = props.id ?? 'resistance-connectivity';
+  if ('operations' in graph) {
+    const {operation, result} = createLegacyResistanceConnectivityStage(
+      props as ResistanceConnectivityOperationProps
+    );
+    graph.add(operation);
+    return result;
+  }
+  return addLegacyResistanceConnectivityRecipe(graph, props as GPUResistanceConnectivityProps);
+}
+
+function addLegacyResistanceConnectivityRecipe<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: GPUResistanceConnectivityProps
+) {
+  const id = props.id ?? RESISTANCE_CONNECTIVITY_ID;
   validateSinglePackedView(props.edges, ['uint32x2'], id + ' edges');
   validateSinglePackedView(props.conductances, ['float32'], id + ' conductances');
   const {vertexCount, source, sink} = props;
   const edgeCount = props.edges.length;
-  const maximumIterations = props.maximumIterations ?? 256;
-  const tolerance = props.tolerance ?? 1e-5;
   // A reference-size solver: one thread solves the whole system. Use the sparse recipe above these sizes.
-  validateCapacity(id, 'vertexCount', vertexCount, 2, RESISTANCE_CONNECTIVITY_MAXIMUM_VERTEX_COUNT);
-  validateCapacity(id, 'source', source, 0, vertexCount - 1);
-  validateCapacity(id, 'sink', sink, 0, vertexCount - 1);
-  validateRequirement(id, source !== sink, 'source and sink must be different vertices');
+  validateResistanceTerminals(id, vertexCount, source, sink);
   validateRequirement(
     id,
     edgeCount > 0 && edgeCount <= RESISTANCE_CONNECTIVITY_MAXIMUM_EDGE_COUNT,
     `edges must have between 1 and ${RESISTANCE_CONNECTIVITY_MAXIMUM_EDGE_COUNT} rows`
   );
   validateViewLength(id, 'conductances', props.conductances, edgeCount);
-  validateCapacity(
+  const {maximumIterations, tolerance} = getResistanceIterationOptions(
     id,
-    'maximumIterations',
-    maximumIterations,
-    1,
-    RESISTANCE_CONNECTIVITY_MAXIMUM_ITERATIONS
-  );
-  validateRequirement(
-    id,
-    Number.isFinite(tolerance) && tolerance > 0,
-    'tolerance must be a positive finite number'
+    props.maximumIterations ?? undefined,
+    props.tolerance ?? undefined
   );
   const output = captureUrbanLandscapeDestinations(id, {output: props.output}, [
     'potentials',
@@ -102,13 +123,18 @@ export function addResistanceConnectivityRecipe<Parameters>(
     'diagnostics',
     'status'
   ]);
-  validateGraphViewsBelongToGraph(id, graph, [props.edges, props.conductances]);
   validateProvidedRecipeViews(graph, [
     [`${id}-potentials`, 'float32', vertexCount, output?.potentials],
     [`${id}-currents`, 'float32', edgeCount, output?.currents],
     [`${id}-status`, 'uint32x4', 1, output?.status],
     [`${id}-diagnostics`, 'float32x4', 1, output?.diagnostics]
   ]);
+  validateRecipeBoundary(
+    graph,
+    id,
+    [props.edges, props.conductances],
+    [output?.potentials, output?.currents, output?.diagnostics, output?.status]
+  );
   const potentials = getRecipeView(
     graph,
     `${id}-potentials`,

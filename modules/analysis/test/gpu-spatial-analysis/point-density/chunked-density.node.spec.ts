@@ -352,14 +352,12 @@ it('binned KDE uses global row offsets, one scale and total-row headroom across 
   }
 });
 
-it('binned KDE validates chunk format, alignment, graph ownership and packed-only routes', () => {
+it('binned KDE validates chunk format, alignment, graph ownership and packed-only Gaussian auto', () => {
   const {device, graph, props} = createFixture();
   try {
-    for (const method of ['exact', 'auto'] as const) {
-      expect(() => new GPUKernelDensity({...props, method})).toThrow(
-        /kernel-density positions must be one packed view/
-      );
-    }
+    expect(() => new GPUKernelDensity({...props, method: 'auto'})).toThrow(
+      /kernel-density positions must be one packed view/
+    );
     expect(
       () =>
         new GPUKernelDensity({

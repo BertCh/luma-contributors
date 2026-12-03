@@ -54,7 +54,7 @@ import {
   CELL_TOPOLOGY_NEIGHBORHOOD_WGSL
 } from './cell-topology-wgsl';
 import {S2_NEIGHBORS_WGSL} from './s2-neighbor-wgsl';
-import {S2_TOPOLOGY_WGSL} from './s2-topology-wgsl';
+import {S2_TOPOLOGY_WGSL} from '../../geospatial-analysis/s2-adaptive/s2-topology-wgsl';
 
 /** Fixed workgroup size makes chunk lengths runtime dispatch metadata. */
 const CHUNK_WORKGROUP_SIZE = 256;

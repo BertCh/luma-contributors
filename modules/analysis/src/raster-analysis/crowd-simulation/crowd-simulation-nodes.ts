@@ -18,22 +18,22 @@ import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-u
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   CROWD_AFFINE_WGSL,
-  CROWD_AGENT_STATE_STRIDE,
   CROWD_CONTROLS_WGSL,
   CROWD_DIAGNOSTIC_LENGTH,
   CROWD_DIAGNOSTICS_WGSL,
-  CROWD_FIELD_WGSL,
-  CROWD_STATE_WGSL,
   CROWD_STEP_WGSL,
   CROWD_VALIDATE_CONTROLS_WGSL,
   CROWD_VECTOR_WGSL,
-  getCrowdGridWGSL
+  getCrowdAgentStateStride,
+  getCrowdFieldWGSL,
+  getCrowdGridWGSL,
+  getCrowdStateWGSL
 } from './crowd-simulation-kernels';
 import {
   GPU_CROWD_SIMULATION_MAXIMUM_NEIGHBORS_PER_CELL,
   type CrowdGridAffine
 } from './crowd-simulation-parameters';
-import type {GPUCrowdSimulationProps} from './gpu-crowd-simulation';
+import type {CrowdSimulationNodeProps} from './gpu-crowd-simulation';
 
 const OPERATION = 'GPUCrowdSimulation';
 /** Upper bound on setup and publication kernels, including empty-agent cases. */
@@ -44,15 +44,24 @@ export const CROWD_STEP_COMMAND_NODE_COUNT = 5;
 export function getCrowdSimulationNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUCrowdSimulationProps,
+  props: CrowdSimulationNodeProps,
   affine: CrowdGridAffine
 ): readonly GPUCommandNode<Parameters>[] {
-  const {grid, positions, velocities, goals, navigation, passability, parameters, output} = props;
+  const {
+    grid, positions, velocities, goals, navigation, destinations, passability, parameters, output
+  } = props;
   const {width, height} = grid;
   const cellCount = width * height;
+  const destinationCount = destinations?.count ?? 1;
+  const multipleDestinations = destinationCount > 1;
+  const passabilityIndex = multipleDestinations ? 'cellIndex' : 'index';
+  const navigationCellCount = cellCount * destinationCount;
+  const agentStateStride = getCrowdAgentStateStride(destinationCount);
+  const stateWGSL = getCrowdStateWGSL(destinationCount);
+  const fieldWGSL = getCrowdFieldWGSL(destinationCount, cellCount);
   const agentCount = positions.length;
   const hasSteps = agentCount > 0 && props.maximumSteps > 0;
-  const field = createTransientView(graph, `${id}-field`, 'float32', cellCount);
+  const field = createTransientView(graph, `${id}-field`, 'float32', navigationCellCount);
   const occupancy = createTransientView(graph, `${id}-occupancy`, 'uint32', cellCount);
   const diagnostics = createTransientView(
     graph,
@@ -80,7 +89,7 @@ export function getCrowdSimulationNodes<Parameters>(
   };
   const gridWGSL = getCrowdGridWGSL(width, height);
   const rasterBindings: WGSLKernelBinding[] = [
-    {name: 'costs', view: navigation.storage.values, type: 'f32', access: 'read'},
+    {name: 'costs', view: navigation.values, type: 'f32', access: 'read'},
     {name: 'openCells', view: passability.storage.values, type: 'u32', access: 'read'},
     {...fieldBinding, access: 'read_write'}
   ];
@@ -130,13 +139,14 @@ export function getCrowdSimulationNodes<Parameters>(
       operation: OPERATION,
       variant: 'field',
       bindings: rasterBindings,
-      invocationCount: cellCount,
+      invocationCount: navigationCellCount,
       declarations: IS_FINITE_VALUE_WGSL,
       body: /* wgsl */ `
   let cost = costs[costsOffset + index];
-  let isOpen = openCells[openCellsOffset + index] != 0u &&
+  ${multipleDestinations ? `let cellIndex = index % ${cellCount}u;` : ''}
+  let isOpen = openCells[openCellsOffset + ${passabilityIndex}] != 0u &&
     ${navigation.validity ? 'costValidity[costValidityOffset + index] != 0u &&' : ''}
-    ${passability.validity ? 'wallValidity[wallValidityOffset + index] != 0u &&' : ''}
+    ${passability.validity ? `wallValidity[wallValidityOffset + ${passabilityIndex}] != 0u &&` : ''}
     isFiniteValue(cost) && cost >= 0.0;
   field[fieldOffset + index] = select(-1.0, cost, isOpen);
   `
@@ -155,14 +165,14 @@ export function getCrowdSimulationNodes<Parameters>(
       graph,
       `${id}-agent-a`,
       'float32',
-      agentCount * CROWD_AGENT_STATE_STRIDE
+      agentCount * agentStateStride
     );
     const alternate = hasSteps
       ? createTransientView(
           graph,
           `${id}-agent-b`,
           'float32',
-          agentCount * CROWD_AGENT_STATE_STRIDE
+          agentCount * agentStateStride
         )
       : undefined;
     nodes.push(
@@ -177,11 +187,21 @@ export function getCrowdSimulationNodes<Parameters>(
           {name: 'agents', view: first, type: 'f32', access: 'read_write'},
           controlsBinding,
           fieldBinding,
-          atomicDiagnosticsBinding
+          atomicDiagnosticsBinding,
+          ...(destinations
+            ? [
+                {
+                  name: 'destinationRows',
+                  view: destinations.agentDestinationRows,
+                  type: 'u32',
+                  access: 'read'
+                } as const
+              ]
+            : [])
         ],
         invocationCount: agentCount,
         declarations: `
-${gridWGSL}${CROWD_STATE_WGSL}${CROWD_DIAGNOSTICS_WGSL}${CROWD_FIELD_WGSL}
+${gridWGSL}${stateWGSL}${CROWD_DIAGNOSTICS_WGSL}${fieldWGSL}
 ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${IS_FINITE_VALUE_WGSL}
 `,
         body: /* wgsl */ `
@@ -189,7 +209,11 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${IS_FINITE_VALUE_WGSL}
   var velocity = vec2f(0.0);
   var goal = vec2f(0.0);
   var mode = INVALID_AGENT;
-  if (atomicLoad(&diagnostics[diagnosticsOffset + PARAMETERS_VALID]) != 0u) {
+  ${destinations ? 'let destinationRow = destinationRows[destinationRowsOffset + index];' : ''}
+  if (atomicLoad(&diagnostics[diagnosticsOffset + PARAMETERS_VALID]) != 0u${destinations
+    ? ` && destinationRow < ${destinationCount}u`
+    : ''}) {
+    ${multipleDestinations ? 'destinationFieldOffset = destinationRow * DESTINATION_FIELD_CELL_COUNT;' : ''}
     let row = index * 2u;
     let worldPosition = vec2f(positions[positionsOffset + row], positions[positionsOffset + row + 1u]);
     let worldGoal = vec2f(goals[goalsOffset + row], goals[goalsOffset + row + 1u]);
@@ -221,6 +245,9 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${IS_FINITE_VALUE_WGSL}
   agents[base + 4u] = goal.x;
   agents[base + 5u] = goal.y;
   agents[base + 6u] = mode;
+  ${multipleDestinations
+    ? 'agents[base + AGENT_DESTINATION_SLOT] = f32(select(0u, destinationRow, mode != INVALID_AGENT));'
+    : ''}
   `
       })
     );
@@ -311,7 +338,7 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${IS_FINITE_VALUE_WGSL}
             ],
             invocationCount: agentCount,
             ...gate.getGate(0),
-            declarations: `${CROWD_STATE_WGSL}${CROWD_AFFINE_WGSL}`,
+            declarations: `${stateWGSL}${CROWD_AFFINE_WGSL}`,
             body: /* wgsl */ `
   let base = agentsOffset + index * AGENT_STATE_STRIDE;
   var position = vec2f(-1.0);
@@ -387,12 +414,20 @@ const CAPACITY: u32 = ${GPU_CROWD_SIMULATION_MAXIMUM_NEIGHBORS_PER_CELL}u;`,
             invocationCount: agentCount,
             ...gate.getGate(0),
             declarations: `
-${gridWGSL}${CROWD_STATE_WGSL}${CROWD_DIAGNOSTICS_WGSL}${CROWD_FIELD_WGSL}
+${gridWGSL}${stateWGSL}${CROWD_DIAGNOSTICS_WGSL}${fieldWGSL}
 ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${CROWD_STEP_WGSL}
 `,
             body: /* wgsl */ `
   let row = index * AGENT_STATE_STRIDE;
+  ${multipleDestinations ? `
+  // Initialization wrote only valid destination rows (exactly representable in float32).
+  let destinationRow = u32(agentsIn[agentsInOffset + row + AGENT_DESTINATION_SLOT]);
+  destinationFieldOffset = destinationRow * DESTINATION_FIELD_CELL_COUNT;
+  ` : ''}
   advanceAgent(index, agentsInOffset + row, agentsOutOffset + row);
+  ${multipleDestinations
+    ? 'agentsOut[agentsOutOffset + row + AGENT_DESTINATION_SLOT] = f32(destinationRow);'
+    : ''}
   `
           }),
           createWGSLKernelNode(graph, {
@@ -405,7 +440,7 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${CROWD_STEP_WGSL}
             ],
             invocationCount: agentCount,
             ...gate.getGate(0),
-            declarations: CROWD_STATE_WGSL,
+            declarations: stateWGSL,
             body: /* wgsl */ `
   let row = index * AGENT_STATE_STRIDE;
   for (var component = 0u; component < AGENT_STATE_STRIDE; component += 1u) {
@@ -435,7 +470,7 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${CROWD_STEP_WGSL}
           {name: 'occupancy', view: occupancy, type: 'atomic<u32>', access: 'read_write'}
         ],
         invocationCount: agentCount,
-        declarations: `${gridWGSL}${CROWD_STATE_WGSL}${CROWD_DIAGNOSTICS_WGSL}${CROWD_AFFINE_WGSL}`,
+        declarations: `${gridWGSL}${stateWGSL}${CROWD_DIAGNOSTICS_WGSL}${CROWD_AFFINE_WGSL}`,
         body: /* wgsl */ `
   let base = agentsOffset + index * AGENT_STATE_STRIDE;
   let mode = agents[base + 6u];
@@ -462,7 +497,7 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${CROWD_STEP_WGSL}
           {name: 'arrived', view: output.arrived, type: 'u32', access: 'read_write'}
         ],
         invocationCount: agentCount,
-        declarations: `${CROWD_STATE_WGSL}${GET_NAN_WGSL}`,
+        declarations: `${stateWGSL}${GET_NAN_WGSL}`,
         body: /* wgsl */ `
   let base = agentsOffset + index * AGENT_STATE_STRIDE;
   let mode = agents[base + 6u];
@@ -501,7 +536,17 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${CROWD_STEP_WGSL}
       declarations: `${CROWD_AFFINE_WGSL}${CROWD_DIAGNOSTICS_WGSL}${GET_NAN_WGSL}`,
       body: /* wgsl */ `
   var value = getNaN();
-  let valid = diagnostics[diagnosticsOffset + PARAMETERS_VALID] != 0u && field[fieldOffset + index] >= 0.0;
+  ${multipleDestinations ? `
+  var openForAnyDestination = false;
+  for (var destinationRow = 0u; destinationRow < ${destinationCount}u; destinationRow += 1u) {
+    if (field[fieldOffset + destinationRow * ${cellCount}u + index] >= 0.0) {
+      openForAnyDestination = true;
+      break;
+    }
+  }
+  ` : ''}
+  let valid = diagnostics[diagnosticsOffset + PARAMETERS_VALID] != 0u &&
+    ${multipleDestinations ? 'openForAnyDestination' : 'field[fieldOffset + index] >= 0.0'};
   if (valid) {
     let spacing = abs(signedCellSize().x);
     value = f32(occupancy[occupancyOffset + index]) / (spacing * spacing);

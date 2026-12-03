@@ -137,6 +137,14 @@ export type {
   TerrainPagedDepressionFillProps,
   TerrainPagedDepressionFillStatus
 } from './paged-depression-fill/index';
+export {TerrainPagedD8Accumulation} from './paged-depression-fill/index';
+export type {
+  TerrainD8AccumulationTileInput,
+  TerrainD8AccumulationTileOutput,
+  TerrainPagedD8AccumulationOutput,
+  TerrainPagedD8AccumulationProps,
+  TerrainPagedD8AccumulationStatus
+} from './paged-depression-fill/index';
 export * from './point-horizon/index';
 export {
   getGPUTerrainRadioCoverageParameterValues,
@@ -169,7 +177,8 @@ export type {
   GPUTerrainSedimentTransportOutput,
   GPUTerrainSedimentTransportProps,
   GPUTerrainSedimentTransportSettings,
-  GPUTerrainSedimentTransportStatus
+  GPUTerrainSedimentTransportStatus,
+  GPUTerrainSedimentTransportWaterSources
 } from './sediment-transport/index';
 export {
   GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_CELL_COUNT,
@@ -230,6 +239,16 @@ export * from './terrain-decode/index';
 export * from './terrain-features/index';
 export * from './terrain-flow-field/index';
 export * from './terrain-illumination/index';
+export {
+  GPU_INCREMENTAL_TERRAIN_CAST_SHADOW_EDIT_LENGTH,
+  GPU_INCREMENTAL_TERRAIN_CAST_SHADOW_MAXIMUM_RADIUS,
+  GPUIncrementalTerrainCastShadow
+} from './incremental-terrain-cast-shadow/index';
+export type {
+  GPUIncrementalTerrainCastShadowOutput,
+  GPUIncrementalTerrainCastShadowProps,
+  GPUIncrementalTerrainCastShadowStatus
+} from './incremental-terrain-cast-shadow/index';
 export * from './topographic-position/index';
 export {
   getGPURasterTracerTransportParameterValues,

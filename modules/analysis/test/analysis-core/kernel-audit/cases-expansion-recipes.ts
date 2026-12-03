@@ -460,4 +460,224 @@ add(
     });
   }
 );
+
+/** Shared fixture for maximum-slot audit and the conditional selector witness. */
+export function makeTinyCLIPPromptAuditProps(
+  view: KernelAuditContext['view'],
+  polygonParameters: GPUParameterBuffer<'float32'>,
+  extraDetectorRows: number
+): raster.GPUTinyCLIPPromptExtractionRecipeProps {
+  const tileCount = raster.MAXIMUM_INSTANCE_SEGMENTATION_TILE_COUNT;
+  const promptCount = raster.MAXIMUM_INSTANCE_SEGMENTATION_PROMPT_COUNT;
+  const side = 4;
+  const cellCount = side ** 2;
+  const embeddingWidth = 2;
+  const scalar = () => view('uint32', 1);
+  const imageBand = (id: string): GPURasterBufferBand<'float32'> => ({
+    id,
+    format: 'float32',
+    storage: {kind: 'buffer', values: view('float32', cellCount)},
+    validity: view('uint32', cellCount)
+  });
+  const weights = Object.fromEntries(
+    Object.entries(getSyntheticMobileSAMWeights().groups).map(([name, data]) => [
+      name, view('float32', data.length, name)
+    ])
+  );
+  const tiles = Array.from({length: tileCount}, (_, index) => {
+    const capacity = index === tileCount - 1 ? 1 + extraDetectorRows : 1;
+    return {
+      columnOffset: 0,
+      rowOffset: 0,
+      width: side,
+      height: side,
+      image: [imageBand('red'), imageBand('green'), imageBand('blue')] as const,
+      prompts: [{
+        box: view('float32', 4),
+        points: {
+          count: raster.MOBILE_SAM_MAXIMUM_POINTS,
+          coordinates: view('float32', 2 * raster.MOBILE_SAM_MAXIMUM_POINTS),
+          labels: view('uint32', raster.MOBILE_SAM_MAXIMUM_POINTS)
+        }
+      }],
+      detections: {
+        boxes: view('float32x4', capacity),
+        ...(index === 0 ? {} : {
+          pixelBoxes: view('float32x4', capacity),
+          queryIds: view('uint32', capacity)
+        }),
+        status: {
+          count: scalar(),
+          requiredCount: scalar(),
+          overflow: scalar(),
+          candidateOverflow: scalar(),
+          complete: scalar(),
+          ...(index === 0 ? {} : {invalidCount: scalar()})
+        }
+      }
+    };
+  });
+  const text = {embedding: view('float32', embeddingWidth), status: {complete: scalar()}};
+  return {
+    id: 'tinyclip-grounding-audit',
+    grid: {width: side, height: side, affine: [2, 1, 25, 1, -3, 50], pixelInterpretation: 'area'},
+    localOrigin: [25, 50],
+    tiles,
+    weights,
+    configuration: SYNTHETIC_MOBILE_SAM_CONFIGURATION,
+    parameters: view('float32', raster.INSTANCE_SEGMENTATION_PARAMETER_LENGTH),
+    polygonParameters,
+    maximumIterations: raster.MAXIMUM_DEDUPLICATION_ITERATIONS,
+    grounding: tiles.map(({detections}, index) => {
+      if (index === 0) return undefined;
+      const {length: capacity} = detections.boxes;
+      return {
+        embeddingWidth,
+        text,
+        imageEmbeddings: view('float32', capacity * embeddingWidth),
+        imageComplete: view('uint32', capacity),
+        objectIds: view('uint32', capacity),
+        parameters: view('float32', 1),
+        output: {
+          scores: view('float32', capacity),
+          boxes: view('float32x4', capacity),
+          objectRows: view('uint32', capacity),
+          objectIds: view('uint32', capacity),
+          status: {count: scalar(), requiredCount: scalar(), overflow: scalar(), complete: scalar()}
+        }
+      };
+    }),
+    output: {
+      labels: view('uint32', cellCount),
+      lineage: {
+        instanceIds: view('uint32', promptCount),
+        scores: view('float32', promptCount),
+        validity: view('uint32', promptCount),
+        ownership: view('uint32', promptCount)
+      },
+      polygons: {
+        positions: view('float32x2', 5 * cellCount),
+        ringOffsets: view('uint32', cellCount + 1),
+        polygonOffsets: view('uint32', cellCount + 1),
+        polygonClassValue: view('uint32', cellCount),
+        polygonArea: view('float32', cellCount),
+        sourceFeatureRows: view('uint32', cellCount),
+        scores: view('float32', cellCount),
+        status: {
+          count: scalar(),
+          requiredCount: scalar(),
+          ringCount: scalar(),
+          requiredRingCount: scalar(),
+          vertexCount: scalar(),
+          requiredVertexCount: scalar(),
+          overflow: scalar(),
+          complete: scalar()
+        }
+      },
+      status: {
+        complete: scalar(),
+        labeling: {complete: scalar(), invalidCount: scalar()},
+        deduplication: {
+          candidateOverflow: scalar(),
+          iterationCount: scalar(),
+          converged: scalar(),
+          iterationLimitReached: scalar(),
+          complete: scalar(),
+          invalidCount: scalar()
+        }
+      }
+    }
+  };
+}
+
+for (const [name, extraDetectorRows] of [
+  ['four tiles and eight explicit and detector slots with stage status', 0],
+  ['total prompt slots above the maximum', 1]
+] as const) {
+  add('addTinyCLIPPromptExtractionRecipe', name, context => {
+    const {device, graph, view} = context;
+    const polygonParameters = new GPUParameterBuffer(device, {
+      id: 'tinyclip-polygon-parameters',
+      format: 'float32',
+      length: raster.GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH
+    });
+    const props = makeTinyCLIPPromptAuditProps(view, polygonParameters, extraDetectorRows);
+    context.declare(raster.addTinyCLIPPromptExtractionRecipe, graph, props);
+  });
+}
+for (const snapshotCertificate of [true, false]) {
+  add(
+    'addPhysarumTrailNetworkRecipe',
+    snapshotCertificate ? 'maximum grid with snapshot certificate' : 'executed-step evidence',
+    context => {
+      const {device, graph, view} = context;
+      const sideLength = snapshotCertificate ? 512 : 16;
+      const grid = {...GRID, width: sideLength, height: sideLength};
+      const cellCount = grid.width * grid.height;
+      const edgeCapacity = 4 * cellCount;
+      const scalar = (name: string) => view('uint32', 1, name);
+      const compactStatus = (name: string) => ({
+        count: scalar(`${name}-count`),
+        requiredCount: scalar(`${name}-required-count`),
+        overflow: scalar(`${name}-overflow`)
+      });
+      const parameters = new GPUParameterBuffer(device, {
+        id: 'trail-network-parameters',
+        format: 'float32',
+        length: raster.getGPURasterSkeletonNetworkParameterValues({grid}).length
+      });
+      context.declare(raster.addPhysarumTrailNetworkRecipe, graph, {
+        grid,
+        input: {
+          id: 'trail',
+          format: 'float32',
+          storage: {kind: 'buffer', values: view('float32', cellCount, 'trail')},
+          validity: view('uint32', cellCount, 'trail-validity')
+        },
+        inputStatus: {
+          iterationCount: scalar('simulation-iterations'),
+          iterationLimitReached: scalar('simulation-limit'),
+          invalidCount: scalar('simulation-invalid-count'),
+          ...(snapshotCertificate ? {complete: scalar('snapshot-certificate')} : {})
+        },
+        threshold: view('float32', 1, 'trail-threshold'),
+        parameters,
+        minimumSpurLength: 2,
+        maximumThinningIterations: snapshotCertificate
+          ? raster.GPU_RASTER_SKELETON_NETWORK_MAXIMUM_THINNING_ITERATIONS
+          : 4,
+        maximumIterations: snapshotCertificate
+          ? raster.GPU_RASTER_SKELETON_NETWORK_MAXIMUM_ITERATIONS
+          : 4,
+        output: {
+          nodes: {
+            positions: view('float32x2', cellCount, 'positions'),
+            status: compactStatus('node')
+          },
+          edges: {
+            endpoints: view('uint32x2', edgeCapacity, 'endpoints'),
+            polylineOffsets: view('uint32', edgeCapacity + 1, 'offsets'),
+            vertices: view('float32x2', 8 * cellCount, 'vertices'),
+            lengths: view('float32', edgeCapacity, 'lengths'),
+            sourceFeatureRows: view('uint32', edgeCapacity, 'source-cells'),
+            endAttachmentCells: view('uint32', edgeCapacity, 'end-cells'),
+            status: {
+              ...compactStatus('edge'),
+              vertexCount: scalar('vertex-count'),
+              requiredVertexCount: scalar('required-vertex-count')
+            }
+          },
+          status: {
+            complete: scalar('complete'),
+            approximation: scalar('approximation'),
+            converged: scalar('converged'),
+            iterationCount: scalar('iteration-count'),
+            iterationLimitReached: scalar('iteration-limit')
+          }
+        }
+      });
+    }
+  );
+}
+
 export const EXPANSION_RECIPE_CASES: readonly KernelAuditCase[] = cases;

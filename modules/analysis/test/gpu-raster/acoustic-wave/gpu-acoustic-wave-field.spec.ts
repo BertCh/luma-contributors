@@ -295,6 +295,98 @@ function expectReference(
   expect(actual.elapsedStepCount).toBe(expected.elapsedStepCount);
 }
 
+it('preserves the two-dimensional pressure, velocity and receiver words', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createWaveFixture(device, {
+    width: 2,
+    height: 2,
+    timeStep: 0.5,
+    minimumSoundSpeed: 1,
+    maximumSoundSpeed: 1,
+    maximumFrequency: 1 / 16,
+    stepCount: 1,
+    spongeWidth: 0,
+    speed: new Float32Array(4).fill(1),
+    initialPressure: new Float32Array([1, 0, 0, 0]),
+    sources: {cells: [3], samples: new Float32Array([0.125])},
+    receivers: [1, 0, 3]
+  });
+  try {
+    await fixture.submit();
+    const result = await fixture.read();
+    const words = (values: readonly number[]) => [...new Uint32Array(Float32Array.from(values).buffer)];
+    // Two 1/2 outgoing velocities remove 1/2 at the corner and deliver 1/4 to each
+    // neighbor. The diagonal cell receives only its 1/8 source increment.
+    expect(words(result.pressure)).toEqual([0x3f000000, 0x3e800000, 0x3e800000, 0x3e000000]);
+    expect(words(result.particleVelocity)).toEqual([0x3f000000, 0x3f000000, 0, 0, 0, 0, 0, 0]);
+    expect(words(result.samples.slice(0, 3))).toEqual([0x3e800000, 0x3f000000, 0x3e000000]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('preserves two-step anisotropic raster words with sponge drag and cancellation', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const width = 5;
+  const height = 5;
+  const cellCount = width * height;
+  const center = 2 * width + 2;
+  const east = center + 1;
+  const west = center - 1;
+  const north = center - width;
+  const rigidWall = new Uint32Array(cellCount).fill(1);
+  for (const cell of [0, center, east, west, north]) rigidWall[cell] = 0;
+  const initialPressure = new Float32Array(cellCount);
+  initialPressure[0] = 121;
+  const initialVelocity = new Float32Array(2 * cellCount);
+  initialVelocity[2 * center] = 2 ** 25;
+  initialVelocity[2 * west] = 1;
+  initialVelocity[2 * north + 1] = 2 ** 26;
+  const fixture = createWaveFixture(device, {
+    width,
+    height,
+    affine: [1, 0, 0, 0, 2, 0],
+    timeStep: 0.5,
+    minimumSoundSpeed: 1,
+    maximumSoundSpeed: 1,
+    maximumFrequency: 1 / 32,
+    stepCount: 2,
+    spongeWidth: 1,
+    speed: new Float32Array(cellCount).fill(1),
+    rigidWall,
+    initialPressure,
+    initialVelocity,
+    receivers: [center, 0]
+  });
+  try {
+    await fixture.submit();
+    const result = await fixture.read();
+    // The pre-volume stencil's first compensated divergence is -1/2. Its second is
+    // -3 * 2^20 - 1/4. The isolated corner applies drag 3/8, giving 121 → 55 → 25.
+    const pressureWords = new Uint32Array(cellCount);
+    pressureWords[0] = 0x41c80000;
+    pressureWords[center] = 0x4a400003;
+    pressureWords[east] = 0x4be00000;
+    pressureWords[west] = 0xbf400000;
+    pressureWords[north] = 0xcbf80000;
+    const velocityWords = new Uint32Array(2 * cellCount);
+    velocityWords[2 * center] = 0x4bc00000;
+    velocityWords[2 * west] = 0x3f000000;
+    velocityWords[2 * north + 1] = 0x4c700000;
+    const words = (values: readonly number[]) => new Uint32Array(Float32Array.from(values).buffer);
+    expect(result.status).toMatchObject({stepCount: 2, complete: 1, invalidCount: 0});
+    expect(words(result.pressure)).toEqual(pressureWords);
+    expect(words(result.particleVelocity)).toEqual(velocityWords);
+    expect(words(result.samples.slice(0, 4))).toEqual(
+      new Uint32Array([0x3f000000, 0x425c0000, 0x4a400003, 0x41c80000])
+    );
+  } finally {
+    fixture.destroy();
+  }
+});
+
 it('matches calibrated anisotropic staggered updates, rigid faces and waveform replay', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

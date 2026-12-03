@@ -360,22 +360,16 @@ export class ResidentScopeBinding {
   }
 
   getConsumerMask(scope: KeplerConsumerSelectionScope): GPUVector<'uint32'> {
-    const revision = this.scopes.currentRevision;
-    const mask = this.scopes.getConsumerMask(scope);
-    if (this.scopes.currentRevision !== revision) {
-      this.invalidateConsumers();
-      this.props.onUpdate();
-    }
-    return mask;
+    // This reader encodes the binding before reading its own mask. The new output does not
+    // change the population already encoded for the table, plots or any other reader.
+    return this.scopes.getConsumerMask(scope);
   }
 
   removeConsumerMask(id: string): void {
     const revision = this.scopes.currentRevision;
     this.scopes.removeConsumerMask(id);
-    if (this.scopes.currentRevision !== revision) {
-      this.invalidateConsumers();
-      this.props.onUpdate();
-    }
+    // Retire the output after submitted work finishes, without changing the population revision.
+    if (this.scopes.currentRevision !== revision) this.collectRetired();
   }
 
   setLayers(layers: readonly KeplerSelectionLayer[], nativeLayers?: readonly unknown[]): void {

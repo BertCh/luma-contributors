@@ -29,6 +29,7 @@ export type KeplerRasterLayerLike = {
   type: string;
   config?: {label?: string; isVisible?: boolean};
   _loadedTiles?: readonly (KeplerLoadedRasterTile | null | undefined)[];
+  onViewportLoad?(tiles: readonly (KeplerLoadedRasterTile | null | undefined)[]): void;
 };
 
 type LiveEntry = {
@@ -56,6 +57,8 @@ export type RasterLiveSnapshot = Readonly<{
  */
 export class RasterLiveController {
   private readonly entries = new Map<string, LiveEntry>();
+  private readonly sourceListeners = new Set<() => void>();
+  private readonly observedLayers = new WeakSet<KeplerRasterLayerLike>();
 
   constructor(
     private readonly options: {
@@ -182,6 +185,29 @@ export class RasterLiveController {
 
   getSource(layerId: string): NumericRasterSource | undefined {
     return this.refreshSource(layerId);
+  }
+
+  getSourceRevision(layerId: string): string | undefined {
+    const layer = this.options.getLayers().find(candidate => candidate.id === layerId);
+    if (layer?.type === 'rasterTile') return getKeplerTileSignature(layer._loadedTiles ?? []);
+    return undefined;
+  }
+
+  subscribeSourceRevisions(listener: () => void): () => void {
+    this.sourceListeners.add(listener);
+    return () => this.sourceListeners.delete(listener);
+  }
+
+  observeViewportLoads(): void {
+    for (const layer of this.options.getLayers()) {
+      const onViewportLoad = layer.onViewportLoad;
+      if (layer.type !== 'rasterTile' || !onViewportLoad || this.observedLayers.has(layer)) continue;
+      this.observedLayers.add(layer);
+      layer.onViewportLoad = tiles => {
+        onViewportLoad.call(layer, tiles);
+        queueMicrotask(() => this.sourceListeners.forEach(listener => listener()));
+      };
+    }
   }
 
   identify(

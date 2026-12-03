@@ -140,7 +140,7 @@ export class GPUImageObjectDetection implements GPUCommandNodeProducer {
 export function resolveObjectDetectionGrid(
   id: string,
   grid: GPURasterMetadata,
-  topology: ImageObjectDetectionTopology,
+  topology: Pick<ImageObjectDetectionTopology, 'inputSize'>,
   spatialContext: GPUSpatialContext
 ) {
   validateRequirement(

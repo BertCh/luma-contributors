@@ -24,3 +24,12 @@ export type {
   GPUTiledInferenceTile,
   GPUTiledInferenceWindow
 } from './tiled-inference-parameters';
+export {TiledInferenceViewportCache} from './tiled-inference-viewport-cache';
+export type {
+  TiledInferenceViewport,
+  TiledInferenceViewportCacheLevel,
+  TiledInferenceViewportCacheProps,
+  TiledInferenceViewportPublication,
+  TiledInferenceViewportRequest,
+  TiledInferenceViewportValue
+} from './tiled-inference-viewport-cache';

@@ -15,11 +15,11 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getRasterGridWGSL} from '../../raster-analysis/cost-distance/raster-grid-utils';
 import {
-  createRasterIterationFinalizeNode,
-  createRasterGatedLoopNodes,
-  createRasterIterationResetNode,
-  createRasterIterationState
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  createIterationFinalizeNode,
+  createGatedLoopNodes,
+  createIterationResetNode,
+  createIterationState
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {TERRAIN_FLOW_MAXIMUM_WALK_LENGTH, type TerrainFlowGrid} from './terrain-flow-passes';
 
 const OPERATION = 'GPUTerrainFlow';
@@ -299,7 +299,7 @@ export function createTerrainFlowRoutingAccumulationNodes<Parameters>(
   }
 ): GPUCommandNode<Parameters>[] {
   const cellCount = props.width * props.height;
-  const state = createRasterIterationState(graph, `${props.id}-accumulate`, OPERATION, cellCount);
+  const state = createIterationState(graph, `${props.id}-accumulate`, OPERATION, cellCount);
   const routing = createTransientView(
     graph,
     `${props.id}-routing-records`,
@@ -337,7 +337,7 @@ ${getFlowFractionWGSL(props.routing, includeCompute)}`;
       type: 'u32',
       value: '0xffffffffu'
     }),
-    createRasterIterationResetNode<Parameters>(graph, {
+    createIterationResetNode<Parameters>(graph, {
       id: `${props.id}-accumulate-reset`,
       operation: OPERATION,
       state
@@ -418,7 +418,7 @@ fn tryFinalize(cell: u32) -> bool {
     ${markChangedWGSL}
   }`;
   nodes.push(
-    ...createRasterGatedLoopNodes<Parameters>(graph, {
+    ...createGatedLoopNodes<Parameters>(graph, {
       id: `${props.id}-accumulate-round`,
       gateId: `${props.id}-accumulate-gate`,
       operation: OPERATION,
@@ -440,7 +440,7 @@ fn tryFinalize(cell: u32) -> bool {
   );
   if (props.converged || props.iterationCount) {
     nodes.push(
-      createRasterIterationFinalizeNode<Parameters>(graph, {
+      createIterationFinalizeNode<Parameters>(graph, {
         id: `${props.id}-accumulate-finalize`,
         operation: OPERATION,
         state,

@@ -17,8 +17,13 @@ import {
   GPURasterSimilarityRegistration,
   type GPURasterSimilarityRegistrationProps,
   MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION,
+  MAXIMUM_SIMILARITY_REGISTRATION_PYRAMID_LEVELS,
   MAXIMUM_SIMILARITY_REGISTRATION_TILE_COUNT,
   SIMILARITY_REGISTRATION_PARAMETER_COUNT,
+  GPURasterMaskWarp,
+  type GPURasterMaskWarpProps,
+  MAXIMUM_RASTER_MASK_WARP_AXIS,
+  type RasterMaskWarpSampling,
   GPURasterSpectralFilter,
   GPURasterRegionGraph,
   GPURasterSpectralUnmixing,
@@ -44,6 +49,46 @@ import {
   addRasterRegionGraphTiles
 } from '@luma-contributors/analysis/raster-analysis';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+
+function makeRasterMaskWarpAuditProps(
+  {view}: KernelAuditContext,
+  sampling: RasterMaskWarpSampling,
+  grid = {width: MAXIMUM_RASTER_MASK_WARP_AXIS, height: 2}
+): GPURasterMaskWarpProps {
+  const pixelCount = grid.width * grid.height;
+  const inputValidity = view('uint32', pixelCount);
+  const input =
+    sampling === 'nearest'
+      ? ({
+          id: 'instance-ids',
+          format: 'uint32',
+          storage: {kind: 'buffer', values: view('uint32', pixelCount)},
+          validity: inputValidity,
+          noDataValue: 0xffffffff
+        } as const)
+      : ({
+          id: 'probabilities',
+          format: 'float32',
+          storage: {kind: 'buffer', values: view('float32', pixelCount)},
+          validity: inputValidity
+        } as const);
+  return {
+    grid,
+    input,
+    flow: {u: view('float32', pixelCount), v: view('float32', pixelCount)},
+    visibility: view('uint32', pixelCount),
+    flowValidity: view('uint32', pixelCount),
+    inputComplete: view('uint32', 1),
+    flowComplete: view('uint32', 1),
+    sampling,
+    output: {
+      values: view(input.format, pixelCount),
+      validity: view('uint32', pixelCount),
+      coverage: view('uint32', pixelCount),
+      status: {complete: view('uint32', 1), unresolvedCount: view('uint32', 1)}
+    }
+  };
+}
 
 function makeSpectralFitAuditStatus(view: KernelAuditContext['view']) {
   return {
@@ -133,7 +178,8 @@ function makeSimilarityRegistrationAuditProps(
   {
     width = MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION,
     tileWidth = MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION,
-    tileCount = MAXIMUM_SIMILARITY_REGISTRATION_TILE_COUNT
+    tileCount = MAXIMUM_SIMILARITY_REGISTRATION_TILE_COUNT,
+    maximumPyramidLevels = 1
   } = {}
 ): GPURasterSimilarityRegistrationProps {
   const height = MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION;
@@ -149,6 +195,7 @@ function makeSimilarityRegistrationAuditProps(
     reference: band('reference'),
     moving: band('moving'),
     parameters: view('float32', SIMILARITY_REGISTRATION_PARAMETER_COUNT),
+    ...(maximumPyramidLevels > 1 ? {maximumPyramidLevels} : {}),
     tiles: Array.from({length: tileCount}, (_, index) => ({
       id: `tile-${index}`,
       column: 0,
@@ -168,7 +215,16 @@ function makeSimilarityRegistrationAuditProps(
         residualError: view('float32', tileCount),
         validity: view('uint32', tileCount)
       },
-      status: {approximation: view('uint32', 1), unresolvedCount: view('uint32', 1)}
+      status: {
+        approximation: view('uint32', 1),
+        unresolvedCount: view('uint32', 1),
+        ...(maximumPyramidLevels > 1
+          ? {
+              converged: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1)
+            }
+          : {})
+      }
     }
   };
 }
@@ -479,7 +535,36 @@ export const COVERAGE_RASTER_KERNEL_CASES: KernelAuditCase[] = [
   },
   ...(
     [
+      [
+        'maximum Gaussian pyramid depth and tile count',
+        {
+          width: MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION,
+          maximumPyramidLevels: MAXIMUM_SIMILARITY_REGISTRATION_PYRAMID_LEVELS
+        }
+      ],
+      ['widest Gaussian pyramid aspect ratio', {width: 64, maximumPyramidLevels: 2}]
+    ] as const
+  ).map(
+    ([name, {width, maximumPyramidLevels}]): KernelAuditCase => ({
+      exportName: 'GPURasterSimilarityRegistration',
+      name,
+      build: context => {
+        const props = makeSimilarityRegistrationAuditProps(context, {
+          width,
+          tileWidth: width,
+          maximumPyramidLevels
+        });
+        context.graph.add(new GPURasterSimilarityRegistration(props));
+      }
+    })
+  ),
+  ...(
+    [
       ['grid width above the maximum', {width: 1024}],
+      [
+        'pyramid depth above the short-side maximum',
+        {width: 32, tileWidth: 32, maximumPyramidLevels: 2}
+      ],
       ['tile width is not a power of two', {tileWidth: 48}],
       ['tile count above the maximum', {tileCount: 17}]
     ] as const
@@ -490,6 +575,31 @@ export const COVERAGE_RASTER_KERNEL_CASES: KernelAuditCase[] = [
       build: context => {
         const props = makeSimilarityRegistrationAuditProps(context, options);
         context.construct(GPURasterSimilarityRegistration, props);
+      }
+    })
+  ),
+  ...(['nearest', 'bilinear'] as const).map(
+    (sampling): KernelAuditCase => ({
+      exportName: 'GPURasterMaskWarp',
+      name: `maximum grid with all optional ports (${sampling})`,
+      build: context => {
+        context.graph.add(new GPURasterMaskWarp(makeRasterMaskWarpAuditProps(context, sampling)));
+      }
+    })
+  ),
+  ...(
+    [
+      ['grid width above the maximum', {width: MAXIMUM_RASTER_MASK_WARP_AXIS + 1, height: 1}],
+      ['grid height above the maximum', {width: 1, height: MAXIMUM_RASTER_MASK_WARP_AXIS + 1}],
+      ['grid pixel count above the maximum', {width: MAXIMUM_RASTER_MASK_WARP_AXIS, height: 3}]
+    ] as const
+  ).map(
+    ([name, grid]): KernelAuditCase => ({
+      exportName: 'GPURasterMaskWarp',
+      name,
+      build: context => {
+        const props = makeRasterMaskWarpAuditProps(context, 'nearest', {width: 1, height: 1});
+        context.construct(GPURasterMaskWarp, {...props, grid});
       }
     })
   ),

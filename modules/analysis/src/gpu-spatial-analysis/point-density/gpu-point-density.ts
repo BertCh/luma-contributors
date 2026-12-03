@@ -80,6 +80,10 @@ import {
 } from './density-point-passes';
 import {createPointDensityTiles} from './point-density-tiles';
 import {
+  createPointDensityWideResultNode,
+  hasWidePointDensityBounds
+} from './point-density-rectangular-route';
+import {
   createDensityScalarScratch,
   getDensityWeightKeySpans,
   validateDensityPointScratch
@@ -148,23 +152,21 @@ const POINT_DENSITY_GROUPED_SUM_MAXIMUM_BLOCK_ROWS = 0xffffff00;
 /** Bounds the declared work and largest partial binding without building a graph. */
 function getPointDensityGroupedSumBounds(
   cells: number,
-  weightChunkLengths: readonly number[],
+  spanLengths: readonly number[],
   byteLimit: number,
   tiles?: {count: number; rows: number}
 ): {commands: number; scratchBytes: number} {
-  // Untiled hex keys are packed, so the reducer follows the weight chunks. Tiled keys
-  // and weights share a boundary, including the padded tail.
   const chunkCount =
-    tiles?.count ?? weightChunkLengths.reduce((count, length) => count + Number(length > 0), 0);
+    tiles?.count ?? spanLengths.reduce((count, length) => count + Number(length > 0), 0);
   // The reducer can grow row blocks to reuse fewer columns. Short chunks take one block.
   const blockCount = tiles
     ? tiles.count * Math.ceil(tiles.rows / POINT_DENSITY_GROUPED_SUM_MINIMUM_BLOCK_ROWS)
-    : weightChunkLengths.reduce(
+    : spanLengths.reduce(
         (count, length) => count + Math.ceil(length / POINT_DENSITY_GROUPED_SUM_MINIMUM_BLOCK_ROWS),
         0
       );
   const largestChunk =
-    tiles?.rows ?? weightChunkLengths.reduce((largest, length) => Math.max(largest, length), 0);
+    tiles?.rows ?? spanLengths.reduce((largest, length) => Math.max(largest, length), 0);
   // Any feasible cell buffer fits a full column. A chunk needing two columns in
   // one pass itself requires a binding large enough for two columns at the key cap.
   const partitionCells = Math.min(cells, POINT_DENSITY_GROUPED_SUM_MAXIMUM_PARTITION_CELLS);
@@ -182,6 +184,28 @@ function getPointDensityGroupedSumBounds(
       Math.min(blockCount, Math.floor(Math.min(byteLimit, targetBytes) / columnBytes)) * columnBytes
     )
   };
+}
+
+/** Lengths between successive distinct position or weight boundaries. Packed keys follow weights. */
+function getPointDensityGroupedSumSpans(
+  weightChunkLengths: readonly number[],
+  keyChunkLengths?: readonly number[]
+): readonly number[] {
+  if (!keyChunkLengths) return weightChunkLengths;
+  const boundaries = new Set<number>();
+  for (const chunkLengths of [keyChunkLengths, weightChunkLengths]) {
+    let boundary = 0;
+    for (const length of chunkLengths) {
+      boundary += length;
+      if (length > 0) boundaries.add(boundary);
+    }
+  }
+  let previous = 0;
+  return [...boundaries].sort((first, second) => first - second).map(boundary => {
+    const length = boundary - previous;
+    previous = boundary;
+    return length;
+  });
 }
 
 /** Selects the sum implementation: `'auto'` is the deterministic fixed-point `'workgroup'` path. */
@@ -355,7 +379,8 @@ export type GPUPointDensityProps<
    * Weighted sum accumulation. Defaults to `'auto'`, which selects the deterministic
    * `'workgroup'` fixed-point path, which supports at most
    * {@link GPU_POINT_DENSITY_MAXIMUM_FIXED_POINT_CELL_COUNT} cells. `'atomic'` selects the
-   * published float reducer for the chosen binning. Ignored without `weights`.
+   * published float reducer for the chosen binning. Wide rectangular frames use the published
+   * fixed-order group reducer over the package's exact keys. Ignored without `weights`.
    */
   sumAccumulation?: GPUPointDensitySumAccumulation;
   /** Field statistic. Defaults to `'count'`. `'sum'` and `'mean'` require `weights`. */
@@ -384,6 +409,8 @@ export type GPUPointDensityExecutionShape = {
   positionChunkLengths?: readonly number[];
   weightChunkLengths?: readonly number[];
   boundsView?: boolean;
+  /** Literal bounds, used to plan the exact-key route for extreme rectangular bounds. */
+  bounds?: readonly [number, number, number, number];
 };
 
 const CONSTRUCTION_FIELDS = [
@@ -438,7 +465,9 @@ type PointDensityConstructionSnapshot<
  * intensity per unit area with a bandwidth in ground units, selectable kernels and edge correction,
  * use {@link GPUKernelDensity}.
  *
- * Square grids reuse `GPUGridBinning` and `GPUGridAggregation`; hexagons use one keys kernel and
+ * Ordinary rectangular grids reuse `GPUGridBinning` and `GPUGridAggregation`. At float32 endpoint
+ * magnitudes of at least 2^125, rectangular counts and sums use the same exact edge keys.
+ * GPU-resident bounds select the result on each frame. Hexagons also use a keys kernel and
  * `GPUGroupAggregation`. `GPUConvolution`, `GPUReduction`, `GPUHistogram`, and
  * `GPURasterBufferToTexture` are reused unchanged. Positions and weights accept chunked
  * vectors, including different chunk boundaries. Per-chunk row offsets preserve alignment;
@@ -565,16 +594,33 @@ export class GPUPointDensity<
     );
     const positionChunks = shape.positionChunkLengths ?? [shape.pointCount];
     const weightChunks = shape.weighted ? (shape.weightChunkLengths ?? [shape.pointCount]) : [];
+    const usesRectangularKeys =
+      binning === 'grid' &&
+      (shape.boundsView || (shape.bounds && hasWidePointDensityBounds(shape.bounds)));
     const tiles = tiled
       ? {count: Math.ceil(shape.pointCount / tileRows), rows: tileRows}
       : undefined;
     const groupedSumBounds =
-      needsSums && binning === 'hexagon' && accumulation === 'atomic'
-        ? getPointDensityGroupedSumBounds(cells, weightChunks, byteLimit, tiles)
+      needsSums && accumulation === 'atomic' && (binning === 'hexagon' || usesRectangularKeys)
+        ? getPointDensityGroupedSumBounds(
+            cells,
+            getPointDensityGroupedSumSpans(
+              weightChunks,
+              usesRectangularKeys && !shape.masked && !tiled ? positionChunks : undefined
+            ),
+            byteLimit,
+            tiles
+          )
         : undefined;
     const commands =
       POINT_DENSITY_PRIMITIVE_COMMAND_NODE_ALLOWANCE +
-      Number(Boolean(shape.boundsView) && binning === 'grid') +
+      Number(
+        binning === 'grid' &&
+          !shape.boundsView &&
+          shape.bounds !== undefined &&
+          !usesRectangularKeys &&
+          needsPointDensityBoundsView(shape.bounds)
+      ) +
       8 * (positionChunks.length + weightChunks.length) +
       POINT_DENSITY_TILE_COMMAND_NODE_ALLOWANCE * (tiles?.count ?? 0) +
       (groupedSumBounds?.commands ?? 0);
@@ -686,7 +732,7 @@ export class GPUPointDensity<
             ? shape.pointCount * 4
             : shape.masked
               ? shape.pointCount * 8
-              : needsSums && accumulation === 'workgroup'
+              : usesRectangularKeys || (needsSums && accumulation === 'workgroup')
                 ? Math.max(0, ...positionChunks) * 4
                 : 0,
         Math.max(
@@ -709,8 +755,8 @@ export class GPUPointDensity<
       [
         accumulation === 'workgroup'
           ? 'Deterministic fixed-point sums; contributions below the shared quantization unit may round to zero.'
-          : binning === 'hexagon'
-            ? 'Fixed-order float32 grouped sums.'
+          : binning === 'hexagon' || usesRectangularKeys
+            ? 'Fixed-order float32 grouped sums for keyed frames.'
             : 'Schedule-dependent float32 atomic sums.'
       ]
     );
@@ -826,18 +872,30 @@ export class GPUPointDensity<
           rows: this.scratchTileSize
         }
       : undefined;
+    const usesRectangularKeys =
+      this.binning === 'grid' &&
+      (!Array.isArray(props.bounds) || hasWidePointDensityBounds(props.bounds));
     const groupedSumBounds =
-      needsSums && this.binning === 'hexagon' && this.sumAccumulation === 'atomic'
+      needsSums &&
+      this.sumAccumulation === 'atomic' &&
+      (this.binning === 'hexagon' || usesRectangularKeys)
         ? getPointDensityGroupedSumBounds(
             this.cellCount,
-            weightChunks.map(chunk => chunk.length),
+            getPointDensityGroupedSumSpans(
+              weightChunks.map(chunk => chunk.length),
+              usesRectangularKeys && !mask && !tiles
+                ? positionChunks.map(chunk => chunk.length)
+                : undefined
+            ),
             scratchByteLimit,
             tiles
           )
         : undefined;
     this.estimatedCommandNodeCount =
       POINT_DENSITY_PRIMITIVE_COMMAND_NODE_ALLOWANCE +
-      Number(this.binning === 'grid' && needsPointDensityBoundsView(props.bounds)) +
+      Number(
+        this.binning === 'grid' && !usesRectangularKeys && needsPointDensityBoundsView(props.bounds)
+      ) +
       8 * (positionChunks.length + weightChunks.length) +
       POINT_DENSITY_TILE_COMMAND_NODE_ALLOWANCE * (tiles?.count ?? 0) +
       (groupedSumBounds?.commands ?? 0);
@@ -1030,6 +1088,12 @@ export class GPUPointDensity<
     let weights: GraphDataView<'float32'> | GraphVectorView<'float32'> | undefined = props.weights;
     let mask = props.mask;
     let output = callerOutput;
+    const boundsView = Array.isArray(props.bounds) ? undefined : (props.bounds as GraphDataView);
+    const wideLiteral =
+      this.binning === 'grid' &&
+      Array.isArray(props.bounds) &&
+      hasWidePointDensityBounds(props.bounds);
+    const usesRectangularKeys = this.binning === 'grid' && (wideLiteral || Boolean(boundsView));
     validateDensityViewBindings(
       graph,
       id,
@@ -1037,7 +1101,7 @@ export class GPUPointDensity<
         ['positions', positions],
         ['weights', weights],
         ['mask', mask],
-        ['bounds', Array.isArray(props.bounds) ? undefined : (props.bounds as GraphDataView)],
+        ['bounds', boundsView],
         [
           'hexagonRadius',
           typeof props.hexagonRadius === 'object' ? props.hexagonRadius : undefined
@@ -1059,7 +1123,8 @@ export class GPUPointDensity<
       Boolean(output.sums),
       Boolean(output.means)
     );
-    const usesGroupedSums = needsSums && this.binning === 'hexagon' && sumAccumulation === 'atomic';
+    const usesGroupedSums =
+      needsSums && sumAccumulation === 'atomic' && (this.binning === 'hexagon' || usesRectangularKeys);
     validateDensityScratchBindings(graph, id, [['grid scratch', cellCount * 4]]);
     if (output.histogram || output.extent) {
       validateDensityScratchBindings(graph, id, [['extent scratch', 8]]);
@@ -1085,7 +1150,7 @@ export class GPUPointDensity<
       );
     } else if (this.binning === 'hexagon') {
       validateDensityScratchBindings(graph, id, [['point key scratch', positions.length * 4]]);
-    } else if (needsSums && sumAccumulation === 'workgroup') {
+    } else if (usesRectangularKeys || (needsSums && sumAccumulation === 'workgroup')) {
       validateDensityPointScratch(graph, id, positions, 4);
     }
     if (mask && this.binning === 'grid' && !this.usesTiledScratch) {
@@ -1113,7 +1178,6 @@ export class GPUPointDensity<
         `smoothing must fit device limits: ${support.reason ?? ''}`
       );
     }
-    const boundsView = Array.isArray(props.bounds) ? undefined : (props.bounds as GraphDataView);
     const radiusView = typeof props.hexagonRadius === 'object' ? props.hexagonRadius : undefined;
     validateGraphViewsBelongToGraph(id, graph, [
       positions,
@@ -1163,14 +1227,15 @@ export class GPUPointDensity<
       weights = pointTiles.weights;
       mask = undefined;
     }
-    let bounds: GPUGridBinningBounds =
-      boundsView && boundsView.format === 'float32'
+    const vectorBounds = boundsView &&
+      (boundsView.format === 'float32'
         ? graph.createDataView(boundsView.buffer, {
             format: 'float32x4',
             length: 1,
             byteOffset: boundsView.byteOffset
           })
-        : (props.bounds as GPUGridBinningBounds);
+        : (boundsView as GraphDataView<'float32x4'>));
+    let bounds: GPUGridBinningBounds = vectorBounds ?? (props.bounds as GPUGridBinningBounds);
     const counts =
       output.counts ?? createTransientView(graph, `${id}-counts-scratch`, 'uint32', cellCount);
     const sums = needsSums
@@ -1186,7 +1251,7 @@ export class GPUPointDensity<
         : undefined);
 
     const nodes: GPUCommandNode<Parameters>[] = [...(pointTiles?.nodes ?? [])];
-    if (this.binning === 'grid' && needsPointDensityBoundsView(props.bounds)) {
+    if (this.binning === 'grid' && !wideLiteral && needsPointDensityBoundsView(props.bounds)) {
       const literalBounds = props.bounds as readonly number[];
       const boundsValues = createTransientView(graph, `${id}-grid-bounds`, 'float32x4', 1);
       nodes.push(
@@ -1294,17 +1359,17 @@ export class GPUPointDensity<
         }
         gridPositions = maskedPositions;
       }
-      nodes.push(
-        ...new GPUGridBinning({
-          id: `${id}-counts`,
-          positions: gridPositions,
-          output: counts,
-          gridSize,
-          bounds
-        }).getCommandNodes(graph)
-      );
-      if (sums && weights) {
-        if (sumAccumulation === 'atomic') {
+      if (!wideLiteral) {
+        nodes.push(
+          ...new GPUGridBinning({
+            id: `${id}-counts`,
+            positions: gridPositions,
+            output: counts,
+            gridSize,
+            bounds
+          }).getCommandNodes(graph)
+        );
+        if (sums && weights && sumAccumulation === 'atomic') {
           nodes.push(
             ...new GPUGridAggregation({
               id: `${id}-sums`,
@@ -1316,38 +1381,77 @@ export class GPUPointDensity<
               bounds
             }).getCommandNodes(graph)
           );
-        } else {
-          const keys = createDensityScalarScratch(
-            graph,
-            `${id}-grid-keys`,
-            gridPositions,
-            'uint32'
+        }
+      }
+      if (usesRectangularKeys || (sums && weights && sumAccumulation === 'workgroup')) {
+        const keys = createDensityScalarScratch(graph, `${id}-grid-keys`, gridPositions, 'uint32');
+        const keyChunks = getGraphViewChunks(keys);
+        for (const [chunkIndex, chunk] of getGraphViewChunks(gridPositions).entries()) {
+          if (chunk.length === 0) continue;
+          nodes.push(
+            createPointDensityGridKeysNode(graph, {
+              id: `${id}-sums-grid-keys-${chunkIndex}`,
+              positions: chunk,
+              keys: keyChunks[chunkIndex],
+              keyStart: 0,
+              gridSize,
+              bounds
+            })
           );
-          const keyChunks = getGraphViewChunks(keys);
-          for (const [chunkIndex, chunk] of getGraphViewChunks(gridPositions).entries()) {
-            if (chunk.length > 0) {
+        }
+        if (usesRectangularKeys) {
+          const keyedCounts = vectorBounds
+            ? createTransientView(graph, `${id}-keyed-counts`, 'uint32', cellCount)
+            : counts;
+          nodes.push(
+            ...new GPUGroupAggregation({
+              id: `${id}-count-grid-keys`,
+              keys,
+              output: keyedCounts
+            }).getCommandNodes(graph)
+          );
+          if (vectorBounds) {
+            nodes.push(
+              createPointDensityWideResultNode(graph, {
+                id: `${id}-publish-wide-counts`,
+                bounds: vectorBounds,
+                keyed: keyedCounts,
+                output: counts
+              })
+            );
+          }
+        }
+        if (sums && weights) {
+          if (sumAccumulation === 'workgroup') {
+            nodes.push(
+              ...createWorkgroupSumNodes(graph, `${id}-sums`, weights, keys, sums, props.positions.length)
+            );
+          } else {
+            const keyedSums = vectorBounds
+              ? createTransientView(graph, `${id}-keyed-sums`, 'float32', cellCount)
+              : sums;
+            const {maxBufferSize, maxStorageBufferBindingSize} = graph.device.limits;
+            nodes.push(
+              ...new GPUGroupAggregation({
+                id: `${id}-sum-grid-keys`,
+                keys,
+                values: weights,
+                output: keyedSums,
+                operation: 'sum',
+                maxReductionScratchBytes: Math.min(maxBufferSize, maxStorageBufferBindingSize)
+              }).getCommandNodes(graph)
+            );
+            if (vectorBounds) {
               nodes.push(
-                createPointDensityGridKeysNode(graph, {
-                  id: `${id}-sums-grid-keys-${chunkIndex}`,
-                  positions: chunk,
-                  keys: keyChunks[chunkIndex],
-                  keyStart: 0,
-                  gridSize,
-                  bounds
+                createPointDensityWideResultNode(graph, {
+                  id: `${id}-publish-wide-sums`,
+                  bounds: vectorBounds,
+                  keyed: keyedSums,
+                  output: sums
                 })
               );
             }
           }
-          nodes.push(
-            ...createWorkgroupSumNodes(
-              graph,
-              `${id}-sums`,
-              weights,
-              keys,
-              sums,
-              props.positions.length
-            )
-          );
         }
       }
     }

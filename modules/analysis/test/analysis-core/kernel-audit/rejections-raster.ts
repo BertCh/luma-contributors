@@ -3,11 +3,49 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {CROWD_SIMULATION_AUDIT_REJECTIONS} from '../../gpu-raster/crowd-simulation/crowd-simulation-kernel-audit';
+import {RASTER_QUALITY_MASK_AUDIT_REJECTIONS} from '../../gpu-raster/quality-mask/raster-quality-mask-kernel-audit';
 import {RASTER_DIFFUSION_AUDIT_REJECTIONS} from '../../gpu-raster/raster-diffusion/raster-diffusion-kernel-audit';
 import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 
 /** Expected declaration refusals of the raster cases. */
 export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
+  {
+    exportName: 'GPURoadEndpointStitching',
+    name: 'retracing window above the maximum',
+    kind: 'binding',
+    limit: 262144,
+    rejects:
+      /^Error: road-endpoint-stitching tiles\[0\] retracing window cells must be an integer in \[1, 262144\]$/
+  },
+  {
+    exportName: 'GPURoadEndpointStitching',
+    name: 'packed affine shorter than the declared shape',
+    kind: 'binding',
+    limit: 10,
+    rejects: /^Error: road-endpoint-stitching parameters must have 10 rows$/
+  },
+  {
+    exportName: 'GPUDifferentiableFieldSampling',
+    name: 'queries above the maximum',
+    kind: 'dispatch',
+    limit: 1048576,
+    rejects:
+      /^Error: differentiable-field-sampling positions\.length must be an integer in \[1, 1048576\]$/
+  },
+  {
+    exportName: 'GPUFlowParameterInverse',
+    name: 'observations above the maximum',
+    kind: 'dispatch',
+    limit: 16384,
+    rejects: /^Error: flow-parameter-inverse positions\.length must be an integer in \[1, 16384\]$/
+  },
+  {
+    exportName: 'GPUFlowParameterInverse',
+    name: 'trials above the maximum',
+    kind: 'dispatch',
+    limit: 128,
+    rejects: /^Error: flow-parameter-inverse maximumIterations must be an integer in \[0, 128\]$/
+  },
   {
     exportName: 'GPUVariationalHyperbolicLCS',
     name: 'iteration budget above the maximum',
@@ -90,6 +128,20 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: image-feature-match maximumIterations must be an integer in \[1, 256\]$/
   },
   {
+    exportName: 'GPUDepthOdometry',
+    name: 'first grid width above the maximum',
+    kind: 'binding',
+    limit: 4096,
+    rejects: /^Error: depth-odometry first\.grid\.width must be an integer in \[1, 4096\]$/
+  },
+  {
+    exportName: 'GPUDepthOdometry',
+    name: 'match capacity above the maximum',
+    kind: 'binding',
+    limit: 4096,
+    rejects: /^Error: depth-odometry matches\.leftRows length must be an integer in \[1, 4096\]$/
+  },
+  {
     exportName: 'GPUImageHeightSurface',
     name: 'relative oblique with ground controls above the maximum',
     kind: 'binding',
@@ -103,6 +155,13 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     limit: 134217728,
     rejects:
       /^Error: image-skyline grid RGB scratch needs 134217984 bytes in one binding \(limit 134217728\); reduce grid dimensions$/
+  },
+  {
+    exportName: 'GPUVideoSegmentAnything2',
+    name: 'memory capacity above the maximum',
+    kind: 'binding',
+    limit: 7,
+    rejects: /^Error: video-segment-anything-2 memoryCapacity must be an integer in \[1, 7\]$/
   },
   {
     exportName: 'addPromptExtractionRecipe',
@@ -126,6 +185,38 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: prompt-extraction parameters must have 102 rows$/
   },
   {
+    exportName: 'GPUTinyCLIPEncoder',
+    name: 'text context above the maximum',
+    phase: 'construction',
+    kind: 'binding',
+    limit: 77,
+    rejects: /^Error: tinyclip-encoder tower\.contextLength must be an integer in \[2, 77\]$/
+  },
+  {
+    exportName: 'GPUTinyCLIPDetectionSelection',
+    name: 'detector capacity above the maximum',
+    phase: 'construction',
+    kind: 'binding',
+    limit: 8,
+    rejects: /^Error: tinyclip-detection-selection detections\.boxes\.length must be an integer in \[1, 8\]$/
+  },
+  {
+    exportName: 'GPUTinyCLIPDetectionSelection',
+    name: 'pixel box view shorter than the declared shape',
+    phase: 'construction',
+    kind: 'binding',
+    limit: 8,
+    rejects: /^Error: tinyclip-detection-selection detections\.pixelBoxes must have 8 rows$/
+  },
+  {
+    exportName: 'addTinyCLIPPromptExtractionRecipe',
+    name: 'total prompt slots above the maximum',
+    phase: 'declaration',
+    kind: 'dispatch',
+    limit: 8,
+    rejects: /^Error: tinyclip-grounding-audit total prompt slots must be an integer in \[1, 8\]$/
+  },
+  {
     exportName: 'GPUEmbeddingFewShotClassifier',
     name: 'edit capacity above the maximum',
     kind: 'dispatch',
@@ -142,6 +233,28 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
   },
   ...CROWD_SIMULATION_AUDIT_REJECTIONS,
   {
+    exportName: 'GPUMPPIController',
+    name: 'one step above the maximum horizon',
+    kind: 'dispatch',
+    limit: 128,
+    rejects: /^Error: mppi-controller stepCount must be an integer in \[1, 128\]$/
+  },
+  {
+    exportName: 'GPUMPPIController',
+    name: 'one rollout above the maximum batch',
+    kind: 'dispatch',
+    limit: 8192,
+    rejects: /^Error: mppi-controller rolloutCount must be an integer in \[1, 8192\]$/
+  },
+  {
+    exportName: 'GPUMPPIController',
+    name: 'contribution scratch one byte above the device binding limit',
+    kind: 'binding',
+    limit: 8486911,
+    rejects:
+      /^Error: mppi-controller contribution scratch needs 8486912 bytes in one binding \(limit 8486911\); reduce stepCount or rolloutCount$/
+  },
+  {
     exportName: 'GPUTensorFieldStreetTracing',
     name: 'basis row count above the maximum',
     kind: 'binding',
@@ -155,6 +268,20 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'dispatch',
     limit: 128,
     rejects: /^Error: tensor-street-tracing maximumIterations must be an integer in \[0, 128\]$/
+  },
+  {
+    exportName: 'GPURasterSceneFlow',
+    name: 'grid width above the maximum',
+    kind: 'binding',
+    limit: 8192,
+    rejects: /^Error: raster-scene-flow grid\.width must be an integer in \[1, 8192\]$/
+  },
+  {
+    exportName: 'GPURasterSceneFlow',
+    name: 'grid pixel count above the maximum',
+    kind: 'binding',
+    limit: 8388608,
+    rejects: /^Error: raster-scene-flow grid pixel count must be an integer in \[1, 8388608\]$/
   },
   {
     exportName: 'GPUVideoPointTracking',
@@ -180,6 +307,24 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
   },
   ...RASTER_DIFFUSION_AUDIT_REJECTIONS,
   {
+    exportName: 'GPUSemanticVoxelFusion',
+    name: 'feature count above the maximum',
+    phase: 'construction',
+    kind: 'binding',
+    limit: 1024,
+    rejects: /^Error: semantic-voxel-fusion featureCount must be an integer in \[1, 1024\]$/
+  },
+  {
+    exportName: 'GPUSemanticVoxelFusion',
+    name: 'dense scratch above the binding cap',
+    phase: 'construction',
+    kind: 'binding',
+    limit: 33554432,
+    rejects:
+      /^Error: semantic-voxel-fusion grid\.dimensions accumulation byte length must be at most 33554432$/
+  },
+  ...RASTER_QUALITY_MASK_AUDIT_REJECTIONS,
+  {
     exportName: 'GPUEmptySpaceSkipField',
     name: 'volume axis above the maximum',
     kind: 'binding',
@@ -193,6 +338,53 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'binding',
     limit: 4194304,
     rejects: /^Error: empty-space-skip-field input grid cellCount must be at most 4194304$/
+  },
+  {
+    exportName: 'GPUNestedEmptySpaceSkipTraversal',
+    name: 'grid axis above the maximum',
+    kind: 'binding',
+    limit: 8192,
+    rejects:
+      /^Error: nested-empty-space-skip-traversal input\.dimensions\[0\] must be an integer in \[1, 8192\]$/
+  },
+  {
+    exportName: 'GPUNestedEmptySpaceSkipTraversal',
+    name: 'grid cell count above the maximum',
+    kind: 'binding',
+    limit: 4194304,
+    rejects:
+      /^Error: nested-empty-space-skip-traversal input\.dimensions cellCount must be at most 4194304$/
+  },
+  {
+    exportName: 'GPUNestedEmptySpaceSkipTraversal',
+    name: 'brick table one octet above the maximum',
+    kind: 'binding',
+    limit: 8388601,
+    rejects:
+      /^Error: nested-empty-space-skip-traversal input\.bricks length must be an integer in \[1, 8388601\]$/
+  },
+  {
+    exportName: 'GPUNestedEmptySpaceSkipTraversal',
+    name: 'atlas one word above the maximum',
+    kind: 'binding',
+    limit: 4194304,
+    rejects:
+      /^Error: nested-empty-space-skip-traversal input\.brickCells length must be an integer in \[1, 4194304\]$/
+  },
+  {
+    exportName: 'GPUNestedEmptySpaceSkipTraversal',
+    name: 'ray count above the maximum',
+    kind: 'dispatch',
+    limit: 1048576,
+    rejects: /^Error: nested-empty-space-skip-traversal rayStarts length must be at most 1048576$/
+  },
+  {
+    exportName: 'GPUNestedEmptySpaceSkipTraversal',
+    name: 'iteration budget above the grid extent sum',
+    kind: 'dispatch',
+    limit: 8705,
+    rejects:
+      /^Error: nested-empty-space-skip-traversal maximumIterations must be an integer in \[0, 8705\]$/
   },
   {
     exportName: 'GPURasterPansharpen',
@@ -261,6 +453,14 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
   },
   {
     exportName: 'GPURasterSimilarityRegistration',
+    name: 'pyramid depth above the short-side maximum',
+    kind: 'dispatch',
+    limit: 1,
+    rejects:
+      /^Error: GPURasterSimilarityRegistration maximumPyramidLevels must be an integer in \[1, 1\]$/
+  },
+  {
+    exportName: 'GPURasterSimilarityRegistration',
     name: 'tile width is not a power of two',
     kind: 'binding',
     limit: 512,
@@ -274,6 +474,55 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     limit: 16,
     rejects:
       /^Error: GPURasterSimilarityRegistration tiles\.length must be an integer in \[1, 16\]$/
+  },
+  {
+    exportName: 'GPURasterMaskWarp',
+    name: 'grid width above the maximum',
+    kind: 'dispatch',
+    limit: 8388608,
+    rejects: /^Error: raster-mask-warp grid\.width must be an integer in \[1, 8388608\]$/
+  },
+  {
+    exportName: 'GPURasterMaskWarp',
+    name: 'grid height above the maximum',
+    kind: 'dispatch',
+    limit: 8388608,
+    rejects: /^Error: raster-mask-warp grid\.height must be an integer in \[1, 8388608\]$/
+  },
+  {
+    exportName: 'GPURasterMaskWarp',
+    name: 'grid pixel count above the maximum',
+    kind: 'binding',
+    limit: 16777216,
+    rejects: /^Error: raster-mask-warp grid pixel count must be an integer in \[1, 16777216\]$/
+  },
+  {
+    exportName: 'GPUImagePlaneSweepDepth',
+    name: 'view count above the maximum',
+    kind: 'dispatch',
+    limit: 8,
+    rejects: /^Error: image-plane-sweep-depth viewCount must be an integer in \[2, 8\]$/
+  },
+  {
+    exportName: 'GPUImagePlaneSweepDepth',
+    name: 'plane count above the maximum',
+    kind: 'dispatch',
+    limit: 64,
+    rejects: /^Error: image-plane-sweep-depth planeCount must be an integer in \[2, 64\]$/
+  },
+  {
+    exportName: 'GPUImagePlaneSweepDepth',
+    name: 'hypothesis count above the maximum',
+    kind: 'binding',
+    limit: 2_097_152,
+    rejects: /^Error: image-plane-sweep-depth grid\.width × grid\.height × planeCount must be at most 2097152$/
+  },
+  {
+    exportName: 'GPUImagePlaneSweepDepth',
+    name: 'grid width above the maximum',
+    kind: 'binding',
+    limit: 2048,
+    rejects: /^Error: image-plane-sweep-depth grid\.width must be an integer in \[1, 2048\]$/
   },
   {
     exportName: 'GPUScalarFieldPersistence',
@@ -334,6 +583,51 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'binding',
     limit: 4194304,
     rejects: /^Error: signed-distance-field grid cells must be an integer in \[1, 4194304\]$/
+  },
+  {
+    exportName: 'GPUSplineTrajectoryFit',
+    name: 'controls above the maximum',
+    kind: 'binding',
+    limit: 32,
+    rejects: /^Error: spline-trajectory-fit initialControlPoints\.length must be an integer in \[4, 32\]$/
+  },
+  {
+    exportName: 'GPUSplineTrajectoryFit',
+    name: 'samples per span above the maximum',
+    kind: 'dispatch',
+    limit: 16,
+    rejects: /^Error: spline-trajectory-fit samplesPerSpan must be an integer in \[1, 16\]$/
+  },
+  {
+    exportName: 'GPUSplineTrajectoryFit',
+    name: 'iterations above the maximum',
+    kind: 'dispatch',
+    limit: 128,
+    rejects: /^Error: spline-trajectory-fit maximumIterations must be an integer in \[0, 128\]$/
+  },
+  {
+    exportName: 'GPUMeshSignedDistanceField',
+    name: 'triangle count above the maximum',
+    kind: 'binding',
+    limit: 16384,
+    rejects:
+      /^Error: mesh-signed-distance-field triangles\.length must be an integer in \[0, 16384\]$/
+  },
+  {
+    exportName: 'GPUMeshSignedDistanceField',
+    name: 'tile budget above the maximum',
+    kind: 'dispatch',
+    limit: 256,
+    rejects:
+      /^Error: mesh-signed-distance-field maximumIterations must be an integer in \[0, 256\]$/
+  },
+  {
+    exportName: 'GPUMeshSignedDistanceField',
+    name: 'sample-triangle pairs above the maximum',
+    kind: 'dispatch',
+    limit: 16777216,
+    rejects:
+      /^Error: mesh-signed-distance-field grid cellCount × processed triangles\.length \(set a lower maximumIterations or reduce inputs\) must be an integer in \[0, 16777216\]$/
   },
   ...['maximum grid, levels and capacities with polylines', 'maximum grid, segments only'].map(
     name => ({

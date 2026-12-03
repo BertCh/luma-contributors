@@ -6,6 +6,7 @@ import {expect, test, vi} from 'vitest';
 import * as arrow from 'apache-arrow';
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
+import {CompiledGPUDataFrameGroupedAggregation} from '@luma.gl/graph/gpu-dataframe';
 import {KeplerComputeSession, type KeplerMemoryReservation} from '../src';
 import {requireTestDevice} from '../../analysis/test/utils/require-test-device';
 import {createResidentGroupByPlan} from '../../../examples/deck/kepler-compute/src/resident-group-by-plan';
@@ -168,6 +169,7 @@ test('native Group By adopts all-source aggregates with original dictionary code
     return adopted;
   });
   const results: ResidentGroupByResult[] = [];
+  const encodeDataFrame = vi.spyOn(CompiledGPUDataFrameGroupedAggregation.prototype, 'encode');
   const destructionSpies: Array<{mockRestore(): void}> = [];
   const execute = async (extra: {signal?: AbortSignal; isCurrent?: () => boolean} = {}) => {
     executing = true;
@@ -211,6 +213,7 @@ test('native Group By adopts all-source aggregates with original dictionary code
     results.push(rolledBack);
     expect(rolledBack.isCurrent()).toBe(true);
     expect(readRows(rolledBack.dataset.value.source)).toEqual(expectedRows);
+    expect(encodeDataFrame).toHaveBeenCalledTimes(1);
     const rollbackBuffers = outputBuffers(rolledBack.dataset);
     const rollbackDestruction = rollbackBuffers.map(buffer => vi.spyOn(buffer, 'destroy'));
     destructionSpies.push(...rollbackDestruction);
@@ -261,6 +264,7 @@ test('native Group By adopts all-source aggregates with original dictionary code
     expect(Array.from(preparedExport.getChild('amount_sum')!.data[0].dictionary!)).toEqual(labels);
     expect(readRows(preparedExport)).toEqual(expectedRows);
     expect(adoption).toHaveBeenCalledTimes(2);
+    expect(encodeDataFrame).toHaveBeenCalledTimes(2);
     expect(stagingReservations).toHaveLength(2);
     expect(stagingReservations.every(reservation => !reservation.isActive)).toBe(true);
     // Per run: status, keys, first source rows and a values/validity pair per measure (key validity is derived from codes).
@@ -291,6 +295,7 @@ test('native Group By adopts all-source aggregates with original dictionary code
     for (const destroy of adoptedDestruction) expect(destroy).toHaveBeenCalledTimes(1);
   } finally {
     for (const result of results) await result.destroy();
+    encodeDataFrame.mockRestore();
     adoption.mockRestore();
     createBuffer.mockRestore();
     reservationSpy.mockRestore();
@@ -304,4 +309,104 @@ test('native Group By adopts all-source aggregates with original dictionary code
     }
   }
   expect(session.registry.memoryUsage.totalBytes).toBe(0);
+});
+
+test('resident Group By refuses publication after encoding a nonfinite null-key group', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const session = new KeplerComputeSession({device, memoryBudgetBytes: 8 * 1024 * 1024});
+  const encodeDataFrame = vi.spyOn(CompiledGPUDataFrameGroupedAggregation.prototype, 'encode');
+  try {
+    const labels = ['a'];
+    const dictionaryType = new arrow.Dictionary(new arrow.Utf8(), new arrow.Uint32(), 0, false);
+    const schema = new arrow.Schema([
+      new arrow.Field('category', dictionaryType, true),
+      new arrow.Field('amount', new arrow.Float32(), false)
+    ]);
+    const source = session.importArrowDataset({
+      id: 'nonfinite-group-source',
+      table: new arrow.Table(schema, {
+        category: arrow.makeVector(
+          arrow.makeData({
+            type: dictionaryType,
+            data: Uint32Array.of(0, 0, 0),
+            length: 3,
+            nullCount: 2,
+            nullBitmap: Uint8Array.of(0b001),
+            dictionary: arrow.vectorFromArray(labels, new arrow.Utf8())
+          })
+        ),
+        amount: arrow.makeVector(Float32Array.of(2, 5, Infinity))
+      }),
+      normalization: {dictionaries: {category: {values: labels, ordered: false}}}
+    });
+    const nullCounts: Record<string, readonly number[]> = Object.create(null);
+    for (const [name, counts] of Object.entries(source.value.analytics.nullCounts)) {
+      if (counts) nullCounts[name] = counts;
+    }
+    const plan = createResidentGroupByPlan(
+      {
+        id: 'nonfinite-group-operation',
+        dataId: source.id,
+        fieldName: 'category',
+        aggregations: {amount: 'minimum'},
+        resultId: 'nonfinite-group-result',
+        resultLabel: 'Nonfinite group'
+      },
+      {
+        datasetId: source.id,
+        revision: source.revision,
+        rowCount: source.rowCount,
+        fields: [
+          {
+            name: 'category',
+            type: 'string',
+            analyzerType: 'STRING',
+            fieldIdx: 0,
+            id: 'key',
+            format: ''
+          },
+          {name: 'amount', type: 'real', analyzerType: 'FLOAT', fieldIdx: 1, id: 'amount', format: ''}
+        ],
+        columns: source.value.columns,
+        dictionaries: source.value.prepared.dictionaries,
+        nullCounts
+      }
+    );
+    const before = session.registry.memoryUsage;
+    const dataFrameBuffers: Buffer[] = [];
+    const createDeviceBuffer = device.createBuffer.bind(device);
+    const createBuffer = vi.spyOn(device, 'createBuffer').mockImplementation(props => {
+      const buffer = createDeviceBuffer(props);
+      if ('id' in props && /^(kepler-group-by-0-dataframe-|gpu-dataframe-)/.test(props.id ?? '')) {
+        dataFrameBuffers.push(buffer);
+      }
+      return buffer;
+    });
+    try {
+      await expect(
+        executeResidentGroupBy({
+          session,
+          source: {datasetId: source.id, revision: source.revision},
+          plan,
+          isCurrent: () => true
+        })
+      ).rejects.toThrow(/nonfinite numerical inputs\/results/);
+      expect(encodeDataFrame).toHaveBeenCalledTimes(1);
+      expect(dataFrameBuffers.length).toBeGreaterThan(0);
+      expect(dataFrameBuffers.every(buffer => buffer.destroyed)).toBe(true);
+      expect(session.registry.getDataset(plan.resultId)).toBeUndefined();
+      expect(session.registry.memoryUsage).toEqual(before);
+    } finally {
+      createBuffer.mockRestore();
+    }
+  } finally {
+    encodeDataFrame.mockRestore();
+    const fence = device.createFence();
+    try {
+      await session.destroy(fence.signaled);
+    } finally {
+      fence.destroy();
+    }
+  }
 });

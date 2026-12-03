@@ -8,8 +8,9 @@ import {fileURLToPath, pathToFileURL, URL} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import typescript from 'typescript';
 import {expect, test} from 'vitest';
-import {createElement} from 'react';
+import {createElement, type ReactElement, type ReactNode} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import * as jsxRuntime from 'react/jsx-runtime';
 import {ResourceBars} from '../../../../website/src/components/meta/resource-bars';
 import type {LensViewModel} from '../../../../website/src/lens/types';
 import {
@@ -20,6 +21,13 @@ import {
 } from '../../../../website/src/lens/format';
 import {fromRecordedLensFile, toRecordedLensFile} from '../../src/computation-lenses/registry';
 import {extractLensViewModel} from '../../../../website/src/lens/extract-lens-view-model';
+import buildingBlocks from '../../../../website/src/components/meta/pages/building-blocks/building-blocks.json';
+import {
+  countBuildingBlockSourceFiles,
+  summarizeRecordedBuildingBlocks
+} from '../../../../website/src/components/meta/pages/building-blocks/recorded-usage';
+import {createExplanationExecutionData} from '../../../../website/src/components/meta/pages/recorded-execution/page-data';
+import type {RecordedExecution} from '../../../../website/src/components/meta/pages/recorded-execution/index';
 import {
   createLensPageData,
   validateLensModel,
@@ -33,6 +41,7 @@ const lensDirectory = path.dirname(generator);
 const recordsDirectory = path.resolve(lensDirectory, '../../../docs/lens-records');
 const modelsDirectory = path.join(lensDirectory, 'generated');
 const pageDirectory = path.resolve(lensDirectory, '../components/meta/pages/lenses');
+const executionFile = path.join(pageDirectory, 'recorded-execution.json');
 const featuredIds = [
   'gpu-spatial-analysis.kernel-density',
   'gpu-spatial-analysis.local-moran',
@@ -58,9 +67,20 @@ function runGenerators(
       path.join(recordsDirectory, `${id}.json`),
       JSON.stringify({
         scenarioId: id,
+        runId: 'recorded-fixture',
         label: index === 0 ? 'é' : 'plain',
+        refs: {sources: [], formulas: []},
         graphs: [
-          {form: 'compiled', nodes: [{kind: 'compute'}, {kind: 'copy'}], edges: [], resources: []}
+          {
+            id: 'compiled',
+            form: 'compiled',
+            nodes: [
+              {id: 'compute', label: 'compute', kind: 'compute'},
+              {id: 'copy', label: 'copy', kind: 'copy'}
+            ],
+            edges: [],
+            resources: []
+          }
         ]
       })
     );
@@ -87,6 +107,7 @@ function runGenerators(
   }
   files.set(path.join(lensDirectory, 'summary.json'), 'previous summary');
   files.set(path.join(pageDirectory, 'lenses-data.json'), 'previous page metadata');
+  files.set(executionFile, 'previous recorded execution extracts');
   options.setup?.(files);
   const before = new Map(files);
   const failures: string[] = [];
@@ -183,6 +204,9 @@ function runGenerators(
             case './generation-metadata.ts':
             case '../../../../lens/generation-metadata.ts':
               return {createLensPageData, validateLensModel, validateLensFileNames};
+            case '../components/meta/pages/recorded-execution/page-data.ts':
+            case '../recorded-execution/page-data.ts':
+              return {createExplanationExecutionData};
             default:
               throw new Error(`unexpected generator dependency ${specifier}`);
           }
@@ -200,6 +224,120 @@ function runGenerators(
   execute(options.entryPoint === 'page' ? path.join(pageDirectory, 'generate-data.ts') : generator);
   return {files, read, before, failures, reads};
 }
+
+test.each(['models', 'page'] as const)(
+  '%s refreshes measured duration after recapture with the same scenario and node IDs',
+  entryPoint => {
+    const scenarioId = featuredIds[1];
+    const archive = path.join(recordsDirectory, `${scenarioId}.json`);
+    const baseline = runGenerators(true, {featuredOnly: true});
+    const before = fromRecordedLensFile(JSON.parse(baseline.read(archive)));
+    const graph = before.record.graphs.find(candidate => candidate.form === 'compiled')!;
+    const sidecar = before.record.metrics!.find(candidate => candidate.graph === graph.id)!;
+    const node = graph.nodes.find(
+      candidate => sidecar.nodes[candidate.id]?.gpuTimeMs !== undefined
+    )!;
+    const priorDuration = sidecar.nodes[node.id].gpuTimeMs!;
+    const newDuration = priorDuration + 0.123456789;
+    const executionId = '3d0fe5a2-a519-457c-ae55-a26fc9430abc';
+    const recaptured = {
+      ...before.record,
+      executionId,
+      captures: before.record.captures && {...before.record.captures, executionId},
+      metrics: before.record.metrics!.map(measurement => ({
+        ...measurement,
+        executionId,
+        nodes: measurement === sidecar
+          ? {...measurement.nodes, [node.id]: {...measurement.nodes[node.id], gpuTimeMs: newDuration}}
+          : measurement.nodes
+      }))
+    };
+    const refreshed = runGenerators(true, {
+      featuredOnly: true,
+      entryPoint,
+      selected: [scenarioId],
+      setup(files) {
+        for (const [file, text] of baseline.files) files.set(file, text);
+        files.set(archive, JSON.stringify(toRecordedLensFile(recaptured, before)));
+      }
+    });
+    const executionsBefore = JSON.parse(baseline.read(executionFile)) as Record<string, RecordedExecution>;
+    const executionsAfter = JSON.parse(refreshed.read(executionFile)) as Record<string, RecordedExecution>;
+    const duration = (execution: RecordedExecution) =>
+      execution.graphs.find(candidate => candidate.id === graph.id)?.nodes.find(
+        candidate => candidate.id === node.id
+      )?.timing?.gpuTimeMs;
+    expect(duration(executionsBefore[scenarioId])).toBe(priorDuration);
+    expect(refreshed.reads.get(archive)).toBe(1);
+    expect(duration(executionsAfter[scenarioId])).toBe(newDuration);
+    for (const otherId of featuredIds.filter(id => id !== scenarioId))
+      expect(executionsAfter[otherId]).toEqual(executionsBefore[otherId]);
+  }
+);
+
+test('the entire building-blocks inventory matches the archived records and current source tree', () => {
+  const sourceDirectory = path.resolve(lensDirectory, '../../../modules/analysis/src');
+  const sourceEntries = readdirSync(sourceDirectory, {recursive: true, withFileTypes: true});
+  function* sourceTexts() {
+    for (const entry of sourceEntries) {
+      if (entry.isDirectory() || !/\.ts$/.test(entry.name) || /\.(spec|test)\.ts$/.test(entry.name))
+        continue;
+      const ancestors = path.relative(sourceDirectory, entry.parentPath).split(path.sep);
+      if (ancestors.includes('test') || ancestors.includes('tests')) continue;
+      yield readFileSync(path.join(entry.parentPath, entry.name), 'utf8');
+    }
+  }
+  function* archiveRecords() {
+    for (const file of readdirSync(recordsDirectory)) {
+      if (file.endsWith('.json'))
+        yield fromRecordedLensFile(
+          JSON.parse(readFileSync(path.join(recordsDirectory, file), 'utf8'))
+        ).record;
+    }
+  }
+  expect(buildingBlocks.blocks).toEqual({
+    ...summarizeRecordedBuildingBlocks(archiveRecords()),
+    sourceFiles: countBuildingBlockSourceFiles(sourceTexts())
+  });
+});
+
+test('the building-blocks table displays confirmed merge-path coverage and its lower bound', () => {
+  const filename = path.resolve(pageDirectory, '../building-blocks/blocks-table.tsx');
+  const code = typescript.transpileModule(readFileSync(filename, 'utf8'), {
+    fileName: filename,
+    compilerOptions: {
+      module: typescript.ModuleKind.CommonJS,
+      jsx: typescript.JsxEmit.ReactJSX
+    }
+  }).outputText;
+  const modules = {
+    'react/jsx-runtime': jsxRuntime,
+    '@tanstack/react-router': {Link: ({children}: {children: ReactNode}) => children},
+    '../../../../catalog': {getEntry: () => undefined},
+    '../../../../lens/format': {formatCount},
+    './toy-data': {RECORDED: {blocks: {
+      ...buildingBlocks.blocks,
+      recordCount: 3,
+      kernelsWithoutShaderText: 1,
+      uses: {
+        ...buildingBlocks.blocks.uses,
+        loadBalanced: {kernelCount: 2, recordCount: 1, unknownRecordCount: 1}
+      }
+    }}}
+  };
+  const rendered: {BlocksTable?: () => ReactElement} = {};
+  runInNewContext(code, {
+    exports: rendered,
+    require(name: keyof typeof modules) {
+      if (!Object.hasOwn(modules, name)) throw new Error(`Unexpected table dependency ${name}`);
+      return modules[name];
+    }
+  });
+  const html = renderToStaticMarkup(createElement(rendered.BlocksTable!));
+  const mergePathRow = html.replace(/<!-- -->/g, '').split('</tr>').find(row => row.includes('merge-path loop'));
+  expect(mergePathRow).toContain('1 of 3 confirmed, 1 unknown');
+  expect(mergePathRow).toContain('At least 2');
+});
 
 test('R1 standalone page generation uses original compute bins for every committed record', () => {
   const output = runGenerators(true, {entryPoint: 'page'});

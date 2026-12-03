@@ -16,6 +16,8 @@ export type ProbitRegressionOperationProps = Pick<
   predictors: string;
   response: string;
   mask?: string;
+  /** Name of the optional one-row float32 vector packed by getGPUProbitRegressionParameterValues. */
+  parameters?: string;
   spatialLag?: {
     weights: {
       offsets: string;
@@ -93,6 +95,7 @@ export class GPUProbitRegressionOperation extends GPUContributorOperation {
         predictors: props.predictors,
         response: props.response,
         ...(props.mask !== undefined ? {mask: props.mask} : {}),
+        ...(props.parameters !== undefined ? {parameters: props.parameters} : {}),
         ...(diagnostics
           ? {
               offsets: diagnostics.weights.offsets,
@@ -173,6 +176,8 @@ export class GPUProbitRegressionOperation extends GPUContributorOperation {
           predictors: getView('predictors', 'float32'),
           response: getView('response', 'float32'),
           mask: props.mask !== undefined ? getView('mask', 'uint32') : undefined,
+          parameters:
+            props.parameters !== undefined ? getView('parameters', 'float32') : undefined,
           spatialDiagnostics: diagnostics
             ? {
                 weights: {

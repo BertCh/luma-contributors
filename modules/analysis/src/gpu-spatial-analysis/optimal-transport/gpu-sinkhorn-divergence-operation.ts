@@ -10,9 +10,14 @@ import {
   type GPUContributorOperationOutput
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import {
+  captureSinkhornCrossPlan,
   captureSinkhornGrid,
   captureSinkhornOutput,
-  GPUSinkhornDivergence
+  GPUSinkhornDivergence,
+  resolveSinkhornSpatialContext,
+  SINKHORN_CROSS_PLAN_FIELDS,
+  type GPUSinkhornDivergenceOutput,
+  validateSinkhornGPUGrid
 } from './gpu-sinkhorn-divergence';
 
 const SINKHORN_OPERATION_FIELDS = [
@@ -41,6 +46,8 @@ export type SinkhornDivergenceOperationProps = {
     divergence: string;
     components?: string;
     marginalError?: string;
+    /** Graph destinations for all five cross factors, with the direct contributor's layout. */
+    crossPlan?: Record<keyof NonNullable<GPUSinkhornDivergenceOutput['crossPlan']>, string>;
     status?: {
       converged?: string;
       iterationLimitReached?: string;
@@ -54,29 +61,61 @@ export type SinkhornDivergenceOperationProps = {
 /** Captures the shared graph-value props while the operation selects its destination fields. @internal */
 export function captureSinkhornOperationFields(props: SinkhornDivergenceOperationProps) {
   const fields = captureConstructionFields(props, SINKHORN_OPERATION_FIELDS);
-  return {...fields, grid: captureSinkhornGrid(fields.grid)};
+  const id = fields.id ?? 'sinkhorn-divergence';
+  return {
+    ...fields,
+    id,
+    grid: captureSinkhornGrid(fields.grid),
+    spatialContext: resolveSinkhornSpatialContext(id, fields.spatialContext)
+  };
 }
 
-/** Vector operation form. */
+/** Builds the shared port descriptors with the selected backend's validated cell count. @internal */
+export function getSinkhornOperationOutputs(
+  id: string,
+  destinations: SinkhornDivergenceOperationProps['output'],
+  getCellCount: () => number
+): Record<string, GPUContributorOperationOutput> {
+  const output = captureSinkhornOutput(id, destinations, 'resource-names');
+  const crossPlan = captureSinkhornCrossPlan(id, destinations.crossPlan, 'graph value names');
+  const outputs: Record<string, GPUContributorOperationOutput> = {
+    divergence: {value: output.divergence, format: 'float32', length: 1}
+  };
+  if (output.components !== undefined)
+    outputs['components'] = {value: output.components, format: 'float32', length: 3};
+  if (output.marginalError !== undefined)
+    outputs['marginalError'] = {value: output.marginalError, format: 'float32', length: 1};
+  if (crossPlan) {
+    const cellCount = getCellCount();
+    for (const port of SINKHORN_CROSS_PLAN_FIELDS) {
+      outputs[port] = {
+        value: crossPlan[port],
+        format: 'float32',
+        length: port === 'epsilon' ? 1 : cellCount
+      };
+    }
+  }
+  for (const [port, value] of Object.entries(output.status))
+    if (value !== undefined) outputs[port] = {value, format: 'uint32', length: 1};
+  return outputs;
+}
+
+/**
+ * Vector operation form. To compose with GPUTransportMorph, pass the five cross factors together
+ * with the solver's parameters, transportRadius, converged and invalidCount. The published
+ * epsilon is the live schedule value. Budget exhaustion publishes the current factors and
+ * leaves converged at zero. Unusable solves publish NaN factors.
+ */
 export class GPUSinkhornDivergenceOperation extends GPUContributorOperation {
   constructor(props: SinkhornDivergenceOperationProps) {
     const fields = captureSinkhornOperationFields(props);
-    const output = captureSinkhornOutput(
-      fields.id ?? 'sinkhorn-divergence',
-      fields.output,
-      'resource-names'
+    const {id} = fields;
+    const outputs = getSinkhornOperationOutputs(id, fields.output, () =>
+      validateSinkhornGPUGrid(id, fields.grid)
     );
-    const outputs: Record<string, GPUContributorOperationOutput> = {
-      divergence: {value: output.divergence, format: 'float32', length: 1}
-    };
-    if (output.components !== undefined)
-      outputs['components'] = {value: output.components, format: 'float32', length: 3};
-    if (output.marginalError !== undefined)
-      outputs['marginalError'] = {value: output.marginalError, format: 'float32', length: 1};
-    for (const [port, value] of Object.entries(output.status))
-      if (value !== undefined) outputs[port] = {value, format: 'uint32', length: 1};
+    const statusPorts = Object.keys(outputs).filter(port => outputs[port].format === 'uint32');
     super({
-      id: fields.id ?? 'sinkhorn-divergence',
+      id,
       inputs: {source: fields.source, target: fields.target, parameters: fields.parameters},
       outputs,
       createContributor: getView =>
@@ -88,14 +127,19 @@ export class GPUSinkhornDivergenceOperation extends GPUContributorOperation {
           output: {
             divergence: getView<'float32'>('divergence'),
             components:
-              output.components !== undefined ? getView<'float32'>('components') : undefined,
+              outputs['components'] !== undefined ? getView<'float32'>('components') : undefined,
             marginalError:
-              output.marginalError !== undefined ? getView<'float32'>('marginalError') : undefined,
-            status: Object.fromEntries(
-              Object.entries(output.status)
-                .filter(([, value]) => value !== undefined)
-                .map(([port]) => [port, getView<'uint32'>(port)])
-            )
+              outputs['marginalError'] !== undefined ? getView<'float32'>('marginalError') : undefined,
+            ...(outputs['epsilon'] !== undefined && {
+              crossPlan: {
+                sourceLogMass: getView<'float32'>('sourceLogMass'),
+                targetLogMass: getView<'float32'>('targetLogMass'),
+                sourcePotential: getView<'float32'>('sourcePotential'),
+                targetPotential: getView<'float32'>('targetPotential'),
+                epsilon: getView<'float32'>('epsilon')
+              }
+            }),
+            status: Object.fromEntries(statusPorts.map(port => [port, getView<'uint32'>(port)]))
           }
         })
     });

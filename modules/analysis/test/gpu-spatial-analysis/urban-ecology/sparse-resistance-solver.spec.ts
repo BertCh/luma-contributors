@@ -8,6 +8,10 @@ import {expect, it} from 'vitest';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {addSparseResistanceSystemNodes} from '../../../src/gpu-spatial-analysis/landscape-ecology/sparse-resistance-system';
 import {addSparseResistanceSolveNodes} from '../../../src/gpu-spatial-analysis/landscape-ecology/sparse-resistance-solver';
+import {
+  createFloat64ResistanceSystem,
+  solveFloat64Resistance
+} from '../../../src/gpu-spatial-analysis/landscape-ecology/resistance-solves/sparse-resistance-float64';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {RecipeTestFixture} from '../recipes/recipe-harness';
 
@@ -119,63 +123,6 @@ function createLattice(width: number, height: number, getConductance: () => numb
   return {edges: Uint32Array.from(edgeList), conductances: Float32Array.from(conductanceList)};
 }
 
-/** Float64 Jacobi-preconditioned CG on the grounded Laplacian with unit injection. */
-function solveOnCPU(problem: Problem) {
-  const {vertexCount, source, sink} = problem;
-  const neighbors: [number, number][][] = Array.from({length: vertexCount}, () => []);
-  const degree = new Float64Array(vertexCount);
-  for (let edge = 0; edge < problem.conductances.length; edge++) {
-    const first = problem.edges[2 * edge]!;
-    const second = problem.edges[2 * edge + 1]!;
-    const conductance = problem.conductances[edge]!;
-    if (first === second || conductance <= 0) continue;
-    neighbors[first]!.push([second, conductance]);
-    neighbors[second]!.push([first, conductance]);
-    degree[first]! += conductance;
-    degree[second]! += conductance;
-  }
-  const multiply = (vector: Float64Array) => {
-    const result = new Float64Array(vertexCount);
-    for (let vertex = 0; vertex < vertexCount; vertex++) {
-      if (vertex === sink) continue;
-      let flow = 0;
-      for (const [other, conductance] of neighbors[vertex]!) {
-        flow += conductance * (vector[vertex]! - vector[other]!);
-      }
-      result[vertex] = flow;
-    }
-    return result;
-  };
-  const inverse = Float64Array.from(degree, value => (value > 0 ? 1 / value : 0));
-  const voltage = new Float64Array(vertexCount);
-  const residual = new Float64Array(vertexCount);
-  residual[source] = 1;
-  const direction = Float64Array.from(residual, (value, vertex) => value * inverse[vertex]!);
-  let rz = residual[source]! * inverse[source]!;
-  for (let iteration = 0; iteration < 20000; iteration++) {
-    const norm = Math.sqrt(residual.reduce((total, value) => total + value * value, 0));
-    if (norm < 1e-13) break;
-    const product = multiply(direction);
-    let curvature = 0;
-    for (let vertex = 0; vertex < vertexCount; vertex++) {
-      curvature += direction[vertex]! * product[vertex]!;
-    }
-    const alpha = rz / curvature;
-    let nextRz = 0;
-    for (let vertex = 0; vertex < vertexCount; vertex++) {
-      voltage[vertex]! += alpha * direction[vertex]!;
-      residual[vertex]! -= alpha * product[vertex]!;
-      nextRz += residual[vertex]! * residual[vertex]! * inverse[vertex]!;
-    }
-    const beta = nextRz / rz;
-    rz = nextRz;
-    for (let vertex = 0; vertex < vertexCount; vertex++) {
-      direction[vertex] = residual[vertex]! * inverse[vertex]! + beta * direction[vertex]!;
-    }
-  }
-  return {voltage: Array.from(voltage), multiply};
-}
-
 /** Maximum absolute current-conservation error of `voltage` for unit injection, in float64. */
 function getTrueResidual(problem: Problem, voltage: number[]) {
   const flow = new Float64Array(problem.vertexCount);
@@ -197,7 +144,10 @@ function expectMatchesReference(
   voltageTolerance: number,
   residualTolerance: number
 ) {
-  const reference = solveOnCPU(problem);
+  const {vertexCount, edges, conductances, source, sink} = problem;
+  const system = createFloat64ResistanceSystem(vertexCount, edges, conductances);
+  // A true residual of 1e-10 is six orders below the GPU current-balance checks in this spec.
+  const reference = solveFloat64Resistance(system, source, sink, 20000, 1e-10, 'jacobi');
   let maximumError = 0;
   reference.voltage.forEach((expected, vertex) => {
     const error = Math.abs(result.solution[vertex]! - expected) / (1 + Math.abs(expected));

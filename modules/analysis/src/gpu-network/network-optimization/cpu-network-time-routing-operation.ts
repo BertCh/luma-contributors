@@ -115,19 +115,17 @@ export function computeNetworkTimeRoutingFloat64(
   );
   const maximumIterations =
     input.schedule?.maximumIterations ?? input.maximumRelaxations ?? stateCount;
-  return solveNetworkTimeRoutingFloat64(id, input, sampleCount, maximumIterations, departureTime);
+  return prepareNetworkTimeRoutingFloat64(id, input, sampleCount, maximumIterations)(departureTime);
 }
 
-/** The caller has validated the model and budget. Live rows are checked for each solve. */
-function solveNetworkTimeRoutingFloat64(
+/** Validate resolved row counts once for a batch with a validated model and budget. @internal */
+export function prepareNetworkTimeRoutingFloat64(
   id: string,
   input: NetworkTimeRoutingCPUInput,
   sampleCount: number,
-  maximumIterations: number,
-  departureTime: number = input.departure[0]
-): NetworkTimeRoutingFloat64Result {
-  const {stateVertices, transitions, costs, endpoints, departure, schedule} = input;
-  const stateCount = stateVertices.length;
+  maximumIterations: number
+): (departureTime?: number) => NetworkTimeRoutingFloat64Result {
+  const {transitions, costs, endpoints, departure, schedule} = input;
   validateRequirement(
     id,
     transitions.length % 2 === 0,
@@ -147,6 +145,26 @@ function solveNetworkTimeRoutingFloat64(
     'endpoints must hold initial state and destination vertex'
   );
   validateRequirement(id, departure.length === 1, 'departure must hold one row');
+  return (departureTime = departure[0]) =>
+    solveNetworkTimeRoutingFloat64(
+      input,
+      sampleCount,
+      maximumIterations,
+      transitionCount,
+      departureTime
+    );
+}
+
+/** Live row contents are checked for each solve. */
+function solveNetworkTimeRoutingFloat64(
+  input: NetworkTimeRoutingCPUInput,
+  sampleCount: number,
+  maximumIterations: number,
+  transitionCount: number,
+  departureTime: number
+): NetworkTimeRoutingFloat64Result {
+  const {stateVertices, transitions, costs, endpoints, schedule} = input;
+  const stateCount = stateVertices.length;
   const arrivals = new Float64Array(stateCount).fill(Infinity);
   const elapsedTimes = new Float64Array(stateCount).fill(Infinity);
   const predecessorTransitions = new Uint32Array(stateCount).fill(NONE);
@@ -355,7 +373,7 @@ export class CPUNetworkTimeRoutingOperation extends GPUCPUOperation {
           schedule: props.schedule
         };
         const result = publishNetworkTimeRoutingCPUResult(
-          solveNetworkTimeRoutingFloat64(id, input, sampleCount, maximumIterations)
+          prepareNetworkTimeRoutingFloat64(id, input, sampleCount, maximumIterations)()
         );
         const {status, ...primaryRows} = result;
         const outputRows = {...primaryRows, ...status};

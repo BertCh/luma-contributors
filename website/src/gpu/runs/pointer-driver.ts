@@ -8,7 +8,9 @@
 
 import type {Device} from '@luma.gl/core';
 import {getWorldPosition, type DemoLayer, type DemoTheme, type DemoView} from '../demos/kit';
+import type {GpuSceneContext} from '../types';
 import type {InteractionKind, Point, RunGlyph, RunPointer} from './interaction';
+import {resolveWithStickyPicks} from './pick';
 import {getGlyphMetrics, getPixelOfWorld, PointerOverlay, type Spotlight} from './pointer-overlay';
 
 /** What a scene's `resolve` returns: glyphs and a readout. The scene applies its own state. */
@@ -40,6 +42,7 @@ export type PointerDriverOptions = {
   hint: string;
   /** Pointer position (0 to 1 across the canvas, y down) of the poster. Default: the center. */
   rest?: Point | ((context: PointerDriverContext) => Point);
+  pointerState?: GpuSceneContext['pointerState'];
   /**
    * Called at most once per frame with the damped pointer. The scene updates its own state here
    * (and marks itself dirty) and returns the glyphs and readout for that position.
@@ -88,6 +91,8 @@ export function createPointerDriver(options: PointerDriverOptions): PointerDrive
   let isGliding = false;
   /** True after `release`: a slider owns the scene's values until the pointer moves again. */
   let isReleased = false;
+  let releasedPosition: Point | null = null;
+  let restoredStickyPicks = options.pointerState?.initial?.stickyPicks;
 
   const getContext = (): PointerDriverContext => ({
     pixelSize: getGlyphMetrics(view).pixelSize,
@@ -101,7 +106,12 @@ export function createPointerDriver(options: PointerDriverOptions): PointerDrive
     if (isDestroyed) return;
     const [unitX, unitY] = effective;
     const [x, y] = getWorldPosition(view, [unitX * view.width, unitY * view.height]);
-    const result = options.resolve({x, y, unitX, unitY}, getContext()) ?? {};
+    const resolve = () => options.resolve({x, y, unitX, unitY}, getContext());
+    const recorded =
+      isProbing && options.pointerState
+        ? resolveWithStickyPicks(resolve, restoredStickyPicks)
+        : {result: resolve(), choices: []};
+    const result = recorded.result ?? {};
     const spotlight =
       result.spotlight === undefined
         ? options.kind === 'probe'
@@ -111,6 +121,13 @@ export function createPointerDriver(options: PointerDriverOptions): PointerDrive
     overlay.set(result.glyphs ?? [], view, spotlight);
     if (options.reducedMotion) overlay.setSpotlightOn(isProbing);
     const nextReadout = result.readout ?? null;
+    if (isProbing) {
+      options.pointerState?.save({
+        position: effective,
+        isProbing,
+        stickyPicks: recorded.choices.length ? recorded.choices : restoredStickyPicks
+      });
+    }
     if (nextReadout !== readout) {
       readout = nextReadout;
       options.reportReadout?.(readout);
@@ -120,13 +137,23 @@ export function createPointerDriver(options: PointerDriverOptions): PointerDrive
   const initialRest =
     typeof options.rest === 'function' ? options.rest(getContext()) : (options.rest ?? [0.5, 0.5]);
   rest = [initialRest[0], initialRest[1]];
-  effective = [rest[0], rest[1]];
-  apply();
+  const restoredPointer = options.pointerState?.initial;
+  effective = restoredPointer?.position ? [...restoredPointer.position] : [rest[0], rest[1]];
+  if (restoredPointer?.isReleased) {
+    isReleased = true;
+    releasedPosition = restoredPointer.position;
+  } else {
+    isProbing = restoredPointer?.isProbing ?? false;
+    apply();
+    overlay.setSpotlightOn(isProbing);
+  }
 
   return {
     gesture: {kind: options.kind, hint: options.hint, rest},
     setPointer(position) {
       if (!position) return;
+      restoredStickyPicks = undefined;
+      const isTakingControl = !isProbing;
       // A pointer that arrives (first hover, or after a slider took over) glides in.
       if (!target && !options.reducedMotion) isGliding = true;
       target = [
@@ -135,7 +162,12 @@ export function createPointerDriver(options: PointerDriverOptions): PointerDrive
       ];
       isProbing = true;
       isReleased = false;
-      if (options.reducedMotion) {
+      releasedPosition = null;
+      if (
+        options.reducedMotion ||
+        (isTakingControl && target[0] === effective[0] && target[1] === effective[1])
+      ) {
+        isGliding = false;
         effective = [target[0], target[1]];
         apply();
       }
@@ -147,16 +179,26 @@ export function createPointerDriver(options: PointerDriverOptions): PointerDrive
       isGliding = false;
       isProbing = false;
       isReleased = false;
+      releasedPosition = null;
+      restoredStickyPicks = undefined;
       effective = [rest[0], rest[1]];
+      options.pointerState?.save(undefined);
       overlay.setSpotlightOn(false);
       apply();
       options.requestDraw();
     },
     release() {
+      releasedPosition = target ?? (isProbing ? effective : releasedPosition);
       target = null;
       isGliding = false;
       isProbing = false;
       isReleased = true;
+      restoredStickyPicks = undefined;
+      options.pointerState?.save({
+        position: releasedPosition,
+        isProbing,
+        isReleased
+      });
       overlay.set([], view, null);
       if (readout !== null) {
         readout = null;

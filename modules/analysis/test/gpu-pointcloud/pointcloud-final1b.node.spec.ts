@@ -194,6 +194,7 @@ it('F4 distinguishes zero height from missing support and excludes provisional g
   expect(getPointCloudHeightSupportText(2)).toBe('unsupported terrain');
   expect(getPointCloudICPSupportText(2)).toBe('insufficient matches');
   expect(getPointCloudICPSupportText(1)).toBe('iteration budget exhausted');
+  expect(getPointCloudICPSupportText(5)).toBe('invalid covariance');
   expect(summarizePointCloudGround([1, 1, 1, 0], [0, 2, 8, 1])).toEqual({
     ground: 1,
     supported: 1,

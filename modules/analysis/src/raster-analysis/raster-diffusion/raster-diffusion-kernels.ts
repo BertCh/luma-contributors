@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {IS_FINITE_VALUE_WGSL, IS_NAN_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   DIFFUSION_ADDITION_WGSL,
@@ -268,23 +269,32 @@ fn getDiffusionExplicitValue(cell: u32, previous: f32, weights: vec4f, centerWei
   return scaleDiffusionFloat(clamp(value.value, lower.value, upper.value), -power);
 }`;
 
-const DIFFUSION_IMPLICIT_WGSL = /* wgsl */ `
+const DIFFUSION_IMPLICIT_WGSL = /* wgsl */ `${ADDITION_ROUNDING_ERROR_WGSL}
 fn getDiffusionCorrection(cell: u32, previous: f32, weights: vec4f, inverseDiagonal: f32,
     power: i32) -> DiffusionArithmeticResult {
   var correction = getDiffusionWeightedDifference(state[stateOffset + cell], previous, inverseDiagonal, power);
   if (correction.valid == 0u) { return correction; }
+  // Recover each addition's float32 rounding error before larger terms can cancel.
+  var roundingError = 0.0;
   for (var face = 0u; face < 4u; face += 1u) {
     if (bitcast<u32>(weights[face]) != 0u) {
-      let sampleValue = getDiffusionNeighborValue(cell, face);
       let weight = multiplyDiffusionFloats(weights[face], inverseDiagonal, 0);
+      // A zero scaled weight would silently remove an open face before applying its gradient.
+      if (bitcast<u32>(weight.value) == 0u) { return DiffusionArithmeticResult(0.0, 0u); }
+      let sampleValue = getDiffusionNeighborValue(cell, face);
       let flux = getDiffusionWeightedDifference(sampleValue, previous, weight.value, power);
       if (flux.valid == 0u) { return flux; }
-      correction = addDiffusionFloats(correction.value, flux.value);
-      if (correction.valid == 0u) { return correction; }
+      let next = addDiffusionFloats(correction.value, flux.value);
+      if (next.valid == 0u) { return next; }
+      roundingError += getAdditionRoundingError(correction.value, flux.value, next.value);
+      correction = next;
     }
   }
   let sourceCorrection = multiplyDiffusionFloats(forcing[forcingOffset + cell], inverseDiagonal, power);
-  return addDiffusionFloats(correction.value, sourceCorrection.value);
+  let total = addDiffusionFloats(correction.value, sourceCorrection.value);
+  if (total.valid == 0u) { return total; }
+  roundingError += getAdditionRoundingError(correction.value, sourceCorrection.value, total.value);
+  return addDiffusionFloats(total.value, roundingError);
 }`;
 
 export function getDiffusionUpdateWGSL(implicit: boolean) {

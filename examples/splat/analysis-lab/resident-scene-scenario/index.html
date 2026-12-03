@@ -1,0 +1,43 @@
+<!doctype html>
+<!--
+  luma.gl
+  SPDX-License-Identifier: MIT
+  SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Resident scene-to-scenario | Splat Analysis Lab</title>
+    <style>
+      :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+      body { margin: 0 auto; max-width: 52rem; padding: 2rem 1rem; }
+      h1 { line-height: 1.15; }
+      table { text-align: left; border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+      th, td { padding: 0.5rem 0.75rem; border-bottom: 1px solid GrayText; overflow-wrap: anywhere; }
+      td:not(:first-child) { text-align: right; }
+      details { margin-top: 1.5rem; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Lab"><a href="../">Splat Analysis Lab</a></nav>
+    <main>
+      <h1>Resident scene-to-scenario</h1>
+      <p>Seven splats form a sloping six-cell terrain and a roof. A virtual camera observes the roof and water after one 0.125 s runoff step with and without rain.</p>
+      <p id="status" role="status">Running on WebGPU…</p>
+      <table id="summary" hidden>
+        <caption>Scenario comparison</caption>
+        <thead><tr><th scope="col">Scenario</th><th scope="col">Water stored (m³)</th><th scope="col">Camera depth (m)</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <details id="transfer" hidden>
+        <summary>Packed GPU readback</summary>
+        <table>
+          <thead><tr><th scope="col">Field</th><th scope="col">Byte offset</th><th scope="col">Value</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </details>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

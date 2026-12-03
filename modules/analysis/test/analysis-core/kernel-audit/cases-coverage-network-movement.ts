@@ -5,6 +5,8 @@
 import {
   GPUNetworkCirculation,
   GPUCapacitatedPMedian,
+  GPUNetworkDeltaSteppingRouting,
+  type GPUNetworkDeltaSteppingRoutingProps,
   GPUNetworkFlow,
   GPUNetworkLouvain,
   GPUNetworkPointRouting,
@@ -16,6 +18,37 @@ import {GPUTrajectoryKalman} from '../../../src/gpu-spatial-analysis/trajectory-
 import {GPUTrajectoryRestriction} from '../../../src/gpu-spatial-analysis/trajectory-restriction/index';
 import {GPUTrackSimilaritySearch} from '../../../src/gpu-spatial-analysis/track-similarity/index';
 import type {KernelAuditCase} from './kernel-audit-context';
+
+export function createDeltaSteppingRoutingAuditProps(
+  {view}: import('./kernel-audit-context').KernelAuditContext,
+  nodeCount = 8,
+  sourceCount = 2
+): GPUNetworkDeltaSteppingRoutingProps {
+  return {
+    topology: {
+      offsets: view('uint32', nodeCount + 1),
+      neighbors: view('uint32', 12),
+      weights: view('float32', 12)
+    },
+    sources: view('uint32', sourceCount),
+    parameters: view('float32', 1),
+    bucketCount: 16777216,
+    maximumIterations: 2,
+    output: {
+      costs: view('float32', nodeCount * sourceCount),
+      predecessorEdges: view('uint32', nodeCount * sourceCount),
+      routingStatus: view('uint32', sourceCount),
+      status: {
+        complete: view('uint32', 1),
+        converged: view('uint32', 1),
+        iterationCount: view('uint32', 1),
+        iterationLimitReached: view('uint32', 1),
+        candidateOverflow: view('uint32', 1),
+        invalidCount: view('uint32', 1)
+      }
+    }
+  };
+}
 
 export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
   {
@@ -351,6 +384,47 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
             predecessorEdges: view('uint32', 128)
           }
         })
+      )
+  },
+  {
+    exportName: 'GPUNetworkDeltaSteppingRouting',
+    name: 'two independent sources and all aggregate status ports',
+    build: context =>
+      context.graph.add(
+        context.construct(GPUNetworkDeltaSteppingRouting, createDeltaSteppingRoutingAuditProps(context))
+      )
+  },
+  {
+    exportName: 'GPUNetworkDeltaSteppingRouting',
+    name: 'bucket count above the maximum',
+    build: context =>
+      context.graph.add(
+        context.construct(GPUNetworkDeltaSteppingRouting, {
+          ...createDeltaSteppingRoutingAuditProps(context),
+          bucketCount: 16777217
+        })
+      )
+  },
+  {
+    exportName: 'GPUNetworkDeltaSteppingRouting',
+    name: 'iteration budget above the maximum',
+    build: context =>
+      context.graph.add(
+        context.construct(GPUNetworkDeltaSteppingRouting, {
+          ...createDeltaSteppingRoutingAuditProps(context),
+          maximumIterations: 1025
+        })
+      )
+  },
+  {
+    exportName: 'GPUNetworkDeltaSteppingRouting',
+    name: 'label scratch above the core storage binding limit',
+    build: context =>
+      context.graph.add(
+        context.construct(
+          GPUNetworkDeltaSteppingRouting,
+          createDeltaSteppingRoutingAuditProps(context, context.maximumRows(16) + 1, 1)
+        )
       )
   },
   {

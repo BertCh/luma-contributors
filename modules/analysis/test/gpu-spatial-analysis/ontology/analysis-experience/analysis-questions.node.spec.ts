@@ -50,6 +50,7 @@ const LABELLED_OPERATORS: readonly (readonly [string, readonly GPUAnalysisQuesti
   ['GPUSplatDepth', ['shape-of-the-surface']],
   ['GPUSplatChangeDetection', ['what-changed']],
   ['GPUSplatClustering', ['which-groups-or-regions']],
+  ['GPUSplatSemanticComponents', ['which-groups-or-regions']],
   ['GPUSplatRayGrid', ['prepare-data']],
   // where-concentrated
   ['GPUKernelDensity', ['where-concentrated']],

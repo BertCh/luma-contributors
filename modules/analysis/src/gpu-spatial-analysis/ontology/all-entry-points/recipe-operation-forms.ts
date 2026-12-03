@@ -176,7 +176,7 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
     contractNotes: [
       'export function addSpaceTimeHotSpotsRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUSpaceTimeHotSpotsRecipeProps ): GPUSpaceTimeHotSpotsRecipeResult',
-      '/**\n * Space-time hot spot recipe: timestamped events to an ArcGIS-style emerging hot spot map.\n *\n * Chain: `GPUCalendarBuckets` decodes event times, `GPUPeriodIndex` turns the calendar columns into\n * a slice per event, an adapter kernel bins every event into\n * `cell * sliceCount + slice` of a zeroed dense `cell x slice` cube (`uint32`, the layout\n * `GPUEmergingHotSpots` reads) with an integer `atomicAdd`, `GPUEmergingHotSpots` classifies every\n * cell, and `GPUColorScale` (ordinal) colors the categories.\n *\n * Slices are absolute time steps (`slices.step`, `slices.interval`, `slices.origin`), so the\n * Mann-Kendall trend runs over a monotone time axis. Events outside the slice range are skipped\n * and counted in the `slice-range` stage `invalidCount`. `multipleTesting`, `finalSlice` and the\n * other options of `GPUEmergingHotSpots` apply as documented there, and the result carries a plain\n * `inference` object (`GPUInferenceMetadata`).\n *\n * Passing any of `scratch.keys`, `scratch.keyMask`, `scratch.groupKeys`, `scratch.groupCounts`,\n * `scratch.groupCount`, `output.status.groupOverflow` or `output.status.groupRequiredCount` selects\n * sorted counting. An adapter writes the key per event, `GPUGroupStatistics` counts the events\n * per key, and an adapter scatters the sparse counts into the cube. The sorted path fills those\n * views, adds the `GPUGroupStatistics` contributor and reports the `cube-counts` status stage.\n * When sorted counting completes without truncation, both paths produce the same cube bit for bit.\n * `occupiedCellsOnly` defaults to `true` for event lattices without a `cellMask`. Caller-supplied cell\n * IDs and lattices with a `cellMask` retain their declared domain by default. Explicit `false` also\n * retains the declared domain. With occupancy enabled, event and cell passes rebuild the mask on\n * each submission from eligible events across all slices, intersected with any caller mask. Zero bins\n * in included cells remain in the population, neighborhoods and multiple-testing family. Sorted group\n * truncation is reported in `cube-counts` and suppresses all inference until a complete submission.\n * The event-derived occupancy mask is still available.\n *\n * The roadmap chain names `GPUCellAggregation` for the per-slice counts. Its keys must be valid\n * Quadbin or H3 cells and cannot carry a slice index, so the recipe counts with\n * `GPUGroupStatistics` over a lattice or caller-supplied cell index instead; the\n * `GPUPointToCell` + `GPUCellAggregation` route to a cube would need a cell-key to row lookup.\n */'
+      '/**\n * Space-time hot spot recipe: timestamped events to an ArcGIS-style emerging hot spot map.\n *\n * Chain: `GPUCalendarBuckets` decodes event times, `GPUPeriodIndex` turns the calendar columns into\n * a slice per event, an adapter kernel bins every event into\n * `cell * sliceCount + slice` of a zeroed dense `cell x slice` cube (`uint32`, the layout\n * `GPUEmergingHotSpots` reads) with an integer `atomicAdd`, `GPUEmergingHotSpots` classifies every\n * cell, and `GPUColorScale` (ordinal) colors the categories.\n *\n * Slices are absolute time steps (`slices.step`, `slices.interval`, `slices.origin`), so the\n * Mann-Kendall trend runs over a monotone time axis. Events outside the slice range are skipped\n * and counted in the `slice-range` stage `invalidCount`. `multipleTesting`, `finalSlice` and the\n * other options of `GPUEmergingHotSpots` apply as documented there, and the result carries a plain\n * `inference` object (`GPUInferenceMetadata`).\n *\n * Passing any of `scratch.keys`, `scratch.keyMask`, `scratch.groupKeys`, `scratch.groupCounts`,\n * `scratch.groupCount`, `output.status.groupOverflow` or `output.status.groupRequiredCount` selects\n * sorted counting. An adapter writes the key per event, `GPUGroupStatistics` counts the events\n * per key, and an adapter scatters the sparse counts into the cube. The sorted path fills those\n * views, adds the `GPUGroupStatistics` contributor and reports the `cube-counts` status stage.\n * When sorted counting completes without truncation, both paths produce the same cube bit for bit.\n * `occupiedCellsOnly` defaults to `true` for event lattices without a `cellMask`. Caller-supplied cell\n * IDs and lattices with a `cellMask` retain their declared domain by default. Explicit `false` also\n * retains the declared domain. With occupancy enabled, event and cell passes rebuild the mask on\n * each submission from eligible events across all slices, intersected with any caller mask. Zero bins\n * in included cells remain in the population, neighborhoods and multiple-testing family. Sorted group\n * truncation is reported in `cube-counts` and suppresses all inference until a complete submission.\n * The event-derived occupancy mask is still available.\n *\n * The roadmap chain names `GPUCellAggregation` for the per-slice counts. Its keys must be valid\n * Quadbin, H3 or S2 cells and cannot carry a slice index, so the recipe counts with\n * `GPUGroupStatistics` over a lattice or caller-supplied cell index instead; the\n * `GPUPointToCell` + `GPUCellAggregation` route to a cube would need a cell-key to row lookup.\n */'
     ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addPeriodComparisonRecipe': {
@@ -760,8 +760,10 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeImplementation:
       'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
     contractNotes: [
-      'export function addResistanceConnectivityRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUResistanceConnectivityProps )',
-      "/**\n * Bounded small-network grounded-Laplacian CG solve, with independently recomputed current residual.\n *\n * @deprecated Use {@link addSparseResistanceConnectivityRecipe}. This recipe solves the whole\n * system in one GPU thread, so it is limited to 256 vertices and 65,536 edges. The sparse recipe takes the same edges, conductances,\n * source and sink and also reports per-vertex currents; it is parallel, and its limits are 1,048,576\n * vertices and 2,097,152 edges. Its default tolerance is 1e-4 (this recipe's is 1e-5) and its\n * iterations are capped by `maximumIterations` (default 1,024; this recipe's is 256).\n */"
+      'export function addResistanceConnectivityRecipe( graph: GPUGraph, props: ResistanceConnectivityOperationProps ): CPUResistanceConnectivityRecipeResult',
+      '/**\n * Bounded small-network grounded-Laplacian CG solve with independently recomputed current balance.\n * A mixed GPUGraph with named ports uses binary64 arithmetic and the same packed output layouts.\n * A GPUCommandGraph with bound views keeps the original stopping rule, masks and GPU node IDs.\n *\n * @deprecated Use {@link addSparseResistanceConnectivityRecipe} for a GPU-resident solve or\n * `CPUResistanceConnectivityOperation` in a mixed GPUGraph. The dense recipe bounds are\n * 256 vertices and 65,536 edges. Both overloads default to tolerance 1e-5 and 256 iterations.\n */',
+      'export function addResistanceConnectivityRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUResistanceConnectivityProps ): ReturnType<typeof addLegacyResistanceConnectivityRecipe<Parameters>>',
+      '/** @deprecated Use {@link addSparseResistanceConnectivityRecipe} for a GPU-resident solve. */'
     ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addSparseResistanceConnectivityRecipe': {
@@ -784,7 +786,13 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addSegregationCounterfactualRecipe': {
-    recipeStages: [],
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'GPUSegregationCounterfactualTables',
+        appliesWhen: 'always'
+      }
+    ],
     recipeImplementation:
       'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
     contractNotes: [
@@ -962,7 +970,7 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       }
     ],
     recipeImplementation:
-      'Eight-neighbour reconstruction feeds optional published square morphology, skeleton network extraction and GPU assembly of routing CSR and noding geometry.',
+      'Eight-neighbour reconstruction feeds optional published square morphology, skeleton network extraction and GPU assembly of routing CSR and noding geometry. The post-closing mask and validity are exposed as stitchingMask for cross-tile retracing.',
     contractNotes: [
       'export function addRoadExtractionRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPURoadExtractionRecipeProps ): GPURoadExtractionRecipeResult'
     ]
@@ -979,6 +987,20 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'The live routing port feeds the noded cost matrix route. A GPU pass combines its source status with the road extraction certificate.',
     contractNotes: [
       'export function addRoadExtractionCostMatrix<Parameters>( graph: GPUCommandGraph<Parameters>, routing: GPURoadExtractionRoutingPort, props: GPURoadExtractionCostMatrixProps ): void'
+    ]
+  },
+  '@luma-contributors/analysis/raster-analysis:addPhysarumTrailNetworkRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterSkeletonNetwork',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Published raster thresholding and a raw-float-word guard feed skeleton extraction. A GPU pass combines the finite threshold and skeleton certificates with Physarum step and invalid-agent diagnostics and either the retained snapshot certificate or positive executed steps.',
+    contractNotes: [
+      'export function addPhysarumTrailNetworkRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUPhysarumTrailNetworkRecipeProps ): GPUPhysarumTrailNetworkRecipeResult'
     ]
   },
   '@luma-contributors/analysis/raster-analysis:addInstanceSegmentationRecipe': {
@@ -1004,6 +1026,36 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     contractNotes: [
       'export function addInstanceSegmentationRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUInstanceSegmentationRecipeProps ): GPUInstanceSegmentationRecipeResult',
       'Encodes each tile once and decodes one mask per declared slot. Mask-mode deduplication precedes polygonization of the common-grid label mosaic. Detector packing, mosaic painting and lineage publication are inline glue.'
+    ]
+  },
+  '@luma-contributors/analysis/raster-analysis:addTinyCLIPPromptExtractionRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPUTinyCLIPDetectionSelection',
+        appliesWhen: '!(source === undefined)'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPUImageSegmentAnything',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPUInstanceDeduplication',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterMaskPolygons',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Declares one selection per grounded tile, then delegates mask decoding, deduplication and polygonization to the instance segmentation recipe.',
+    contractNotes: [
+      'export function addTinyCLIPPromptExtractionRecipe<Parameters>(graph: GPUCommandGraph<Parameters>, props: GPUTinyCLIPPromptExtractionRecipeProps): GPUTinyCLIPPromptExtractionRecipeResult',
+      'Supply encoded text and crop vectors with their completeness words. The recipe consumes those vectors and retains selected detector rows and caller IDs alongside segmentation lineage.'
     ]
   },
   '@luma-contributors/analysis/raster-analysis:addPromptExtractionImageRecipe': {

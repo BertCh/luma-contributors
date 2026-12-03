@@ -11,3 +11,12 @@ export type {
   GPUObjectLineageStatus,
   GPUObjectLineageTransition
 } from './object-lineage-types';
+
+export {
+  GPUObjectLineageChange,
+  GPU_OBJECT_LINEAGE_OBSERVATION
+} from './object-history/index';
+export type {
+  GPUObjectLineageChangeOutput,
+  GPUObjectLineageChangeProps
+} from './object-history/index';

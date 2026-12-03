@@ -301,6 +301,34 @@ it.each(refusals)('refuses %s before scheduling work', (message, change) => {
   }
 });
 
+it('refuses a late road status view before scheduling work on the caller graph', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = makeProps(graph);
+    const unwritten = createTransientView(graph, 'unwritten-status', 'uint32', 1);
+    const {count, ...fields} = props.output.status;
+    let reads = 0;
+    const status = {
+      ...fields,
+      get count() {
+        reads++;
+        Object.assign(status, {sumOverflow: unwritten});
+        return count;
+      }
+    };
+    const nodes = captureGraphCommandNodes(graph, () => {
+      expect(() =>
+        addRoadExtractionRecipe(graph, {...props, output: {...props.output, status}})
+      ).toThrow('road-extraction-recipe output.status.sumOverflow was added or removed');
+    });
+    expect(reads).toBe(1);
+    expect(nodes).toEqual([]);
+  } finally {
+    device.destroy();
+  }
+});
+
 it('leaves the caller graph reusable after a late output-alias refusal', () => {
   const device = createNullWebGPUDevice();
   try {

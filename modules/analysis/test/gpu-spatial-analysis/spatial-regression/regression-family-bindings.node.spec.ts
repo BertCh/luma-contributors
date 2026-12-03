@@ -695,7 +695,7 @@ for (const rhoBound of [Infinity, NaN, 1e39, 1e-100]) {
     }
   });
 }
-it('lag impacts formats finite scientific-notation bounds as valid WGSL literals', () => {
+it('lag impacts encodes a large finite scalar bound as a binary32 word in WGSL', () => {
   const factory = factories.find(([name]) => name === 'lag impacts')![1];
   const context = fixture(factory);
   try {
@@ -704,8 +704,8 @@ it('lag impacts formats finite scientific-notation bounds as valid WGSL literals
       context.graph
     );
     const [kernel] = getGPUCommandNodeKernelSources(nodes);
-    expect(kernel.source).toContain('const RHO_BOUND: f32 = 1.0000000150474662e+30;');
-    expect(kernel.source).not.toContain('e+30.0');
+    const boundBits = new Uint32Array(Float32Array.of(1e30).buffer)[0];
+    expect(kernel.source).toContain(`const RHO_BOUND_BITS: u32 = ${boundBits}u;`);
   } finally {
     context.device.destroy();
   }

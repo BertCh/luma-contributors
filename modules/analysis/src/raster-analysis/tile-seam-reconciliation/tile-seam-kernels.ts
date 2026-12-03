@@ -38,6 +38,7 @@ type SeamNodePlan = {
   seams: readonly SeamSegment[];
   status: GPUTileSeamReconciliationStatus;
   maximumIterations: number;
+  localRegionKey: 'label-and-class' | 'label';
   cellCount: number;
   pairCount: number;
 };
@@ -119,12 +120,17 @@ export function getTileSeamNodes<Parameters>(
 
   // Stable order within a tuple is tile row-major order. The first sorted cell of a tuple
   // is therefore its local minimum cell even with arbitrary or reused label IDs.
+  const groupByClass = plan.localRegionKey === 'label-and-class';
   const {nodes: sortNodes, sortedIndices} = createStableLexicographicIndexSortNodes(graph, {
     id: `${id}-sort-local-regions`,
     operation,
     indices: identity,
     indicesAreIdentity: true,
-    keys: [{view: tileIndices, keyBits: 8}, {view: categories}, {view: localLabels}]
+    keys: [
+      {view: tileIndices, keyBits: 8},
+      ...(groupByClass ? [{view: categories}] : []),
+      {view: localLabels}
+    ]
   });
   nodes.push(...sortNodes);
   nodes.push(
@@ -135,15 +141,16 @@ export function getTileSeamNodes<Parameters>(
       bindings: [
         getWGSLKernelBinding('sortedIndices', sortedIndices),
         getWGSLKernelBinding('localLabels', localLabels),
-        getWGSLKernelBinding('categories', categories),
+        ...(groupByClass ? [getWGSLKernelBinding('categories', categories)] : []),
         getWGSLKernelBinding('tileIndices', tileIndices),
         getWGSLKernelBinding('anchors', anchors, 'read_write')
       ],
       invocationCount: cellCount,
       declarations: `fn sameRegion(firstCell: u32, secondCell: u32) -> bool {
   return tileIndices[tileIndicesOffset + firstCell] == tileIndices[tileIndicesOffset + secondCell] &&
-    localLabels[localLabelsOffset + firstCell] == localLabels[localLabelsOffset + secondCell] &&
-    categories[categoriesOffset + firstCell] == categories[categoriesOffset + secondCell];
+    localLabels[localLabelsOffset + firstCell] == localLabels[localLabelsOffset + secondCell]${
+      groupByClass ? ' &&\n    categories[categoriesOffset + firstCell] == categories[categoriesOffset + secondCell]' : ''
+    };
 }`,
       body: `let cell = sortedIndices[sortedIndicesOffset + index];
   var anchor = ${NO_LABEL};
@@ -170,15 +177,33 @@ export function getTileSeamNodes<Parameters>(
 
   if (edges) {
     for (const [seamIndex, seam] of plan.seams.entries()) {
+      const firstTile = tiles[seam.firstTileIndex];
+      const secondTile = tiles[seam.secondTileIndex];
+      const firstEvidence = firstTile.seamEvidence;
+      const evidenceBindings: ReturnType<typeof getWGSLKernelBinding>[] = [];
+      let evidenceCondition = '';
+      if (firstEvidence) {
+        evidenceBindings.push(getWGSLKernelBinding('firstEvidence', firstEvidence.values));
+        const firstValue = `firstEvidence[firstEvidenceOffset + (firstCell - ${firstTile.cellOffset}u)]`;
+        if (firstEvidence.kind === 'neighbor-mask') {
+          evidenceCondition = ` && (${firstValue} & ${seam.directionBit}u) != 0u`;
+        } else {
+          // Construction requires the same mode on both endpoints.
+          evidenceBindings.push(getWGSLKernelBinding('secondEvidence', secondTile.seamEvidence!.values));
+          const secondValue = `secondEvidence[secondEvidenceOffset + (secondCell - ${secondTile.cellOffset}u)]`;
+          evidenceCondition = ` && ${firstValue} != ${NO_LABEL} && ${firstValue} == ${secondValue}`;
+        }
+      }
       nodes.push(
         createWGSLKernelNode(graph, {
           id: `${id}-border-${seamIndex}`,
           operation,
-          variant: 'equal-class-border-pairs',
+          variant: firstEvidence?.kind ?? 'equal-class-border-pairs',
           bindings: [
             getWGSLKernelBinding('localLabels', localLabels),
             getWGSLKernelBinding('categories', categories),
             getWGSLKernelBinding('anchors', anchors),
+            ...evidenceBindings,
             getWGSLKernelBinding('edges', edges, 'read_write')
           ],
           invocationCount: seam.length,
@@ -186,7 +211,7 @@ export function getTileSeamNodes<Parameters>(
   let secondCell = ${seam.secondCell}u + index * ${seam.secondStride}u;
   let eligible = localLabels[localLabelsOffset + firstCell] != ${NO_LABEL} &&
       localLabels[localLabelsOffset + secondCell] != ${NO_LABEL} &&
-      categories[categoriesOffset + firstCell] == categories[categoriesOffset + secondCell];
+      categories[categoriesOffset + firstCell] == categories[categoriesOffset + secondCell]${evidenceCondition};
   let pairWord = edgesOffset + (${seam.pairOffset}u + index) * 2u;
   edges[pairWord] = select(${NO_LABEL}, anchors[anchorsOffset + firstCell], eligible);
   edges[pairWord + 1u] = select(${NO_LABEL}, anchors[anchorsOffset + secondCell], eligible);`
@@ -318,7 +343,6 @@ function getSeamSolverNodes<Parameters>(
       id: `${id}-iteration-dispatch`,
       operation,
       shapes: [
-        [1, workgroupSize],
         [pairCount, workgroupSize],
         [cellCount, workgroupSize]
       ]
@@ -344,6 +368,7 @@ function getSeamSolverNodes<Parameters>(
   if (!edges || !gate) return {nodes};
 
   const parents = createTransientView(graph, `${id}-parents`, 'uint32', cellCount);
+  const previousParents = createTransientView(graph, `${id}-previous-parents`, 'uint32', cellCount);
   const proposals = createTransientView(graph, `${id}-proposals`, 'uint32', cellCount);
   nodes.push(
     createWGSLKernelNode(graph, {
@@ -360,20 +385,24 @@ function getSeamSolverNodes<Parameters>(
     })
   );
 
-  const scalarGate = gate.getGate(0);
-  const pairGate = gate.getGate(1);
-  const cellGate = gate.getGate(2);
+  const pairGate = gate.getGate(0);
+  const cellGate = gate.getGate(1);
   for (let iteration = 0; iteration < maximumIterations; iteration++) {
     nodes.push(
       createWGSLKernelNode(graph, {
-        id: `${id}-iteration-${iteration}-reset`,
+        id: `${id}-iteration-${iteration}-snapshot`,
         operation,
-        variant: 'reset-seam-convergence',
-        bindings: [getWGSLKernelBinding('converged', converged, 'read_write')],
-        invocationCount: 1,
+        variant: 'snapshot-seam-parents-and-reset-convergence',
+        bindings: [
+          getWGSLKernelBinding('parents', parents),
+          getWGSLKernelBinding('previousParents', previousParents, 'read_write'),
+          getWGSLKernelBinding('converged', converged, 'read_write')
+        ],
+        invocationCount: cellCount,
         workgroupSize,
-        ...scalarGate,
-        body: 'converged[convergedOffset] = 1u;'
+        ...cellGate,
+        body: `previousParents[previousParentsOffset + index] = parents[parentsOffset + index];
+  if (index == 0u) { converged[convergedOffset] = 1u; }`
       }),
       // The propose pass sees an immutable forest. A deeper path is deferred until compression
       // exposes its root. Every offer is for a verified root and goes to a smaller verified root.
@@ -406,14 +435,14 @@ function getSeamSolverNodes<Parameters>(
     atomicStore(&converged[convergedOffset], 0u);
   }`
       }),
-      // Only this invocation writes its parent. An offered root is still a root at commit.
-      // Other writes only shorten existing paths, including paths through newly linked roots.
+      // Each invocation writes its own parent and reads ancestors from the same round snapshot.
       createWGSLKernelNode(graph, {
         id: `${id}-iteration-${iteration}-commit`,
         operation,
         variant: 'commit-root-unions-and-shorten-paths',
         bindings: [
-          getWGSLKernelBinding('parents', parents, 'atomic'),
+          getWGSLKernelBinding('previousParents', previousParents),
+          getWGSLKernelBinding('parents', parents, 'read_write'),
           getWGSLKernelBinding('proposals', proposals, 'read_write')
         ],
         invocationCount: cellCount,
@@ -421,12 +450,11 @@ function getSeamSolverNodes<Parameters>(
         ...cellGate,
         body: `let offer = proposals[proposalsOffset + index];
   proposals[proposalsOffset + index] = ${NO_LABEL};
-  let parent = atomicLoad(&parents[parentsOffset + index]);
+  let parent = previousParents[previousParentsOffset + index];
   if (parent == index) {
-    if (offer != ${NO_LABEL}) { atomicStore(&parents[parentsOffset + index], offer); }
+    parents[parentsOffset + index] = select(parent, offer, offer != ${NO_LABEL});
   } else {
-    let ancestor = atomicLoad(&parents[parentsOffset + parent]);
-    atomicStore(&parents[parentsOffset + index], ancestor);
+    parents[parentsOffset + index] = previousParents[previousParentsOffset + parent];
   }`
       }),
       createWGSLKernelNode(graph, {
@@ -451,9 +479,8 @@ function getSeamSolverNodes<Parameters>(
   // pointer doubling normalizes the remaining forest without accepting any further seams.
   const flattenPassCount = getSeamFlattenPassCount(cellCount);
   if (flattenPassCount > 0) {
-    const alternate = createTransientView(graph, `${id}-alternate-parents`, 'uint32', cellCount);
     for (let pass = 0; pass < flattenPassCount; pass++) {
-      const [source, destination] = pass % 2 === 0 ? [parents, alternate] : [alternate, parents];
+      const [source, destination] = pass % 2 === 0 ? [parents, previousParents] : [previousParents, parents];
       nodes.push(
         createWGSLKernelNode(graph, {
           id: `${id}-flatten-${pass}`,

@@ -16,11 +16,13 @@ and [`@luma.gl/graph/gpu-project`](https://luma.gl/docs/api-reference/experiment
 | `GPUGeoParquetTable` | GPU decoding of framed GeoParquet pages into packed XY geometry and row-aligned scalar columns. |
 | `GPUPointBuffer` | Inscribed circle vertices around points in geographic or planar coordinates. |
 | `CPUA5PointToCellOperation`, `computeA5PointToCellOnCPU` | Reference A5 0.8 keys and validity from WGS84 longitude and latitude. |
+| `GPUA5PointToCell`, `GPUA5PointToCellOperation` | GPU lookup of A5 0.8 keys with row validity, flags and batch status. |
 | `GPUA5CellAggregation`, `GPUA5CellAggregationOperation` | Counts and optional numeric statistics per native A5 cell. |
 | `createA5DGGSJSON`, `createOGCHealpixDGGSJSON` | Numeric zone data for a caller-defined A5 DGGRS or OGC HEALPix. |
 | `GPUAdaptiveS2PredicateFilter` | Certifies orientation and proper minor-arc crossing in packed direction rows. |
 | `createAdaptiveS2PredicateOperations`, `CPUAdaptiveS2PredicateOperation`, `computeAdaptiveS2PredicatesOnCPU` | Resolves uncertain spherical predicates and reports validity and fallback counts. |
 | `CPUS2CoveringMinimizationOperation`, `computeS2CoveringMinimizationOnCPU` | Coarsens a complete S2 cell union within a cell budget. |
+| `GPUS2CoveringMinimization`, `GPUS2CoveringMinimizationOperation` | Normalizes and coarsens a complete S2 cell union on the GPU. |
 | `getGeographicViewportBounds` | Padded geographic viewport bounds from explicitly packed XY or XYZ batches. |
 
 Contributors implement `GPUCommandNodeProducer`. `graph.add(contributor)` declares their work on a
@@ -336,6 +338,75 @@ geometry collections, Z coordinates, full-file framing and CPU fallback are outs
 - [GeoArrow memory layouts](https://geoarrow.org/format.html#memory-layouts)
 - [Parquet nested encoding](https://parquet.apache.org/docs/file-format/nestedencoding/)
 
+### Frame and upload a complete GeoParquet file
+
+`frameGeoParquetFile` takes a complete `Blob` or `Uint8Array` and a factory for a fresh,
+unfiltered page source. Use `ParquetSource` from `@loaders.gl/tables/parquet/bundled` in the
+factory. The source supplies decompressed encoded pages and the original Thrift schema from
+`getMetadata({formatSpecificMetadata: true})`. Framing closes the source on success, refusal,
+or cancellation. `geometryColumn` defaults to the footer's primary geometry column. For WKB
+without declared geometry types, supply `geometryKind` when the caller knows the XY family.
+`scalarColumns` defaults to an empty list. Pass `signal` to cancel framing.
+
+```ts
+import {
+  frameGeoParquetFile,
+  type GeoParquetFileOptions
+} from '@luma-contributors/analysis/geospatial-analysis';
+
+declare const file: Blob | Uint8Array;
+declare const openSource: GeoParquetFileOptions['openSource'];
+
+const frame = await frameGeoParquetFile(file, {
+  openSource,
+  scalarColumns: ['population']
+});
+```
+
+The frame reports the selected geometry kind, CRS, edge model, coordinate epoch, and row groups
+in file order. For each group, use `pageBatch` to create the immutable input buffer and use
+`outputLengths`, `rowCount`, and `attributes` to allocate the caller-owned buffers. The lengths
+are in elements and include terminal offset slots. Allocate the offset views for the selected
+geometry kind. `attributes` maps each selected scalar name to its packed format. Pass the
+group's `pageBatch`, `geo`, `geometryColumn`, and `rowCount` to `GPUGeoParquetTable` with those
+buffers. Keep the buffers alive through GPU submission and check geometry and scalar status
+before publishing. GPU coordinates keep source axis order and use float32. Add `rowOffset`
+to each group-local source row for file lineage. When concatenating geometry offsets, add
+the preceding groups' live count at the corresponding offset depth.
+
+The file route checks the footer before reading data pages. It accepts top-level scalar
+columns with bare or explicitly signed INT32 or unannotated FLOAT. It refuses unsigned INT32,
+decimal, dates, and other logical interpretations of those physical types. The existing
+framed constructor accepts physical words as described above. File framing accepts PLAIN or
+BYTE_STREAM_SPLIT where the geometry and scalar layouts admit them. WKB can also use supported
+dictionary and DELTA_LENGTH_BYTE_ARRAY pages. The file planner refuses DELTA_BYTE_ARRAY.
+The geometry can have a nullable outer field. Optional native children, independently split
+native X/Y pages, fixed-width dictionary output, mixed geometry families, and Z remain outside
+the GPU file path.
+
+File framing caps the source file and retained binary frame storage separately at 256 MiB
+and accepts at most 1,024 row groups. The retained budget counts each distinct backing buffer
+for pages, descriptors, and uploads. Before planning, framing checks column, page, and
+dictionary value counts and bounds upload and descriptor storage. The reader may allocate
+transient storage while reading the footer and decompressing pages. Each group has the limits
+listed above, including at most 32 data pages, 32 projected physical leaves, 1,048,576 rows
+or slots, and 64 MiB each of upload and decoded value bytes, plus graph and device limits.
+
+`routeGeoParquetFileUpload` preflights every projected group before calling `uploadFramed`.
+On framing refusal it gives `uploadFallback` the original file and the reason. Keep the original
+bytes stable through the call. Cancellation and GPU callback failures propagate to the caller.
+The caller owns the resources it allocates and can supply a whole-file fallback decoder.
+
+Kepler's local and URL upload paths use this route for eligible declared WKB XY Point geometry
+roles. The GPU route checks geometry and selected scalar status in every group, then reads back
+the scalars for the existing Arrow publisher. Unsupported framing uses the whole-file
+`parquet-wasm` decoder. A failed GPU certificate withholds publication. Both routes retain
+binary64 WKB-derived map coordinates across scalar selections. With an omitted CRS, the map
+uses OGC:CRS84. Recognized OGC:CRS84 and EPSG:4326 declarations use source XY as longitude and
+latitude. EPSG:3857 WKB is converted to longitude and latitude in binary64. The derived map
+field carries OGC:CRS84, and the original WKB and footer preserve the source CRS and epoch.
+Unknown or unsupported CRS keeps the source table and withholds the associated geometry role.
+
 ## `GPUPointBuffer`
 
 Writes `verticesPerRing` vertex offsets per point, with bearing `2 pi v / verticesPerRing`
@@ -440,7 +511,74 @@ chooses faces, quintants and boundaries at resolution 0–29. The row limit is 1
 `uint32` mask, `rowCount`, and `output: {cells, validity}` destination names. The mixed
 executor materializes GPU-resident inputs for CPU lookup and uploads keys for downstream
 GPU consumers. Use `GPUCellGeometry` with `family: 'a5'` for centres and boundaries.
-GPU-native lookup, A5 topology and A5 1.x keys remain open.
+A5 topology and A5 1.x keys remain open.
+
+## `GPUA5PointToCell`
+
+Import `GPUA5PointToCell` from `@luma-contributors/analysis/geospatial-analysis` to
+classify GPU-resident positions into A5 0.8 cells. The outputs have one key,
+validity word and flag per input row.
+
+### `GPUA5PointToCell` parameters
+
+- `positions` is a packed `float32x2` view of 0–1,048,576 WGS84 longitude/latitude
+  pairs in degrees. Longitude spans −180° to 180° and latitude spans −90° to 90°,
+  inclusive.
+- `resolution` is an integer from 0 to 29. Resolution 29 is the last globally
+  uniform A5 0.8 layout.
+- `spatialContext` defaults to WGS84 longitude/latitude. A supplied datum must
+  identify WGS84 (EPSG:4326).
+- Optional `mask` is an equal-length packed `uint32` view. Nonzero selects the row.
+- `output` holds caller-owned views. Use packed `uint32x2` for `cells` and packed
+  `uint32` for `validity` and `flags`, each with the same length as `positions`.
+  Supply one-row `uint32` views for `output.status.invalidCount`,
+  `output.status.unresolvedCount` and `output.status.complete`.
+
+Position and mask values can change between submissions. Resolution, spatial
+context, row count, view layouts and port presence are fixed at construction.
+Packed-view validation errors identify the contributor, operation ID and port path.
+
+A resolved row has validity 1 and its native A5 0.8 key in low-word, high-word
+order. All other rows have validity 0 and two `0xffffffff` words in the key.
+The row flags are mutually exclusive.
+
+| Flag | Meaning |
+| --- | --- |
+| 0 | Resolved |
+| 1 | Masked |
+| 2 | Selected with a nonfinite or out-of-range coordinate |
+| 4 | Selected and in range, with an unresolved cell assignment |
+
+`invalidCount` counts flag 2 and `unresolvedCount` counts flag 4.
+`complete = 1` means every selected, in-range point has a key. Check
+`invalidCount` separately for rejected coordinates.
+
+The lookup maps WGS84 geodetic latitude to the authalic sphere, scores 12 faces and
+up to five quintants, then searches at most 50 local candidates when checking
+pentagon containment. It uses the published `dggs` and integer `fp64` shader
+modules and the [A5 0.8 projection and tiling](https://github.com/felixpalmer/a5/tree/v0.8.0/modules).
+The local search stays within one face and quintant. Near ties, pentagon edges
+and rows that need a reflected-face or cross-quintant search can be unresolved.
+Exact poles resolve to polar base faces at resolution 0 and are unresolved at
+deeper resolutions. Use `computeA5PointToCellOnCPU` for the binary64 reference's
+boundary and fallback choices.
+
+For a nonempty batch, pass `output.cells` to `GPUA5CellAggregation` as `cells`
+and `output.validity` as `mask`, using the same resolution. The table represents
+resolved points. Lookup status tracks input coverage, while aggregation status
+tracks acceptance and capacity at the aggregation stage. An empty batch reports
+zero invalid and unresolved rows and `complete = 1`. For that batch, skip
+aggregation and return an empty cell table. If exposing table status, report
+`complete = 1` and zero for `count`, `requiredCount`, `invalidCount` and `overflow`.
+
+### `GPUA5PointToCellOperation`
+
+The named operation takes graph value names for `positions`, optional `mask`,
+and every destination in `output`. Supply `rowCount` to declare the input, key,
+validity and flag lengths. For nonempty batches, use the same named key and
+validity values as `cells` and `mask` for `GPUA5CellAggregationOperation`.
+
+{/* lens:GPUA5PointToCell */}
 
 ## `GPUA5CellAggregation`
 
@@ -470,7 +608,8 @@ Buffer contents can change on each submission.
 ### `GPUA5CellAggregationOperation`
 
 In a mixed graph, use `GPUA5CellAggregationOperation` with named inputs and destinations.
-Pass the CPU lookup's `output.cells` to `cells` and its `output.validity` to `mask`.
+For nonempty lookup batches, pass the CPU or GPU lookup's `output.cells` to
+`cells` and its `output.validity` to `mask`.
 
 {/* lens:GPUA5CellAggregation */}
 
@@ -543,9 +682,37 @@ relation 0 and validity 0. `uncertainCount` includes exact degeneracies that rea
 The CPU and mixed paths can report different fallback counts near the band boundary while
 producing the same relation and validity.
 
-These predicates apply to the supplied binary32 coordinates. Geometric orientation returns
-zero for exact coplanarity, including distinct coplanar directions. Symbolic tie-breaking as
-implemented by S2 `Sign` remains outside the contract.
+### Symbolic S2 orientation and crossing
+
+Set `signConvention: 's2-symbolic'` at construction in `createAdaptiveS2PredicateOperations`
+or `CPUAdaptiveS2PredicateOperation`, or pass `'s2-symbolic'` as the optional third argument
+of `computeAdaptiveS2PredicatesOnCPU`. The default, `'geometric'`, returns zero for exact
+coplanar orientations and tests strict minor-arc crossings on the supplied directions.
+
+An unsupported convention raises `AnalysisValidationError` with code `INVALID_OPTION`,
+path `signConvention`, the supplied value in `received`, and both accepted conventions
+in `expected.values`.
+
+On a CPU fallback row, symbolic mode resolves an exact zero determinant between distinct
+points using S2's coordinate perturbation. It orders the supplied binary32 xyz triples
+lexicographically. Equal triples, including signed-zero variants, still give orientation
+zero. Cycling the points preserves the orientation sign and swapping two reverses it.
+Opposite directions are distinct, and positive rescaling can change a tie because the
+rule uses the supplied coordinates. Every nonzero exact determinant keeps its sign.
+
+Symbolic crossing tests the interiors of the perturbed arcs. Shared vertices and duplicate
+edge endpoints give relation 0. Four distinct coplanar vertices can give relation 1, and
+distinct antipodal endpoints select an arc under the same perturbation. Use geometric mode
+for proper interior crossings of the original minor arcs.
+
+Both conventions use the same input limits, validity rules and status counts on a given
+execution path. The standalone GPU filter emits the same band codes in either mode.
+A certified sign contradiction still rules out a crossing even when another determinant
+is uncertain. The mixed executor materializes the band and any GPU-resident directions
+needed by the CPU resolver.
+
+[S2 orientation](https://github.com/google/s2geometry/blob/master/src/s2/s2predicates.h) ·
+[S2 edge crossing](https://github.com/google/s2geometry/blob/master/src/s2/s2edge_crossings.h).
 
 ## `CPUS2CoveringMinimizationOperation`
 
@@ -579,6 +746,68 @@ exposes the same seven fields as numbers.
 
 See the [S2 cell hierarchy](https://s2geometry.io/devguide/s2cell_hierarchy) and
 [S2 predicate definitions](https://github.com/google/s2geometry/blob/master/src/s2/s2predicates.h).
+
+## `GPUS2CoveringMinimization`
+
+{/* lens:GPUS2CoveringMinimization */}
+
+Import from `@luma-contributors/analysis/geospatial-analysis` and add
+`new GPUS2CoveringMinimization(props)` to a GPU command graph with caller-owned views.
+This reference route uses the integer S2 hierarchy across all six faces. It sorts packed
+keys on the GPU and uses a single ordered lane over at most 4,096 input rows and 30 parent
+levels. The command-node estimate is at most 165 with a positive output capacity. The
+stopping rule stays on the GPU.
+
+Both modes remove duplicates and covered descendants and merge complete sibling quartets
+down to `minimumLevel`. When the normalized union exceeds the budget in exterior mode,
+the contributor promotes groups of at least two cells, deepest parent first and then by
+ascending unsigned parent CellId within a level. Newly completed quartets merge in
+Hilbert sibling order before the next budget check. Exterior promotion can add coverage.
+Interior mode uses only exact normalization. Region-aware optimal covering remains open.
+
+### Parameters
+
+| Prop | Contract |
+| --- | --- |
+| `id` | Optional graph node prefix. Defaults to `'s2-covering-minimization'`. |
+| `mode` | Required. `'exterior'` permits greedy promotion. `'interior'` preserves the union during normalization. |
+| `inputCapacity` | 1–4,096 packed input rows. |
+| `maximumCellCount` | 0–65,536 output rows. Also sets the cell budget. |
+| `minimumLevel` | 0–30, default 0. Bounds promotion and validation of live input IDs. |
+| `input` | `cells` is packed `uint32x2` with low/high words. `counts` is one `uint32x2` row `[written, required]`. `status` is one legacy producer `uint32` word. Use matching counts and zero status for a caller-prepared union. |
+| `output` | `cells` is packed `uint32x2` with exactly `maximumCellCount` rows. `status` supplies the seven one-row `uint32` destinations below. |
+
+Only the written prefix participates, and its rows can arrive in any order. The
+contributor preserves the input words. View lengths and options are fixed at construction.
+Buffer contents can change on replay. Writable outputs must be disjoint from inputs and
+from each other. The seven status views also require disjoint aligned binding ranges
+because one dispatch binds them together. Cells and status may occupy adjacent bytes of
+the same buffer because separate dispatches publish them. The status dispatch requires
+eight storage buffer bindings including its internal result buffer.
+
+| Status field | Meaning |
+| --- | --- |
+| `count` | Rows written. The disjoint ascending CellId prefix is followed by zero padding. |
+| `requiredCount` | Selected cell count before clipping to the output budget. |
+| `overflow` | Capacity clipped the selected cells. |
+| `complete` | A valid, untruncated result. The exterior union contains the input union, or the interior union equals it. |
+| `approximation` | Exterior promotion was used. |
+| `inputIncomplete` | The producer signaled failure, counts disagreed, or the written count exceeded input capacity. |
+| `invalidCount` | Malformed live IDs or IDs shallower than `minimumLevel` on a complete input. |
+
+Incomplete producer evidence or invalid live IDs suppress all output cells. An exterior
+overflow prefix may omit input coverage even if promotion added coverage elsewhere.
+Any claim about the original region depends on the producer's guarantee.
+
+## `GPUS2CoveringMinimizationOperation`
+
+Use the same subpath and option names for the resident `GPUGraph` operation. Pass
+logical graph value names in `input.cells`, `input.counts`, `input.status`,
+`output.cells`, and the seven `output.status` destinations. The operation exposes the
+cell result as the `minimizedCells` port, including a zero-row result when the budget
+is zero. The GPU input capacity is 1–4,096 rows. The
+[`CPUS2CoveringMinimizationOperation`](#cpus2coveringminimizationoperation) uses the
+same options and port names and accepts up to 65,536 input rows.
 
 ## Related pages
 

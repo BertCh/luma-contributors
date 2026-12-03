@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer, type CommandEncoder, type Device} from '@luma.gl/core';
 import {DynamicBuffer} from '@luma.gl/core/dynamic';
 import {GPUCommandGraph, createTransientView, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
@@ -13,6 +13,7 @@ import {
 import {
   createCentralityContinuationGraphs,
   createNetworkCentralityContinuation,
+  createNetworkCentralityIterationBatchPilot,
   runCentralityContinuationPhases
 } from '../../../src/gpu-network/network-centrality/network-centrality-continuation';
 import {planNetworkCentralitySchedule} from '../../../src/gpu-network/network-centrality/gpu-network-centrality-schedule-step';
@@ -28,9 +29,18 @@ import {
   type KernelAuditContext
 } from '../../analysis-core/kernel-audit/kernel-audit-context';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
+import {
+  getCentralityIterationReference,
+  summarizeIterationCosts
+} from './network-centrality-iteration-reference';
 import {buildCentralityCSRs} from './network-centrality-oracle';
 
-function build(maximumIterations: number, roundsPerStep = 7, nodeCount = 2051) {
+function build(
+  maximumIterations: number,
+  roundsPerStep = 7,
+  nodeCount = 2051,
+  pivotNodes = Uint32Array.of(0)
+) {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const buffers: ReturnType<typeof createInputBuffer>[] = [];
@@ -62,16 +72,16 @@ function build(maximumIterations: number, roundsPerStep = 7, nodeCount = 2051) {
   const props = {
     topology: topology(forward),
     reverseTopology: topology(reverse),
-    pivotNodes: input(Uint32Array.of(0)) as never,
+    pivotNodes: input(pivotNodes) as never,
     maximumIterations,
     roundsPerStep,
     localIterations: 1,
     output: {
       betweenness: output('float32', nodeCount) as never,
       edgeBetweenness: output('float32', nodeCount - 1) as never,
-      closeness: output('float32', 1) as never,
-      harmonicCloseness: output('float32', 1) as never,
-      reachedCounts: output('uint32', 1) as never,
+      closeness: output('float32', pivotNodes.length) as never,
+      harmonicCloseness: output('float32', pivotNodes.length) as never,
+      reachedCounts: output('uint32', pivotNodes.length) as never,
       status: {
         converged: output('uint32', 1) as never,
         zeroWeightCycle: output('uint32', 1) as never,
@@ -90,6 +100,295 @@ function build(maximumIterations: number, roundsPerStep = 7, nodeCount = 2051) {
     }
   };
 }
+
+const continuationRoutes = [
+  {route: 'public', create: createNetworkCentralityContinuation, sigma: '-sigma'},
+  {route: 'pilot', create: createNetworkCentralityIterationBatchPilot, sigma: '-sigma-iteration-'}
+] as const;
+
+function recordContinuationGraphs(
+  device: Device,
+  readCount: () => number,
+  hooks: {
+    encode?: (id: string, encoder: CommandEncoder) => void;
+    destroy?: (id: string) => void;
+  } = {}
+) {
+  const createBuffer = device.createBuffer.bind(device);
+  const allocation = vi.spyOn(device, 'createBuffer').mockImplementation(bufferProps => {
+    const buffer = createBuffer(bufferProps);
+    if (buffer.id.endsWith('-signal') || buffer.id.endsWith('-iteration-active')) {
+      vi.spyOn(buffer, 'readAsync').mockImplementation(async () =>
+        new Uint8Array(Uint32Array.of(readCount()).buffer)
+      );
+    }
+    return buffer;
+  });
+  const compiledGraphIds: string[] = [];
+  const compilation = vi.spyOn(GPUCommandGraph.prototype, 'compile').mockImplementation(function (
+    this: GPUCommandGraph
+  ) {
+    const {id} = this;
+    compiledGraphIds.push(id);
+    const nodes = getDeclaredNodes({graph: this} as KernelAuditContext) as GPUCommandNode[];
+    return {
+      stats: {nodeOrder: nodes.map(node => node.id)},
+      encode(encoder: CommandEncoder) {
+        hooks.encode?.(id, encoder);
+      },
+      destroy() {
+        hooks.destroy?.(id);
+      }
+    } as unknown as ReturnType<GPUCommandGraph['compile']>;
+  });
+  return {
+    compiledGraphIds,
+    restore() {
+      compilation.mockRestore();
+      allocation.mockRestore();
+    }
+  };
+}
+
+it('validates the iteration batch option before allocating continuation storage', () => {
+  const {graph, props, device, destroy} = build(7, 3, 11);
+  const allocate = vi.spyOn(device, 'createBuffer');
+  try {
+    expect(() =>
+      createCentralityContinuationGraphs(graph, {...props, iterationBatch: 1 as unknown as boolean})
+    ).toThrow(/^network-centrality-continuation iterationBatch must be a boolean$/);
+    expect(allocate).not.toHaveBeenCalled();
+  } finally {
+    allocate.mockRestore();
+    destroy();
+  }
+});
+
+it.each([
+  {nodeCount: 256, laneCount: 1, eligible: true},
+  {nodeCount: 257, laneCount: 1, eligible: false},
+  {nodeCount: 128, laneCount: 2, eligible: true},
+  {nodeCount: 130, laneCount: 2, eligible: false}
+])('chooses the pilot at $nodeCount nodes and $laneCount lanes', ({nodeCount, laneCount, eligible}) => {
+  const {graph, props, destroy} = build(7, 3, nodeCount, new Uint32Array(laneCount));
+  const schedule = createCentralityContinuationGraphs(graph, {...props, iterationBatch: true}, true);
+  try {
+    expect(Object.keys(schedule.iterationBatches)).toEqual(eligible ? ['sigma', 'delta'] : []);
+    const search = getDeclaredNodes({
+      graph: schedule.graphs.search
+    } as KernelAuditContext) as GPUCommandNode[];
+    expect(search.find(node => node.id.endsWith('-search-0'))?.condition).toMatchObject({
+      source: 'gpu',
+      mode: 'indirect',
+      buffer: {id: 'network-centrality-continuation-dispatchEven'}
+    });
+    expect(Boolean(schedule.graphs.sigma)).toBe(!eligible);
+    expect(Boolean(schedule.graphs.delta)).toBe(!eligible);
+  } finally {
+    schedule.destroy();
+    destroy();
+  }
+});
+
+it('lowers dependency rounds through the published gate and reuses both exact window lengths', async () => {
+  const {graph, props, destroy} = build(7, 3, 11);
+  const schedule = createCentralityContinuationGraphs(graph, {...props, iterationBatch: true}, true);
+  const sigma = schedule.iterationBatches.sigma!;
+  const acknowledgements = [1, 1, 0, 0, 0];
+  const read = vi.spyOn(sigma.get(3)!.props.active, 'readAsync').mockImplementation(async () =>
+    new Uint8Array(Uint32Array.of(acknowledgements.shift()!).buffer)
+  );
+  const compilations: {nodes: GPUCommandNode[]; nodeCount: number}[] = [];
+  const compile = GPUCommandGraph.prototype.compile;
+  const compilation = vi.spyOn(GPUCommandGraph.prototype, 'compile').mockImplementation(function (
+    this: GPUCommandGraph
+  ) {
+    const nodes = getDeclaredNodes({graph: this} as KernelAuditContext) as GPUCommandNode[];
+    for (const node of nodes) if (node.type === 'compute') node.compile = () => ({encode() {}});
+    const compiled = compile.call(this);
+    compilations.push({nodes, nodeCount: compiled.stats.nodeOrder.length});
+    vi.spyOn(compiled, 'encode').mockImplementation(vi.fn());
+    return compiled;
+  });
+  try {
+    for (const [window, maximumIterations] of [3, 3, 1, 1, 3].entries()) {
+      const result = await sigma.get(maximumIterations)!.run({
+        maximumIterations,
+        parameters: undefined
+      });
+      expect(result).toMatchObject({
+        converged: window >= 2,
+        budgetExhausted: window < 2,
+        batchCount: 1,
+        scheduledIterations: maximumIterations,
+        compiledNodeCount: 4 * maximumIterations + 2
+      });
+    }
+    expect(read.mock.calls).toEqual(Array.from({length: 5}, () => [0, 4]));
+    expect(compilations.map(({nodeCount}) => nodeCount)).toEqual([14, 6]);
+    const fixedNodeCount = Object.values(schedule.graphs).reduce(
+      (count, fixedGraph) =>
+        count + getDeclaredNodes({graph: fixedGraph} as KernelAuditContext).length,
+      0
+    );
+    expect(schedule.estimatedCommandNodeCount).toBe(fixedNodeCount + 2 * (14 + 6));
+    const nodes = compilations[0].nodes;
+    expect(nodes[0].id).toBe('load-continuation');
+    expect(nodes.at(-1)?.id).toBe('store-continuation');
+    const visits = nodes.filter(node => /-sigma-\d+$/.test(node.id));
+    const visitIds = [0, 1, 2].map(round => `network-centrality-continuation-sigma-${round}`);
+    expect(visits.map(node => node.id)).toEqual(visitIds);
+    expect(visits.map(node => node.condition)).toEqual(
+      visitIds.map(id =>
+        expect.objectContaining({source: 'gpu', mode: 'indirect', id: `${id}-gate-active`})
+      )
+    );
+    const boundaryNodes = nodes.filter(node => /-acknowledge-\d+$/.test(node.id));
+    expect(boundaryNodes).toHaveLength(3);
+    for (const node of boundaryNodes) {
+      expect(node.condition).toMatchObject({source: 'gpu', id: `${node.id}-gate-active`});
+      expect(node.type === 'compute' && node.kernel?.source).toContain(
+        'continuationWord[continuationWordOffset] = count;'
+      );
+      expect(node.type === 'compute' && node.kernel?.source).toContain(
+        'signal[signalOffset + 2u] = boundary & 1u;'
+      );
+    }
+  } finally {
+    compilation.mockRestore();
+    read.mockRestore();
+    schedule.destroy();
+    destroy();
+  }
+});
+
+it('enumerates both shortest predecessors and the incumbent on the short tail window', () => {
+  const complete = getCentralityIterationReference(0, 7);
+  const exhausted = getCentralityIterationReference(0, 4);
+  expect(complete.predecessors[3]).toEqual([1, 2]);
+  expect(complete.sigma[5]).toBe(2);
+  expect(complete.sigma[3]).toBe(2);
+  expect(complete.betweenness[1]).toBe(1.5);
+  expect(complete.edgeBetweenness[0]).toBe(1 + 3 / 2);
+  expect(complete.converged).toBe(1);
+  expect(exhausted.costs[5]).toBe(4);
+  expect(exhausted.sigma[5]).toBe(0);
+  expect(exhausted.edgeBetweenness[0]).toBe(2);
+  expect(complete.edgeBetweenness[2]).toBe(0);
+  expect(exhausted.edgeBetweenness[6]).toBe(0);
+  expect(exhausted.liveFrontier).toEqual([0]);
+  expect(exhausted.iterationLimitReached).toBe(1);
+  const cycle = getCentralityIterationReference(8, 7);
+  expect(cycle.remaining.slice(8)).toEqual([1, 1, 1]);
+  expect(cycle.zeroWeightCycle).toBe(1);
+  expect(cycle.iterationLimitReached).toBe(0);
+});
+
+it('counts a distinct zero-distance node in outward closeness', () => {
+  expect(summarizeIterationCosts([0, 0, 2, Infinity])).toEqual({
+    closeness: 1,
+    harmonicCloseness: 0.5,
+    reachedCount: 3
+  });
+});
+
+it.each(continuationRoutes)('reuses the default 11-node graphs on a second $route submission', async ({route, create}) => {
+  const {graph, device, props, destroy} = build(11, 64, 11);
+  const recording = recordContinuationGraphs(device, () => 0);
+  let runner: ReturnType<typeof createNetworkCentralityContinuation> | undefined;
+  try {
+    runner = create(graph, {
+      ...props,
+      maximumIterations: undefined,
+      roundsPerStep: undefined,
+      iterationBatch: true
+    });
+    await runner.runBatch();
+    const graphIds = recording.compiledGraphIds.splice(0);
+    const dependencyIds = graphIds.filter(id => /-(sigma|delta)(-iteration-\d+)?$/.test(id));
+    const suffix = route === 'pilot' ? '-iteration-11' : '';
+    expect(dependencyIds).toEqual(
+      ['sigma', 'delta'].map(phase => `network-centrality-continuation-${phase}${suffix}`)
+    );
+    await runner.runBatch();
+    expect(recording.compiledGraphIds).toEqual([]);
+  } finally {
+    runner?.destroy();
+    recording.restore();
+    destroy();
+  }
+});
+
+it.each(continuationRoutes)('retries a one-shot $route disposal failure after a short window', async ({route, create}) => {
+  const {graph, device, props, destroy} = build(4, 3, 11);
+  const failure = new Error('injected sigma graph disposal failure');
+  const target = `network-centrality-continuation-sigma${route === 'pilot' ? '-iteration-1' : ''}`;
+  const destroyed: string[] = [];
+  let readIndex = 0;
+  const recording = recordContinuationGraphs(device, () => Number(readIndex++ % 2 === 0), {
+    destroy(id) {
+      destroyed.push(id);
+      if (id === target && destroyed.filter(graphId => graphId === target).length === 1) {
+        throw failure;
+      }
+    }
+  });
+  let runner: ReturnType<typeof createNetworkCentralityContinuation> | undefined;
+  try {
+    runner = create(graph, {...props, iterationBatch: true});
+    await runner.runBatch();
+    expect(recording.compiledGraphIds).toContain(target);
+    expect(destroyed).toEqual([]);
+    recording.compiledGraphIds.length = 0;
+    await runner.runBatch();
+    expect(recording.compiledGraphIds).toEqual([]);
+    expect(() => runner!.destroy()).toThrow(/runner cleanup failed/);
+    await expect(runner.runBatch()).rejects.toThrow(/runner must be idle and not destroyed/);
+    expect(() => runner!.destroy()).not.toThrow();
+    expect(destroyed.filter(id => id === target)).toHaveLength(2);
+    expect(destroyed.filter(id => id.endsWith('-publish'))).toHaveLength(1);
+  } finally {
+    runner?.destroy();
+    recording.restore();
+    destroy();
+  }
+});
+
+it.each(continuationRoutes)('recovers from an encoding error inside the $route sigma submission', async ({route, create, sigma}) => {
+  const {graph, device, props, destroy} = build(4, 3, 11);
+  const failure = new Error('injected sigma encoding failure');
+  const failureCapture: {encoder?: CommandEncoder} = {};
+  let fail = true;
+  const recording = recordContinuationGraphs(device, () => 0, {
+    encode(id, encoder) {
+      const target = route === 'pilot' ? `${sigma}3` : sigma;
+      if (!id.endsWith(target) || !fail) return;
+      failureCapture.encoder = encoder;
+      vi.spyOn(encoder, 'finish');
+      fail = false;
+      throw failure;
+    }
+  });
+  let runner: ReturnType<typeof createNetworkCentralityContinuation> | undefined;
+  try {
+    runner = create(graph, {...props, iterationBatch: true});
+    await expect(runner.runBatch()).rejects.toBe(failure);
+    expect(failureCapture.encoder).toBeDefined();
+    expect(failureCapture.encoder!.finish).not.toHaveBeenCalled();
+    if (route === 'public') {
+      expect(failureCapture.encoder!.destroyed).toBe(true);
+      expect(recording.compiledGraphIds.some(id => id.includes('-iteration-'))).toBe(false);
+    }
+    await expect(runner.runBatch()).resolves.toBeUndefined();
+  } finally {
+    // The harness can reclaim the pilot encoder captured by the injected failure. The
+    // production caller has no such handle until upstream fixes GPUIterationBatch.run().
+    failureCapture.encoder?.destroy();
+    runner?.destroy();
+    recording.restore();
+    destroy();
+  }
+});
 
 it('forwards planner reset words to continuation publication without replacing earlier batches', async () => {
   const configuration = build(4, 1);

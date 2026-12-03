@@ -9,6 +9,8 @@ import {getDemoData} from '../../gpu/data/provenance';
 import {GpuCanvas} from '../../gpu/gpu-canvas';
 import {getDemo} from '../../gpu/demos';
 import {getRunParameters, getRunScene, hasRun} from '../../gpu/runs/registry';
+import {getRunHintPlacement} from '../../gpu/runs/text/display';
+import {RunSnapshot} from '../../gpu/runs/text/run-snapshot';
 import {getPublicUrl} from '../../public-url';
 
 // Only entries awaiting a real run need the illustration builders.
@@ -16,29 +18,6 @@ const IllustrativePreview = lazy(() => import('./illustrative-preview'));
 
 export function hasOwnPicture(entry: CatalogEntryReference): boolean {
   return Boolean(getDemo(entry.id) || hasRun(entry.id));
-}
-
-/**
- * Static picture of a run, rendered at build time from the real operation (scripts/snapshot-runs.mjs).
- * Both themes are in the HTML; CSS shows the one that matches the page theme.
- */
-function RunSnapshot({entry}: {entry: CatalogEntryReference}) {
-  return (
-    <div className="run-snapshot">
-      {(['dark', 'light'] as const).map(theme => (
-        <img
-          key={theme}
-          className={`run-snapshot-${theme}`}
-          src={getPublicUrl(`runs/${entry.id}-${theme}.webp`)}
-          width={640}
-          height={360}
-          alt=""
-          loading="lazy"
-          decoding="async"
-        />
-      ))}
-    </div>
-  );
 }
 
 export type EntryPreviewProps = {
@@ -65,14 +44,21 @@ export function EntryPreview({
       </Suspense>
     );
   }
-  const fallback = <RunSnapshot entry={entry} />;
+  const fallback = <RunSnapshot entryId={entry.id} hero={controls} />;
+  const hintPlacement = getRunHintPlacement(entry.id);
   const {fetchesRaster, sources} = getDemoData(entry.id);
   if (!live || (!controls && fetchesRaster)) {
-    return (
+    const picture = (
       <div className="entry-preview" style={{aspectRatio, position: 'relative'}}>
         {fallback}
       </div>
     );
+    return hintPlacement === 'below' && (interactive || controls) ? (
+      <div className="gpu-canvas-frame gpu-canvas-frame--hint-below">
+        {picture}
+        <div className="gpu-canvas-hint-row" />
+      </div>
+    ) : picture;
   }
   const previewSource = controls
     ? sources
@@ -95,6 +81,7 @@ export function EntryPreview({
       aspectRatio={aspectRatio}
       controls={controls}
       interactive={interactive}
+      hintPlacement={hintPlacement}
       pointerSurface={interactive && !controls ? 'card' : 'canvas'}
       parameters={controls ? (demo?.parameters ?? getRunParameters(entry.id)) : undefined}
     />

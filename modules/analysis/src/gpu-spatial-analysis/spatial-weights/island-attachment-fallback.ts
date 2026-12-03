@@ -71,13 +71,22 @@ export function createIslandAttachmentFallbackNodes<Parameters>(
     attachment: GraphDataView<'uint32'>;
     uncertainCount?: GraphDataView<'uint32'>;
     nearestDeclarations: string;
+    /** Use the supplied geographic validity and central-angle functions. */
+    geographic?: boolean;
     /** Internal dispatch caps for small rollover tests; production uses the named maxima. */
     queryBatchSize?: number;
     representativeBatchSize?: number;
   }
 ): GPUCommandNode<Parameters>[] {
-  const {id, positions, unresolved, attachment, nearestDeclarations} = props;
+  const {id, positions, unresolved, attachment, nearestDeclarations, geographic} = props;
   const rows = positions.length;
+  const rowCountWGSL = geographic ? `${rows}u` : '(arrayLength(&positions) - positionsOffset) / 2u';
+  const candidateIsUsable = geographic
+    ? 'isGeographicIslandRepresentative(candidate)'
+    : 'isFiniteBits(candidate.x) && isFiniteBits(candidate.y)';
+  const differenceWGSL = geographic
+    ? 'vec2<f32>(geodesicCentralAngle(position, candidate), 0.0)'
+    : 'position * 0.5 - candidate * 0.5';
   const maximumQueryBatchSize = props.queryBatchSize ?? ISLAND_ATTACHMENT_QUERY_BATCH_SIZE;
   const maximumRepresentativeBatchSize =
     props.representativeBatchSize ?? ISLAND_ATTACHMENT_REPRESENTATIVE_BATCH_SIZE;
@@ -201,7 +210,7 @@ var<workgroup> nearestDifferences: array<vec2<f32>, ${ISLAND_ATTACHMENT_WORKGROU
         body: `let querySlot = workgroupIndex;
 let lane = localInvocationIndex;
 let inRange = querySlot < cursor[cursorOffset + 2u];
-let rowCount = (arrayLength(&positions) - positionsOffset) / 2u;
+let rowCount = ${rowCountWGSL};
 let representativeBase = cursor[cursorOffset];
 let representativeCount = min(cursor[cursorOffset + 3u], rowCount - representativeBase);
 var island = NO_ATTACHMENT;
@@ -216,8 +225,8 @@ if (inRange) {
  for (var slot = lane; slot < representativeCount; slot += WORKGROUP_SIZE) {
   let other = representativeBase + slot;
   let candidate = vec2<f32>(positions[positionsOffset + 2u * other], positions[positionsOffset + 2u * other + 1u]);
-  if (other != island && isFiniteBits(candidate.x) && isFiniteBits(candidate.y)) {
-   let difference = position * 0.5 - candidate * 0.5;
+  if (other != island && ${candidateIsUsable}) {
+   let difference = ${differenceWGSL};
    if (isCloserDifference(difference, bestDifference, nearest == NO_ATTACHMENT)) {
     nearest = other; bestDifference = difference;
    }
@@ -248,7 +257,7 @@ if (inRange && lane == 0u) {
  let previous = attachment[attachmentOffset + island];
  if (previous != NO_ATTACHMENT) {
   let candidate = vec2<f32>(positions[positionsOffset + 2u * previous], positions[positionsOffset + 2u * previous + 1u]);
-  let difference = position * 0.5 - candidate * 0.5;
+  let difference = ${differenceWGSL};
   if (isCloserDifference(difference, bestDifference, nearest == NO_ATTACHMENT) ||
       (previous < nearest && !isCloserDifference(bestDifference, difference, false))) { nearest = previous; }
  }
@@ -262,9 +271,9 @@ if (inRange && lane == 0u) {
         bindings: [
           binding('cursor', cursor, 'read_write'),
           binding('count', count),
-          binding('positions', positions, 'read', 'f32')
+          ...(geographic ? [] : [binding('positions', positions, 'read', 'f32')])
         ],
-        body: `let rowCount = (arrayLength(&positions) - positionsOffset) / 2u;
+        body: `let rowCount = ${rowCountWGSL};
 let nextRepresentative = cursor[cursorOffset] + min(cursor[cursorOffset + 3u], rowCount - cursor[cursorOffset]);
 if (nextRepresentative == rowCount) {
  cursor[cursorOffset] = 0u;

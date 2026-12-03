@@ -40,6 +40,7 @@ import {
   NETWORK_CONFLATION_OPERATION,
   NETWORK_CONFLATION_PARAMETER_WGSL
 } from './network-conflation-parameters';
+import {getConflationTopologyNodes} from './network-conflation-topology-nodes';
 
 const OPERATION = NETWORK_CONFLATION_OPERATION;
 
@@ -52,7 +53,9 @@ export function getNetworkConflationNodes<Parameters>(
 ): GPUCommandNode<Parameters>[] {
   const nodes: GPUCommandNode<Parameters>[] = [];
   const {source, target, output, parameters} = props;
-  const {status, segmentPairs} = output;
+  const {status, segmentPairs, paths} = output;
+  const topologyStage =
+    props.topology && paths ? {topology: props.topology, paths, geometryStatus: status} : undefined;
   const unresolvedCount = createTransientView(graph, `${id}-unresolved`, 'uint32', 1);
   const sourceInvalid = getGeometryValidationNodes(graph, nodes, `${id}-source`, source);
   const targetInvalid = getGeometryValidationNodes(graph, nodes, `${id}-target`, target);
@@ -119,6 +122,9 @@ export function getNetworkConflationNodes<Parameters>(
       'uint32x2',
       props.candidateCapacity
     );
+    const candidateTruncated = topologyStage
+      ? createTransientView(graph, `${id}-truncated-segments`, 'uint32', target.positions.length)
+      : undefined;
     nodes.push(
       createFillNode(graph, {
         id: `${id}-clear-candidates`,
@@ -144,6 +150,7 @@ export function getNetworkConflationNodes<Parameters>(
         margin: parameters,
         state: status.requiredCandidateCount,
         candidatePairs,
+        candidateTruncated,
         candidateOverflow: status.candidateOverflow,
         bvhOverflow: bvh.overflow
       }),
@@ -156,7 +163,9 @@ export function getNetworkConflationNodes<Parameters>(
         targetFeatureCount,
         assignmentRows: results,
         unresolvedCount,
-        segmentPairs
+        segmentPairs,
+        topologyStage,
+        candidateTruncated
       })
     );
   } else {
@@ -181,6 +190,7 @@ export function getNetworkConflationNodes<Parameters>(
           })
         );
     }
+    if (topologyStage) nodes.push(...getConflationTopologyNodes(graph, id, topologyStage));
   }
 
   if (results) nodes.push(...publishConflationFeatures(graph, id, results, props));
@@ -200,12 +210,14 @@ export function getNetworkConflationNodes<Parameters>(
         ...(segmentPairs
           ? [getWGSLKernelBinding('pairOverflow', segmentPairs.status.overflow)]
           : []),
+        ...(paths ? [getWGSLKernelBinding('pathsComplete', paths.status.complete)] : []),
         getWGSLKernelBinding('complete', status.complete, 'read_write')
       ],
       body: `let unresolved = unresolvedCount[unresolvedCountOffset];
       complete[completeOffset] = select(0u, 1u,
         invalidCount[invalidCountOffset] == 0u && candidateOverflow[candidateOverflowOffset] == 0u &&
-        unresolved == 0u ${segmentPairs ? '&& pairOverflow[pairOverflowOffset] == 0u' : ''});
+        unresolved == 0u ${segmentPairs ? '&& pairOverflow[pairOverflowOffset] == 0u' : ''}
+        ${paths ? '&& pathsComplete[pathsCompleteOffset] != 0u' : ''});
       ${status.unresolvedCount ? 'unresolvedCountOutput[unresolvedCountOutputOffset] = unresolved;' : ''}`
     })
   );

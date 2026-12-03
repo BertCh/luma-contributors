@@ -3,7 +3,7 @@
 
 // Regenerates src/lens/generated/*.json from docs/lens-records/*.json:
 //   node --experimental-strip-types src/lens/generate-view-models.ts   (from website/)
-// Also refreshes summary.json and the lenses page metadata; record files never ship.
+// Also refreshes summary.json, lens page metadata and the archived command extracts.
 // Decode and extract every requested record before replacing any previous artifact. A rejected
 // input leaves the previous models and metadata available for a corrected retry.
 
@@ -12,6 +12,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Buffer} from 'node:buffer';
 import {fromRecordedLensFile} from '@luma-contributors/lenses/computation-lenses/registry';
+import {createExplanationExecutionData} from '../components/meta/pages/recorded-execution/page-data.ts';
 import {extractLensViewModel, type LensRecordLike} from './extract-lens-view-model.ts';
 import type {LensSummary} from './types.ts';
 import {getResourceBytesKind} from './format.ts';
@@ -25,10 +26,9 @@ import {
 const lensDirectory = path.dirname(fileURLToPath(import.meta.url));
 const recordsDirectory = path.resolve(lensDirectory, '../../../docs/lens-records');
 const outputDirectory = path.join(lensDirectory, 'generated');
-const pageDataFile = path.resolve(
-  lensDirectory,
-  '../components/meta/pages/lenses/lenses-data.json'
-);
+const explanationPagesDirectory = path.resolve(lensDirectory, '../components/meta/pages');
+const pageDataFile = path.join(explanationPagesDirectory, 'lenses/lenses-data.json');
+const explanationExecutionData = createExplanationExecutionData();
 
 // Pass scenario ids to replace only those models; both modes refresh full-dataset metadata.
 // No arguments rebuilds all models. Selected updates require a complete retained model set.
@@ -36,7 +36,11 @@ const onlyScenarioIds = new Set(process.argv.slice(2));
 const pendingModels = new Map<string, string>();
 const sourceSnapshots = new Map<
   string,
-  {text: string; record: LensRecordLike; model: ReturnType<typeof extractLensViewModel>}
+  {
+    text: string;
+    record: ReturnType<typeof fromRecordedLensFile>['record'];
+    model: ReturnType<typeof extractLensViewModel>;
+  }
 >();
 
 function readScenarioSource(scenarioId: string) {
@@ -49,7 +53,7 @@ function readScenarioSource(scenarioId: string) {
       `Record filename identifies ${scenarioId}, but envelope identifies ${envelope.scenarioId}; use the matching scenario filename`
     );
   }
-  const record = envelope.record as unknown as LensRecordLike;
+  const record = envelope.record;
   const snapshot = {text, record, model: extractLensViewModel(scenarioId, record)};
   sourceSnapshots.set(scenarioId, snapshot);
   return snapshot;
@@ -118,6 +122,7 @@ for (const scenarioId of onlyScenarioIds) {
 // Validate retained JSON and featured source requirements against the complete proposed output
 // before replacing any files. Standalone page generation uses this same metadata calculation.
 let pageDataText = '';
+let executionFiles: ReturnType<typeof explanationExecutionData.serialize> = [];
 if (failures.length === 0) {
   try {
     const entries: LensPageEntry[] = [];
@@ -132,6 +137,7 @@ if (failures.length === 0) {
       const recordText = snapshot.text;
       const record = snapshot.record;
       validateLensModel(id, text, snapshot.model);
+      explanationExecutionData.addRecord(id, record);
       const graph = record.graphs.find(graph => graph.form === 'compiled') ?? record.graphs[0];
       summarizeRecord(id, record);
       recordBytes += Buffer.byteLength(recordText, 'utf8');
@@ -144,6 +150,7 @@ if (failures.length === 0) {
       });
     }
     pageDataText = `${JSON.stringify(createLensPageData(entries), null, 2)}\n`;
+    executionFiles = explanationExecutionData.serialize();
   } catch (error) {
     failures.push((error as Error).message);
   }
@@ -213,4 +220,6 @@ if (failures.length) {
   // biome-ignore lint/suspicious/noConsole: diagnostic output
   console.log(`wrote ${written} view models, ${(totalBytes / 1e6).toFixed(2)} MB`);
   fs.writeFileSync(pageDataFile, pageDataText);
+  for (const [file, text] of executionFiles)
+    fs.writeFileSync(path.join(explanationPagesDirectory, file), text);
 }

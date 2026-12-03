@@ -4,6 +4,7 @@
 
 import type {GPURasterPixelBounds} from '@luma.gl/graph/gpu-raster';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {GPU_TILE_SEAM_NEIGHBOR_BITS} from './tile-seam-evidence';
 
 export type SeamTileLayout = {
   tileIndex: number;
@@ -15,6 +16,9 @@ export type SeamTileLayout = {
 };
 
 export type SeamSegment = {
+  firstTileIndex: number;
+  secondTileIndex: number;
+  directionBit: number;
   firstCell: number;
   secondCell: number;
   firstStride: number;
@@ -75,6 +79,14 @@ export function getSeamSegments(
       const firstColumn = columnDelta === 1 ? first.width - 1 : 0;
       const secondColumn = columnDelta === 1 ? 0 : second.width - 1;
       seams.push({
+        firstTileIndex: first.tileIndex,
+        secondTileIndex: second.tileIndex,
+        directionBit:
+          rowDelta === 0
+            ? GPU_TILE_SEAM_NEIGHBOR_BITS.east
+            : columnDelta === 1
+              ? GPU_TILE_SEAM_NEIGHBOR_BITS.southeast
+              : GPU_TILE_SEAM_NEIGHBOR_BITS.southwest,
         firstCell: first.cellOffset + (start - first.pixelBounds[1]) * first.width + firstColumn,
         secondCell:
           second.cellOffset +
@@ -97,6 +109,14 @@ export function getSeamSegments(
       )
         return;
       seams.push({
+        firstTileIndex: first.tileIndex,
+        secondTileIndex: second.tileIndex,
+        directionBit:
+          columnDelta === 0
+            ? GPU_TILE_SEAM_NEIGHBOR_BITS.south
+            : columnDelta === 1
+              ? GPU_TILE_SEAM_NEIGHBOR_BITS.southeast
+              : GPU_TILE_SEAM_NEIGHBOR_BITS.southwest,
         firstCell:
           first.cellOffset + (first.height - 1) * first.width + start - first.pixelBounds[0],
         secondCell: second.cellOffset + start + columnDelta - second.pixelBounds[0],

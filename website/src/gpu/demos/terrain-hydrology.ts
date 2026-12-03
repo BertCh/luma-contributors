@@ -164,6 +164,7 @@ const scene: GpuScene = async context => {
   // Compass angle around the picture center is the sun azimuth; distance from it is the altitude
   // (far is low). The pointer writes the sliders only once the reader has moved it.
   const getReach = () => Math.min(view.width, view.height) / 2;
+  const posterValues = context.pointerState ? readParameterValues(parameters) : values;
   let isPointerOwner = false;
   const driver = createPointerDriver({
     device,
@@ -173,15 +174,17 @@ const scene: GpuScene = async context => {
     kind: 'aim',
     hint: 'aim the sun',
     rest() {
-      const azimuth = (values.azimuthDegrees * Math.PI) / 180;
+      const azimuth = (posterValues.azimuthDegrees * Math.PI) / 180;
       const reach =
-        ((MAXIMUM_ALTITUDE - values.altitudeDegrees) / (MAXIMUM_ALTITUDE - MINIMUM_ALTITUDE)) *
+        ((MAXIMUM_ALTITUDE - posterValues.altitudeDegrees) /
+          (MAXIMUM_ALTITUDE - MINIMUM_ALTITUDE)) *
         getReach();
       return [
         0.5 + (Math.sin(azimuth) * reach) / view.width,
         0.5 - (Math.cos(azimuth) * reach) / view.height
       ];
     },
+    pointerState: context.pointerState,
     reportReadout: context.reportReadout,
     requestDraw: () => scheduler.request(),
     resolve(pointer) {
@@ -240,7 +243,11 @@ const scene: GpuScene = async context => {
       if (position) isPointerOwner = true;
       driver.setPointer(position);
     },
-    resetPointer: driver.resetPointer,
+    resetPointer() {
+      // In a hero the rest coordinate represents the poster sun, even after a slider edit.
+      if (context.pointerState) isPointerOwner = true;
+      driver.resetPointer();
+    },
     destroy() {
       scheduler.cancel();
       driver.destroy();

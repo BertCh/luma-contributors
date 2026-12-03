@@ -680,6 +680,78 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     maturity: 'experimental'
   },
   {
+    id: 'map-buffer-closing',
+    symbol: 'GPUMapBufferClosing',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Map buffer closing',
+    summary: 'Closes narrow gaps and notches in planar footprints and reports source overlaps.',
+    explanation:
+      'Use round expansion, dissolve and contraction on up to 32 simple polygon features with 64 polygon rows, 64 rings and 1024 vertices. Each buffer supports up to 64 rings, 1024 vertices, 16384 intersections and 16384 noded segments. Arc segmentation and snap rounding can change narrow gaps, holes and overlaps, and detached results can have unresolved source membership.',
+    dataTypes: {input: ['polygons'], output: ['polygons', 'table']},
+    useCases: ['transform', 'relate'],
+    domains: ['cartography', 'urban'],
+    params: [
+      makeParam(
+        'geometry',
+        "GPUMapBufferClosingProps['geometry']",
+        'Packed planar shells and holes, including small multipart features.',
+        {required: true}
+      ),
+      makeParam('parameters', 'GraphDataView<"float32">', 'One radius in [2^-20, 2^24] native units.', {
+        required: true
+      }),
+      makeParam('quadSegments', 'number', 'Segments per quarter-circle in both buffers, from 1 to 8.', {
+        default: '8'
+      }),
+      makeParam('vertexTolerance', 'number', 'Minimum overlay snap step, in [2^-126, 2^127].', {
+        required: true
+      }),
+      makeParam(
+        'capacity',
+        'GPUMapBufferClosingCapacity',
+        'Separate expansion geometry and overlay budgets for both buffers.',
+        {required: true}
+      ),
+      makeParam(
+        'output',
+        'GPUMapBufferClosingOutput',
+        'Separate buffers for geometry, up to 2048 pairs, and status.',
+        {required: true}
+      ),
+      SPATIAL_CONTEXT
+    ],
+    outputs: [
+      makeOutput('geometry', "GPUMapBufferClosingOutput['geometry']", 'One shell and its holes per closed feature.'),
+      makeOutput('membership', 'GPUMapBufferClosingMembership', 'Result and original rows with positive-area overlap.'),
+      makeOutput('status', "GPUMapBufferClosingOutput['status']", 'One-row geometry counts, loss flags and completeness.')
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUMapBufferClosing, getGPUMapBufferClosingParameterValues} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'map-buffer-closing'});
+// Import the packed polygons and the separate output buffers on this graph.
+parameterBuffer.write(getGPUMapBufferClosingParameterValues({radius: 1}));
+graph.add(new GPUMapBufferClosing({
+  geometry, parameters: parameterBuffer.importToGraph(graph), vertexTolerance: 2 ** -16,
+  capacity: {
+    expansion: {vertices: 256, rings: 8, intersections: 1024, nodedSegments: 1024},
+    contraction: {intersections: 1024, nodedSegments: 1024}
+  },
+  output
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'polygons',
+      seed: 4293,
+      caption: 'Change the closing radius to see when the gap forms a bridge.'
+    },
+    related: ['map-generalization', 'buffer-surface', 'polygon-overlay-with-membership'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
     id: 'maximum-inscribed-circle',
     symbol: 'GPUMaximumInscribedCircle',
     kind: 'class',

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {resolveCellPrecision, type CellPrecision} from './cell-precision';
+import {resolvePointToCellPrecision, type CellPrecision} from './cell-precision';
 import {
   resolveCellLongitudePolicy,
   CELL_WRAP_LONGITUDE_WGSL,
@@ -10,21 +10,25 @@ import {
 } from './cell-longitude-policy';
 import {snapshotCellConstruction} from './cell-construction-snapshot';
 import {
+  GPUReduction,
   getViewBindingRange,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GraphDataView,
   type GraphVectorView
 } from '@luma.gl/graph/gpu-core';
-import {dggs} from '@luma.gl/shaders';
+import {dggs, fp64} from '@luma.gl/shaders';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
   createCellRowKernelNode,
-  type CellRowKernelBinding
+  type CellRowKernelBinding,
+  type CellRowKernelSource
 } from '../cell-aggregation/cell-row-kernel';
 import {
   createGraphChunkDispatchParameters,
   planGraphChunkDispatch,
+  validateDisjointWritableViews,
+  validateGraphChunkBindingRanges,
   validateGraphChunkDispatchBindings,
   type GraphChunkDispatchPlan
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
@@ -43,9 +47,13 @@ import {validateCellWritableViews} from '../cell-aggregation/cell-validation';
 import {CELL_KEY_WGSL, getCellKeyLayout, QUADBIN_TILE_WGSL} from '../cell-aggregation/cell-keys';
 import {validateCellIndexResolution, type GPUCellIndexFamily} from './cell-index-families';
 import {GEOHASH_INDEX_WGSL, QUADKEY_INDEX_WGSL, S2_INDEX_WGSL} from './cell-index-wgsl';
+import {S2_POINT_INDEX_EXTENDED_WGSL} from './s2-point-index-extended-wgsl';
 import {H3_INDEX_WGSL} from './h3-index-wgsl';
 import {H3_INDEX_EXTENDED_WGSL} from './h3-index-extended-wgsl';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {captureWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
+import {createTransientUint32Rows} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import type {GPUUncertaintyStatusPort} from '../../analysis-core/contracts/status';
 import {
   GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT,
   GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT_SUPPORT,
@@ -57,6 +65,8 @@ const OPERATION = 'GPUPointToCell';
 
 /** Row indices and dispatch counts are unsigned 32-bit integers. */
 const MAXIMUM_POINT_ROW_COUNT = 0xffffffff;
+/** The published GPUReduction emits one partial row per 256 input rows at each level. */
+const UNRESOLVED_REDUCTION_ROWS_PER_WORKGROUP = 256;
 
 /** Packed or record-batch position input. */
 type PointPositionRows = GraphDataView<'float32x2'> | GraphVectorView<'float32x2'>;
@@ -64,7 +74,7 @@ type PointPositionRows = GraphDataView<'float32x2'> | GraphVectorView<'float32x2
 /** Caller-owned outputs of {@link GPUPointToCell}, packed for packed input and chunked otherwise. */
 export type GPUPointToCellOutput<Positions extends PointPositionRows = GraphDataView<'float32x2'>> =
   {
-    /** One 64-bit key per row as little-endian `(low, high)` words. Zero for masked or non-finite rows. */
+    /** One 64-bit key per row as little-endian `(low, high)` words. Zero for rows without a key. */
     cells: Positions extends GraphVectorView
       ? GraphVectorView<'uint32x2'>
       : GraphDataView<'uint32x2'>;
@@ -72,6 +82,9 @@ export type GPUPointToCellOutput<Positions extends PointPositionRows = GraphData
     validity?: Positions extends GraphVectorView
       ? GraphVectorView<'uint32'>
       : GraphDataView<'uint32'>;
+    /** One uint32 scalar across all chunks, available for S2 double-single only. Counts finite,
+     * unmasked rows withheld by the boundary guard. Masked and non-finite rows do not count. */
+    status?: Pick<GPUUncertaintyStatusPort, 'unresolvedCount'>;
   };
 
 /**
@@ -91,8 +104,8 @@ export type GPUPointToCellProps<Positions extends PointPositionRows = GraphDataV
      * geohash 1-12, S2 0-30.
      */
     resolution: number;
-    /** H3 arithmetic: float32 by default, or double-single (hi/lo float32 pairs).
-     * Other families support only float32 indexing. Inputs and outputs remain float32/uint32.
+    /** Float32 by default. Double-single (hi/lo float32 pairs) is available for H3 or S2
+     * levels 26–30. Inputs and outputs remain float32/uint32.
      */
     precision?: CellPrecision;
     /** Longitude policy, default 'family-default'; 'wrap' uses [-180, 180) degrees for every family. */
@@ -133,7 +146,7 @@ export type GPUPointToCellProps<Positions extends PointPositionRows = GraphDataV
  * - `'geohash'`: integer-exact. The bisection of an f32 coordinate is an exact dyadic floor, so
  *   the key equals the reference bisection of the same f32 value. Longitude 180 and latitude 90
  *   land in the last bin; larger inputs clamp.
- * - `'s2'`: f32 face, `uv`, quadratic `st` and `ij`, then the integer Hilbert state machine. The
+ * - `'s2'` by default: f32 face, `uv`, quadratic `st` and `ij`, then the integer Hilbert state machine. The
  *   result equals an f64 reference except for points within the f32 error of a cell edge (about
  *   6e-8 in `st`), so the mismatch rate grows with the level. Measured on 10k equal-area points:
  *   zero mismatches in that sample through level 10 (an observation, not an exactness guarantee),
@@ -142,6 +155,13 @@ export type GPUPointToCellProps<Positions extends PointPositionRows = GraphDataV
  *   edge neighbor of the reference cell; beyond it the error spans several cells (about 9 cells at
  *   level 26 and 140 at level 30). No level is guaranteed exact at every cell edge; choose a
  *   level and precision according to the required tolerance for boundary misclassification.
+ * - `'s2'` with `precision: 'double-single'` (levels 26–30): use double-single trigonometry, face
+ *   selection and projection. Rows within 2^-38 of a face tie (dominant absolute unit-vector
+ *   component gap) or a grid edge (normalized `st`) produce zero key and zero validity. Both
+ *   boundary distances are rounded to float32 for the comparison. The guard includes exact
+ *   boundaries such as face ties, the equator and clamped poles. The
+ *   optional `output.status.unresolvedCount` counts those rows on each submission. This is a
+ *   numerical guard on float32 input positions. Its cutoff is not an exact geometric predicate.
  * - `'h3'`: f32 `latLngToCell` (see `H3_INDEX_WGSL`). Exact against h3-js at resolutions 0-4;
  *   the mismatch rate on uniform points is about 1e-3 at resolution 9, 1.8% at resolution 12 and
  *   28% at resolution 15, and a mismatch is always a grid neighbor. With `precision: 'double-single'`
@@ -157,8 +177,9 @@ export type GPUPointToCellProps<Positions extends PointPositionRows = GraphDataV
  *
  * Accepts chunked input. Every chunk must be packed; `mask` and row-aligned outputs must
  * mirror the position chunk boundaries, as in `GPUTimeWindowFilter`. Packed input keeps packed
- * outputs. No input repacking or row-proportional scratch is needed. Outputs must not share
- * buffers with the inputs. Output byte ranges must not overlap across chunks or columns.
+ * outputs. No input repacking is needed. The optional unresolved count uses one graph-owned
+ * uint32 flag per row plus a hierarchical sum. Outputs must not share buffers with the inputs.
+ * Output byte ranges must not overlap across chunks or columns.
  */
 export class GPUPointToCell<Positions extends PointPositionRows = GraphDataView<'float32x2'>>
   implements GPUCommandNodeProducer
@@ -168,15 +189,15 @@ export class GPUPointToCell<Positions extends PointPositionRows = GraphDataView<
   /** Validated properties. */
   readonly props: GPUPointToCellProps<Positions>;
   private readonly chunkPlan: GraphChunkDispatchPlan;
-  /** One parameter upload plus one key dispatch per nonempty input chunk. */
+  /** Upper bound for the parameter upload, key dispatches and optional unresolved count. */
   readonly estimatedCommandNodeCount: number;
   /** Resolved spatial context (longitude/latitude, no metric). */
   readonly spatialContext: GPUSpatialContext;
 
-  private readonly precision: 'float32' | 'double-single';
+  private readonly precision: CellPrecision;
 
   constructor(inputProps: GPUPointToCellProps<Positions>) {
-    const props = snapshotCellConstruction(inputProps, [
+    const fields = snapshotCellConstruction(inputProps, [
       'id',
       'family',
       'resolution',
@@ -185,18 +206,32 @@ export class GPUPointToCell<Positions extends PointPositionRows = GraphDataView<
       'spatialContext',
       'positions',
       'mask',
-      ['output', ['cells', 'validity']]
+      'output'
     ]);
-    this.id = props.id ?? 'point-to-cell';
+    this.id = fields.id ?? 'point-to-cell';
+    const id = this.id;
+    const output = snapshotCellConstruction(fields.output, ['cells', 'validity', 'status']);
+    const status =
+      output.status && captureWritableStatusFields(id, output.status, ['unresolvedCount']);
+    const props = Object.freeze({
+      ...fields,
+      output: status ? Object.freeze({...output, status}) : output
+    });
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
       props.spatialContext ?? GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT,
       GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT_SUPPORT
     );
-    const id = this.id;
+    const unresolvedCount = status?.unresolvedCount;
+    this.precision = resolvePointToCellPrecision(
+      id,
+      props.family,
+      props.resolution,
+      props.precision,
+      unresolvedCount !== undefined
+    );
     validateCellIndexResolution(id, props.family, props.resolution);
-    this.precision = resolveCellPrecision(id, props.precision, props.family === 'h3');
     resolveCellLongitudePolicy(id, props.longitudePolicy);
     validateCapacity(id, 'positions rows', props.positions.length, 1, MAXIMUM_POINT_ROW_COUNT);
     for (const [name, view, formats] of [
@@ -217,6 +252,20 @@ export class GPUPointToCell<Positions extends PointPositionRows = GraphDataView<
         validateGraphViewTopology(id, name, props.positions, view);
       }
     }
+    if (unresolvedCount !== undefined) {
+      validateSinglePackedView(unresolvedCount, ['uint32'], `${id} output.status.unresolvedCount`);
+      validateCapacity(id, 'output.status.unresolvedCount length', unresolvedCount.length, 1, 1);
+      // The reduction writes the count after the dispatches that bind cells and validity.
+      validateDisjointWritableViews(
+        id,
+        {
+          'output.cells': props.output.cells,
+          'output.validity': props.output.validity,
+          'output.status.unresolvedCount': unresolvedCount
+        },
+        {separateDispatches: true}
+      );
+    }
     validateCellWritableViews(id, [
       ['output.cells', props.output.cells],
       ['output.validity', props.output.validity]
@@ -227,23 +276,41 @@ export class GPUPointToCell<Positions extends PointPositionRows = GraphDataView<
       cells: props.output.cells,
       validity: props.output.validity
     });
-    this.estimatedCommandNodeCount =
-      1 + getGraphViewChunks(props.positions).filter(chunk => chunk.length > 0).length;
+    const chunkCount = this.chunkPlan.nonemptyChunkCount;
+    // A multi-chunk sum reduces each chunk, then merges partials and finalizes the scalar.
+    const reductionNodeBudget = unresolvedCount
+      ? this.chunkPlan.chunks.reduce(
+          (total, chunk) => total + getUnresolvedReductionLevelCount(chunk.length),
+          1 + (chunkCount > 1 ? getUnresolvedReductionLevelCount(chunkCount) : 0)
+        )
+      : 0;
+    this.estimatedCommandNodeCount = 1 + chunkCount + reductionNodeBudget;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     validateGraphOutputsDisjointFromInputs(
       id,
       [props.output.cells, props.output.validity],
       [props.positions, props.mask]
     );
+    if (unresolvedCount) {
+      validateGraphOutputsDisjointFromInputs(
+        id,
+        {'output.status.unresolvedCount': unresolvedCount},
+        {positions: props.positions, mask: props.mask}
+      );
+    }
   }
 
-  /** Returns the runtime parameter upload and one key dispatch per nonempty position chunk. */
+  /** Returns the parameter upload, one key dispatch per nonempty chunk and the requested count. */
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
     const {family, resolution, output} = props;
     const isExtended = this.precision === 'double-single';
+    const usesExtendedS2 = isExtended && family === 's2';
+    // The S2 double-single reducer already preserves equivalent longitudes, including for 'wrap'.
+    const wrapsLongitude = props.longitudePolicy === 'wrap' && !usesExtendedS2;
+    const unresolvedCount = output.status?.unresolvedCount;
     validateGraphViewsBelongToGraph(id, graph, [
       props.positions,
       props.mask,
@@ -269,6 +336,33 @@ export class GPUPointToCell<Positions extends PointPositionRows = GraphDataView<
       }
     }
     validateGraphChunkDispatchBindings(graph, id, this.chunkPlan);
+    if (unresolvedCount) {
+      validateGraphChunkBindingRanges(graph, id, {'output.status.unresolvedCount': unresolvedCount});
+      validateCapacity(
+        id,
+        'output.status.unresolvedCount buffer byteLength',
+        unresolvedCount.buffer.byteLength,
+        0,
+        graph.device.limits.maxBufferSize
+      );
+      // The positions bindings already bound the size of each one-word flag chunk and all
+      // of its smaller reduction levels. The merge has one word per nonempty chunk.
+      const mergeByteLength = this.chunkPlan.nonemptyChunkCount * Uint32Array.BYTES_PER_ELEMENT;
+      validateGPUStorageBindingByteLength(
+        graph.device,
+        id,
+        'unresolved count chunk partials',
+        mergeByteLength,
+        'reduce the number of position chunks'
+      );
+      validateCapacity(
+        id,
+        'unresolved count chunk partials byteLength',
+        mergeByteLength,
+        0,
+        graph.device.limits.maxBufferSize
+      );
+    }
     const parameters = createGraphChunkDispatchParameters(graph, {
       id: `${id}-chunks`,
       plan: this.chunkPlan
@@ -278,12 +372,25 @@ export class GPUPointToCell<Positions extends PointPositionRows = GraphDataView<
     const maskChunks = props.mask ? getGraphViewChunks(props.mask) : undefined;
     const cellChunks = getGraphViewChunks(output.cells);
     const validityChunks = output.validity ? getGraphViewChunks(output.validity) : undefined;
+    const unresolvedFlags = unresolvedCount
+      ? createTransientUint32Rows(graph, `${id}-unresolved-flags`, props.positions)
+      : undefined;
+    const unresolvedChunks = unresolvedFlags ? getGraphViewChunks(unresolvedFlags) : undefined;
+    const preparedSource: CellRowKernelSource | undefined = usesExtendedS2
+      ? {fp64Module: fp64}
+      : undefined;
+    const keyExpression = getKeyExpression(family, resolution, isExtended);
+    const declarations = `const RESOLUTION: u32 = ${resolution}u;
+${getFamilyDeclarations(family, isExtended)}
+${IS_FINITE_BITS_WGSL}
+${wrapsLongitude ? CELL_WRAP_LONGITUDE_WGSL : ''}`;
     for (const [chunkIndex, positions] of positionChunks.entries()) {
       if (positions.length === 0) {
         continue;
       }
       const mask = maskChunks?.[chunkIndex];
       const validity = validityChunks?.[chunkIndex];
+      const unresolved = unresolvedChunks?.[chunkIndex];
       const bindings: CellRowKernelBinding[] = [
         {name: 'positions', view: positions, components: 2, type: 'f32', access: 'read'},
         ...(mask
@@ -306,30 +413,39 @@ export class GPUPointToCell<Positions extends PointPositionRows = GraphDataView<
                 access: 'read_write'
               } as const
             ]
+          : []),
+        ...(unresolved
+          ? [
+              {
+                name: 'unresolvedOut',
+                view: unresolved,
+                components: 1,
+                type: 'u32',
+                access: 'read_write'
+              } as const
+            ]
           : [])
       ];
-      const keyExpression = getKeyExpression(family, resolution, isExtended);
       nodes.push(
         createCellRowKernelNode<Parameters>(graph, {
           id: positionChunks.length === 1 ? `${id}-keys` : `${id}-keys-chunk-${chunkIndex}`,
           operation: OPERATION,
-          variant: isExtended ? 'h3-extended' : family,
+          variant: isExtended ? `${family}-extended` : family,
+          preparedSource,
           bindings,
           length: positions.length,
           parameters: parameters.slots[chunkIndex],
-          declarations: `const RESOLUTION: u32 = ${resolution}u;
-${getFamilyDeclarations(family, isExtended)}
-${IS_FINITE_BITS_WGSL}
-${props.longitudePolicy === 'wrap' ? CELL_WRAP_LONGITUDE_WGSL : ''}`,
+          declarations,
           body: `var longitude = positions[positionsOffset + 2u * index];
   let latitude = positions[positionsOffset + 2u * index + 1u];
   var isValid = isFiniteBits(longitude) && isFiniteBits(latitude);
   ${mask ? 'isValid = isValid && rowMask[rowMaskOffset + index] != 0u;' : ''}
   var key = vec2u(0u);
   if (isValid) {
-    ${props.longitudePolicy === 'wrap' ? 'longitude = cellWrapLongitudeDegrees(longitude);' : ''}
+    ${wrapsLongitude ? 'longitude = cellWrapLongitudeDegrees(longitude);' : ''}
     key = ${keyExpression};
   }
+  ${unresolved ? 'unresolvedOut[unresolvedOutOffset + index] = select(0u, 1u, isValid && all(key == vec2u(0u)));' : ''}
   isValid = isValid && any(key != vec2u(0u));
   cellsOut[cellsOutOffset + 2u * index] = key.y;
   cellsOut[cellsOutOffset + 2u * index + 1u] = key.x;
@@ -337,8 +453,28 @@ ${props.longitudePolicy === 'wrap' ? CELL_WRAP_LONGITUDE_WGSL : ''}`,
         })
       );
     }
+    if (unresolvedCount && unresolvedFlags) {
+      const reduction = new GPUReduction({
+        id: `${id}-unresolved-count`,
+        input: unresolvedFlags,
+        output: unresolvedCount,
+        operation: 'sum'
+      });
+      nodes.push(...reduction.getCommandNodes(graph));
+    }
     return nodes;
   }
+}
+
+/** Empty chunks are skipped, while even a singleton needs its first reduction pass. */
+function getUnresolvedReductionLevelCount(rowCount: number): number {
+  if (rowCount === 0) return 0;
+  let levelCount = 0;
+  do {
+    rowCount = Math.ceil(rowCount / UNRESOLVED_REDUCTION_ROWS_PER_WORKGROUP);
+    levelCount++;
+  } while (rowCount > 1);
+  return levelCount;
 }
 
 function getFamilyDeclarations(family: GPUCellIndexFamily, isExtended: boolean): string {
@@ -350,7 +486,7 @@ function getFamilyDeclarations(family: GPUCellIndexFamily, isExtended: boolean):
     case 'geohash':
       return GEOHASH_INDEX_WGSL;
     case 's2':
-      return S2_INDEX_WGSL;
+      return isExtended ? `${S2_INDEX_WGSL}\n${S2_POINT_INDEX_EXTENDED_WGSL}` : S2_INDEX_WGSL;
     case 'h3':
       return isExtended
         ? `${dggs.source}\n${H3_INDEX_WGSL}\n${H3_INDEX_EXTENDED_WGSL}`
@@ -375,7 +511,7 @@ function getKeyExpression(
     case 'geohash':
       return 'cellIndexGeohashFromLngLat(longitude, latitude, RESOLUTION)';
     case 's2':
-      return 'cellIndexS2FromLngLat(longitude, latitude, RESOLUTION)';
+      return `${isExtended ? 'cellIndexS2ExtendedFromLngLat' : 'cellIndexS2FromLngLat'}(longitude, latitude, RESOLUTION)`;
     case 'h3':
       return `${isExtended ? 'cellIndexH3ExtendedFromLngLat' : 'cellIndexH3FromLngLat'}(vec2f(longitude, latitude), RESOLUTION)`;
   }

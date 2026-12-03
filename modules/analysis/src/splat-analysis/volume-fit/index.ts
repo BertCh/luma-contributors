@@ -19,3 +19,12 @@ export {
   GPU_VOLUME_SPLAT_FIT_TILE_SIZE
 } from './volume-fit-parameters';
 export type {GPUVolumeSplatFitSettings} from './volume-fit-parameters';
+export {
+  GPUVolumeSplatFitSequence,
+  GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES
+} from './sequence/index';
+export type {
+  GPUVolumeSplatFitSequenceFrame,
+  GPUVolumeSplatFitSequenceOutput,
+  GPUVolumeSplatFitSequenceProps
+} from './sequence/index';

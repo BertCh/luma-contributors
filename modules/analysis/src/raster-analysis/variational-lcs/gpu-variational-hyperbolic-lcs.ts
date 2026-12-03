@@ -30,6 +30,16 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {validateRasterWritableDispatches} from '../raster-grid/raster-view-validation';
+import {
+  getVariationalLCSRankingBindings,
+  MAXIMUM_RANKING_COMMAND_NODES,
+  preflightVariationalLCSRanking
+} from './ranking/variational-lcs-ranking-nodes';
+import {
+  captureVariationalLCSRanking,
+  validateVariationalLCSRanking,
+  type GPUVariationalLCSRanking
+} from './ranking/variational-lcs-ranking-parameters';
 import {getVariationalLCSCallerBindings, getVariationalLCSNodes} from './variational-lcs-nodes';
 import {
   GPU_VARIATIONAL_HYPERBOLIC_LCS_PARAMETER_LENGTH,
@@ -130,6 +140,8 @@ export type GPUVariationalHyperbolicLCSProps = {
   /** Packed using getGPUVariationalHyperbolicLCSParameterValues. */
   parameters: GraphDataView<'float32'>;
   output: GPUVariationalHyperbolicLCSOutput;
+  /** Optional reference-tier ranking and deduplication of completed traces. */
+  ranking?: GPUVariationalLCSRanking;
 };
 
 /**
@@ -146,8 +158,15 @@ export type GPUVariationalHyperbolicLCSProps = {
  * Every accepted endpoint and midpoint must satisfy the interpolated tests. Opposite branches
  * are joined at the seed; capacity retains a seed-ordered prefix of whole lines.
  *
+ * Optional `ranking` takes completed traces before seed-ordered compaction, orders by descending
+ * smallest sampled lambda2, and suppresses a curve when an earlier representative lies within
+ * the configured distance at every normalized arc length, in either orientation. Zero tolerance
+ * uses exact corner matching after ignoring certified redundant vertices. Equal scores are ordered
+ * by ascending seed row. This reference path is limited to 128 seeds.
+ *
  * Per-frame inputs are endpoint, validity, seed and parameter contents. Compile-time inputs
- * are dimensions, pixel interpretation, coordinate model, iteration budget and view shapes.
+ * are dimensions, pixel interpretation, coordinate model, iteration budget, view shapes and
+ * the presence of ranking.
  */
 export class GPUVariationalHyperbolicLCS implements GPUCommandNodeProducer {
   readonly id: string;
@@ -167,7 +186,8 @@ export class GPUVariationalHyperbolicLCS implements GPUCommandNodeProducer {
       'seeds',
       'maximumIterations',
       'parameters',
-      'output'
+      'output',
+      'ranking'
     ]);
     const id = captured.id ?? VARIATIONAL_LCS_ID;
     const spatialContext = resolveVariationalLCSSpatialContext(id, captured.spatialContext);
@@ -217,7 +237,15 @@ export class GPUVariationalHyperbolicLCS implements GPUCommandNodeProducer {
     );
     const status = captureConstructionFields(fields.status, VARIATIONAL_LCS_STATUS_FIELDS);
     const output = Object.freeze({...fields, lines, status});
-    const props = Object.freeze({...captured, spatialContext, grid, maximumIterations, output});
+    const ranking = captured.ranking && captureVariationalLCSRanking(id, captured.ranking);
+    const props = Object.freeze({
+      ...captured,
+      spatialContext,
+      grid,
+      maximumIterations,
+      output,
+      ...(ranking ? {ranking} : {})
+    });
 
     validateSinglePackedView(props.seeds, ['float32x2'], `${id} seeds`);
     const seedCount = props.seeds.length;
@@ -237,7 +265,10 @@ export class GPUVariationalHyperbolicLCS implements GPUCommandNodeProducer {
         ? 2 * levels * LCS_SCAN_COMMAND_ALLOWANCE_PER_LEVEL +
           2 * (levels + LCS_REDUCTION_PUBLICATION_COMMAND_ALLOWANCE)
         : 0;
-    this.estimatedCommandNodeCount = MAXIMUM_LCS_LOCAL_COMMAND_NODES + primitiveAllowance;
+    this.estimatedCommandNodeCount =
+      MAXIMUM_LCS_LOCAL_COMMAND_NODES +
+      primitiveAllowance +
+      (ranking ? MAXIMUM_RANKING_COMMAND_NODES : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     const inputViews = [
       ['positions', props.positions, 'float32x2', cellCount],
@@ -285,7 +316,16 @@ export class GPUVariationalHyperbolicLCS implements GPUCommandNodeProducer {
       lines.sourceFeatureRows.length + 1
     );
 
-    const dispatches = Object.values(getVariationalLCSCallerBindings(props)).map(bindings => ({
+    const rankingViews = ranking && validateVariationalLCSRanking(id, ranking, seedCount);
+    const allInputs = [...inputViews, ...(rankingViews ? rankingViews.inputs : [])];
+    const allOutputs = [...outputViews, ...(rankingViews ? rankingViews.outputs : [])];
+    const rankingBindings = ranking
+      ? Object.values(getVariationalLCSRankingBindings(props, ranking))
+      : [];
+    const dispatches = [
+      ...Object.values(getVariationalLCSCallerBindings(props)),
+      ...rankingBindings
+    ].map(bindings => ({
       inputs: bindings.filter(binding => binding.access === 'read').map(binding => binding.view),
       outputs: bindings
         .filter(binding => binding.access === 'read_write')
@@ -293,13 +333,13 @@ export class GPUVariationalHyperbolicLCS implements GPUCommandNodeProducer {
     }));
     validateRasterWritableDispatches(
       id,
-      [props.seeds, ...inputViews.map(([, view]) => view)],
-      outputViews.map(([, view]) => view),
+      [props.seeds, ...allInputs.map(([, view]) => view)],
+      allOutputs.map(([, view]) => view),
       dispatches
     );
     this.views = [
       ['seeds', props.seeds],
-      ...[...inputViews, ...outputViews].map(([name, view]) => [name, view] as const)
+      ...[...allInputs, ...allOutputs].map(([name, view]) => [name, view] as const)
     ];
     this.id = id;
     this.props = props;
@@ -339,6 +379,7 @@ export class GPUVariationalHyperbolicLCS implements GPUCommandNodeProducer {
       props.seeds.length * (4 * props.maximumIterations + 4) * 4,
       'use fewer seeds or a smaller maximumIterations'
     );
+    if (props.ranking) preflightVariationalLCSRanking(graph, id, props.seeds.length);
     return getVariationalLCSNodes(graph, id, props);
   }
 }

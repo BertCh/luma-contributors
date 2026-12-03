@@ -38,6 +38,7 @@ import {
   quadbinPointToCell,
   quadbinTileToCell,
   splitCellKey,
+  type CellFamily,
   type OracleCell
 } from './cell-aggregation-oracle';
 import {createPointPositions, createRandom} from './cell-aggregation-points';
@@ -553,7 +554,7 @@ it('GPUCellAggregation aggregates pre-keyed H3 and Quadbin rows (CARTO columns)'
   requireTestDevice(device);
   const random = createRandom(5);
   const scenes: {
-    family: GPUCellAggregationFamily;
+    family: CellFamily;
     resolution: number;
     keys: (bigint | null)[];
     highLow?: boolean;

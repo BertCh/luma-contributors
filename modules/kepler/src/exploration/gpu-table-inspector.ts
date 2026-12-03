@@ -22,7 +22,11 @@ import type {
   KeplerSessionExplorer
 } from '../session/compute-session';
 import type {KeplerDatasetLease, KeplerMemoryReservation} from '../runtime/dataset-registry';
-import type {GPUResidentPage, GPUResidentScalarFormat} from './gpu-resident-explorer';
+import type {
+  GPUResidentPage,
+  GPUResidentScalarFormat,
+  GPUResidentSubmission
+} from './gpu-resident-explorer';
 import {
   getGPUColumnStatisticsByteLength,
   planGPUColumnStatistics,
@@ -43,12 +47,14 @@ export type KeplerTablePageRequest = {
   sort?: {column: string; direction: 'ascending' | 'descending'};
 };
 export type KeplerTablePage = GPUResidentPage & {totalCount: number};
-/** Borrowed results must outlive the inspector and preserve source batch/row alignment. */
+/** Borrowed results preserve source batch/row alignment. */
 export type KeplerTableDerivedSnapshot = {
   revision: string;
   columns: Readonly<Record<string, GPUVector<GPUResidentScalarFormat>>>;
   validity?: Readonly<Record<string, GPUVector<'uint32'> | undefined>>;
   isCurrent(): boolean;
+  /** Retain page buffers until completion settles. Without this hook the caller keeps them alive. */
+  retainRead?(completion: PromiseLike<unknown>): void;
 };
 
 type SortColumns = {value: GPUResidentScalarFormat; selected: 'uint32'};
@@ -58,7 +64,7 @@ type SortProgram = {
   validity: GPUVector<'uint32'> | undefined;
   query: CompiledGPUDataFrameGlobalSort<SortColumns>;
   reservation: KeplerMemoryReservation;
-  revision: number;
+  snapshot?: GPUResidentSubmission;
 };
 
 /**
@@ -111,7 +117,7 @@ export class GPUKeplerTableInspector {
     ];
   }
 
-  /** Extra bounded permutation and derived reads; the explorer accounts for value/validity/page reads itself. */
+  /** Inspector-owned statistics and unsorted derived reads. The explorer accounts for sorted pages. */
   get readbackByteLength(): number {
     return this.transferredBytes;
   }
@@ -145,12 +151,15 @@ export class GPUKeplerTableInspector {
       maximumLength,
       captured.columns,
       derived,
-      captured.sort ? 'sorted-page' : captured.population === 'selected' ? 'selected-page' : 'rows'
+      !captured.sort && captured.population === 'selected' ? 'selected-page' : 'rows'
     );
     const requestRevision = ++this.requestRevision;
-    const result = this.readTail.then(() =>
-      this.readCurrentPage(captured, requestRevision, derived)
-    );
+    const result: Promise<KeplerTablePage | null> = this.readTail.then(() => {
+      if (!this.isCurrent(requestRevision) || (derived && !derived.isCurrent())) return null;
+      // The provider tracks this operation through gather cleanup, even if it is superseded.
+      if (derived?.retainRead && Object.keys(derived.columns).length) derived.retainRead(result);
+      return this.readCurrentPage(captured, requestRevision, derived);
+    });
     this.readTail = result.then(
       () => undefined,
       () => undefined
@@ -179,8 +188,8 @@ export class GPUKeplerTableInspector {
     const requestRevision = ++this.requestRevision;
     const result = this.readTail.then(async () => {
       if (!this.isCurrent(requestRevision) || (derived && !derived.isCurrent())) return null;
-      const selection = await this.explorer.readSelectedCount();
-      if (!selection || !this.isCurrent(requestRevision, selection.revision)) return null;
+      const selection = await this.explorer.readSelectionSnapshot();
+      if (!selection || !this.isCurrent(requestRevision, selection)) return null;
       const page = await this.explorer.readRows(
         captured,
         names.filter(name => !derived?.columns[name])
@@ -195,7 +204,7 @@ export class GPUKeplerTableInspector {
         (derived && !derived.isCurrent()) ||
         !page ||
         page.revision !== selection.revision ||
-        !this.isCurrent(requestRevision, selection.revision)
+        !this.isCurrent(requestRevision, selection)
       )
         return null;
       return {...page, totalCount: captured.length};
@@ -255,8 +264,8 @@ export class GPUKeplerTableInspector {
     const requestRevision = ++this.requestRevision;
     const result = this.readTail.then(async () => {
       if (!this.isCurrent(requestRevision) || (derived && !derived.isCurrent())) return null;
-      const selection = await this.explorer.readSelectedCount();
-      if (!selection || !this.isCurrent(requestRevision, selection.revision)) return null;
+      const selection = await this.explorer.readSelectionSnapshot();
+      if (!selection || !this.isCurrent(requestRevision, selection)) return null;
       // The derived snapshot can retire while the count is read; never publish a retired column.
       if (derived && !derived.isCurrent()) return null;
       const populationRows =
@@ -293,6 +302,8 @@ export class GPUKeplerTableInspector {
         'scratch'
       );
       try {
+        const isCurrent = () =>
+          (!derived || derived.isCurrent()) && this.isCurrent(requestRevision, selection);
         const statistics = await readGPUColumnStatistics({
           device: this.session.device,
           values: values as GPUVector<'float32'>,
@@ -300,11 +311,12 @@ export class GPUKeplerTableInspector {
           selection: selectionMask,
           populationRows,
           histogramBinCount,
-          isCurrent: () =>
-            this.isCurrent(requestRevision, selection.revision) && (!derived || derived.isCurrent())
+          isCurrent,
+          onSubmitted: () => {
+            this.transferredBytes += 8 + (11 + histogramBinCount) * 4;
+          }
         });
-        this.transferredBytes += 8 + (11 + histogramBinCount) * 4;
-        return statistics && {...statistics, revision: selection.revision};
+        return statistics && isCurrent() ? {...statistics, revision: selection.revision} : null;
       } finally {
         reservation.release();
       }
@@ -340,14 +352,13 @@ export class GPUKeplerTableInspector {
     rowCount: number,
     columns: readonly string[],
     derived: KeplerTableDerivedSnapshot | undefined,
-    route: 'rows' | 'selected-page' | 'sorted-page' = 'rows'
+    route: 'rows' | 'selected-page' = 'rows'
   ): void {
     const sourceValidity = this.lease.dataset.value.analytics.validity;
     const validityCount = columns.filter(name =>
       derived?.columns[name] ? derived.validity?.[name] : sourceValidity[name]
     ).length;
-    // The gather returns one source row ID per row. Sorted pages also read the permutation.
-    const wordsPerRow = 1 + columns.length + validityCount + (route === 'sorted-page' ? 1 : 0);
+    const wordsPerRow = 1 + columns.length + validityCount;
     // The inspector reads the selection count, and the explorer reads it again for selected pages.
     const countWords = route === 'selected-page' ? 2 : 1;
     if ((countWords + rowCount * wordsPerRow) * 4 > this.explorer.maximumInspectionReadbackBytes)
@@ -356,13 +367,13 @@ export class GPUKeplerTableInspector {
       });
   }
 
-  private isCurrent(requestRevision: number, selectionRevision?: number): boolean {
+  private isCurrent(requestRevision: number, snapshot?: GPUResidentSubmission): boolean {
     return (
       !this.destroyed &&
       requestRevision === this.requestRevision &&
       this.lease.isValid() &&
       this.explorer.isCurrent &&
-      (selectionRevision === undefined || selectionRevision === this.explorer.currentRevision)
+      (snapshot === undefined || this.explorer.isSelectionCurrent(snapshot))
     );
   }
 
@@ -372,8 +383,8 @@ export class GPUKeplerTableInspector {
     derived?: KeplerTableDerivedSnapshot
   ): Promise<KeplerTablePage | null> {
     if (!this.isCurrent(requestRevision) || (derived && !derived.isCurrent())) return null;
-    const selection = await this.explorer.readSelectedCount();
-    if (!selection || !this.isCurrent(requestRevision, selection.revision)) return null;
+    const selection = await this.explorer.readSelectionSnapshot();
+    if (!selection || !this.isCurrent(requestRevision, selection)) return null;
     const revision = selection.revision;
     const totalCount =
       request.population === 'selected'
@@ -381,6 +392,7 @@ export class GPUKeplerTableInspector {
         : this.lease.dataset.value.source.numRows;
     const length = Math.min(request.limit, Math.max(0, totalCount - request.offset));
     const sourceColumns = request.columns.filter(name => !derived?.columns[name]);
+    const derivedNames = request.columns.filter(name => derived?.columns[name]);
     let page: GPUResidentPage | null;
     if (!request.sort || length === 0) {
       page =
@@ -392,38 +404,41 @@ export class GPUKeplerTableInspector {
             );
     } else {
       const program = await this.getSortProgram(request, derived);
-      if (!this.isCurrent(requestRevision, revision) || (derived && !derived.isCurrent()))
-        return null;
-      if (program.revision !== revision) {
+      const isCurrent = () =>
+        (!derived || derived.isCurrent()) && this.isCurrent(requestRevision, selection);
+      if (!isCurrent()) return null;
+      if (!program.snapshot || !this.explorer.isSelectionCurrent(program.snapshot)) {
         const encoder = this.session.device.createCommandEncoder();
-        program.query.encode(encoder);
-        this.session.device.submit(encoder.finish());
-        program.revision = revision;
+        try {
+          program.query.encode(encoder);
+          if (!isCurrent()) return null;
+          this.session.device.submit(encoder.finish());
+          program.snapshot = selection;
+        } finally {
+          encoder.destroy();
+        }
       }
-      const indices = program.query.globalRowIndices.data[0];
-      this.transferredBytes += length * 4;
-      const bytes = await getBuffer(indices).readAsync(
-        indices.byteOffset + request.offset * 4,
-        length * 4
-      );
-      if (!this.isCurrent(requestRevision, revision)) return null;
-      const sourceRows = new Uint32Array(bytes.buffer, bytes.byteOffset, length);
-      page = await this.explorer.readRows(Array.from(sourceRows), sourceColumns);
+      page = await this.explorer.readPermutationPage({
+        permutation: program.query.globalRowIndices.data[0],
+        offset: request.offset,
+        length,
+        snapshot: selection,
+        columns: [...sourceColumns, ...derivedNames],
+        additional: derived,
+        isCurrent
+      });
     }
-    if (page && derived) {
-      const names = request.columns.filter(name => derived.columns[name]);
-      if (names.length) {
-        if (!derived.isCurrent()) return null;
-        const values = await this.readDerivedPage(page.sourceRowIndices, names, derived);
-        Object.assign(page.columns, values.columns);
-        Object.assign(page.validity, values.validity);
-      }
+    if (page && derived && derivedNames.length && (!request.sort || length === 0)) {
+      if (!derived.isCurrent()) return null;
+      const values = await this.readDerivedPage(page.sourceRowIndices, derivedNames, derived);
+      Object.assign(page.columns, values.columns);
+      Object.assign(page.validity, values.validity);
     }
     if (
       (derived && !derived.isCurrent()) ||
       !page ||
       page.revision !== revision ||
-      !this.isCurrent(requestRevision, revision)
+      !this.isCurrent(requestRevision, selection)
     )
       return null;
     return {...page, totalCount};
@@ -501,7 +516,7 @@ export class GPUKeplerTableInspector {
         throw new KeplerAllocationError('memory-budget', {
           message: 'Table sort exceeds its reserved working memory'
         });
-      this.sortProgram = {key, values, validity, query, reservation, revision: -1};
+      this.sortProgram = {key, values, validity, query, reservation};
       return this.sortProgram;
     } catch (error) {
       query?.destroy();
@@ -637,7 +652,13 @@ function captureDerivedColumns(
     columns[name] = sourceColumns[name];
     validity[name] = sourceValidity?.[name];
   }
-  return {columns, validity, revision, isCurrent: () => snapshot.isCurrent()};
+  return {
+    columns,
+    validity,
+    revision,
+    isCurrent: () => snapshot.isCurrent(),
+    retainRead: snapshot.retainRead?.bind(snapshot)
+  };
 }
 
 export function validateTablePageRequest(

@@ -12,7 +12,7 @@ import {chooseSticky, createPointIndex, getRasterCellCenter} from '../../pick';
 import {parameters} from './raster-connected-components.parameters';
 import {drawRaster} from './support/bands';
 import {getCellBox} from './support/gestures';
-import {HIGHLIGHT_CATEGORIES} from './support/labels';
+import {HIGHLIGHT} from './support/labels';
 
 export default defineOperationRun({
   parameters,
@@ -54,7 +54,6 @@ export default defineOperationRun({
     const cellCount = inputs.classes.length;
     const classes = builder.upload('classes', 'uint32', inputs.classes);
     const labels = builder.allocate('labels', 'uint32', cellCount);
-    const highlight = builder.allocate('highlight', 'uint32', cellCount);
     const column = (name: string) => builder.allocate(name, 'uint32', cellCount);
     const scalar = (name: string) => builder.allocate(name, 'uint32', 1).view;
     const ids = column('ids');
@@ -92,7 +91,7 @@ export default defineOperationRun({
         }
       })
     );
-    return {outputs: {classes, labels, highlight, ids, sizes, count}};
+    return {outputs: {classes, labels, ids, sizes, count}};
   },
   interaction: {
     kind: 'probe',
@@ -110,22 +109,25 @@ export default defineOperationRun({
       const count = peek(outputs.count)?.[0] ?? 0;
       if (!labels) return {glyphs, readout: 'Labelling cells'};
       const label = labels[cell];
-      const eligible = label !== GPU_RASTER_COMPONENT_NO_LABEL;
-      outputs.highlight.write(
-        Uint32Array.from(labels, value => Number(eligible && value === label))
-      );
-      if (!eligible) return {glyphs, readout: 'No data'};
+      if (label === GPU_RASTER_COMPONENT_NO_LABEL) return {glyphs, readout: 'No data'};
       const row = values.labelMode === 1 ? label : (ids?.subarray(0, count).indexOf(label) ?? -1);
       const size = row >= 0 && row < count ? sizes?.[row] : undefined;
       return {
+        focus: label,
         glyphs,
         readout: size === undefined ? `Label ${label}` : `Label ${label} · ${size} cells`
       };
     }
   },
-  draw: ({inputs, outputs}) => [
+  draw: ({inputs, outputs, interaction}) => [
     drawRaster(inputs, outputs.classes, {context: true}),
     drawRaster(inputs, outputs.labels),
-    drawRaster(inputs, outputs.highlight, {categories: HIGHLIGHT_CATEGORIES})
+    drawRaster(inputs, outputs.labels, {
+      highlight: {
+        id: typeof interaction.focus === 'number' ? interaction.focus : undefined,
+        ids: outputs.labels,
+        color: HIGHLIGHT
+      }
+    })
   ]
 });

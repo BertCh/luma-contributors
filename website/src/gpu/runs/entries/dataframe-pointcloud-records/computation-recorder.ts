@@ -38,12 +38,11 @@ export default defineOperationRun({
   createInputs: ({random, world}) => ({
     tracts: createRecordTracts(random),
     world,
-    latest: null as Latest | null,
     focus: {id: ''}
   }),
   build(builder, {tracts}, values) {
     const recorder = new GPUComputationRecorder({sourceText: values.sourceText === 1});
-    buildRelaxation(builder, tracts, {
+    const {iterationByNode} = buildRelaxation(builder, tracts, {
       iterations: values.iterations,
       recorder,
       deviation: true,
@@ -55,25 +54,33 @@ export default defineOperationRun({
               op: 'GPUSpatialLag'
             }
     });
-    return {outputs: {recorder}};
+    return {outputs: {recorder, iterationByNode}};
   },
-  afterRun({compiled, outputs, inputs, upload}) {
+  afterRun({compiled, outputs, inputs, values, upload}) {
     const {width} = inputs.world;
     const published = describeGPUCommandGraph(compiled).graph;
     const recorded = describeGPUCommandGraph(compiled, {recorder: outputs.recorder});
+    const placement = {
+      iterationByNode: outputs.iterationByNode,
+      maximumIterations: parameters.find(parameter => parameter.id === 'iterations')?.max ?? values.iterations
+    };
     const publishedDiagram = createDiagram(
       upload,
       'published',
       published,
       {x0: 0.05 * width, y0: 0.58, x1: 0.95 * width, y1: 0.96},
-      () => 0
+      () => 0,
+      undefined,
+      placement
     );
     const recordedDiagram = createDiagram(
       upload,
       'recorded',
       recorded.graph,
       {x0: 0.05 * width, y0: 0.17, x1: 0.95 * width, y1: 0.55},
-      createNamespaceCategories(recorded.graph)
+      createNamespaceCategories(recorded.graph),
+      undefined,
+      placement
     );
     // One bar per distinct source: its length is the retained text; without text only a hash tick.
     const bars = new ShapeBatch();
@@ -91,7 +98,7 @@ export default defineOperationRun({
         source.text === undefined ? 0 : 1
       );
     });
-    inputs.latest = {
+    const latest: Latest = {
       published: publishedDiagram.layout.boxes,
       recorded: recordedDiagram.layout.boxes,
       textLength: new Map(recorded.sources.map(source => [source.id, source.text?.length]))
@@ -99,6 +106,7 @@ export default defineOperationRun({
     return {
       publishedDiagram,
       recordedDiagram,
+      latest,
       bars: bars.uploadShapes(upload, 'source-bars')
     };
   },
@@ -107,14 +115,15 @@ export default defineOperationRun({
   interaction: {
     kind: 'probe',
     hint: 'hover a node',
-    rest: ({inputs}) => {
-      const box = inputs.latest?.recorded[0];
+    resolveAfterRun: true,
+    rest: ({inputs, extra}) => {
+      const box = extra?.latest.recorded[0];
       if (!box) return [0.2, 0.7];
       const [x, y] = getCenter(box);
       return [x / inputs.world.width, 1 - y];
     },
-    resolve(pointer, {inputs}) {
-      const latest = inputs.latest;
+    resolve(pointer, {inputs, extra}) {
+      const latest = extra?.latest;
       if (!latest || latest.recorded.length === 0) return {readout: 'hover a node'};
       const under = findBoxAt([...latest.recorded, ...latest.published], pointer.x, pointer.y);
       if (under) inputs.focus.id = under.node.id;

@@ -59,6 +59,7 @@ import {PLATFORM5_POINT_STATISTICS_GPU_RUNNERS} from './catalog-platform5-point-
 import {PLATFORM5_STATISTICS_GPU_RUNNERS} from './catalog-platform5-statistics-gpu';
 import {PLATFORM4_STATISTICS_GPU_RUNNERS} from './catalog-platform4-statistics-gpu';
 import {SNAP_POINTS_CPU_BINDING} from './catalog-snap-binding';
+import {SPLAT_SELECTION_BINDING} from './catalog-splat-selection/index';
 import {CATALOG_GPU_ONLY_BINDINGS, CATALOG_GPU_RUNNERS} from './catalog-gpu-bindings';
 import {
   getCatalogFeatureInputs,
@@ -547,6 +548,7 @@ const BINDINGS: readonly CatalogOperationBinding[] = [
     ...SPACETIME_BINDINGS,
     ...TRAJECTORY_BINDINGS,
     ...RASTER_EMBEDDING_BINDINGS,
+    SPLAT_SELECTION_BINDING,
     ...KEPLER_CURATED_BINDINGS
   ]);
 

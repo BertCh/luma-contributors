@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {createRequire} from 'node:module';
+import {Buffer, Texture} from '@luma.gl/core';
+import {GPUCommandGraph, GraphTextureView, createTransientView} from '@luma.gl/graph/gpu-core';
+import type {GPURasterTextureBand} from '@luma.gl/graph/gpu-raster';
 import {expect, it, vi} from 'vitest';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {auditKernelCase} from '../../analysis-core/kernel-audit/kernel-audit-runner';
@@ -23,6 +25,7 @@ import {
 import {
   getAnalyticDiffusionVariance,
   getGaussianRaster,
+  getNeumannCosineRaster,
   getRasterHorizontalVariance,
   getRasterMass,
   stepBackwardEuler,
@@ -33,9 +36,9 @@ import {
   RASTER_DIFFUSION_AUDIT_REJECTIONS
 } from './raster-diffusion-kernel-audit';
 
-function setup(width = 3, height = 3) {
+function setup(width = 3, height = 3, Graph = GPUCommandGraph) {
   const device = createNullWebGPUDevice();
-  const graph = new GPUCommandGraph(device);
+  const graph = new Graph(device);
   let serial = 0;
   const view = <Format extends 'uint32' | 'float32'>(format: Format, length = width * height) =>
     createTransientView(graph, `view-${serial++}`, format, length);
@@ -347,6 +350,107 @@ it('preflights optional band dispatch before declaration and permits a same-grap
     createTransientView(graph, 'raster-diffusion-source-elevation-values', 'float32', 1);
     createTransientView(graph, 'raster-diffusion-source-elevation-validity', 'uint32', 1);
     expect(() => graph.add(new GPURasterDiffusion(props))).not.toThrow();
+  } finally {
+    device.destroy();
+  }
+});
+
+it('names malformed optional band storage and the selected view under a caller-provided ID', () => {
+  const {device, props} = setup();
+  try {
+    const id = 'heat';
+    const cases = [
+      [{}, 'storage must be a buffer or texture'],
+      [{storage: {kind: 'unknown'}}, 'storage must be a buffer or texture'],
+      [{storage: {kind: 'buffer'}}, 'storage.values must be one packed view'],
+      [{storage: {kind: 'texture'}}, 'storage.view must be a graph texture view'],
+      [{storage: {kind: 'texture', view: {texture: {}}}}, 'storage.view must be a graph texture view']
+    ] as const;
+    for (const name of ['diffusivity', 'source'] as const) {
+      for (const [fields, message] of cases) {
+        const band = {
+          id: name,
+          format: 'float32',
+          ...fields
+        } as unknown as GPURasterDiffusionProps[typeof name];
+        expect(() => new GPURasterDiffusion({...props, id, [name]: band})).toThrow(
+          `heat ${name}.${message}`
+        );
+      }
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each(['explicit', 'implicit-jacobi'] as const)(
+  'declares %s diffusion with textures from the CommonJS graph entry',
+  method => {
+    const requiredGraph: typeof import('@luma.gl/graph/gpu-core') = createRequire(import.meta.url)(
+      '@luma.gl/graph/gpu-core'
+    );
+    const {device, graph, props} = setup(3, 3, requiredGraph.GPUCommandGraph);
+    try {
+      const textureBand = (owner: GPUCommandGraph, id: string): GPURasterTextureBand<'float32'> => ({
+        id,
+        format: 'float32',
+        storage: {
+          kind: 'texture',
+          view: owner.createTextureView(
+            owner.createTransientTexture({
+              id,
+              format: 'r32float',
+              width: props.grid.width,
+              height: props.grid.height,
+              usage: Texture.SAMPLE
+            })
+          )
+        }
+      });
+      const diffusivity = textureBand(graph, 'diffusivity');
+      const source = textureBand(graph, 'source');
+      expect(source.storage.view).toBeInstanceOf(requiredGraph.GraphTextureView);
+      expect(source.storage.view).not.toBeInstanceOf(GraphTextureView);
+
+      const options = {...props, method, maximumIterations: 0, diffusivity};
+      const wrongOwner = new requiredGraph.GPUCommandGraph(device);
+      expect(() =>
+        graph.add(new GPURasterDiffusion({...options, source: textureBand(wrongOwner, 'source')}))
+      ).toThrow(/^raster-diffusion views must belong to the target graph/);
+      expect(() => graph.add(new GPURasterDiffusion({...options, source}))).not.toThrow();
+    } finally {
+      device.destroy();
+    }
+  }
+);
+
+it('preflights update and domain storage binding peaks before a same-ID explicit retry', () => {
+  const {device, graph, props, view} = setup();
+  try {
+    Object.defineProperty(device, 'limits', {
+      value: {...device.limits, maxStorageBuffersPerShaderStage: 7}
+    });
+    const id = 'heat';
+    const implicit = new GPURasterDiffusion({...props, id, method: 'implicit-jacobi'});
+    expect(() => graph.add(implicit)).toThrow(
+      /^heat method 'implicit-jacobi' requires 8 storage bindings per shader stage \(device limit 7\)/
+    );
+    const diffusivity = {
+      ...props.state,
+      id: 'diffusivity',
+      storage: {kind: 'buffer' as const, values: view('float32')}
+    };
+    const source = {
+      ...props.state,
+      id: 'source',
+      storage: {kind: 'buffer' as const, values: view('float32')}
+    };
+    const state = {...props.state, validity: view('uint32')};
+    const optionalBands = new GPURasterDiffusion({...props, id, state, diffusivity, source});
+    expect(() => graph.add(optionalBands)).toThrow(
+      /^heat method 'explicit' requires 8 storage bindings per shader stage \(device limit 7\)/
+    );
+    expect(() => graph.add(new GPURasterDiffusion({...props, id}))).not.toThrow();
   } finally {
     device.destroy();
   }
@@ -688,6 +792,44 @@ it('matches the hand-solved stiff two-cell backward-Euler system', () => {
   expect(expected[0]).toBeCloseTo(4.8, 12);
   expect(expected[1]).toBeCloseTo(3.2, 12);
   expect(getRasterMass(expected)).toBeCloseTo(8, 12);
+});
+
+it('gives the two-cell Neumann cosine mode one fifth of its amplitude per backward-Euler step', () => {
+  const options = {
+    width: 2,
+    height: 1,
+    columnMode: 1,
+    rowMode: 0,
+    mean: 4,
+    amplitude: Math.SQRT2,
+    timeStep: 2,
+    cellSize: 1,
+    diffusivity: 1
+  };
+  const initial = getNeumannCosineRaster({...options, stepCount: 0});
+  expect(initial[0]).toBeCloseTo(5, 12);
+  expect(initial[1]).toBeCloseTo(3, 12);
+  // The difference vector [1, -1] has eigenvalue 2 under the two-cell no-flux Laplacian.
+  const exact = getNeumannCosineRaster({...options, stepCount: 2});
+  const dense = stepBackwardEuler(stepBackwardEuler(initial, options), options);
+  expect(exact[0]).toBeCloseTo(4 + 1 / 25, 12);
+  expect(exact[1]).toBeCloseTo(4 - 1 / 25, 12);
+  expect(dense[0]).toBeCloseTo(exact[0], 12);
+  expect(dense[1]).toBeCloseTo(exact[1], 12);
+});
+
+it('solves disconnected backward-Euler blocks with both masked state and zero diffusivity', () => {
+  const expected = stepBackwardEuler([14, 0, 99, 5, 6, 0], {
+    width: 6,
+    height: 1,
+    timeStep: 1,
+    diffusivity: [3, 1, 999, 0, 2, 2],
+    validity: [1, 1, 0, 1, 1, 1]
+  });
+  // The open pairs preserve their means and divide their differences by 1 + 2 * faceWeight.
+  for (const [index, value] of [8.75, 5.25, 99, 5, 3.6, 2.4].entries()) {
+    expect(expected[index]).toBeCloseTo(value, 12);
+  }
 });
 
 it('checks Neumann mass and Gaussian variance growth against the heat equation', () => {

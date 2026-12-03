@@ -11,7 +11,10 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUStatusScalar} from '../../analysis-core/contracts/status';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  isRootObjectPrototype
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges
@@ -24,14 +27,15 @@ import {
   validateOption,
   validateRequirement,
   validateSinglePackedView,
-  validateStatusFields,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createFillNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   createRasterWaveletAxisNode,
   createRasterWaveletCopyNode,
-  createRasterWaveletStatusNode
+  createRasterWaveletStatusNode,
+  getRasterWaveletPairGrid,
+  preflightRasterWaveletDispatch
 } from './wavelet-transform-kernels';
 import {
   buildRasterWaveletLayout,
@@ -90,12 +94,26 @@ function captureWaveletStatus(
     status && typeof status === 'object',
     `${name} must supply complete and overflow`
   );
-  validateStatusFields(
-    id,
-    status,
-    STATUS_FIELDS,
-    key => `${name}.${String(key)} is unsupported; expected complete and overflow`
-  );
+  for (
+    let owner: object | null = status;
+    owner !== null && !isRootObjectPrototype(owner);
+    owner = Object.getPrototypeOf(owner)
+  ) {
+    for (const key of Reflect.ownKeys(owner)) {
+      if (
+        owner !== status &&
+        key === 'constructor' &&
+        typeof Object.getOwnPropertyDescriptor(owner, key)?.value === 'function'
+      ) {
+        continue;
+      }
+      validateRequirement(
+        id,
+        key === 'complete' || key === 'overflow',
+        `${name}.${String(key)} is unsupported; expected complete and overflow`
+      );
+    }
+  }
   const captured = captureConstructionFields(status, STATUS_FIELDS);
   for (const field of STATUS_FIELDS) {
     const path = `${name}.${field}`;
@@ -103,6 +121,98 @@ function captureWaveletStatus(
     validateViewLength(id, path, captured[field], 1);
   }
   return captured;
+}
+
+function captureRasterWaveletBandValues(id: string, inputBand: GPURasterBufferBand<'sint32'>) {
+  validateRequirement(
+    id,
+    inputBand !== null && typeof inputBand === 'object',
+    'input must be a sint32 raster band object'
+  );
+  const input = captureConstructionFields(inputBand, [
+    'format',
+    'storage',
+    'validity',
+    'noDataValue',
+    'scale',
+    'offset'
+  ]);
+  validateOption(id, 'input.format', input.format, ['sint32']);
+  validateRequirement(
+    id,
+    input.storage !== null && typeof input.storage === 'object',
+    'input.storage must be a buffer storage object'
+  );
+  const storage = captureConstructionFields(input.storage, ['kind', 'values']);
+  validateOption(id, 'input.storage.kind', storage.kind, ['buffer']);
+  validateRequirement(
+    id,
+    input.validity === undefined,
+    'input.validity must be omitted for a dense band'
+  );
+  validateRequirement(
+    id,
+    input.noDataValue === undefined,
+    'input.noDataValue must be omitted for a dense band'
+  );
+  validateRequirement(
+    id,
+    input.scale === undefined || input.scale === 1,
+    'input.scale must be 1 or omitted'
+  );
+  validateRequirement(
+    id,
+    input.offset === undefined || input.offset === 0,
+    'input.offset must be 0 or omitted'
+  );
+  return storage.values;
+}
+
+/** Captures packed values and the shared status contract for spatial and temporal lifting. @internal */
+export function captureRasterWaveletPorts(
+  id: string,
+  source: GraphDataView<'sint32'>,
+  sourcePath: 'input' | 'input.storage.values',
+  inputStatusViews: GPURasterWaveletTransformOutput['status'] | undefined,
+  outputPort: GPURasterWaveletTransformOutput,
+  inputLength: number,
+  outputLength: number
+) {
+  validateRequirement(
+    id,
+    outputPort !== null && typeof outputPort === 'object',
+    'output must be an object with values and status'
+  );
+  const {values: destination, status} = captureConstructionFields(outputPort, ['values', 'status']);
+  validateSinglePackedView(source, ['sint32'], `${id} ${sourcePath}`, id);
+  validateViewLength(id, sourcePath, source, inputLength);
+  validateSinglePackedView(destination, ['sint32'], `${id} output.values`, id);
+  validateViewLength(id, 'output.values', destination, outputLength);
+  const inputStatus =
+    inputStatusViews === undefined
+      ? undefined
+      : captureWaveletStatus(id, 'inputStatus', inputStatusViews);
+  const outputStatus = captureWaveletStatus(id, 'output.status', status);
+  const outputViews = {
+    'output.values': destination,
+    'output.status.complete': outputStatus.complete,
+    'output.status.overflow': outputStatus.overflow
+  };
+  validateGraphOutputsDisjointFromInputs(id, outputViews, {
+    [sourcePath]: source,
+    'inputStatus.complete': inputStatus?.complete,
+    'inputStatus.overflow': inputStatus?.overflow
+  });
+  validateDisjointWritableViews(id, outputViews, {separateDispatches: true});
+  validateDisjointWritableViews(
+    id,
+    {
+      'output.status.complete': outputStatus.complete,
+      'output.status.overflow': outputStatus.overflow
+    },
+    {strictAlignedBindings: true}
+  );
+  return {source, destination, inputStatus, outputStatus};
 }
 
 /**
@@ -164,84 +274,14 @@ export class GPURasterWaveletTransform implements GPUCommandNodeProducer {
       this.reconstructionGrid = getRasterWaveletReconstructionGrid(id, grid, outputShape);
     }
 
-    validateRequirement(
+    const {source, destination, inputStatus, outputStatus} = captureRasterWaveletPorts(
       id,
-      captured.input !== null && typeof captured.input === 'object',
-      'input must be a sint32 raster band object'
-    );
-    const input = captureConstructionFields(captured.input, [
-      'format',
-      'storage',
-      'validity',
-      'noDataValue',
-      'scale',
-      'offset'
-    ]);
-    validateOption(id, 'input.format', input.format, ['sint32']);
-    validateRequirement(
-      id,
-      input.storage !== null && typeof input.storage === 'object',
-      'input.storage must be a buffer storage object'
-    );
-    const storage = captureConstructionFields(input.storage, ['kind', 'values']);
-    validateOption(id, 'input.storage.kind', storage.kind, ['buffer']);
-    validateRequirement(
-      id,
-      input.validity === undefined,
-      'input.validity must be omitted for a dense band'
-    );
-    validateRequirement(
-      id,
-      input.noDataValue === undefined,
-      'input.noDataValue must be omitted for a dense band'
-    );
-    validateRequirement(
-      id,
-      input.scale === undefined || input.scale === 1,
-      'input.scale must be 1 or omitted'
-    );
-    validateRequirement(
-      id,
-      input.offset === undefined || input.offset === 0,
-      'input.offset must be 0 or omitted'
-    );
-    const {values: source} = storage;
-    validateRequirement(
-      id,
-      captured.output !== null && typeof captured.output === 'object',
-      'output must be an object with values and status'
-    );
-    const {values: destination, status} = captureConstructionFields(captured.output, [
-      'values',
-      'status'
-    ]);
-    validateSinglePackedView(source, ['sint32'], `${id} input.storage.values`, id);
-    validateViewLength(id, 'input.storage.values', source, layout.length);
-    validateSinglePackedView(destination, ['sint32'], `${id} output.values`, id);
-    validateViewLength(id, 'output.values', destination, outputShape.width * outputShape.height);
-    const inputStatus =
-      captured.inputStatus === undefined
-        ? undefined
-        : captureWaveletStatus(id, 'inputStatus', captured.inputStatus);
-    const outputStatus = captureWaveletStatus(id, 'output.status', status);
-    const outputViews = {
-      'output.values': destination,
-      'output.status.complete': outputStatus.complete,
-      'output.status.overflow': outputStatus.overflow
-    };
-    validateGraphOutputsDisjointFromInputs(id, outputViews, {
-      'input.storage.values': source,
-      'inputStatus.complete': inputStatus?.complete,
-      'inputStatus.overflow': inputStatus?.overflow
-    });
-    validateDisjointWritableViews(id, outputViews, {separateDispatches: true});
-    validateDisjointWritableViews(
-      id,
-      {
-        'output.status.complete': outputStatus.complete,
-        'output.status.overflow': outputStatus.overflow
-      },
-      {strictAlignedBindings: true}
+      captureRasterWaveletBandValues(id, captured.input),
+      'input.storage.values',
+      captured.inputStatus,
+      captured.output,
+      layout.length,
+      outputShape.width * outputShape.height
     );
 
     const needsCopy = direction === 'inverse' || levelCount === 0;
@@ -307,6 +347,19 @@ export class GPURasterWaveletTransform implements GPUCommandNodeProducer {
       1,
       graph.device.limits.maxStorageBuffersPerShaderStage
     );
+    if (inverse || levelCount === 0) {
+      // The copy has at least as many invocations as any inverse lifting pass.
+      preflightRasterWaveletDispatch(graph, id, destination.length);
+    } else {
+      // Each subsequent approximation rectangle is no larger than the first level.
+      const columnPairs = getRasterWaveletPairGrid(layout.levels[0], 'column');
+      const rowPairs = getRasterWaveletPairGrid(layout.levels[0], 'row');
+      preflightRasterWaveletDispatch(
+        graph,
+        id,
+        Math.max(columnPairs.width * columnPairs.height, rowPairs.width * rowPairs.height)
+      );
+    }
 
     const overflow = createTransientView(graph, `${id}-arithmetic-overflow`, 'uint32', 1);
     const nodes = [

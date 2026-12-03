@@ -14,7 +14,18 @@ import {
   type WGSLKernelBinding,
   type WGSLKernelProps
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUPointCloudNormalOrientationProps} from './gpu-pointcloud-normal-orientation';
+import type {
+  GPUPointCloudAutomaticNormalOrientationProps,
+  GPUPointCloudNormalOrientationProps
+} from './gpu-pointcloud-normal-orientation';
+import {
+  NORMAL_ORIENTATION_BUILD_EUCLIDEAN_EDGES_BODY,
+  NORMAL_ORIENTATION_EUCLIDEAN_DECLARATIONS,
+  NORMAL_ORIENTATION_EXACT_DISTANCE_WGSL,
+  NORMAL_ORIENTATION_POSITION_RANGE_WGSL,
+  NORMAL_ORIENTATION_READ_EUCLIDEAN_ENDPOINTS_WGSL,
+  NORMAL_ORIENTATION_READ_POSITION_WGSL
+} from './normal-orientation-euclidean-wgsl';
 import {
   getNormalOrientationDeclarations,
   getNormalOrientationInitializeRowsBody,
@@ -33,9 +44,13 @@ import {
 } from './normal-orientation-kernels';
 import {
   getNormalOrientationDepth,
+  NORMAL_ORIENTATION_RADIUS_WGSL,
   NORMAL_ORIENTATION_STATUS_FIELDS
 } from './normal-orientation-parameters';
-import {NORMAL_ORIENTATION_DOT_SIGN_WGSL} from './normal-orientation-sign-wgsl';
+import {
+  NORMAL_ORIENTATION_DOT_SIGN_BODY_WGSL,
+  NORMAL_ORIENTATION_DOT_SIGN_WGSL
+} from './normal-orientation-sign-wgsl';
 
 const OPERATION = 'GPUPointCloudNormalOrientation';
 const ROW_DISPATCH = 0;
@@ -45,12 +60,23 @@ const SLOT_DISPATCH = 1;
 export function getPointCloudNormalOrientationNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUPointCloudNormalOrientationProps,
-  roundCount: number
+  props: GPUPointCloudNormalOrientationProps | GPUPointCloudAutomaticNormalOrientationProps,
+  roundCount: number,
+  slotCount: number
 ): readonly GPUCommandNode<Parameters>[] {
-  const {normals, neighbors, euclideanTreeEdges, featureStatus, output} = props;
+  const {normals, featureStatus, output} = props;
+  const automatic = 'positions' in props ? props : undefined;
+  const {neighbors, euclideanTreeEdges} = props;
+  const positions = automatic?.positions;
+  const mask = automatic?.mask;
+  const parameters = automatic?.parameters;
   const pointCount = normals.length;
-  const slotCount = neighbors.indices.length + (euclideanTreeEdges?.length ?? 0);
+  const radiusBindings = parameters
+    ? [{...getWGSLKernelBinding('parameters', parameters), type: 'u32' as const}]
+    : [];
+  const declarations =
+    getNormalOrientationDeclarations(pointCount, neighbors?.capacity ?? 0) +
+    (neighbors ? '' : NORMAL_ORIENTATION_EUCLIDEAN_DECLARATIONS);
   const statusBindings = NORMAL_ORIENTATION_STATUS_FIELDS.map(field =>
     getWGSLKernelBinding(field, output.status[field], 'read_write')
   );
@@ -61,17 +87,21 @@ export function getPointCloudNormalOrientationNodes<Parameters>(
         operation: OPERATION,
         variant: 'publish-empty',
         invocationCount: 1,
-        bindings: statusBindings,
-        body: NORMAL_ORIENTATION_STATUS_FIELDS.map(
-          field =>
-            `${field}[${field}Offset] = ${field === 'complete' || field === 'converged' ? 1 : 0}u;`
-        ).join('\n')
+        bindings: [...statusBindings, ...radiusBindings],
+        declarations: parameters ? declarations + NORMAL_ORIENTATION_RADIUS_WGSL : '',
+        body: /* wgsl */ `
+let invalidRadius = ${parameters ? 'getRadiusWord() == NONE' : 'false'};
+complete[completeOffset] = u32(!invalidRadius);
+converged[convergedOffset] = 1u;
+iterationCount[iterationCountOffset] = 0u;
+iterationLimitReached[iterationLimitReachedOffset] = 0u;
+candidateOverflow[candidateOverflowOffset] = 0u;
+inputIncomplete[inputIncompleteOffset] = u32(invalidRadius);`
       })
     ];
   }
 
   const nodes: GPUCommandNode<Parameters>[] = [];
-  const declarations = getNormalOrientationDeclarations(pointCount, neighbors.capacity);
   const addNode = (
     name: string,
     variant: string,
@@ -102,20 +132,25 @@ export function getPointCloudNormalOrientationNodes<Parameters>(
   });
   const rowGate = dispatch.getGate(ROW_DISPATCH);
   const slotGate = dispatch.getGate(SLOT_DISPATCH);
-  const state = createTransientView(graph, `${id}-state`, 'uint32', 4);
+  const state = createTransientView(graph, `${id}-state`, 'uint32', neighbors ? 4 : 5);
   const axes = createTransientView(graph, `${id}-unit-axes`, 'float32x3', pointCount);
   const components = createTransientView(graph, `${id}-components`, 'uint32', pointCount);
   const anchors = createTransientView(graph, `${id}-anchors`, 'uint32', pointCount);
   const edgeWords = createTransientView(graph, `${id}-edge-words`, 'uint32', slotCount);
   const sourceNormals = getWGSLKernelBinding('normals', normals);
   const endpointBindings = [
-    getWGSLKernelBinding('indices', neighbors.indices),
+    ...(neighbors ? [getWGSLKernelBinding('indices', neighbors.indices)] : []),
     ...(euclideanTreeEdges?.length
       ? [getWGSLKernelBinding('euclideanTreeEdges', euclideanTreeEdges)]
       : [])
   ];
-  const readEndpoints = getNormalOrientationReadEndpointsWGSL(Boolean(euclideanTreeEdges?.length));
-  const counts = getWGSLKernelBinding('counts', neighbors.counts);
+  const readEndpoints = neighbors
+    ? getNormalOrientationReadEndpointsWGSL(Boolean(euclideanTreeEdges?.length))
+    : NORMAL_ORIENTATION_READ_EUCLIDEAN_ENDPOINTS_WGSL;
+  const countBindings = neighbors ? [getWGSLKernelBinding('counts', neighbors.counts)] : [];
+  const positionBindings = positions
+    ? [{...getWGSLKernelBinding('positions', positions), type: 'u32' as const}]
+    : [];
   const readAxes = getWGSLKernelBinding('axes', axes);
   const readComponents = getWGSLKernelBinding('components', components);
   const writeComponents = getWGSLKernelBinding('components', components, 'read_write');
@@ -126,18 +161,31 @@ export function getPointCloudNormalOrientationNodes<Parameters>(
     readComponents,
     getWGSLKernelBinding('edgeWords', edgeWords)
   ];
+  const initializeRadius = neighbors
+    ? ''
+    : /* wgsl */ `let radiusWord = ${parameters ? 'getRadiusWord()' : '0x7f800000u'};
+state[stateOffset + RADIUS_WORD] = radiusWord;
+`;
+  const distanceAndSignWGSL = neighbors
+    ? NORMAL_ORIENTATION_DOT_SIGN_WGSL
+    : [
+        NORMAL_ORIENTATION_READ_POSITION_WGSL,
+        NORMAL_ORIENTATION_EXACT_DISTANCE_WGSL,
+        NORMAL_ORIENTATION_DOT_SIGN_BODY_WGSL
+      ].join('\n');
 
   addNode(
     'start',
     'start',
     1,
-    [writeState, dispatch.binding],
+    [writeState, dispatch.binding, ...radiusBindings],
     /* wgsl */ `
-state[stateOffset + PENDING] = 0u;
+${initializeRadius}state[stateOffset + PENDING] = 0u;
 state[stateOffset + ITERATION_COUNT] = 0u;
 state[stateOffset + CANDIDATE_OVERFLOW] = 0u;
-state[stateOffset + INPUT_INCOMPLETE] = 0u;
-${dispatch.armWGSL}`
+state[stateOffset + INPUT_INCOMPLETE] = ${parameters ? 'u32(radiusWord == NONE)' : '0u'};
+${dispatch.armWGSL}`,
+    parameters ? NORMAL_ORIENTATION_RADIUS_WGSL : ''
   );
 
   addNode(
@@ -146,16 +194,28 @@ ${dispatch.armWGSL}`
     pointCount,
     [
       sourceNormals,
-      counts,
-      ...(neighbors.status ? [getWGSLKernelBinding('neighborhoodStatus', neighbors.status)] : []),
+      ...countBindings,
+      ...(neighbors?.status ? [getWGSLKernelBinding('neighborhoodStatus', neighbors.status)] : []),
+      ...positionBindings,
+      ...(mask ? [getWGSLKernelBinding('mask', mask)] : []),
       ...(featureStatus ? [getWGSLKernelBinding('featureStatus', featureStatus)] : []),
       getWGSLKernelBinding('axes', axes, 'read_write'),
       writeComponents,
       getWGSLKernelBinding('anchors', anchors, 'read_write'),
       atomicState
     ],
-    getNormalOrientationInitializeRowsBody(Boolean(neighbors.status), Boolean(featureStatus)),
-    NORMAL_ORIENTATION_AXIS_WGSL
+    getNormalOrientationInitializeRowsBody(
+      Boolean(neighbors?.status),
+      Boolean(featureStatus),
+      neighbors ? undefined : {hasMask: Boolean(mask)}
+    ),
+    neighbors
+      ? NORMAL_ORIENTATION_AXIS_WGSL
+      : [
+          NORMAL_ORIENTATION_AXIS_WGSL,
+          NORMAL_ORIENTATION_READ_POSITION_WGSL,
+          NORMAL_ORIENTATION_POSITION_RANGE_WGSL
+        ].join('\n')
   );
 
   addNode(
@@ -164,18 +224,19 @@ ${dispatch.armWGSL}`
     slotCount,
     [
       ...endpointBindings,
-      counts,
+      ...countBindings,
+      ...positionBindings,
       readAxes,
       {...sourceNormals, name: 'normalWords', type: 'u32'},
       getWGSLKernelBinding('edgeWords', edgeWords, 'read_write'),
-      atomicState
+      neighbors ? atomicState : getWGSLKernelBinding('state', state)
     ],
-    NORMAL_ORIENTATION_BUILD_EDGES_BODY,
+    neighbors ? NORMAL_ORIENTATION_BUILD_EDGES_BODY : NORMAL_ORIENTATION_BUILD_EUCLIDEAN_EDGES_BODY,
     [
       readEndpoints,
       NORMAL_ORIENTATION_READ_AXIS_WGSL,
       NORMAL_ORIENTATION_READ_NORMAL_WORDS_WGSL,
-      NORMAL_ORIENTATION_DOT_SIGN_WGSL
+      distanceAndSignWGSL
     ].join('\n')
   );
 

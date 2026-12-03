@@ -26,8 +26,6 @@ export const DENSE_DISPLACEMENT_PARAMETER_COUNT = 5;
 
 export const DENSE_DISPLACEMENT_DEFAULT_TOLERANCE = 0.01;
 export const DENSE_DISPLACEMENT_MAXIMUM_TOLERANCE = 1;
-export const DENSE_DISPLACEMENT_PYRAMID_SIGMA = 2 / 3;
-export const DENSE_DISPLACEMENT_PYRAMID_RADIUS = 3;
 // Each published Gaussian pass sums at most 1.67 times the largest input magnitude.
 export const DENSE_DISPLACEMENT_MAXIMUM_PYRAMID_INTENSITY = 2 ** 127;
 export const DENSE_DISPLACEMENT_MOMENT_WORD_COUNT = 7;

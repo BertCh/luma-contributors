@@ -23,6 +23,7 @@ import type {
   GpuSceneLoader,
   GpuSceneParameter,
   GpuSceneParameters,
+  GpuScenePointerSnapshot,
   GpuTheme
 } from './types.ts';
 import './gpu-canvas.css';
@@ -45,7 +46,7 @@ export type GpuCanvasProps = {
   /** Forward pointer position to the scene. */
   interactive?: boolean;
   /**
-   * Element that receives pointer events. `canvas` (default) listens on the canvas itself. `card`
+   * Element that receives pointer events. `canvas` (default) listens on the picture surface. `card`
    * listens on the enclosing `.card`, whose stretched title link covers the canvas; the position is
    * still reported in canvas pixels, and null while the pointer is over the card but off the canvas.
    * Touch is ignored on cards (a tap navigates) and keyboard focus sends the canvas center.
@@ -53,6 +54,8 @@ export type GpuCanvasProps = {
   pointerSurface?: 'canvas' | 'card';
   /** Show the "move pointer" chip on interactive canvases. */
   hint?: boolean;
+  /** Reserve a row below the picture when an overlay would cover plot labels. */
+  hintPlacement?: 'inside' | 'below';
   /** Render a slider strip under the canvas, one slider per scene parameter. */
   controls?: boolean;
   /** The scene's parameters, known at render time so sliders appear in the prerendered HTML. */
@@ -95,7 +98,8 @@ export function GpuCanvas({
   parameters,
   pointerSurface = 'canvas',
   theme,
-  hint = true
+  hint = true,
+  hintPlacement = 'inside'
 }: GpuCanvasProps): ReactElement {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
@@ -104,6 +108,15 @@ export function GpuCanvas({
   const [gesture, setGesture] = useState<{hint?: string; hasMoved?: boolean; isPinned?: boolean}>(
     {}
   );
+  const gestureDescriptionId = useId();
+  const [keyboardGesture, setKeyboardGesture] = useState<{canReset: boolean} | null>(null);
+  const heroPointerRef = useRef<{
+    scene: GpuSceneLoader;
+    seed: number;
+    snapshot: GpuScenePointerSnapshot | undefined;
+    isPinned: boolean;
+    controlsEdited: boolean;
+  } | null>(null);
   const [isReady, setIsReady] = useState(false);
   // Bumped when a canvas is released offscreen, so the next start gets a fresh element.
   const [generation, setGeneration] = useState(0);
@@ -126,6 +139,19 @@ export function GpuCanvas({
   useEffect(() => {
     if (!containerRef.current || !canvasHostRef.current) return undefined;
     const container = containerRef.current;
+    const isHero = forwardsPointer && pointerSurface === 'canvas';
+    const previousPointer = heroPointerRef.current;
+    if (
+      !isHero ||
+      !previousPointer ||
+      previousPointer.scene !== scene ||
+      previousPointer.seed !== seed
+    ) {
+      heroPointerRef.current = isHero
+        ? {scene, seed, snapshot: undefined, isPinned: false, controlsEdited: false}
+        : null;
+    }
+    const heroPointer = heroPointerRef.current;
     // In-flight builds may outlive their React effect. Each device gets an exclusive canvas
     // so releasing an older device cannot unconfigure the replacement's presentation context.
     const canvas = document.createElement('canvas');
@@ -145,6 +171,7 @@ export function GpuCanvas({
     setBackend(null);
     setReadout(null);
     setGesture({});
+    setKeyboardGesture(null);
     setInputStatus(null);
     setInputError(null);
     setInputProgress(null);
@@ -203,18 +230,19 @@ export function GpuCanvas({
               parameter.options?.[Math.round(value)] ?? formatValue(parameter, value);
             setReadout(`${label} ${formatted}`);
           },
-          state => setGesture(previous => ({...previous, ...state}))
+          state => {
+            if (heroPointer && state.isPinned !== undefined) heroPointer.isPinned = state.isPinned;
+            setGesture(previous => ({...previous, ...state}));
+          }
         )
       : null;
 
     applyParametersRef.current = changed => {
+      if (heroPointer) heroPointer.controlsEdited = true;
       instance?.setParameters?.(changed);
       drawStill();
     };
-    resetPointerRef.current = () => {
-      instance?.resetPointer?.();
-      drawStill();
-    };
+    resetPointerRef.current = pointer?.reset ?? null;
 
     function getSize(): [number, number] {
       const ratio = window.devicePixelRatio || 1;
@@ -257,6 +285,15 @@ export function GpuCanvas({
           reducedMotion: motionQuery.matches,
           seed,
           parameters: {...valuesRef.current},
+          controlsEdited: heroPointer?.controlsEdited,
+          pointerState: heroPointer
+            ? {
+                initial: heroPointer.snapshot,
+                save: snapshot => {
+                  if (!disposed) heroPointer.snapshot = snapshot;
+                }
+              }
+            : undefined,
           reportStartupStage: stage => {
             isPreparingInputs = stage === 'inputs';
             if (!disposed) setInputStatus(isPreparingInputs ? 'loading' : null);
@@ -287,7 +324,10 @@ export function GpuCanvas({
         void activeDevice.lost.then(info => {
           if (!disposed && device === activeDevice) fail(info);
         });
-        pointer?.attach(instance, loaded.parameters ?? []);
+        pointer?.attach(instance, loaded.parameters ?? [], heroPointer ?? undefined);
+        if (isHero && instance.gesture && instance.setPointer) {
+          setKeyboardGesture({canReset: Boolean(instance.resetPointer)});
+        }
         setBackend(device.type === 'webgpu' ? 'WebGPU' : 'WebGL2');
         setIsReady(true);
         if (!motionQuery.matches) frame = requestAnimationFrame(tick);
@@ -362,14 +402,35 @@ export function GpuCanvas({
 
   // Before the reader's first move the chip names the gesture; after it, the scene's readout.
   const chipText = gesture.hint && !gesture.hasMoved ? gesture.hint : readout;
+  const keyboardControls = isReady && pointerSurface === 'canvas' ? keyboardGesture : null;
+  const hintBelow = forwardsPointer && hint && hintPlacement === 'below';
+  const hintChip = forwardsPointer && hint && isReady ? (
+    <span
+      className="gpu-canvas-hint"
+      data-card={pointerSurface === 'card' || Boolean(gesture.hint) || undefined}
+      data-gesture={gesture.hint ? 'true' : undefined}
+      aria-hidden="true"
+    >
+      {pointerSurface === 'card'
+        // Once the reader is steering, the whole chip belongs to the readout.
+        ? (gesture.hasMoved && chipText ? [chipText] : [backend, chipText])
+            .filter(Boolean)
+            .join(' · ')
+        : gesture.hint
+          ? [chipText, gesture.isPinned ? 'pinned, click to release' : null].filter(Boolean).join(' · ')
+          : 'move pointer'}
+    </span>
+  ) : null;
 
   const showInputPreview = Boolean(inputPreview && !isReady && inputStatus === 'loading');
   const canvasBlock = (
     <div
       ref={containerRef}
       className={className ? `gpu-canvas ${className}` : 'gpu-canvas'}
-      role="img"
+      role={keyboardControls ? 'group' : 'img'}
       aria-label={readout && isReady ? `${label}. ${readout}.` : label}
+      aria-describedby={keyboardControls ? gestureDescriptionId : undefined}
+      tabIndex={keyboardControls ? 0 : undefined}
       data-ready={isReady ? 'true' : 'false'}
       data-interactive={forwardsPointer ? 'true' : undefined}
       style={{
@@ -380,6 +441,12 @@ export function GpuCanvas({
         background: 'var(--preview-background, #070b14)'
       }}
     >
+      {keyboardControls ? (
+        <span id={gestureDescriptionId} className="visually-hidden">
+          Use the arrow keys to steer the picture.
+          {keyboardControls.canReset ? ' Press Home to return to the starting position.' : ''}
+        </span>
+      ) : null}
       <div
         style={{
           position: 'absolute',
@@ -432,41 +499,26 @@ export function GpuCanvas({
           {inputProgress ?? 'Loading raster data…'}
         </div>
       ) : null}
-      {forwardsPointer && hint && isReady ? (
-        <span
-          className="gpu-canvas-hint"
-          data-card={pointerSurface === 'card' || Boolean(gesture.hint) || undefined}
-          data-gesture={gesture.hint ? 'true' : undefined}
-          aria-hidden="true"
-        >
-          {pointerSurface === 'card'
-            ? // Once the reader is steering, the whole chip belongs to the readout.
-              (gesture.hasMoved && chipText ? [chipText] : [backend, chipText])
-                .filter(Boolean)
-                .join(' · ')
-            : gesture.hint
-              ? [chipText, gesture.isPinned ? 'pinned, click to release' : null]
-                  .filter(Boolean)
-                  .join(' · ')
-              : 'move pointer'}
-        </span>
-      ) : null}
+      {hintBelow ? null : hintChip}
     </div>
   );
 
-  if (!controls) return canvasBlock;
+  if (!controls && !hintBelow) return canvasBlock;
   return (
-    <div className="gpu-canvas-frame">
+    <div className={hintBelow ? 'gpu-canvas-frame gpu-canvas-frame--hint-below' : 'gpu-canvas-frame'}>
       {canvasBlock}
-      {isReady && inputNote ? <p className="function-caption">{inputNote}</p> : null}
-      <GpuControls
-        parameters={activeParameters}
-        values={values}
-        isLive={isReady}
-        backend={backend}
-        onChange={changeParameter}
-        onReset={resetParameters}
-      />
+      {hintBelow ? <div className="gpu-canvas-hint-row">{hintChip}</div> : null}
+      {controls && isReady && inputNote ? <p className="function-caption">{inputNote}</p> : null}
+      {controls ? (
+        <GpuControls
+          parameters={activeParameters}
+          values={values}
+          isLive={isReady}
+          backend={backend}
+          onChange={changeParameter}
+          onReset={resetParameters}
+        />
+      ) : null}
     </div>
   );
 }

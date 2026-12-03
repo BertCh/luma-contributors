@@ -57,6 +57,7 @@ import {
 } from './class-breaks-parameters';
 import {COLUMN_ORDERED_KEY_WGSL} from './column-classification-shared';
 import {getColumnQuantileNodes} from './column-quantiles-nodes';
+import {CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS} from './order-statistic-wgsl';
 import {getNaturalBreaksNodes, getNaturalBreaksDispatchWordCount} from './natural-breaks-nodes';
 import {getExactNaturalBreaksNodes} from './exact-natural-breaks-nodes';
 import {getMonotoneNaturalBreaksNodes} from './monotone-natural-breaks-nodes';
@@ -82,8 +83,6 @@ export type {GPUClassBreaksShape, GPUClassBreaksDeviceLimits} from './class-brea
 const OPERATION = 'GPUClassBreaks';
 /** Class cap for the legacy routes, including the approximate and monotone solvers. */
 const MAXIMUM_CLASS_COUNT = CLASS_BREAKS_MAXIMUM_CLASS_COUNT;
-/** Largest row count: moment counts are f32 and quantile ranks are exact up to 2^24. */
-const MAXIMUM_ROW_COUNT = 2 ** 24;
 const MAXIMUM_NATURAL_BREAKS_BIN_COUNT = 2048;
 /** Histogram refinement needs a normal-magnitude endpoint for nonconstant natural breaks. */
 const MINIMUM_NORMAL_FLOAT32_BITS = 0x00800000;
@@ -148,7 +147,7 @@ export type GPUClassBreaksProps = {
    * Methods compiled into the graph; the per-frame method code chooses among them and every other
    * method's kernels return immediately. Defaults to every method compatible with the class capacity and input layout. `'maximum-breaks'` adds two
    * full radix sorts that run every frame whatever the selected method, so leave it out unless it
-   * is needed.
+   * is needed. Only `['quantile']` admits a column longer than 2^24 rows.
    */
   methods?: readonly GPUClassBreaksMethod[];
   /**
@@ -191,8 +190,10 @@ const HEAD_TAIL_BREAKS_OFFSET = 4;
  * - `'equal-interval'`: `e[i] = min + ((max - min) / k) * i` in f32. When `max - min` is past the
  *   float32 range, `e[i] = 2 * (min / 2 + ((max / 2 - min / 2) / k) * i)`, so the cuts stay inside.
  * - `'quantile'`: `e[i]` is the linear (R-7, numpy and d3 default) quantile of the finite values at
- *   `fround(i / k)`, computed exactly by the `GPUColumnQuantiles` radix select and its
- *   order-statistic policy. Ties may repeat edges (empty classes).
+ *   `fround(i / k)` through 2^24 finite, unmasked values, using the `GPUColumnQuantiles` float32
+ *   rank policy. Above that count, the quantile-only graph computes the integer rank and
+ *   remainder for `i / k` exactly, then interpolates in float32. A hand-written probability
+ *   distinct from `fround(i / k)` uses its exact packed binary32 ratio. Ties may repeat edges.
  * - `'standard-deviation'`: inner edges at `mean + (j - (k - 2) / 2) * interval * sd` for
  *   `j = 0..k-2`, centred on the mean, with the sample standard deviation `sqrt(M2 / (n - 1))`
  *   (mapclassify `StdMean`, R classInt `'sd'`; `M2` from a fixed-order Chan merge). With
@@ -237,9 +238,10 @@ const HEAD_TAIL_BREAKS_OFFSET = 4;
  *   rule (`'left'`) separates them. Closure matters when an edge equals an observation.
  * - `'custom'`: whichever the caller's edges are.
  *
- * Every computed inner edge is clamped to `[min, max]`. With no finite values, or when any edge is
- * NaN (only a hand-written parameter view with a NaN probability, hinge, interval or custom edge can
- * cause that), the class count is 0 and every edge is NaN, so every row is unclassified; when every finite value is equal the class count is 1 (except `'custom'`).
+ * Every computed inner edge is clamped to `[min, max]`. Hand-written quantile probabilities
+ * must encode a number in `[0, 1]`. Both zeros are accepted and negative subnormals are invalid.
+ * With no finite values or a NaN edge, the class count is 0 and every edge is NaN. When every
+ * finite value is equal the class count is 1 (except `'custom'`).
  * Signed zeros are numerically equal for membership and maximum-breaks distinctness: both
  * enter the upper class at a zero inner edge. Raw keys still preserve bits for extrema.
  * Infinite values are missing for every edge computation (moments, extremes, quantiles, gaps,
@@ -252,7 +254,8 @@ const HEAD_TAIL_BREAKS_OFFSET = 4;
  * class counts accumulate all chunks before consuming each reduction, bitwise equal to packed
  * input. Standard-deviation and head-tail materialize packed GPU scratch to preserve the exact
  * global moment tile/tree order across arbitrary chunk boundaries. Integer input also uses the
- * existing packed f32 conversion. Total row limits are unchanged; controls/outputs remain packed.
+ * existing packed f32 conversion. Quantile-only graphs admit up to 2^31 - 1 total rows; all other
+ * method sets keep their 2^24 or smaller limits. Controls and outputs remain packed.
  * Chunk topology is compile-time; buffer contents remain per-frame. Construction rejects an
  * estimated graph above 32,768 command nodes in total. The approximate natural-break route
  * includes three coordinate/cut stages: with only that method, 18 classes and 660 nonempty
@@ -344,11 +347,6 @@ export class GPUClassBreaks implements GPUCommandNodeProducer {
       rowCount >= 1,
       `values length received ${rowCount}; skip GPU class breaks for empty input or use CPUClassBreaksOperation`
     );
-    validateRequirement(
-      id,
-      rowCount <= MAXIMUM_ROW_COUNT,
-      `values length must be in [1, ${MAXIMUM_ROW_COUNT}] (2^24): moment counts and quantile ranks are held in float32 and are exact only up to 2^24`
-    );
     if (props.mask) {
       validateClassificationRows(id, 'mask', props.mask, ['uint32'], props.values);
       if (props.mask.length !== rowCount) {
@@ -417,12 +415,14 @@ export class GPUClassBreaks implements GPUCommandNodeProducer {
   }
 
   private validateExecutionPlan(plan: ReturnType<typeof getClassBreaksExecutionPlan>): void {
-    for (const constraint of plan.constraints)
-      validateRequirement(
-        this.id,
-        constraint.satisfied,
-        `${constraint.name} ${constraint.quantity} received ${constraint.received}; requires [${constraint.minimum ?? 0}, ${constraint.maximum ?? 'unbounded'}] when ${constraint.appliesWhen}; ${constraint.alternative ? `use ${constraint.alternative}` : constraint.accuracyImplications}`
-      );
+    for (const constraint of plan.constraints) {
+      // Preserve the structured `values` refusal for graphs compiling the legacy method set.
+      const requirement =
+        constraint.name === 'rows' && constraint.received > CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS
+          ? `values length must be in [1, ${CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS}] (2^24): moment counts and quantile ranks are held in float32 and are exact only up to 2^24`
+          : `${constraint.name} ${constraint.quantity} received ${constraint.received}; requires [${constraint.minimum ?? 0}, ${constraint.maximum ?? 'unbounded'}] when ${constraint.appliesWhen}; ${constraint.alternative ? `use ${constraint.alternative}` : constraint.accuracyImplications}`;
+      validateRequirement(this.id, constraint.satisfied, requirement);
+    }
   }
 
   /** Returns prepare, extremes, per-method, finish, publish, and class-count nodes in order. */
@@ -520,6 +520,8 @@ export class GPUClassBreaks implements GPUCommandNodeProducer {
     const maskChunks = mask ? getGraphViewChunks(mask) : undefined;
     const has = (method: GPUClassBreaksMethod) => methods.includes(method);
     const usesQuantiles = has('quantile') || has('box-plot');
+    // Admission only permits the quantile-only route above this size.
+    const largeClassBreaksRanks = rowCount > CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS;
     const usesStandardDeviation = has('standard-deviation');
     const usesHeadTail = has('head-tail');
     const headTailRounds = maximumClassCount - 1;
@@ -672,7 +674,7 @@ const HEADER: u32 = ${GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH}u;`,
   quantileParameters[quantileParametersOffset] = ${LINEAR_INTERPOLATION_CODE}.0;
   quantileParameters[quantileParametersOffset + 1u] = 0.0;
   quantileParameters[quantileParametersOffset + 2u] = 1.0;
-  quantileParameters[quantileParametersOffset + 3u] = 0.0;`
+  quantileParameters[quantileParametersOffset + 3u] = ${largeClassBreaksRanks ? 'f32(classCount)' : '0.0'};`
       : ''
   }
   ${
@@ -730,6 +732,7 @@ const HEADER: u32 = ${GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH}u;`,
           values,
           mask,
           parameters: quantileParameters,
+          largeClassBreaksRanks,
           quantileCount,
           output: {quantiles: quantileValues, validCount: u32('quantile-valid-count', 1)},
           gate: {view: quantileGate, value: 1}

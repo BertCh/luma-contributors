@@ -283,6 +283,10 @@ function snapshotEmergingHotSpotsProps(inputProps: GPUEmergingHotSpotsProps) {
  *    Gi* sums the residual is subtracted once per sum (`sum_j w_j d_j - r sum_j w_j` with `d_j`
  *    the stored deviations), so two windows whose values add up to the same total get bitwise
  *    equal z-scores and count as a tie in step 3.
+ *    The population moment reductions require finite float32 intermediates. In particular,
+ *    the unnormalized sum of squared centered deviations must fit float32 (maximum about
+ *    `3.402823466e38`) before division by the included-bin count. This bound applies even when
+ *    the final variance fits float32. Above the bound, Gi* scores and classifications can be wrong.
  * 2. Space-time Gi* per bin, the focal bin included. Lattice mode uses binary weights:
  *    `z = sum_j (x_j - X) / (S * sqrt((n k - k^2) / (n - 1)))` where `j` covers valid bins of cells
  *    whose lattice offset satisfies `dx^2 + dy^2 <= radius^2` in the current and `temporalWindow`

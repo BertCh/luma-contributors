@@ -38,6 +38,8 @@ export type {
 } from './ensemble-reliability/index';
 export * from './group-statistics/index';
 export * from './key-join/index';
+export {GPUAsOfJoin, getGPUAsOfJoinParameterValues} from './asof-join/index';
+export type {GPUAsOfJoinOutput, GPUAsOfJoinProps} from './asof-join/index';
 export * from './pair-statistics/index';
 export {
   CPUParetoRankingOperation,
@@ -148,10 +150,12 @@ export type {
 export {
   getGPUStreamingWindowAggregationParameterValues,
   GPUStreamingWindowAggregation,
+  GPU_STREAMING_WINDOW_AGGREGATION_FLOAT_SUMMARY_WORD_COUNT,
   GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH,
   GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT
 } from './streaming-window/index';
 export type {
+  GPUStreamingWindowAggregationFloatStatus,
   GPUStreamingWindowAggregationOutput,
   GPUStreamingWindowAggregationProps,
   GPUStreamingWindowAggregationSettings,

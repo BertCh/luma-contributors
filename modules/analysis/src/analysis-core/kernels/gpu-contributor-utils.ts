@@ -20,6 +20,7 @@ import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-d
 import type {GPUCompactOutput} from './gpu-contributor-types';
 import type {GPUSpatialParameterArray} from '../contracts/parameter-schema';
 import {getGraphViewBufferIdentity} from '../graph-support/buffer-identity';
+import {isRootObjectPrototype} from './construction-snapshot';
 
 import {
   AnalysisValidationError,
@@ -51,7 +52,7 @@ export function validateStatusFields(
 ): void {
   for (
     let owner: object | null = status;
-    owner && owner !== Object.prototype;
+    owner !== null && !isRootObjectPrototype(owner);
     owner = Object.getPrototypeOf(owner)
   ) {
     for (const key of Reflect.ownKeys(owner)) {

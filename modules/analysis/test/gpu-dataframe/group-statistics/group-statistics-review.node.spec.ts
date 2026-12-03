@@ -259,7 +259,7 @@ it('captures shared and self-mutating caller records once and requires one-row s
             {...getTable(), status: mutatingStatus}
           ) as never
         )
-    ).toThrow(/round-three output\.status\.complete has no writer/);
+    ).toThrow(/round-three output\.status\.complete was added or removed/);
 
     // One output object shared by two columns: its getter is read once, so both columns
     // see the same destination and the overlap check rejects it.

@@ -51,6 +51,30 @@ async function readPublishedNormalizedGridCounts(device: Device): Promise<number
   }
 }
 
+it('catalog GPU uses exact keys at a wide asymmetric interior edge', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const unit = 2 ** 124;
+  const sample = {
+    count: 3,
+    x: Float64Array.of(-1, 0, 1),
+    y: new Float64Array(3),
+    value: Float64Array.of(1, 2, 4),
+    sourceIndex: Int32Array.of(0, 1, 2),
+    partIndex: new Int32Array(3),
+    droppedCount: 0
+  };
+  const result = await computePointDensityFieldGpu(
+    {device},
+    sample,
+    {minX: -2 * unit, minY: 0, cellSize: unit, columns: 3, rows: 1},
+    'sum',
+    true
+  );
+  expect(Array.from(result.counts!)).toEqual([0, 1, 2]);
+  expect(Array.from(result.values)).toEqual([0, 1, 6]);
+});
+
 it('catalog GPU follows the published builder within WGSL rounding bounds on a 41-column unit grid', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

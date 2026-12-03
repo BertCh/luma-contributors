@@ -16,6 +16,10 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUVariationalHyperbolicLCSProps} from './gpu-variational-hyperbolic-lcs';
 import {
+  getVariationalLCSRankingNodes,
+  type VariationalLCSRankingTrace
+} from './ranking/variational-lcs-ranking-nodes';
+import {
   getLCSEigenWGSL,
   VARIATIONAL_LCS_EIGEN_BODY,
   VARIATIONAL_LCS_FRAME_WGSL,
@@ -157,6 +161,7 @@ const VERTEX_CAPACITY: u32 = ${lines.positions.length}u;`;
 
   let iterationSummary: GraphDataView<'uint32'> | undefined;
   let unresolvedSummary: GraphDataView<'uint32'> | undefined;
+  let rankingTrace: VariationalLCSRankingTrace | undefined;
   if (seedCount > 0) {
     const traceRows = createTransientView(
       graph,
@@ -169,6 +174,7 @@ const VERTEX_CAPACITY: u32 = ${lines.positions.length}u;`;
     const pointEnds = createTransientView(graph, `${id}-point-ends`, 'uint32', seedCount);
     const lineRanks = createTransientView(graph, `${id}-line-ranks`, 'uint32', seedCount);
     const iterationCodes = createTransientView(graph, `${id}-iteration-codes`, 'uint32', seedCount);
+    if (props.ranking) rankingTrace = {traceRows, pointCounts, iterationCodes};
     const unresolvedFlags = createTransientView(
       graph,
       `${id}-unresolved-flags`,
@@ -359,6 +365,20 @@ const VERTEX_CAPACITY: u32 = ${lines.positions.length}u;`;
   ${status.complete ? 'completeOut[completeOutOffset] = u32(convergedIn[convergedInOffset] != 0u && overflowIn[overflowInOffset] == 0u);' : ''}
   ${status.unresolvedCount ? `unresolvedCountOut[unresolvedCountOutOffset] = ${unresolvedSummary ? 'unresolvedSummary[unresolvedSummaryOffset]' : '0u'};` : ''}`
       })
+    );
+  }
+  if (props.ranking) {
+    nodes.push(
+      ...getVariationalLCSRankingNodes(
+        graph,
+        id,
+        props,
+        props.ranking,
+        rankingTrace,
+        dimensions,
+        traceShape,
+        tracePointStride
+      )
     );
   }
   return nodes;

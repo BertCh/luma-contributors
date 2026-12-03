@@ -16,13 +16,13 @@ Monte Carlo inference, exact leave-one-out model selection and bounded continuou
 | --- | --- | --- | --- |
 | ST01 | `GPUInstrumentalVariablesCovariance`; `GPUSpatialTwoStageLeastSquares.robust` | HC0/HC1/HC2/HC3, one-way clustered CR1 and spatial-HAC IV covariance; robust SE/z/p table and returned-covariance PSD certification | Entire HAC-kernel PSD certification and multi-way clustering |
 | ST02 | `GPURestrictedRegimeRegression` | Common/varying intercept and slopes; pooled covariance and Chow F; optional HC0/HC1 or spatial-HAC covariance and coefficient/joint Wald chi-square tails | — |
-| ST03 | `GPUSpatialPanelErrorMaximumLikelihood` | Balanced unit, time and two-way fixed-effects spatial-error Gaussian ML; CPU/operation forms; pooled LM error and robust LM lag/error tests | Independent-unit random effects, larger period-effect designs, Hausman tests, clustered/serial inference |
+| ST03 | `GPUSpatialPanelErrorMaximumLikelihood` | Balanced unit, time and two-way fixed-effects spatial-error Gaussian ML; CPU and GPU operation forms; pooled LM error and robust LM lag/error tests; optional entity- or time-clustered slope CR0 | Larger GPU period-effect designs, Hausman tests, multiway clustering and other serial-dependence inference |
 | ST04 | `GPUSeeminglyUnrelatedRegression` | One-step or iterated feasible SUR and fixed-GM spatial-error SUR, joint error covariance and full system coefficient covariance | small-sample inference |
 | ST05 | `GPUProbitRegression` | Binary probit, expected-information errors, average marginal effects and three spatial residual tests; optional weighted one-step latent spatial-lag linearization with HC0 errors | Constrained spatial maximum likelihood and strong-dependence bias correction |
-| ST06 | `GPULocalCollinearity`; `GPUGeneralizedGeographicallyWeightedRegression`; `GPUMultiscaleGeographicallyWeightedRegression` | Weighted collinearity diagnostics, exact GLM LOO bandwidth search, MGWR finite-grid/golden-section LOO or AICc selection, last-sweep AICc-weight bandwidth intervals and bandwidth-conditioned coefficient inference | MGWR adaptive-neighbor selection and coefficient uncertainty from bandwidth reselection |
+| ST06 | `GPULocalCollinearity`; `GPUGeneralizedGeographicallyWeightedRegression`; `GPUMultiscaleGeographicallyWeightedRegression` | Weighted collinearity diagnostics, exact GLM LOO bandwidth search, MGWR finite-grid/golden-section LOO or AICc selection, last-sweep AICc-weight bandwidth intervals, bandwidth-conditioned coefficient inference and [coefficient intervals from 2–32 caller-supplied response refits](./statistical-expansion.md#coefficient-intervals-from-bandwidth-reselection) | MGWR adaptive-neighbor selection, automatic resampling and production-scale coverage and performance studies |
 | ST07 | `GPUMultivariateLocalGearyPermutationTest` | Joint-vector conditional randomization, replay, equal-tail or esda minimum-tail p-values and optional Bonferroni adjustment | Exact upstream classification-label parity and additional correction families |
-| ST08 | `GPURankMarkov` | Full-rank/geographic-rank transitions, average ties in full-rank mode, interior interpolation and absolute-rank mobility | GPU diagnostics above 64 transition states |
-| ST09 | `GPUFuzzyContiguity`, `GPUIslandAttachment` | Planar filled-polygon separation and nearest original-island attachment, with added-edge provenance | Geographic coordinates, topology repair and GEOS robust-predicate parity |
+| ST08 | `GPURankMarkov` | Full-rank/geographic-rank transitions, average ties in full-rank mode, interior interpolation, absolute-rank mobility and tiled GPU diagnostics above 64 transition states | Sparse transition storage |
+| ST09 | `GPUFuzzyContiguity`, `GPUIslandAttachment` | Planar filled-polygon separation and nearest original-island attachment with added-edge provenance. Island attachment accepts planar or longitude/latitude representatives. | Geographic polygon contiguity, spherical topology repair and GEOS robust-predicate parity |
 | ST10 | `GPUSpatialCrossValidation`, `GPUSpatialCrossValidatedOLS`, `GPUNestedInterpolationValidation` | Block/group/environmental folds, buffers, bounded NNDM/kNNDM, training-only OLS and nested covariance/RBF selection with held-out metrics | [Explicit design, optimizer and capacity contracts](./spatial-validation-advanced.md) |
 | ST11 | `GPUSpatialInteraction`; [`GPUSpatialInteractionGLM`](../gpu-dataframe-analysis.md#gpuspatialinteractionglm) | Four constraint modes with grid or continuous bounded profile calibration, IPF, deviance and marginal residuals. The GLM fits multiple covariates with Poisson or fixed-dispersion NB2 and reports Fisher standard errors. | Mixed-graph GLM operation and CPU twin. |
 
@@ -138,6 +138,12 @@ only when all those bounds hold. A supplied `count` below the retained terminal 
 inconsistent and invalid. Spare allocation cannot hide missing kernel edges. Every supplied kernel
 status port must contain exactly one uint32 value in the CPU and GPU forms. Explicit `undefined`
 optional status entries are omitted by the operation forms.
+
+Restricted-regime HAC checks declared names under `robust.kernelWeights.status` before and after
+reading the supported fields once. That check applies to contributor views, named graph resource
+ports and CPU status arrays. A descriptor-visible addition, removal or clearing that would lose a
+status binding rejects with the field path. Unknown declared names reject, and the retired
+`iterationLimit` name is probed once so a Proxy that supplies it without declaring it also rejects.
 
 `output.robust.status` uses the exported `RESTRICTED_REGIME_ROBUST_*` constants:
 `OK = 0`; `FIT_UNAVAILABLE = 1` for a failed restricted fit or no restricted residual degrees;
@@ -332,10 +338,49 @@ direct residual/projected-fit score, avoiding cancellation at small fitted slope
 LM error divides its residual-lag score by the variance before squaring, preserving response-unit
 invariance without overflowing two factors that should cancel. No diagnostic status 0 is
 published unless all three statistics and probabilities are finite.
+The GPU reduces the six pooled LM sums in bounded row tiles.
 CPU stochastic trace errors are also retained for missing-response and singular-design failures;
 incomplete weights still suppress them. Exact scalar-identity weights select the negative-boundary
 flat-profile tie, one candidate, convergence 0 and undefined lambda inference. Exactly orthogonal
 CPU predictions have zero slopes and undefined pseudo R² when fitted values are constant.
+
+For **fixed-effects clustered slope covariance**, set
+`output.clusteredCovariance = {axis, matrix, validity, clusterIds?}` on
+`GPUSpatialPanelErrorMaximumLikelihood`. Choose `'entity'` or `'time'` independently of the
+fixed-effects mode. Supply a packed float32 `matrix` of exactly `predictorCount ** 2` words
+in row-major predictor order and a packed one-word uint32 `validity` view. The matrix covers
+slopes alone and conditions on the fitted lambda. The coefficient table retains its ordinary
+standard errors.
+
+By default, each entity or each period forms its own cluster. Optional packed uint32
+`clusterIds` contains one label per member of the chosen axis. Every label must be below
+that axis length. Labels can repeat or leave gaps, grouping whole entities or periods into
+unequal cluster sizes. The observations still form a complete balanced panel. The axis and
+port presence are fixed when constructing the graph. Label values can change per submission.
+
+At fitted lambda, apply `F = I - lambda W` within each period. With profiled design `D`
+including nuisance columns and structural residual `u`, each cluster score sums the row
+products `(FD)_row * (Fu)_row`. Multiplying each score by the slope rows of the inverse
+filtered Gram gives a slope influence vector. The covariance sums the outer products of
+those vectors. CR0 uses no degrees-of-freedom or finite-cluster correction.
+
+Validity is `1` for a finite covariance from a usable fit, which can include a boundary fit.
+A failed fit, an out-of-range label or a numerical failure writes `0` and a NaN matrix.
+On GPU, the unscaled slope rows of the inverse filtered Gram must fit in float32 even when
+the final sandwich would fit. The GPU uses a private profile residual to retain the filtered
+fit correction before applying `F`. The public residual uses the fit coefficients.
+
+GPU panels support up to 16,777,216 rows and 15 predictors, subject to device bindings and
+the graph command budget. Time and two-way effects also require
+`predictorCount + periodCount - 1 <= 15`. The filtered-row scratch uses
+`predictorCount + 2` float32 words per row for unit effects, with `periodCount - 1` more
+words per row for time and two-way effects.
+
+The GPU and CPU graph operations accept the same `output.clusteredCovariance` object with
+graph value names in place of views. The CPU array function takes `options.clusterAxis` and
+optional `input.clusterIds` and returns `covariance` and `covarianceValidity` when requested.
+The CPU uses the float64 QR inverse root and unrounded residuals, then publishes the matrix
+as float32.
 
 `GPUSeeminglyUnrelatedRegression` requires 2–4 equations with the same predictor count but
 potentially different predictor values. Data are equation-major, then row-major; observation IDs
@@ -522,6 +567,64 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpatialSynth
 
 {/* /parameters */}
 
+## `GPUSpatialInterferenceSensitivity`
+
+Import `GPUSpatialInterferenceSensitivity` from `@luma-contributors/analysis/gpu-spatial-analysis`
+and use `graph.add(new GPUSpatialInterferenceSensitivity(props))`. Each element of `configurations`
+supplies square CSR `spatialWeights` and its own `output` views. The configurations share a
+complete unit-major outcome panel, binary treatment, cluster IDs, a common intervention boundary
+and a rank tolerance. Fits are reported in caller order. Read-only inputs may be shared. Every
+output needs a distinct buffer across the full run, separate from all inputs.
+
+This reference GPU contributor accepts 1–16 configurations, 4–256 units and 2–128 ordinal periods.
+Set `preTreatmentPeriodCount` from 1 through `periodCount - 1`. Each CSR mapping has 1 through
+`unitCount * (unitCount - 1)` neighbor slots. The maximum of 16 fits schedules 128 command nodes.
+The panel shape, intervention boundary, configuration order and view bindings are fixed at
+construction. Update their buffer contents before later submissions. GPU forms perform no internal
+readback.
+
+Each mapping uses raw exposure `W * treatment`. To vary interference strength, scale the weights.
+Uniform positive scaling changes the units of the spillover slope and preserves baseline and
+direct effects in exact arithmetic. Setting every weight to zero removes the exposure variation
+required for the joint fit. A fit can still identify effects with every control exposed if pooled
+within-treatment-group exposure variation clears the rank tolerance and both treatment levels are
+present. The modelling and cluster assumptions in the preceding spillover DiD section apply to
+each configuration.
+
+Pack `parameters` with `getGPUSpatialDifferenceInDifferencesParameterValues`. The shared
+one-row `float32` relative rank tolerance defaults to `1e-6` and accepts `[1e-7, 1e-2]`.
+
+| Output | Meaning |
+| --- | --- |
+| `exposure` | One `float32` per unit. Disconnected units have zero exposure. |
+| `coefficients`, `standardErrors` | Three `float32` rows each in baseline trend, direct effect and spillover slope order. |
+| `supportCounts` | One `uint32x4` row in order untreated at zero exposure, untreated at positive exposure, treated at zero exposure and treated at positive exposure. Four zeros indicate incomplete weight evidence or unusable treatment or exposure. These design counts can be available even when outcomes, cluster labels or rank parameters invalidate the fit. |
+| `validity`, `clusterCount` | One `uint32` each for coefficient validity and occupied cluster count. Check `validity` separately from the design counts. |
+| `status` | A `uint32` scalar view for each field. `inputIncomplete` marks invalid or incomplete weight evidence. `invalidCount` counts invalid panel rows. `complete` certifies finite coefficients and CR1 standard errors. An identified fit with one cluster can retain coefficients with NaN standard errors and `complete = 0`. |
+
+`GPUSpatialInterferenceSensitivityOperation` and `CPUSpatialInterferenceSensitivityOperation`
+accept graph-value names via `SpatialInterferenceSensitivityOperationProps`. For host-resident
+rows, use `computeSpatialInterferenceSensitivityOnCPU`. Its configurations supply CSR arrays
+and optional `inputIncomplete` flags. Both CPU entry points accept a nonempty configuration
+array within the uint32 layout bounds and fit in float64. The host evaluator returns the DiD
+arrays and a four-word `supportCounts` array per configuration. Support uses published float32
+exposure, so GPU and CPU counts can differ near float32 underflow or overflow. Host CSR shape
+errors identify the failing configuration and property.
+
+{/* lens:GPUSpatialInterferenceSensitivity */}
+
+{/* parameters: GPUSpatialInterferenceSensitivity generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUSpatialInterferenceSensitivity` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpatialInterferenceSensitivity`.
+
+- Packer: `getGPUSpatialDifferenceInDifferencesParameterValues(relativeRankTolerance?)`, writes the `float32` parameter view.
+  - Input port: `parameters`.
+  - `relativeRankTolerance` (`unknown`)
+
+{/* /parameters */}
+
 ## Probit and local collinearity
 
 `GPUProbitRegression` uses centered/scaled predictors, Fisher scoring and monotone likelihood
@@ -573,6 +676,28 @@ and floors it at the smallest normal float32.
 flushed-subnormal threshold. Requests in `[1e-5, 1e-2]` share the default certificate. Smaller
 requests tighten it subject to the GPU floor. Each route uses
 its effective threshold for both accepted and full steps, independently of separation tests.
+
+**Runtime convergence tolerance.** The preceding precision rules apply to the scalar `tolerance`
+prop. The direct `GPUProbitRegression` contributor also accepts `parameters`, a packed
+`GraphDataView<'float32'>` of length one belonging to the same graph. Its value takes precedence
+over the scalar, which still undergoes validation if supplied. `maximumIterations` bounds GPU
+Fisher updates to 1–256 and defaults to 64.
+
+Allocate a caller-owned `GPUParameterBuffer` from `@luma-contributors/analysis/analysis-core`
+with `format: 'float32'` and `length: GPU_PROBIT_REGRESSION_PARAMETER_LENGTH`. Initialize it with
+`parameterBuffer.write(getGPUProbitRegressionParameterValues({tolerance}))` and pass
+`parameterBuffer.importToGraph(graph)` as `parameters`. The packer and length constant are
+exported by `@luma-contributors/analysis/gpu-spatial-analysis`. To change tolerance, submit the
+previous encoding, write a newly packed threshold, and submit again using the same compiled graph.
+Destroy the compiled graph before destroying the parameter buffer.
+
+`GPUProbitRegressionOperation` and `CPUProbitRegressionOperation` take the name of a one-row
+float32 graph value, for example `parameters: 'fit-settings'`. Supply the packer's word as that
+value. The packer accepts finite requests in `(0, 1e-2]`, defaults to `1e-5`, and returns
+`max(Math.fround(min(tolerance, 1e-5)), 2 ** -126)` as one float32 word. Both CPU and GPU
+parameter routes clamp raw finite words to `[2 ** -126, Math.fround(1e-5)]` and use the floor for
+nonfinite words. The resulting threshold applies to the accepted and full Fisher steps for each
+coefficient. The float64 CPU scalar path uses `min(tolerance, 1e-5)` when the port is omitted.
 
 `fitted`, `marginalEffects` and the diagnostic residuals are computed from the centered, scaled
 design of the fit and its estimate, not from the published raw coefficients: the raw intercept is
@@ -842,11 +967,28 @@ policies. It returns NaN below two included rows.
 `rankingMethod: 'auto'` chooses pairwise ranking through 64 input rows and sorted ranking above
 that. Explicit `'pairwise'` retains the 64-row bound. Sorted ranking allows up to 65,535 states
 (65,535 rows for ordinal ties or 32,768 for average ties). Both routes allow at most 65,536 periods
-and 2,147,483,648 panel values, subject to actual device bindings. Optional `output.steadyStates`,
-`output.stateSparsity` and `output.status.converged` retain the 64-state diagnostic cap, which
-means up to 32 rows with average ties. `output.status.converged` requires `output.steadyStates`.
-`output.homogeneity` is unavailable because Rank Markov has one unconditional chain.
-`output.mobility` does not impose the diagnostic cap. Check the actual props and device before constructing:
+and 2,147,483,648 panel values, subject to device binding and allocation limits.
+
+Rank Markov uses the reference diagnostic path through 64 transition states and tiles the state
+axis above 64. For example, 33 rows with average ties use 65 states and can combine pairwise
+ranking with tiled diagnostics. `output.stateSparsity` stores two counts in order: origin states
+with one through four outgoing transitions and origin states with zero outgoing transitions.
+`output.steadyStates` stores a stationary probability per state. A solved chain assigns zero to
+wholly unused states. A chain that is reducible after removing unused states, a chain with an
+entered state that is never left, or a numerical failure writes NaNs and `converged = 0`. An
+empty chain writes NaNs and `converged = 1`. Request `output.status.converged` with
+`output.steadyStates`. The tiled solver treats an effective escape probability below the minimum
+normal float32 value (2⁻¹²⁶) as a numerical failure. Use separate physical buffers for the tiled
+transition and diagnostic destinations, including counts, probabilities, row totals and ignored
+transitions. Rank Markov has one unconditional chain, so `output.homogeneity` is unavailable.
+Standalone `GPUTransitionDiagnostics` and conditional Markov retain their own limits.
+
+The tiled steady-state solve uses a dense scratch binding of `4 * K * K` bytes in addition to
+the dense transition output bindings and performs cubic work in `K`. The plan reserves
+`16 + 5 * (K - 1)` diagnostic command nodes within the shared 32,768-node contributor budget.
+Sparsity alone reserves 16 diagnostic nodes and needs only the tiled totals and sparsity scratch.
+Pass the actual device limits to check the aligned bindings and total command estimate before
+constructing the contributor.
 
 ```ts
 import type {Device} from '@luma.gl/core';
@@ -859,16 +1001,18 @@ if (!plan.feasible) throw new Error('Rank Markov route or bindings exceed the re
 const contributor = new GPURankMarkov(props);
 ```
 
-The plan reports `route`, `feasible`, `constraints`, `bindings` and `deviceChecked`. Omitting
-device limits leaves `deviceChecked` false. Check the dense transition outputs and, when
-interpolating, the panel scratch against the target device. The planner and contributor read
-each named construction field and output destination once before validating it.
+The plan reports `route`, `feasible`, `constraints`, `bindings`, `estimatedCommandNodeCount` and
+`deviceChecked`. Omitting device limits leaves `deviceChecked` false. With device limits, the
+plan checks each reported binding against the smaller of `maxStorageBufferBindingSize` and
+`maxBufferSize`. The planner and contributor read each named construction field and output
+destination once before validating it.
 
 `GPURankMarkovOperation` and `CPURankMarkovOperation` expose the same policies through named
 graph vectors. Specify integer `rowCount` and `periodCount`. The CPU operation reads the original
-`output` map once and honors inherited and non-enumerable `tieOrder` and `missingPanel` fields.
-The CPU forms drop the GPU pairwise, diagnostic and period caps. They retain the 65,535-state
-dense-square bound, and panel sizes and total transition opportunities must fit uint32.
+`output` map once, honors inherited and non-enumerable `tieOrder` and `missingPanel` fields, and
+computes stationary probabilities using its float64 solver. The CPU forms use sorted ranking and
+retain the 65,535-state dense-square bound. Panel sizes and total transition opportunities must
+fit uint32.
 
 ## Weights and spatial evaluation
 
@@ -899,30 +1043,46 @@ saturated at `0xffffffff`, rather than the exact requirement.
 
 <a id="island-attachment-contract"></a>
 
-`GPUIslandAttachment` selects nearest finite supplied representatives for **original empty CSR
-rows**, with lowest-ID distance ties. Selection is simultaneous, so islands may attach to each
-other. Reciprocal insertion is the default; directed insertion is explicit. It preserves existing
-weights and uses weight 1 only for added edges. Empty means no stored slots, not a zero-weight row.
-Nearest comparisons use a shared distance scale to avoid squared-distance overflow or underflow
-for finite float32 representatives. `nearestSearch` selects how the nearest is found and never
-changes the result: `'scan'` tests every representative per island (islands × rows), `'grid'` takes
-the 16 nearest candidates of each island from a `GPUNeighborSearch` grid and decides among them with
-the scan's own comparison, and `'auto'` (the default) scans up to
-`GPU_ISLAND_ATTACHMENT_AUTO_SCAN_MAXIMUM_ROWS` (4,096) rows and uses the grid above. Ties go to the
-lowest row on both paths. An island whose candidate list cannot prove the answer (the farthest
-candidate is not clearly farther than the chosen one, or the coordinates are so large that the grid
-bounds or squared distances overflow) rescans every representative, so the result always equals the
-scan's. A dedicated pass compacts unresolved islands and uses a 256-lane workgroup per island,
-in batches of at most 65,536 representatives (at most 256 comparisons per lane per dispatch).
-The CSR row-domain bound is 4,294,967,294. Over the **whole grid job**, both
-`rows * 16 <= 4294967295` (candidate-product ceiling 268,435,455 rows) and
-`4096 + 3 * ceil(rows / 65536) * ceil(rows / 16777215) <= 32768`
-(command schedule) must hold. The current schedule admits 100,663,290 rows and rejects
-100,663,291, before device limits; fitting the candidate product alone is insufficient.
-The planner also checks `inputEdgeCapacity + rows * (reciprocal ? 2 : 1) <= 4294967295`
-and actual storage bindings/allocations. Explicit `'scan'` accepts at most 65,535 total rows
-(`GPU_ISLAND_ATTACHMENT_SCAN_MAXIMUM_ROWS`), distinct from auto's 4,096-row crossover
-(`GPU_ISLAND_ATTACHMENT_AUTO_SCAN_MAXIMUM_ROWS`). Use the public class-static planner:
+`GPUIslandAttachment` selects the nearest other usable representative for each **original empty
+CSR row**, with ties going to the lowest row ID. Selection uses the original graph, so islands
+can attach to each other. Reciprocal insertion is the default and deduplicates mutual links. Set
+`reciprocal: false` for directed insertion. Rows with stored zero-weight edges count as nonempty.
+Original weights are preserved and added edges have weight 1.
+
+Supply sorted-unique CSR and one caller-selected packed `float32x2` representative per row.
+Omit `spatialContext` for native planar distance. Planar comparisons scale coordinate differences
+to avoid overflow or underflow in squared distances. `outputWeights.spatialContext` publishes the
+context used for the search. The caller supplies polygon representatives and CSR topology. Weights
+are returned raw. Per-edge distance output remains unsupported.
+
+**Geographic representatives.** Set
+`spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}`. Pack longitude
+then latitude in degrees, with inclusive ranges `[-180, 180]` and `[-90, 90]`. Nonfinite or
+out-of-range representatives are excluded as both queries and candidates. Use a NaN coordinate
+for an unusable polygon. Its original CSR edges are preserved.
+
+The search ranks the float32 central angle of the shorter great-circle arc on a sphere using the
+same angle calculation as `GPUGeodesicPairs`. Radius and units do not enter the ranking. Near ties
+can differ from float64. Below roughly `1e-19` radians, squared components can underflow or flush
+to zero, so distinct separations can tie at zero.
+
+**Search routes and limits.** `nearestSearch: 'auto'` scans through 4,096 rows and uses the grid
+above that. Explicit `'scan'` accepts at most 65,535 rows for either metric. In the planar grid,
+the scan comparison ranks up to 16 candidates from `GPUNeighborSearch`. Large coordinates or close
+ties can prevent the candidate list from proving the answer. Those islands use a cooperative scan
+with up to 65,536 representatives per batch and 256 comparisons per lane. The planar grid requires
+`rows * 16 <= 4294967295`. Its schedule reserves
+`4096 + 3 * ceil(rows / 65536) * ceil(rows / 16777215)` command nodes.
+
+The geographic grid checks up to nine periodic cells and up to 32 representatives per cell.
+Crowded cells and unproven results use the cooperative scan. Each cooperative dispatch handles up
+to 128 queries and 8,192 representatives, plus one carried winner per query. Geographic scan
+reserves `4096 + 3 * ceil(rows / 128) * ceil(rows / 8192)` nodes. Geographic grid adds
+`ceil(rows / 2048)` nodes for grid seeds. The planner adds one node when input
+`status.requiredCount` is supplied. The 32,768-node budget admits at most 100,663,290 planar grid
+rows or 98,304 geographic grid rows before device limits. The uint32 CSR row-domain bound is
+4,294,967,294. All routes also require `inputEdgeCapacity + rows * (reciprocal ? 2 : 1) <= 4294967295`
+and must fit device buffer and storage binding limits.
 
 ```ts
 import type {Device} from '@luma.gl/core';
@@ -935,39 +1095,33 @@ if (!plan.feasible) throw new Error('Island attachment exceeds the reported rout
 const contributor = new GPUIslandAttachment(props);
 ```
 
-The plan's `constraints` report the failed numeric checks; `deviceChecked` is false when
-device limits are omitted. Planning does not replace graph ownership, alias or runtime-data
-validation. Degenerate grid inputs can require exhaustive batched work. That
-fallback is never silent: the optional `output.status.uncertainCount` holds the exact number of
-islands that used it (always 0 with `'scan'`). A count near the island count means the
-representatives are too tied (15 or more at one address) or too large for the candidate list to
-help: deduplicate representatives, or use `'scan'` only through its 65,535-row cap. On 60,000 shuffled rows with 25 percent islands the grid took
-7 ms against 52 ms for the scan (Apple GPU, second run, readback included). Writing the output costs
-each row's own degree. No representative is
-inferred, and no implicit normalization is performed. Truncated CSR remains
-ordered and bounded, with required counts, attachment IDs and per-edge provenance.
-Inputs are planar `float32x2` representatives in the entity row space and sorted-unique CSR.
-`output.attachment` is one uint32 nearest row per source row (`0xffffffff` if none needed/possible);
-`output.added` is one uint32 provenance flag per retained edge. Distances use native coordinate
-units; no implicit projection is applied.
+The plan's `constraints` report numeric admission checks. `deviceChecked` is false when device
+limits are omitted. Graph ownership, alias checks and runtime data remain subject to validation.
+Degenerate grid inputs can require exhaustive batched fallback.
 
-Island attachment carries either input neighborhood loss flag into
-`outputWeights.status.candidateOverflow`, using a graph-owned word when no caller destination
-is supplied. A supplied candidate word is overwritten on every submission, including recovery;
-`overflow` reports only the new destination's capacity loss. Attachments derived from an
-incomplete input remain incomplete even when their new destination fits.
+**Outputs and status.** `output.attachment` stores one uint32 nearest row per input row and
+`0xffffffff` when there is no new attachment. `output.added` is 1 for each retained added link
+and 0 for each retained original link. Truncated CSR stays sorted and unique. Symmetry is declared
+only when the input declares symmetry, reciprocal insertion is enabled and the output can hold
+the worst-case edge count.
 
-Island attachment requires its input status evidence in `overflow` and `candidateOverflow`.
-It rejects supplied `complete`, `iterationLimitReached` and `converged` views at construction.
-Input loss views are captured at construction; replacing the caller's status object does not
-replace those views. Updating their GPU contents still changes the propagated flag per submission.
-Island attachment captures all declared input/output views, including count destinations, at
-construction. Preflight, shader bindings and the returned description use those same identities;
-replacing caller port objects does not redirect writes or introduce foreign views into preflight.
-An optional island-attachment `status.count` receives the retained CSR slot count on every
-submission, including zero for an empty result.
-Destination status fields other than `count`, `overflow`, `requiredCount`, `candidateOverflow`
-and `uncertainCount` are refused; omit them and run the relevant diagnostic contributor afterward.
+Optional `output.status.count` is the retained link count. `requiredCount` is the required output
+link count and `overflow` reports final destination capacity loss. Optional `uncertainCount` counts
+grid queries resolved by fallback and is zero on scan. Input loss flags feed
+`outputWeights.status.candidateOverflow`. With or without an input `overflow` view, a live
+`weights.status.requiredCount` above the terminal input offset also sets `candidateOverflow`.
+The contributor uses a graph-owned word for inherited loss when the caller omits that destination.
+
+When the input supplies `weights.status.complete`, the graph-owned `outputWeights.status.complete`
+is 1 only if that certificate is positive and both output loss words are clear. Optional
+`output.status.inputIncomplete` is 1 when the supplied input certificate is zero and 0 otherwise.
+Unresolved and stopping evidence (`unresolvedCount`, `converged`, `iterationLimitReached`) is
+refused. Supported caller status destinations are `count`, `requiredCount`, `overflow`,
+`candidateOverflow`, `uncertainCount` and `inputIncomplete`.
+
+`spatialContext`, `nearestSearch` and `reciprocal` are compile-time settings. Input and output
+view identities are captured at construction. The graph reads current input contents and rewrites
+status on each submission, including when a previously incomplete input recovers.
 
 <a id="spatial-cross-validation-contract"></a>
 

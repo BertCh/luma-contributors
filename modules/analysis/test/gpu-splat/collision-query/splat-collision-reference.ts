@@ -7,7 +7,7 @@ export type Quaternion = readonly [number, number, number, number];
 export type Ellipsoid = {position: Vector3; radii: Vector3; rotation: Quaternion};
 export type SplatEllipsoid = Ellipsoid & {opacity?: number; mask?: number};
 type Matrix = readonly [Vector3, Vector3, Vector3];
-const MINIMUM_NORMAL_FLOAT32 = 2 ** -126;
+export const MINIMUM_NORMAL_FLOAT32 = 2 ** -126;
 const MAXIMUM_FLOAT32 = (2 - 2 ** -23) * 2 ** 127;
 const MAXIMUM_COLLISION_COUNT = 262_144;
 const IDENTITY_ROTATION: Quaternion = [1, 0, 0, 0];
@@ -118,7 +118,7 @@ function solveWeightedCovariance(first: Matrix, second: Matrix, weight: number, 
 }
 
 /** Float64 direct-solve reference, using ternary search over the same exact condition. */
-export function getPairMargin(first: Ellipsoid, second: Ellipsoid): number {
+export function getPairScore(first: Ellipsoid, second: Ellipsoid): number {
   const firstMatrix: Matrix = [
     applyShape(first, AXES[0]),
     applyShape(first, AXES[1]),
@@ -142,7 +142,11 @@ export function getPairMargin(first: Ellipsoid, second: Ellipsoid): number {
     if (evaluate(firstWeight) < evaluate(secondWeight)) lower = firstWeight;
     else upper = secondWeight;
   }
-  return evaluate((lower + upper) * 0.5) - 1;
+  return evaluate((lower + upper) * 0.5);
+}
+
+export function getPairMargin(first: Ellipsoid, second: Ellipsoid): number {
+  return getPairScore(first, second) - 1;
 }
 
 export function roundEllipsoid(shape: Ellipsoid): Ellipsoid {
@@ -210,21 +214,30 @@ export function referenceBatch(
         minimumRadius >= MINIMUM_NORMAL_FLOAT32 &&
         maximumRadius <= MAXIMUM_FLOAT32 &&
         minimumRadius >= maximumRadius * 2 ** -16;
-      const margin = parametersValid && radiiSupported ? getPairMargin(query, splat) : NaN;
-      const score = 1 + margin;
+      const score = parametersValid && radiiSupported ? getPairScore(query, splat) : NaN;
       // Float64 carries wide or subnormal centre differences directly. The GPU keeps those
       // differences scaled. Both routes reject unsupported effective radii and scores.
       const contactDistance = Math.sqrt(score);
       const displacement = Math.hypot(...addScaled(splat.position, query.position, -1));
       const decisionGuard = 2 ** -22 * (displacement / minimumRadius) + 2 ** -20 * contactDistance;
+      // In the closed-form sphere route the solver also allows a relative error of 2^-18
+      // on the score before taking its square root. Test certification in distance units.
+      const spheres =
+        query.radii.every(radius => radius === query.radii[0]) &&
+        splat.radii.every(radius => radius === splat.radii[0]);
+      const relativeScoreGuard = spheres ? 2 ** -18 : 0;
+      const lowerDistance = contactDistance * Math.sqrt(1 - relativeScoreGuard) - decisionGuard;
+      const upperDistance = contactDistance * Math.sqrt(1 + relativeScoreGuard) + decisionGuard;
+      const thresholdDistance = Math.sqrt(1 + tolerance);
       if (
         !(score <= MAXIMUM_FLOAT32) ||
-        Math.abs(contactDistance - Math.sqrt(1 + tolerance)) <= decisionGuard
+        (thresholdDistance >= lowerDistance && thresholdDistance <= upperDistance)
       ) {
         validity = 0;
         unresolvedCount++;
         continue;
       }
+      const margin = score - 1;
       nearestMargin = Math.min(nearestMargin, margin);
       if (margin <= tolerance) count++;
     }

@@ -12,7 +12,11 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUCompletenessStatusPort} from '../../analysis-core/contracts/status';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields,
+  type WritableStatusDestinations
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -24,17 +28,20 @@ import {
   validateSinglePackedView,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  resolveMultiviewDepthCameraConditioning,
+  type MultiviewDepthCameraConditioning
+} from './multiview-depth-camera-conditioning';
 import {createMultiviewDepthNodes} from './multiview-depth-nodes';
 import {
+  MULTIVIEW_DEPTH_CAMERA_POSE_WIDTH,
   MULTIVIEW_DEPTH_ID,
-  MULTIVIEW_DEPTH_MAXIMUM_AXIS,
   MULTIVIEW_DEPTH_MAXIMUM_WORD_COUNT,
-  MULTIVIEW_DEPTH_MAXIMUM_VIEWS,
-  MULTIVIEW_DEPTH_PATCH_SIZE,
   MULTIVIEW_DEPTH_SMALL,
   MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES,
   MULTIVIEW_DEPTH_WORD_BYTES,
   planMultiviewDepthWeights,
+  validateMultiviewDepthGrid,
   type MultiviewDepthModel
 } from './multiview-depth-parameters';
 import {
@@ -50,14 +57,14 @@ export type GPUImageMultiviewDepthImage = readonly [
 ];
 
 export type GPUImageMultiviewDepthWeights = {
-  /** Packed graph views in getMultiviewDepthWeightLayout shard order. */
+  /** Packed views in getMultiviewDepthWeightLayout order, including encoder shards when conditioned. */
   buffers: readonly GraphDataView<'float32'>[];
   /** The same ceiling used to pack the checkpoint. Default 8 MiB. */
   maximumShardBytes?: number;
 };
 
 export type GPUImageMultiviewDepthOutput = {
-  /** Positive relative camera-space Z, view-major and row-major within each view. */
+  /** Positive relative axial depth (camera-space Z), view-major and row-major within each view. */
   depth: GraphDataView<'float32'>;
   /** Pixel confidence in the same order, exp(logit) + 1. */
   confidence: GraphDataView<'float32'>;
@@ -65,7 +72,7 @@ export type GPUImageMultiviewDepthOutput = {
   validity?: GraphDataView<'uint32'>;
   /** Row-major [viewCount, 3, 4] world-to-camera matrices in the OpenCV convention. */
   extrinsics: GraphDataView<'float32'>;
-  /** Row-major [viewCount, 3, 3] intrinsic matrices in pixels on the supplied grid. */
+  /** Row-major [viewCount, 3, 3] intrinsic matrices with the learned decoder’s half-integer pixel centers. */
   intrinsics: GraphDataView<'float32'>;
   /** One only when the entire scene has valid RGB and usable depth and cameras. */
   status: Required<Pick<GPUCompletenessStatusPort, 'complete'>>;
@@ -80,19 +87,25 @@ export type GPUImageMultiviewDepthProps = {
   /** Planar RGB in [0, 1]. Each band packs [viewCount, height, width]. */
   image: GPUImageMultiviewDepthImage;
   weights: GPUImageMultiviewDepthWeights;
-  /** Default saddle-balanced for three or more views and first for one or two views. */
+  /** Validated CPU camera metadata. Supply encoder weight shards when present. */
+  cameraConditioning?: MultiviewDepthCameraConditioning;
+  /** Optional mutable pose rows from packMultiviewDepthCameraPoses for the configured enabled views. */
+  cameraPoseParameters?: GraphDataView<'float32'>;
+  /** Defaults to saddle-balanced for image-only scenes of three or more views. */
   referenceViewStrategy?: 'first' | 'saddle-balanced';
   output: GPUImageMultiviewDepthOutput;
 };
 
 /**
- * Depth Anything 3 Small image-only depth and learned camera inference.
+ * Depth Anything 3 Small depth and learned camera inference, optionally conditioned on known cameras.
  * All rasters use the input image grid without resampling or row reversal.
  * Depth and camera translation share the model's relative scale.
  * A missing image pixel or numerical failure withholds the scene and clears complete.
  *
- * Compile-time: device, grid, view count, reference strategy, shard layout and view topology.
- * Per-frame: caller-owned image, validity and checkpoint view contents.
+ * Compile-time: device, grid, view count, camera mask, reference strategy, shard layout and view
+ * topology. Camera matrices supply validated defaults. Conditioned inference uses the supplied
+ * model frame and scale. Masked cameras use learned tokens and their images participate.
+ * Per-frame: caller-owned image, validity, checkpoint and optional cameraPoseParameters contents.
  */
 export class GPUImageMultiviewDepth implements GPUCommandNodeProducer {
   readonly id: string;
@@ -132,23 +145,7 @@ export function resolveMultiviewDepthShape(
     'referenceViewStrategy'
   ]);
   validateRequirement(id, device?.type === 'webgpu', 'device must support WebGPU compute');
-  validateCapacity(id, 'viewCount', viewCount, 1, MULTIVIEW_DEPTH_MAXIMUM_VIEWS);
-  validateRequirement(id, Boolean(grid), 'grid must supply width and height');
-  const {width, height} = captureConstructionFields(grid, ['width', 'height']);
-  for (const [name, size] of Object.entries({width, height})) {
-    validateCapacity(
-      id,
-      `grid.${name}`,
-      size,
-      MULTIVIEW_DEPTH_PATCH_SIZE,
-      MULTIVIEW_DEPTH_MAXIMUM_AXIS
-    );
-    validateRequirement(
-      id,
-      size % MULTIVIEW_DEPTH_PATCH_SIZE === 0,
-      `grid.${name} must be a multiple of ${MULTIVIEW_DEPTH_PATCH_SIZE}`
-    );
-  }
+  const {width, height} = validateMultiviewDepthGrid(id, grid, viewCount);
   validateRequirement(
     id,
     referenceViewStrategy === 'first' || referenceViewStrategy === 'saddle-balanced',
@@ -157,14 +154,25 @@ export function resolveMultiviewDepthShape(
   return {id, device, width, height, viewCount, referenceViewStrategy};
 }
 
-export function requireMultiviewDepthComplete<Value>(id: string, status: {complete: Value}): Value {
+export function requireMultiviewDepthComplete<Value>(
+  id: string,
+  status: {complete: Value},
+  destinations: WritableStatusDestinations
+): Value {
   validateRequirement(
     id,
-    Boolean(status) && Object.keys(status).every(name => name === 'complete'),
-    'output.status must supply only complete'
+    status !== null && typeof status === 'object',
+    'output.status must supply complete'
   );
-  const {complete} = captureConstructionFields(status, ['complete']);
-  return complete;
+  return captureWritableStatusFields(id, status, ['complete'], 'output.status', destinations).complete;
+}
+
+export function validateMultiviewDepthPosePort(id: string, port: unknown, parameterCount: number) {
+  validateRequirement(
+    id,
+    port === undefined || parameterCount > 0,
+    'cameraPoseParameters requires cameraConditioning with at least one enabled view'
+  );
 }
 
 /** Internal model and summary ceiling support fixed-size fixtures of the production schedule. */
@@ -175,9 +183,32 @@ export function resolveMultiviewDepthProps(
 ) {
   const {id, device, width, height, viewCount, referenceViewStrategy} =
     resolveMultiviewDepthShape(props);
-  const {image, weights, output} = captureConstructionFields(props, ['image', 'weights', 'output']);
+  const {image, weights, output, cameraConditioning, cameraPoseParameters} =
+    captureConstructionFields(props, [
+      'image',
+      'weights',
+      'output',
+      'cameraConditioning',
+      'cameraPoseParameters'
+    ]);
+  const camera =
+    cameraConditioning === undefined
+      ? undefined
+      : resolveMultiviewDepthCameraConditioning(id, cameraConditioning, viewCount, width, height);
   const pixelCount = width * height * viewCount;
   const inputs: Record<string, GraphDataView> = {};
+  const parameterCount = camera?.poses.length ?? 0;
+  validateMultiviewDepthPosePort(id, cameraPoseParameters, parameterCount);
+  if (cameraPoseParameters !== undefined) {
+    inputs.cameraPoseParameters = checkView(
+      id,
+      device,
+      'cameraPoseParameters',
+      cameraPoseParameters,
+      'float32',
+      parameterCount
+    );
+  }
   const colors = ['red', 'green', 'blue'];
   validateRequirement(
     id,
@@ -235,7 +266,7 @@ export function resolveMultiviewDepthProps(
     output,
     ['depth', 'confidence', 'validity', 'extrinsics', 'intrinsics', 'status']
   );
-  const complete = requireMultiviewDepthComplete(id, status);
+  const complete = requireMultiviewDepthComplete(id, status, 'views');
   const outputs = {
     depth: checkView(id, device, 'output.depth', depth, 'float32', pixelCount),
     confidence: checkView(id, device, 'output.confidence', confidence, 'float32', pixelCount),
@@ -271,7 +302,8 @@ export function resolveMultiviewDepthProps(
   const layout = planMultiviewDepthWeights(
     id,
     model,
-    weightFields.maximumShardBytes ?? MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES
+    weightFields.maximumShardBytes ?? MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES,
+    camera !== undefined
   );
   const buffers = [...weightFields.buffers];
   validateViewLength(id, 'weights.buffers', buffers, layout.shardLengths.length);
@@ -299,6 +331,18 @@ export function resolveMultiviewDepthProps(
   }
 
   validateGraphOutputsDisjointFromInputs(id, namedOutputs, {...inputs, ...weightInputs});
+  const cameraPoses =
+    cameraPoseParameters === undefined && parameterCount > 0 ? camera?.poses : undefined;
+  if (cameraPoses) {
+    checkBinding(id, device, 'cameraConditioning pose parameters', cameraPoses.byteLength);
+    validateMaximumCount(
+      id,
+      'cameraConditioning pose parameter byteLength',
+      cameraPoses.byteLength,
+      device.limits.maxBufferSize,
+      'maxBufferSize'
+    );
+  }
   const plan = createMultiviewDepthPlan({
     id,
     device,
@@ -309,15 +353,20 @@ export function resolveMultiviewDepthProps(
     masks,
     publishValidity: validity !== undefined,
     referenceViewStrategy,
-    maximumAttentionSummaryBytes
+    maximumAttentionSummaryBytes,
+    cameraConditioning:
+      camera && parameterCount > 0
+        ? {slots: camera.slots, poseCount: parameterCount / MULTIVIEW_DEPTH_CAMERA_POSE_WIDTH}
+        : undefined
   });
-  const estimatedCommandNodeCount = preflightPlan(id, device, plan);
+  const estimatedCommandNodeCount = preflightPlan(id, device, plan, cameraPoses !== undefined);
   return {
     id,
     device,
     buffers,
     layout,
     plan,
+    cameraPoses,
     views: {...inputs, ...outputs},
     estimatedCommandNodeCount
   };
@@ -386,7 +435,8 @@ function checkView<Format extends 'float32' | 'uint32'>(
 function preflightPlan(
   id: string,
   device: Device,
-  plan: ReturnType<typeof createMultiviewDepthPlan>
+  plan: ReturnType<typeof createMultiviewDepthPlan>,
+  uploadCameraPoses: boolean
 ) {
   const {limits} = device;
   const limit = (name: string, value: number, field: keyof typeof limits) =>
@@ -406,7 +456,7 @@ function preflightPlan(
     checkBinding(id, device, `${name} activation`, bytes);
     limit(`${name} activation byteLength`, bytes, 'maxBufferSize');
   }
-  let nodeCount = 0;
+  let nodeCount = Number(uploadCameraPoses);
   for (const step of plan.steps) {
     let invocationCount: number;
     let storageBindings: number;

@@ -138,6 +138,58 @@ it('uses explicit tile thresholds and reports a packed alternative to a command-
   }
 });
 
+it('budgets the complete S2 pyramid even when its aggregation fits on its own', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const resolutions = Array.from({length: 31}, (_, index) => 30 - index);
+    const shape = {rowCount: 256, levelCapacities: resolutions.map(() => 4), scratchTileSize: 8};
+    const plan = GPUCellPyramid.getExecutionPlan(shape, device.limits);
+    expect(plan.commands).toEqual({
+      aggregationUpperBound: 31_752,
+      rollupUpperBoundPerLevel: 512,
+      totalUpperBound: 47_112
+    });
+    expect(plan.feasible).toBe(false);
+    expect(plan.constraints.find(constraint => constraint.name === 'pyramid commands')).toMatchObject({
+      maximum: 32_768,
+      received: 47_112,
+      satisfied: false
+    });
+    const view = <Format extends 'uint32' | 'uint32x2'>(name: string, format: Format, length: number) =>
+      createTransientView(graph, name, format, length);
+    const levels = resolutions.map(resolution => ({
+      cells: view(`cells-${resolution}`, 'uint32x2', 4),
+      rowCount: view(`rows-${resolution}`, 'uint32', 4),
+      status: {
+        count: view(`count-${resolution}`, 'uint32', 1),
+        overflow: view(`overflow-${resolution}`, 'uint32', 1),
+        candidateOverflow: view(`candidate-overflow-${resolution}`, 'uint32', 1)
+      }
+    }));
+    const props = {
+      family: 's2',
+      cells: view('input-cells', 'uint32x2', shape.rowCount),
+      resolutions,
+      output: {levels}
+    } as const;
+    expect(() => new GPUCellPyramid({...props, scratchTileSize: 8})).toThrow(
+      /^cell-pyramid estimated command node count must be at most 32768$/
+    );
+    const withCounts = new GPUCellPyramid({
+      ...props,
+      scratchMode: 'packed',
+      output: {...props.output, levelCounts: view('level-counts', 'uint32', levels.length)}
+    });
+    expect(withCounts.estimatedCommandNodeCount).toBe(514 + 30 * 512 + 2);
+    expect(withCounts.getCommandNodes(graph).length).toBeLessThanOrEqual(
+      withCounts.estimatedCommandNodeCount
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
 it.each([
   false,
   true

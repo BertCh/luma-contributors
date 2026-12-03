@@ -725,7 +725,8 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     status: AVAILABLE,
     domain: 'geometry',
     stage: 'construct',
-    summary: 'Constructs bounded planar Delaunay triangles and clipped vector Voronoi edges.',
+    summary:
+      'Constructs bounded planar Delaunay triangles, clipped Voronoi edges and optional source-tagged Voronoi polygons.',
     inputs: ['points', 'parameters'],
     outputs: ['lines', 'polygons'],
     coordinateModels: ['planar'],

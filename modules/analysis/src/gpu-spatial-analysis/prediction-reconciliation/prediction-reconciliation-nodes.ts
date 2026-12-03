@@ -20,7 +20,10 @@ import {
   EDGE_WORDS,
   FEATURE_HEADER_WORDS
 } from '../feature-conflation/feature-conflation-kernels';
-import {CONFLATION_STATUS_KEYS} from '../feature-conflation/gpu-feature-conflation';
+import {
+  CONFLATION_STATUS_KEYS,
+  getGPUFeatureConflationCommandNodes
+} from '../feature-conflation/gpu-feature-conflation';
 import {
   GPU_FEATURE_CONFLATION_PARAMETER_LENGTH,
   GPUFeatureConflation,
@@ -32,15 +35,17 @@ import {
 } from '../feature-conflation/feature-conflation-parameters';
 import type {GPUPredictionReconciliation} from './gpu-prediction-reconciliation';
 import {
+  getReconciliationClassifyWGSL,
+  getReconciliationLivePredictionWGSL,
+  getReconciliationPublishFeatureWGSL,
   getReconciliationPublishSummaryWGSL,
+  PREDICTION_LIVE_COUNT_WORD,
   RECONCILIATION_CLASSIFICATION_WGSL,
-  RECONCILIATION_CLASSIFY_WGSL,
   RECONCILIATION_COMMON_WGSL,
   RECONCILIATION_COUNT_WORDS,
   RECONCILIATION_FEATURE_WORDS,
   RECONCILIATION_KEYS_WGSL,
   RECONCILIATION_PARAMETER_CHECK_WGSL,
-  RECONCILIATION_PUBLISH_FEATURE_WGSL,
   RECONCILIATION_SUMMARY_WGSL,
   RECONCILIATION_THRESHOLDS_WGSL
 } from './prediction-reconciliation-kernels';
@@ -68,7 +73,7 @@ export function getPredictionReconciliationNodes<Parameters>(
 ): GPUCommandNode<Parameters>[] {
   const {id, props, predictionCount, referenceCount, zoneCount, maximumVerticesPerFeature} =
     contributor;
-  const {output, zones, candidateCapacity} = props;
+  const {output, zones, candidateCapacity, predictionCount: residentCount} = props;
   const featureCount = predictionCount + referenceCount;
   const scratchRows = Math.max(1, featureCount);
   const nodes: GPUCommandNode<Parameters>[] = [];
@@ -88,6 +93,44 @@ export function getPredictionReconciliationNodes<Parameters>(
       })
     );
   };
+
+  const header =
+    RECONCILIATION_COMMON_WGSL +
+    `
+const PREDICTION_COUNT: u32 = ${predictionCount}u;
+`;
+  const livePrediction = residentCount ? getReconciliationLivePredictionWGSL(predictionCount) : '';
+  const control = words(
+    'control',
+    residentCount ? PREDICTION_LIVE_COUNT_WORD + 1 : PREDICTION_LIVE_COUNT_WORD
+  );
+  let prediction = props.prediction;
+  if (residentCount) {
+    add('read-prediction-count', {
+      invocationCount: 1,
+      bindings: [read('predictionCount', residentCount), write('control', control)],
+      declarations: header + livePrediction,
+      body: `let count = predictionCount[predictionCountOffset];
+  let countValid = count <= PREDICTION_COUNT;
+  control[controlOffset + PREDICTION_LIVE_COUNT] = select(0u, count, countValid);
+  control[controlOffset + INPUT_INCOMPLETE] = u32(!countValid);`
+    });
+    const featureOffsets = words('masked-prediction-offsets', predictionCount + 1);
+    add('mask-prediction-offsets', {
+      invocationCount: featureOffsets.length,
+      bindings: [
+        read('sourceOffsets', prediction.featureOffsets),
+        read('control', control),
+        write('featureOffsets', featureOffsets)
+      ],
+      declarations: livePrediction,
+      // Preserve the terminal offset and repeat it for empty suffix spans. Conflation rejects
+      // those spans before reading polygon offsets or vertices, and gives them inverted bounds.
+      body: `let liveCount = control[controlOffset + PREDICTION_LIVE_COUNT];
+  featureOffsets[featureOffsetsOffset + index] = sourceOffsets[sourceOffsetsOffset + min(index, liveCount)];`
+    });
+    prediction = {...prediction, featureOffsets};
+  }
 
   const conflationFeatures = (side: string, length: number) => ({
     matchRows: words(`${side}-matches`, length),
@@ -113,7 +156,7 @@ export function getPredictionReconciliationNodes<Parameters>(
   };
   const conflation = new GPUFeatureConflation({
     id: `${id}-conflation`,
-    left: props.prediction,
+    left: prediction,
     right: props.reference,
     spatialContext: contributor.spatialContext,
     maximumIterations: contributor.maximumIterations,
@@ -125,13 +168,15 @@ export function getPredictionReconciliationNodes<Parameters>(
     }),
     output: conflationOutput
   });
-  nodes.push(...conflation.getCommandNodes(graph));
+  const componentActivity = residentCount
+    ? graph.createDataView(control.buffer, {
+        format: 'uint32',
+        byteOffset: control.byteOffset + PREDICTION_LIVE_COUNT_WORD * Uint32Array.BYTES_PER_ELEMENT,
+        length: 1
+      })
+    : undefined;
+  nodes.push(...getGPUFeatureConflationCommandNodes(graph, conflation, componentActivity));
 
-  const header =
-    RECONCILIATION_COMMON_WGSL +
-    `
-const PREDICTION_COUNT: u32 = ${predictionCount}u;
-`;
   const pairs = words('matched-pair-rows', 2 * scratchRows);
   add('initialize-pair-rows', {
     invocationCount: scratchRows,
@@ -190,7 +235,8 @@ const PREDICTION_COUNT: u32 = ${predictionCount}u;
       ['reference', referenceCount, predictionCount]
     ] as const) {
       if (count === 0) continue;
-      const {positions, featureOffsets, polygonOffsets, ringOffsets} = props[side];
+      const {positions, featureOffsets, polygonOffsets, ringOffsets} =
+        side === 'prediction' ? prediction : props.reference;
       add(`measure-${side}`, {
         invocationCount: count,
         bindings: [
@@ -243,13 +289,14 @@ ${CONFLATION_PREPARE_WGSL}`,
     }
   }
 
-  const control = words('control', 3);
-  add('initialize-input-certificates', {
-    invocationCount: 1,
-    bindings: [write('control', control)],
-    declarations: header,
-    body: 'control[controlOffset + INPUT_INCOMPLETE] = 0u;'
-  });
+  if (!residentCount) {
+    add('initialize-input-certificates', {
+      invocationCount: 1,
+      bindings: [write('control', control)],
+      declarations: header,
+      body: 'control[controlOffset + INPUT_INCOMPLETE] = 0u;'
+    });
+  }
   for (const side of ['prediction', 'reference'] as const) {
     const status = side === 'prediction' ? props.predictionStatus : props.referenceStatus;
     if (!status) continue;
@@ -275,6 +322,10 @@ ${CONFLATION_PREPARE_WGSL}`,
 
   const parameters = read('parameters', props.parameters, 'f32');
   const conflationStatus = conflationOutput.status;
+  // Every masked span contributes exactly one empty-feature rejection in the reused preparation.
+  const maskedCount = residentCount
+    ? 'PREDICTION_COUNT - control[controlOffset + PREDICTION_LIVE_COUNT]'
+    : '0u';
   // Conflation's complete certificate also covers overlap components. This consumer uses
   // only mutual-best rows and pair measures, both selected before component labelling.
   add('certify-correspondence', {
@@ -288,11 +339,12 @@ ${CONFLATION_PREPARE_WGSL}`,
     ],
     declarations:
       header +
+      livePrediction +
       RECONCILIATION_PARAMETER_CHECK_WGSL +
       IS_FINITE_BITS_WGSL +
       CONFLATION_PARAMETERS_WGSL,
     body: `let globalValid = conflationOverflow[conflationOverflowOffset] == 0u &&
-    conflationInvalid[conflationInvalidOffset] == 0u &&
+    conflationInvalid[conflationInvalidOffset] == ${maskedCount} &&
     conflationUnresolved[conflationUnresolvedOffset] == 0u &&
     control[controlOffset + INPUT_INCOMPLETE] == 0u &&
     (${CONFLATION_PARAMETER_CHECK_WGSL}) &&
@@ -307,7 +359,8 @@ ${CONFLATION_PREPARE_WGSL}`,
       zones,
       spatialContext: contributor.spatialContext,
       centers,
-      control
+      control,
+      predictionCapacity: residentCount ? predictionCount : undefined
     });
   if (zoneStage) nodes.push(...zoneStage.nodes);
   const rawZones = zoneStage?.rawZones;
@@ -351,6 +404,7 @@ ${CONFLATION_PREPARE_WGSL}`,
       ],
       declarations:
         header +
+        livePrediction +
         RECONCILIATION_THRESHOLDS_WGSL +
         RECONCILIATION_CLASSIFICATION_WGSL +
         `
@@ -365,7 +419,7 @@ fn zoneForRow(row: u32) -> u32 {
   return NO_ROW;
 }
 `,
-      body: RECONCILIATION_CLASSIFY_WGSL
+      body: getReconciliationClassifyWGSL(Boolean(residentCount))
     });
   }
 
@@ -427,6 +481,7 @@ fn zoneForRow(row: u32) -> u32 {
   ] as const) {
     if (count === 0) continue;
     const feature = output[side];
+    const residentPrediction = residentCount !== undefined && side === 'prediction';
     add(`publish-${side}`, {
       invocationCount: count,
       bindings: [
@@ -434,13 +489,13 @@ fn zoneForRow(row: u32) -> u32 {
         read('control', control),
         write('matchRows', feature.matchRows),
         write('changeFlags', feature.changeFlags),
-        write('metrics', feature.metrics, 'f32'),
-        write('distances', feature.distances, 'f32'),
+        write('metrics', feature.metrics, residentPrediction ? 'u32' : 'f32'),
+        write('distances', feature.distances, residentPrediction ? 'u32' : 'f32'),
         write('zoneRows', feature.zoneRows),
         write('validity', feature.validity)
       ],
-      declarations: header + `const ROW_BASE: u32 = ${base}u;`,
-      body: RECONCILIATION_PUBLISH_FEATURE_WGSL
+      declarations: header + livePrediction + `const ROW_BASE: u32 = ${base}u;`,
+      body: getReconciliationPublishFeatureWGSL(residentPrediction)
     });
   }
 
@@ -523,10 +578,14 @@ fn zoneForRow(row: u32) -> u32 {
     bindings: [
       read('sourceInvalid', conflationStatus.invalidCount),
       read('sourceApproximation', conflationStatus.approximation),
+      ...(residentCount ? [read('control', control)] : []),
       write('invalidCount', output.status.invalidCount),
       write('approximation', output.status.approximation)
     ],
-    body: `invalidCount[invalidCountOffset] = sourceInvalid[sourceInvalidOffset];
+    declarations: residentCount ? header + livePrediction : undefined,
+    body: `invalidCount[invalidCountOffset] = sourceInvalid[sourceInvalidOffset]${
+      residentCount ? ` - (${maskedCount})` : ''
+    };
   approximation[approximationOffset] = sourceApproximation[sourceApproximationOffset];`
   });
   return nodes;

@@ -91,7 +91,7 @@ it('exposes singular statistic ports and population-specific count ports', () =>
     | 'status';
   expectTypeOf<
     keyof GPURasterFractionalZonalDistributionOutput
-  >().toEqualTypeOf<DistributionColumns>();
+  >().toEqualTypeOf<DistributionColumns | 'zoneStatus'>();
   expectTypeOf<
     keyof CPURasterFractionalZonalDistributionResult
   >().toEqualTypeOf<DistributionColumns>();

@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
-import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {GPU_CROWD_SIMULATION_MAXIMUM_DESTINATION_COUNT} from '../../../src/raster-analysis/crowd-simulation/crowd-simulation-parameters';
 import {
   GPU_CROWD_SIMULATION_MAXIMUM_AGENT_COUNT,
   GPU_CROWD_SIMULATION_MAXIMUM_STEPS,
@@ -24,7 +25,7 @@ export function makeCrowdSimulationProps(
   grid: GPURasterMetadata,
   agentCount: number,
   maximumSteps: number
-): GPUCrowdSimulationProps {
+): GPUCrowdSimulationProps & {navigation: GPURasterBufferBand<'float32'>} {
   const cellCount = grid.width * grid.height;
   return {
     grid,
@@ -71,6 +72,27 @@ const LARGE_GRID: GPURasterMetadata = {
   pixelInterpretation: 'area'
 };
 const ABOVE_STEP_LIMIT = 'one time step above the maximum graph horizon';
+const DESTINATION_GRID: GPURasterMetadata = {...LARGE_GRID, width: 1024};
+
+function makePackedCrowdProps(
+  view: CreateView,
+  grid: GPURasterMetadata,
+  destinationCount: number
+): GPUCrowdSimulationProps {
+  const agentCount = GPU_CROWD_SIMULATION_MAXIMUM_AGENT_COUNT;
+  const props = makeCrowdSimulationProps(view, grid, agentCount, GPU_CROWD_SIMULATION_MAXIMUM_STEPS);
+  const navigationCellCount = grid.width * grid.height * destinationCount;
+  return {
+    ...props,
+    navigation: {
+      kind: 'destination-stack',
+      count: destinationCount,
+      agentDestinationRows: view('uint32', agentCount),
+      values: view('float32', navigationCellCount),
+      validity: view('uint32', navigationCellCount)
+    }
+  };
+}
 
 export const CROWD_SIMULATION_AUDIT_CASES: readonly KernelAuditCase[] = [
   {
@@ -87,6 +109,25 @@ export const CROWD_SIMULATION_AUDIT_CASES: readonly KernelAuditCase[] = [
       const nodes = contributor.getCommandNodes(context.graph);
       if (nodes.length > contributor.estimatedCommandNodeCount) {
         throw new Error('crowd-simulation estimatedCommandNodeCount must cover all declared nodes');
+      }
+      context.graph.add(nodes);
+    }
+  },
+  {
+    exportName: 'GPUCrowdSimulation',
+    name: 'maximum destination count and aggregate navigation cells, with both validity masks',
+    build(context) {
+      const contributor = context.construct(
+        GPUCrowdSimulation,
+        makePackedCrowdProps(
+          context.view,
+          DESTINATION_GRID,
+          GPU_CROWD_SIMULATION_MAXIMUM_DESTINATION_COUNT
+        )
+      );
+      const nodes = contributor.getCommandNodes(context.graph);
+      if (nodes.length > contributor.estimatedCommandNodeCount) {
+        throw new Error('crowd-simulation estimatedCommandNodeCount must cover packed destinations');
       }
       context.graph.add(nodes);
     }

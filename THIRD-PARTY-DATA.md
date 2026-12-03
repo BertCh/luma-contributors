@@ -135,6 +135,15 @@ the four live-only rasters have a manifest and no data files). Each directory ha
 `manifest.json` carrying the same `license` and `attribution` strings as this table. Build
 scripts and per-dataset READMEs are in `examples/deck/spatial-analysis-showcase/scripts/data/<id>/`.
 
+The showcase prepares `bixi-flows` from the pinned BIXI Montréal 2024 trip-history archive with
+`yarn fetch-data --refresh bixi-flows`. The static showcase distributes the August 2024 station
+and directed-trip aggregates with the attributed manifest. The provider ZIP downloaded during
+preparation is temporary. A small attributed extract stays in
+[`test/data/showcase/bixi-flows/`](test/data/showcase/bixi-flows/README.md). Credit BIXI Montréal
+open data, trip history 2024. The separately listed `poopdeck-bixi-rides` dataset carries its own
+terms for routed geometry. [BIXI Montréal open data](https://bixi.com/en/open-data/)
+[Montréal trip history terms](https://www.donneesquebec.ca/recherche/dataset/vmtl-bixi-historique-des-deplacements)
+
 | Dataset id | Source | Licence (as recorded) | Attribution text | Redistribution status |
 | --- | --- | --- | --- | --- |
 | ahk-rock-glacier | https://doi.org/10.11588/data/XHYB10 | CC BY 4.0 | Winiwarter, Anders, Zahs, Hämmerle and Höfle (2021), heiDATA, doi:10.11588/data/XHYB10; sample via 3DGeo Heidelberg py4dgeo-test-data (CC BY 4.0) | Attribution required; redistribution permitted |

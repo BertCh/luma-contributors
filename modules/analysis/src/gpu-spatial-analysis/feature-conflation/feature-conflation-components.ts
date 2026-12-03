@@ -53,6 +53,7 @@ export function getConflationComponentNodes<Parameters>(
     labels: GraphDataView<'uint32'>;
     iterationCount: GraphDataView<'uint32'>;
     maximumIterations: number;
+    componentActivity?: GraphDataView<'uint32'>;
   }
 ): GPUCommandNode<Parameters>[] {
   const {
@@ -64,7 +65,8 @@ export function getConflationComponentNodes<Parameters>(
     scores,
     labels,
     iterationCount,
-    maximumIterations
+    maximumIterations,
+    componentActivity
   } = props;
   const vertexCount = labels.length;
   const leftCount = leftOffsets.length;
@@ -119,8 +121,17 @@ export function getConflationComponentNodes<Parameters>(
       id: `${id}-arm-components`,
       operation: FEATURE_CONFLATION_ID,
       invocationCount: 1,
-      bindings: [gate.binding],
-      body: gate.armWGSL
+      bindings: [
+        gate.binding,
+        ...(componentActivity ? [read('componentActivity', componentActivity)] : [])
+      ],
+      // Initialize every dispatch word, including on the first inactive submission.
+      body: componentActivity
+        ? `${gate.armWGSL}
+  if (componentActivity[componentActivityOffset] == 0u) {
+    ${gate.disarmWGSL}
+  }`
+        : gate.armWGSL
     })
   ];
   const solverId = `${id}-weak-components`;

@@ -22,6 +22,7 @@ import {
   validateFiniteNumber,
   validateCapacity,
   validateCommandNodeBudget,
+  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -31,6 +32,8 @@ import {
 import {
   getRasterBandViews,
   getRasterBufferBandNodes,
+  snapshotRasterBand,
+  snapshotRasterGrid,
   validateParameterTarget,
   validateRasterBandBelongsToGraph,
   validateRasterGrid,
@@ -44,18 +47,31 @@ import {
   writeRasterGridPrefix
 } from './raster-grid-utils';
 import {
-  createRasterIterationFinalizeNode,
-  createRasterIterationState,
-  getRasterIterationCondition,
-  type RasterIterationState,
+  createIterationFinalizeNode,
+  createIterationState,
+  getIterationCondition,
+  ITERATION_GATE_INTERVAL,
+  ITERATION_GATE_WORKGROUP_SIZE,
+  validateIterationBudget,
+  type IterationState
+} from '../../analysis-core/kernels/iteration-gate/index';
+import {
   createRasterTiledRelaxation,
   createRasterTiledRelaxationNodes,
   getGPURasterRelaxationContinuationStateLength,
   getRasterRelaxationTileWGSL,
-  RASTER_RELAXATION_TILE_SIZE,
-  RASTER_GATE_INTERVAL,
-  validateRasterIterations
+  RASTER_RELAXATION_TILE_SIZE
 } from './raster-relaxation';
+import {createCostDistanceRepairNodes} from './cost-distance-repair-nodes';
+import {
+  validateCostDistanceRepair,
+  type GPUCostDistanceRepair
+} from './cost-distance-repair-parameters';
+import {getGraphViewBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {GET_QUIET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
@@ -78,6 +94,9 @@ const GATE_SLOT_BYTE_STRIDE = 256;
 const MAXIMUM_SWEEP_AFTER_ITERATION = 0xffffffff;
 /** Covers band canonicalization, reset/publication, seed, optional bands/histogram and tie setup. */
 const FIXED_COMMAND_NODE_ALLOWANCE = 64;
+/** Covers repair's invalidation reset, seed, slot table, and warm initialization. */
+const REPAIR_COMMAND_NODE_ALLOWANCE = 5;
+const STATUS_FIELDS = ['converged', 'iterationCount', 'iterationLimitReached'] as const;
 
 /** Number of float32 values read from {@link GPUCostDistanceProps.parameters}. */
 export const GPU_COST_DISTANCE_PARAMETER_LENGTH = 8;
@@ -190,6 +209,7 @@ export type GPUCostDistanceOutput = {
    * even when final costs are identical. Adds one store per improved cell; omit it in production.
    * With continuation, stamps use cumulative rounds and persist until a restart. Import this
    * output from a caller-owned buffer, like the other continuation state, so it survives submissions.
+   * With repair, labels reused without a decrease also have stamp 0.
    */
   settledAt?: GraphDataView<'uint32'>;
   /**
@@ -199,11 +219,11 @@ export type GPUCostDistanceOutput = {
    * when an iteration budget ran out first (see that constant), so a truncated run never
    * produces a link that reads as a source or a path that looks complete.
    *
-   * Cycle-safe across zero-cost plateaus: a cell links to its smallest-direction strictly cheaper
-   * tight neighbor when one exists; otherwise (it was reached only across zero-cost edges) to the
-   * smallest-direction equal-cost zero-cost neighbor exactly one tie level closer to a strict entry
-   * or a source. Cost never increases along links and the level strictly decreases at equal cost, so
-   * following links always reaches a source. The tie phase runs only when this view is requested.
+   * A tight move from a lower-cost neighbor takes precedence over a source root. Both full runs
+   * and repairs use the same float32 tightness tolerance. A cell reached only across equal-cost
+   * edges links to the smallest-direction neighbor whose move rounds to the same cost and whose
+   * tie level is one lower. Following links always reaches a source. The tie phase runs only
+   * when this view is requested.
    */
   backLinks?: GraphDataView<'uint32'>;
   /**
@@ -228,7 +248,7 @@ export type GPUCostDistanceOutput = {
  * Compile-time: `grid` size, `cellSizeMode`, `maximumIterations`, the capacity of `sources`, the
  * friction band's format and calibration, and which optional views exist. Per-frame: the contents
  * of `friction`, `parameters` (cell size, latitude edges, `costLimit`), `sources`, `sourceCosts`,
- * `sourceCount`, `sourceMask`, and `costBreaks`.
+ * `sourceCount`, `sourceMask`, `costBreaks`, and the packed `repair` views, if present.
  */
 export type GPUCostDistanceProps = {
   /** Prefix for generated node and transient IDs. Defaults to `'cost-distance'`. */
@@ -285,6 +305,20 @@ export type GPUCostDistanceProps = {
    */
   continuation?: GPUCostDistanceContinuation;
   /**
+   * Opt-in repair after a local friction or validity edit. Supply a certifiably converged previous
+   * field computed with the same grid, `cellSizeMode`, device, source inputs and cost settings. The
+   * edit rectangle must contain all changes to effective friction, including calibration changes.
+   * Prior costs and status must be separate from destinations. Repair reuses eligible labels and
+   * runs the regular back-link and band stages on the repaired field. To carry costs and their
+   * certificate across submissions, import persistent caller-owned buffers for both views.
+   * The invalidation pass has its own `maximumIterations` rounds. If it exhausts them or the
+   * supplied certificate or bounds preclude reuse, the cost pass starts from scratch. Reuse
+   * requires positive finite cell sizes.
+   * Geographic reuse requires both latitude edges within ±89.95° so horizontal steps remain
+   * nonnegative in float32. Mutually exclusive with `continuation`.
+   */
+  repair?: GPUCostDistanceRepair;
+  /**
    * Iteration index at which relaxation switches from plain tiled passes to a cycle of tiled and
    * directional tile sweeps (right, left, down, up). Compile-time. Defaults to 96. Plain tiled
    * passes move a front one 16x16 tile per iteration; a sweep pass carries it along a whole row or
@@ -320,7 +354,8 @@ export type GPUCostDistanceProps = {
  * workgroup memory, and a GPU-written indirect dispatch switches the remaining unrolled
  * iterations off once nothing changes, so nothing is read back. Diagonal moves are allowed
  * whenever both endpoints are passable (no corner-cutting restriction). Every encoding recomputes
- * from scratch, unless `continuation` resumes an unconverged run. Zero-friction plateau cells share their cost with the source; their back-links
+ * from scratch, unless `continuation` resumes an unconverged run or `repair` reuses a converged
+ * field after a local edit. Zero-friction plateau cells share their cost with the source; their back-links
  * still walk to the source (see `backLinks`).
  *
  * Non-goals: anisotropic or vertical-factor costs (slope-dependent, Tobler hiking), knight's-move
@@ -338,15 +373,65 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
   readonly maximumTieIterations: number;
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUCostDistanceProps) {
-    this.id = props.id ?? 'cost-distance';
+  constructor(inputProps: GPUCostDistanceProps) {
+    const {
+      output: suppliedOutput,
+      continuation,
+      repair,
+      ...inputs
+    } = captureConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'friction',
+      'frictionParameters',
+      'parameters',
+      'cellSizeMode',
+      'sources',
+      'sourceCosts',
+      'sourceCount',
+      'sourceMask',
+      'maximumIterations',
+      'continuation',
+      'repair',
+      'sweepAfterIteration',
+      'maximumTieIterations',
+      'costBreaks',
+      'output'
+    ]);
+    const id = inputs.id ?? 'cost-distance';
+    const outputFields = captureConstructionFields(suppliedOutput, [
+      'costs',
+      'settledAt',
+      'backLinks',
+      'bands',
+      'bandCounts',
+      'status'
+    ]);
+    const props: GPUCostDistanceProps = {
+      ...inputs,
+      grid: snapshotRasterGrid(inputs.grid),
+      friction: snapshotRasterBand(inputs.friction),
+      continuation: continuation && captureConstructionFields(continuation, ['state', 'values']),
+      repair:
+        repair &&
+        captureConstructionFields(repair, ['previousCosts', 'previousConverged', 'editBounds']),
+      output: {
+        ...outputFields,
+        status:
+          outputFields.status && captureWritableStatusFields(id, outputFields.status, STATUS_FIELDS)
+      }
+    };
+    this.id = id;
     this.props = props;
     this.maximumIterations =
       props.maximumIterations ??
       (props.continuation ? DEFAULT_CONTINUATION_MAXIMUM_ITERATIONS : DEFAULT_MAXIMUM_ITERATIONS);
-    const {id} = this;
     const {output} = props;
     const cellCount = validateRasterGrid(id, props.grid);
+    if (props.repair) {
+      validateRequirement(id, !props.continuation, 'repair requires continuation to be absent');
+      validateCostDistanceRepair(id, props.repair, cellCount);
+    }
     validateFiniteNumber(id, 'friction.scale', props.friction.scale ?? 1);
     validateFiniteNumber(id, 'friction.offset', props.friction.offset ?? 0);
     new GPURaster({id: `${id} friction`, metadata: props.grid, bands: [props.friction]});
@@ -354,9 +439,9 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
     validateRasterGridAxisAligned(id, props.grid, props.cellSizeMode);
     // The diagonal D8 length is sqrt(cellSizeX^2 + cellSizeY^2), which needs perpendicular axes.
     validateRasterGridOrthogonal(id, props.grid);
-    validateRasterIterations(id, 'maximumIterations', this.maximumIterations);
+    validateIterationBudget(id, 'maximumIterations', this.maximumIterations);
     this.maximumTieIterations = props.maximumTieIterations ?? this.maximumIterations;
-    validateRasterIterations(id, 'maximumTieIterations', this.maximumTieIterations);
+    validateIterationBudget(id, 'maximumTieIterations', this.maximumTieIterations);
     validateCapacity(
       id,
       'sweepAfterIteration',
@@ -367,9 +452,14 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
     this.estimatedCommandNodeCount =
       FIXED_COMMAND_NODE_ALLOWANCE +
       this.maximumIterations +
-      Math.ceil(this.maximumIterations / RASTER_GATE_INTERVAL) +
+      Math.ceil(this.maximumIterations / ITERATION_GATE_INTERVAL) +
+      (props.repair
+        ? REPAIR_COMMAND_NODE_ALLOWANCE +
+          this.maximumIterations +
+          Math.ceil(this.maximumIterations / ITERATION_GATE_INTERVAL)
+        : 0) +
       (output.backLinks
-        ? this.maximumTieIterations + Math.ceil(this.maximumTieIterations / RASTER_GATE_INTERVAL)
+        ? this.maximumTieIterations + Math.ceil(this.maximumTieIterations / ITERATION_GATE_INTERVAL)
         : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     validateRasterParameters(id, props.parameters, GPU_COST_DISTANCE_PARAMETER_LENGTH);
@@ -413,6 +503,19 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
         getGPURasterRelaxationContinuationStateLength(props.grid)
       ) {
         throw new Error(`${id} continuation.state has the wrong length`);
+      }
+      for (const [name, view] of [
+        ['continuation.state', props.continuation.state],
+        ['continuation.values', props.continuation.values],
+        ['output.settledAt', output.settledAt]
+      ] as const) {
+        if (view) {
+          validateRequirement(
+            id,
+            !view.buffer.transient,
+            `${name} must use imported persistent storage with continuation`
+          );
+        }
       }
     }
     const frictionStorage = props.friction.storage;
@@ -469,6 +572,19 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
     if (output.bandCounts && output.bandCounts.length !== props.costBreaks?.length) {
       throw new Error(`${id} output.bandCounts length must equal costBreaks length`);
     }
+    if (props.repair) {
+      for (const [name, view] of [
+        ['repair.previousCosts', props.repair.previousCosts],
+        ['repair.previousConverged', props.repair.previousConverged],
+        ['repair.editBounds', props.repair.editBounds]
+      ] as const) {
+        validateRequirement(
+          id,
+          getGraphViewBufferIdentity(output.costs) !== getGraphViewBufferIdentity(view),
+          `${name} must use a separate buffer from output.costs`
+        );
+      }
+    }
     validateRasterFractionalWritableViews(
       id,
       {
@@ -484,7 +600,10 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
         props.sourceCount,
         props.sourceMask,
         props.costBreaks,
-        props.frictionParameters
+        props.frictionParameters,
+        props.repair?.previousCosts,
+        props.repair?.previousConverged,
+        props.repair?.editBounds
       ],
       [
         {
@@ -530,6 +649,11 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
     const {output} = props;
     const {width, height} = props.grid;
     const cellSizeMode = props.cellSizeMode ?? 'uniform';
+    const repairViews = [
+      props.repair?.previousCosts,
+      props.repair?.previousConverged,
+      props.repair?.editBounds
+    ];
     validateRasterBandBelongsToGraph(id, graph, props.friction, []);
     validateGraphViewsBelongToGraph(id, graph, [
       props.parameters,
@@ -548,7 +672,8 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
       output.status?.iterationCount,
       output.status?.iterationLimitReached,
       props.continuation?.state,
-      props.continuation?.values
+      props.continuation?.values,
+      ...repairViews
     ]);
     const cellCount = width * height;
     const callerViews = [
@@ -569,7 +694,8 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
       output.status?.iterationCount,
       output.status?.iterationLimitReached,
       props.continuation?.state,
-      props.continuation?.values
+      props.continuation?.values,
+      ...repairViews
     ];
     validateGraphChunkBindingRanges(
       graph,
@@ -588,9 +714,9 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
         );
       }
     }
-    // Every row-proportional transient (canonical friction/validity, auxiliary, optional tie
-    // levels/masks and bands) is a scalar word per cell. The remaining planes are tile stamps
-    // and the fixed gate-slot table, checked before band canonicalization declares resources.
+    // Every row-proportional transient (canonical friction/validity, auxiliary, optional repair
+    // markers, tie levels/masks and bands) is a scalar word per cell. The remaining planes are
+    // tile stamps and the fixed gate-slot table, checked before band canonicalization.
     for (const [name, bytes] of [
       ['per-cell scratch', cellCount * 4],
       [
@@ -602,7 +728,7 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
       [
         'gate slots',
         (Math.min(
-          RASTER_GATE_INTERVAL,
+          ITERATION_GATE_INTERVAL,
           Math.max(maximumIterations, output.backLinks ? this.maximumTieIterations : 0)
         ) +
           1) *
@@ -706,26 +832,44 @@ ${GET_QUIET_NAN_WGSL}`,
       false
     );
     const initializeGate = relaxation.continuation?.getRestartGate(0, `${id}-initialize`);
-    nodes.push(
-      ...resetNodes,
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-initialize`,
-        operation: OPERATION,
-        variant: 'initialize',
-        bindings: [
-          {
-            name: 'costs',
-            view: working,
-            type: 'u32',
-            access: 'read_write'
-          }
-        ],
-        invocationCount: cellCount,
-        body: 'costs[costsOffset + index] = 0x7f800000u;',
-        condition: initializeGate?.condition,
-        extraResources: initializeGate?.extraResources
-      })
-    );
+    nodes.push(...resetNodes);
+    if (props.repair) {
+      nodes.push(
+        ...createCostDistanceRepairNodes(graph, {
+          id,
+          operation: OPERATION,
+          width,
+          height,
+          cellSizeMode,
+          maximumIterations,
+          sweepAfterIteration,
+          repair: props.repair,
+          costs: working,
+          tileStamps: relaxation.tileStamps,
+          settings: props.parameters
+        })
+      );
+    } else {
+      nodes.push(
+        createWGSLKernelNode<Parameters>(graph, {
+          id: `${id}-initialize`,
+          operation: OPERATION,
+          variant: 'initialize',
+          bindings: [
+            {
+              name: 'costs',
+              view: working,
+              type: 'u32',
+              access: 'read_write'
+            }
+          ],
+          invocationCount: cellCount,
+          body: 'costs[costsOffset + index] = 0x7f800000u;',
+          condition: initializeGate?.condition,
+          extraResources: initializeGate?.extraResources
+        })
+      );
+    }
     let hasSeedNode = false;
     if ((props.sources?.length ?? 0) > 0 || props.sourceMask) {
       nodes.push(
@@ -771,7 +915,7 @@ fn getRelaxationLimit() -> f32 { return settings[settingsOffset + 4u]; }`
       output.status?.iterationLimitReached
     ) {
       nodes.push(
-        createRasterIterationFinalizeNode<Parameters>(graph, {
+        createIterationFinalizeNode<Parameters>(graph, {
           id: `${id}-finalize`,
           operation: OPERATION,
           state: relaxation.state,
@@ -828,7 +972,7 @@ const UNRESOLVED: u32 = ${GPU_COST_DISTANCE_UNRESOLVED}u;`,
     if (strictDirection != GRID_NONE) {
       link = getD8Code(strictDirection);
     } else {
-      // Reached only across zero-cost edges (or a root source): link to the smallest direction
+      // Reached across equal-cost moves (or a root source): link to the smallest direction
       // one tie level lower. Level 0 without a strict link is a root (link 0). A level the tie
       // relaxation never reached, or one with no neighbor one level lower (a budget cut it
       // short), is unresolved: link 0 would claim a source.
@@ -951,15 +1095,14 @@ const UNRESOLVED: u32 = ${GPU_COST_DISTANCE_UNRESOLVED}u;`,
   private getUnresolvedCostNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>,
     auxiliary: GraphDataView<'float32'>,
-    costState: RasterIterationState<Parameters>
+    costState: IterationState<Parameters>
   ): GPUCommandNode<Parameters>[] {
     const {id, props} = this;
     const {output} = props;
     const cellCount = props.grid.width * props.grid.height;
-    const gate = createRasterIterationState(graph, `${id}-unresolved`, OPERATION, cellCount, id);
-    const {x, y, z} = gate.layout;
-    const {condition, extraResources} = getRasterIterationCondition<Parameters>(
-      gate,
+    const unresolvedState = createIterationState(graph, `${id}-unresolved`, OPERATION, cellCount, id);
+    const {condition, extraResources} = getIterationCondition<Parameters>(
+      unresolvedState,
       `${id}-unresolved-costs`
     );
     return [
@@ -969,13 +1112,12 @@ const UNRESOLVED: u32 = ${GPU_COST_DISTANCE_UNRESOLVED}u;`,
         variant: 'unresolved-arm',
         bindings: [
           {name: 'costStatus', view: costState.status, type: 'u32', access: 'read'},
-          {name: 'dispatch', view: gate.dispatch, type: 'u32', access: 'read_write'}
+          unresolvedState.gate.binding
         ],
         invocationCount: 1,
         body: `let converged = costStatus[costStatusOffset + 3u] != 0u;
-  dispatch[dispatchOffset] = select(${x}u, 0u, converged);
-  dispatch[dispatchOffset + 1u] = ${y}u;
-  dispatch[dispatchOffset + 2u] = ${z}u;`
+  ${unresolvedState.gate.armWGSL}
+  if (converged) { ${unresolvedState.gate.disarmWGSL} }`
       }),
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-unresolved-costs`,
@@ -985,8 +1127,8 @@ const UNRESOLVED: u32 = ${GPU_COST_DISTANCE_UNRESOLVED}u;`,
           {name: 'auxiliary', view: auxiliary, type: 'f32', access: 'read'},
           {name: 'costs', view: output.costs, type: 'u32', access: 'read_write'}
         ],
-        invocationCount: gate.invocationCount,
-        workgroupSize: 256,
+        invocationCount: unresolvedState.invocationCount,
+        workgroupSize: ITERATION_GATE_WORKGROUP_SIZE,
         // Passable cells have a non-NaN auxiliary friction; the quiet NaN is written as bits.
         body: `if ((bitcast<u32>(auxiliary[auxiliaryOffset + index]) & 0x7fffffffu) <= 0x7f800000u) {
     costs[costsOffset + index] = 0x7fc00000u;
@@ -1001,11 +1143,9 @@ const UNRESOLVED: u32 = ${GPU_COST_DISTANCE_UNRESOLVED}u;`,
    * Appends the tie-level phase, the combined finalize node, and returns the tie views read by the
    * back-link kernel.
    *
-   * Phases: `tie-prepare` writes each cell's tight equal-cost neighbor mask (as a float so it can
-   * ride the relaxation's auxiliary raster) and level 0 where a strictly cheaper tight neighbor
-   * exists; `tie-roots` zeroes the level of seeds whose cost survived; a tiled min-relaxation with
-   * the cost phase's sweep schedule then propagates `level + 1` across masked edges. Finally `finalize` reports `converged` only when
-   * both the cost and the tie relaxation reached a fixpoint.
+   * `tie-prepare` writes the equal-cost neighbor masks and assigns level 0 to strict entries.
+   * `tie-roots` assigns level 0 to seeds whose cost survived. Tiled relaxation propagates
+   * `level + 1` across masked edges. `finalize` reports `converged` when both phases settle.
    */
   private getTieNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>,
@@ -1015,7 +1155,7 @@ const UNRESOLVED: u32 = ${GPU_COST_DISTANCE_UNRESOLVED}u;`,
       cellSizeMode: GPURasterCellSizeMode;
       hasSeedNode: boolean;
       sweepAfterIteration: number;
-      costState: RasterIterationState<Parameters>;
+      costState: IterationState<Parameters>;
     }
   ): {levels: GraphDataView<'float32'>; masks: GraphDataView<'float32'>} {
     const {id, props, maximumTieIterations} = this;
@@ -1074,7 +1214,7 @@ ${STRICT_PREDECESSOR_WGSL}`,
       let neighborAuxiliary = auxiliary[auxiliaryOffset + neighbor];
       let neighborCost = costs[costsOffset + neighbor];
       if (isNaNValue(neighborAuxiliary) || !(neighborCost == centerCost)) { continue; }
-      // A tight tie edge adds nothing to the cost, so the sum stays exactly the neighbor cost.
+      // A tight tie edge leaves the f32 sum exactly at the neighbor cost.
       if (neighborCost + getEdgeCost(direction, centerRow, neighborAuxiliary, centerAuxiliary) <= centerCost) {
         mask |= 1u << direction;
       }
@@ -1179,9 +1319,8 @@ fn getRelaxationLimit() -> f32 { return getInfinity(); }`
   }
 
   /**
-   * Builds the seed kernel. In `'costs'` mode it writes initial source costs and marks their tiles;
-   * in `'roots'` mode (`target` is the tie-level raster) it zeroes the tie level of every accepted
-   * seed whose cost survived relaxation, which makes it a root of the back-link forest.
+   * Builds the seed kernel. In `'costs'` mode it writes initial source costs and marks their tiles.
+   * In `'roots'` mode it assigns tie level 0 to every seed whose cost survived relaxation.
    */
   private getSeedNode<Parameters>(
     graph: GPUCommandGraph<Parameters>,
@@ -1283,7 +1422,7 @@ fn seedCell(cell: u32, cost: f32) {
   if (bits >= 0x7f800000u) { return; }
 ${
   mode === 'costs'
-    ? `atomicMin(&costBits[costBitsOffset + cell], bits);
+    ? `${props.repair ? 'if (atomicMin(&costBits[costBitsOffset + cell], bits) <= bits) { return; }' : 'atomicMin(&costBits[costBitsOffset + cell], bits);'}
   atomicMax(&tileStamps[tileStampsOffset + getRelaxationTile(cell)], 1u);`
     : `if (atomicLoad(&costBits[costBitsOffset + cell]) == bits) {
     atomicStore(&levelBits[levelBitsOffset + cell], 0u);

@@ -93,13 +93,30 @@ const SINKHORN_STATUS_FIELDS = [
   'invalidCount',
   'approximation'
 ] as const;
-const CROSS_PLAN_FIELDS = [
+/** @internal */
+export const SINKHORN_CROSS_PLAN_FIELDS = [
   'sourceLogMass',
   'targetLogMass',
   'sourcePotential',
   'targetPotential',
   'epsilon'
 ] as const;
+
+/** Captures the all-or-none cross-plan port group for the direct and named forms. @internal */
+export function captureSinkhornCrossPlan<Value>(
+  id: string,
+  crossPlan: Record<(typeof SINKHORN_CROSS_PLAN_FIELDS)[number], Value> | undefined,
+  destinationDescription: string
+) {
+  validateRequirement(
+    id,
+    crossPlan === undefined || (crossPlan !== null && typeof crossPlan === 'object'),
+    `output.crossPlan must provide five ${destinationDescription}`
+  );
+  return crossPlan === undefined
+    ? undefined
+    : captureConstructionFields(crossPlan, SINKHORN_CROSS_PLAN_FIELDS);
+}
 
 /**
  * Captures the declared destinations shared by the direct and named forms. A requested status
@@ -150,6 +167,28 @@ export function captureSinkhornGrid(grid: GPURasterMetadata): GPURasterMetadata 
     affine: [...fields.affine],
     ...(fields.levelZeroOrigin && {levelZeroOrigin: [...fields.levelZeroOrigin]})
   };
+}
+
+/** @internal */
+export function resolveSinkhornSpatialContext(id: string, spatialContext?: GPUSpatialContext) {
+  return resolveGPUSpatialContext(id, spatialContext, {
+    ...GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
+    measure: 'area'
+  });
+}
+
+/** Validates dimensions before the direct solver or named graph allocates storage. @internal */
+export function validateSinkhornGPUGrid(id: string, grid: GPURasterMetadata): number {
+  const cellCount = validateRasterGrid(id, grid);
+  validateMaximumCount(
+    id,
+    'grid.width and grid.height',
+    Math.max(grid.width, grid.height),
+    GPU_SINKHORN_DIVERGENCE_MAXIMUM_GRID_SIDE
+  );
+  // Masses and counts are summed in float32, exact for integers up to 2^24.
+  validateMaximumCount(id, 'cells', cellCount, REGRESSION_TILE_MAXIMUM_ROW_COUNT);
+  return cellCount;
 }
 
 /** Caller-owned outputs of {@link GPUSinkhornDivergence}. */
@@ -306,40 +345,26 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
       'transportRadius',
       'output'
     ]);
-    const {crossPlan} = captureConstructionFields(fields.output, ['crossPlan']);
-    validateRequirement(
+    const crossPlan = captureSinkhornCrossPlan(
       fields.id ?? 'sinkhorn-divergence',
-      crossPlan === undefined || (crossPlan !== null && typeof crossPlan === 'object'),
-      'output.crossPlan must provide five packed float32 destinations'
+      fields.output.crossPlan,
+      'packed float32 destinations'
     );
     props = {
       ...fields,
       grid: captureSinkhornGrid(fields.grid),
       output: Object.freeze({
         ...captureSinkhornOutput(fields.id ?? 'sinkhorn-divergence', fields.output),
-        ...(crossPlan !== undefined && {
-          crossPlan: captureConstructionFields(crossPlan, CROSS_PLAN_FIELDS)
-        })
+        ...(crossPlan !== undefined && {crossPlan})
       })
     };
     this.id = props.id ?? 'sinkhorn-divergence';
     this.props = props;
     this.output = props.output;
     const {id} = this;
-    this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext, {
-      ...GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
-      measure: 'area'
-    });
-    const cellCount = validateRasterGrid(id, props.grid);
+    this.spatialContext = resolveSinkhornSpatialContext(id, props.spatialContext);
+    const cellCount = validateSinkhornGPUGrid(id, props.grid);
     const {width, height} = props.grid;
-    validateMaximumCount(
-      id,
-      'grid.width and grid.height',
-      Math.max(width, height),
-      GPU_SINKHORN_DIVERGENCE_MAXIMUM_GRID_SIDE
-    );
-    // Masses and counts are summed in float32, exact for integers up to 2^24.
-    validateMaximumCount(id, 'cells', cellCount, REGRESSION_TILE_MAXIMUM_ROW_COUNT);
     this.maximumIterations =
       props.maximumIterations ?? GPU_SINKHORN_DIVERGENCE_DEFAULT_MAXIMUM_ITERATIONS;
     validateCapacity(
@@ -397,7 +422,7 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
     }
     const {crossPlan: crossPlanOutput} = output;
     if (crossPlanOutput) {
-      for (const name of CROSS_PLAN_FIELDS) {
+      for (const name of SINKHORN_CROSS_PLAN_FIELDS) {
         const path = `output.crossPlan.${name}`;
         const view: GraphDataView<'float32'> = crossPlanOutput[name];
         validateSinglePackedView(view, ['float32'], {id, contributor: OPERATION}, path);
@@ -461,7 +486,7 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
       'output.components': output.components,
       'output.marginalError': output.marginalError,
       ...Object.fromEntries(
-        CROSS_PLAN_FIELDS.map(name => [`output.crossPlan.${name}`, output.crossPlan?.[name]])
+        SINKHORN_CROSS_PLAN_FIELDS.map(name => [`output.crossPlan.${name}`, output.crossPlan?.[name]])
       ),
       ...Object.fromEntries(
         Object.entries(output.status ?? {}).map(([name, view]) => [`output.status.${name}`, view])

@@ -7,6 +7,13 @@
 import {deflateSync, crc32} from 'node:zlib';
 import {sampleValueRamp} from './ramp.ts';
 import {getResourceBytesKind} from './format.ts';
+import {
+  createAxisAlignedMapFrame,
+  extractPlacedRaster,
+  type LensMapFrame,
+  type MapKeySpace,
+  type RasterMapGeometry
+} from './raster-map-placement.ts';
 import type {
   LensMap,
   LensNodeKind,
@@ -67,12 +74,7 @@ type RecordCapture = {
   components?: number;
   meaning?: string;
   values: ArrayLike<number>;
-  geometry?: {
-    kind: string;
-    shape?: readonly [number, number];
-    origin?: readonly [number, number];
-    cellSize?: number;
-    rowDirection?: string;
+  geometry?: RasterMapGeometry & {
     offsetsCapture?: string;
     valuesCapture?: string;
     countCapture?: string;
@@ -83,7 +85,7 @@ export type LensRecordLike = {
   executionId?: string;
   adapter?: {backend?: string; description?: string};
   graphs: readonly RecordGraph[];
-  axes?: {keySpaces: readonly {id: string; size?: number}[]};
+  axes?: {keySpaces: readonly MapKeySpace[]};
   choices?: readonly {name: string; label?: string; value?: unknown; unit?: string}[];
   refs?: {formulas?: readonly {id: string; ascii?: string}[]};
   captures?: {runId: string; executionId?: string; snapshots: readonly RecordCapture[]};
@@ -98,7 +100,6 @@ export type LensRecordLike = {
 };
 
 const MAXIMUM_NODES = 30;
-const MAXIMUM_RASTER_CELLS = 2000;
 const MAXIMUM_POINTS = 1200;
 const MAXIMUM_SERIES_VALUES = 200;
 const MAXIMUM_ROUND_VALUES = 512;
@@ -527,42 +528,30 @@ function summarizeLargest(
 function extractMap(
   scenarioId: string,
   snapshots: readonly RecordCapture[],
-  keySpaces: readonly {id: string; size?: number}[] = [],
+  keySpaces: readonly MapKeySpace[] = [],
   graphs: readonly RecordGraph[] = []
 ): {map?: LensMap} {
   const byName = new Map(snapshots.map(capture => [capture.name, capture]));
   const byId = new Map(snapshots.map(capture => [capture.id, capture]));
   const geometric = snapshots.filter(capture => capture.geometry);
-  const outputRaster = geometric.find(
-    capture => capture.geometry?.kind === 'raster' && capture.role === 'output'
-  );
-  const anyRaster = outputRaster ?? geometric.find(capture => capture.geometry?.kind === 'raster');
-
-  let frame: Frame | undefined;
-  let raster: LensRaster | undefined;
-  if (anyRaster?.geometry?.shape && anyRaster.geometry.origin && anyRaster.geometry.cellSize) {
-    const [width, height] = anyRaster.geometry.shape;
-    const cellSize = anyRaster.geometry.cellSize;
-    const origin = anyRaster.geometry.origin;
-    const north = anyRaster.geometry.rowDirection === 'north';
-    frame = {
-      minimumX: origin[0],
-      maximumX: origin[0] + width * cellSize,
-      minimumY: north ? origin[1] : origin[1] - height * cellSize,
-      maximumY: north ? origin[1] + height * cellSize : origin[1],
-      flipY: true
-    };
-    raster = makeRaster(anyRaster, width, height, north);
-  }
+  const placedRaster = extractPlacedRaster(geometric, keySpaces);
+  const raster = placedRaster ? makeRaster(placedRaster) : undefined;
 
   const layers: LensPointLayer[] = [];
-  const pointSources: {capture: RecordCapture; values?: RecordCapture}[] = [];
+  const pointSources: {
+    capture: RecordCapture;
+    values?: RecordCapture;
+    project?: LensMapFrame['project'];
+  }[] = [];
   for (const capture of geometric) {
     const kind = capture.geometry?.kind;
     if (kind === 'points' && capture.role !== 'context') {
+      const project = placedRaster?.projectOverlay(capture);
+      if (placedRaster && !project) continue;
       const valuesCapture = capture.geometry?.valuesCapture;
       pointSources.push({
         capture,
+        project,
         values: valuesCapture ? (byName.get(valuesCapture) ?? byId.get(valuesCapture)) : undefined
       });
     }
@@ -572,11 +561,17 @@ function extractMap(
     geometric.find(
       capture => capture.geometry?.kind === 'single-ring-polygons' && capture.role === 'output'
     ) ?? geometric.find(capture => capture.geometry?.kind === 'single-ring-polygons');
-  const polygonLayer = polygonOutput
+  const polygonProject = polygonOutput ? placedRaster?.projectOverlay(polygonOutput) : undefined;
+  const polygonLayer = polygonOutput && (!placedRaster || polygonProject)
     ? makePolygonCentroidLayer(polygonOutput, byName, byId)
     : undefined;
 
-  const allPoints: {name: string; xy: number[]; values?: number[]}[] = [];
+  const allPoints: {
+    name: string;
+    xy: number[];
+    values?: number[];
+    project?: LensMapFrame['project'];
+  }[] = [];
   for (const source of pointSources.slice(0, 3)) {
     const first = getCaptureFirstKey(source.capture);
     let rows = Math.floor(source.capture.values.length / (source.capture.components ?? 2));
@@ -615,6 +610,7 @@ function extractMap(
     const valueStart = source.values ? first - getCaptureFirstKey(source.values) : -1;
     allPoints.push({
       name: source.capture.name,
+      project: source.project,
       xy: toArray(source.capture.values).slice(0, rows * 2),
       values:
         source.values && valueStart >= 0
@@ -622,17 +618,18 @@ function extractMap(
           : undefined
     });
   }
-  if (polygonLayer) allPoints.push(polygonLayer);
+  if (polygonLayer) allPoints.push({...polygonLayer, project: polygonProject});
   if (!raster && allPoints.length === 0) return {};
 
-  if (!frame) frame = fitFrame(allPoints.map(entry => entry.xy));
-  for (const entry of allPoints) layers.push(makePointLayer(entry, frame));
-  const frameWidth = frame.maximumX - frame.minimumX;
-  const frameHeight = frame.maximumY - frame.minimumY;
+  const frame = placedRaster?.frame ?? fitFrame(allPoints.map(entry => entry.xy));
+  for (const entry of allPoints) layers.push(makePointLayer(entry, entry.project ?? frame.project));
+  const worldAspectRatio = placedRaster?.worldAspectRatio ?? 0;
   return {
     map: {
       title: raster ? raster.name : (layers[0]?.name ?? scenarioId),
-      aspectRatio: Math.min(2, Math.max(0.5, frameWidth / frameHeight || 1)),
+      aspectRatio: Number.isFinite(worldAspectRatio) && worldAspectRatio > 0
+        ? worldAspectRatio
+        : Math.min(2, Math.max(0.5, frame.width / frame.height || 1)),
       ...(raster ? {raster} : {}),
       layers
     }
@@ -643,15 +640,7 @@ function getCaptureFirstKey(capture: RecordCapture): number {
   return Number(capture.meaning?.match(/(?:^|\s)first:(\d+)(?=\s|$)/)?.[1] ?? 0);
 }
 
-type Frame = {
-  minimumX: number;
-  maximumX: number;
-  minimumY: number;
-  maximumY: number;
-  flipY: boolean;
-};
-
-function fitFrame(lists: readonly number[][]): Frame {
+function fitFrame(lists: readonly number[][]): LensMapFrame {
   let minimumX = Infinity;
   let maximumX = -Infinity;
   let minimumY = Infinity;
@@ -667,32 +656,29 @@ function fitFrame(lists: readonly number[][]): Frame {
       maximumY = Math.max(maximumY, y);
     }
   }
-  if (!Number.isFinite(minimumX))
-    return {minimumX: 0, maximumX: 1, minimumY: 0, maximumY: 1, flipY: true};
+  if (!Number.isFinite(minimumX)) return createAxisAlignedMapFrame(0, 1, 0, 1);
   const padX = (maximumX - minimumX) * 0.03 || 1;
   const padY = (maximumY - minimumY) * 0.03 || 1;
-  return {
-    minimumX: minimumX - padX,
-    maximumX: maximumX + padX,
-    minimumY: minimumY - padY,
-    maximumY: maximumY + padY,
-    flipY: true
-  };
+  return createAxisAlignedMapFrame(
+    minimumX - padX,
+    maximumX + padX,
+    minimumY - padY,
+    maximumY + padY
+  );
 }
 
 function makePointLayer(
   entry: {name: string; xy: number[]; values?: number[]},
-  frame: Frame
+  project: LensMapFrame['project']
 ): LensPointLayer {
   const count = Math.floor(entry.xy.length / 2);
   const stride = Math.max(1, Math.ceil(count / MAXIMUM_POINTS));
   const positions: number[] = [];
   const picked: number[] = [];
   for (let index = 0; index < count; index += stride) {
-    const x = (entry.xy[index * 2] - frame.minimumX) / (frame.maximumX - frame.minimumX);
-    const y = (entry.xy[index * 2 + 1] - frame.minimumY) / (frame.maximumY - frame.minimumY);
+    const [x, y] = project(entry.xy[index * 2], entry.xy[index * 2 + 1]);
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    positions.push(round(x, 4), round(frame.flipY ? 1 - y : y, 4));
+    positions.push(round(x, 4), round(y, 4));
     if (entry.values && entry.values.length === count) picked.push(entry.values[index]);
   }
   if (picked.length === 0) return {name: entry.name, positions};
@@ -749,45 +735,29 @@ function lookup(
   return key === undefined ? undefined : (byName.get(key) ?? byId.get(key));
 }
 
-function makeRaster(
-  capture: RecordCapture,
-  width: number,
-  height: number,
-  flipRows: boolean
-): LensRaster {
-  const source = toArray(capture.values);
-  const factor = Math.max(1, Math.ceil(Math.sqrt((width * height) / MAXIMUM_RASTER_CELLS)));
-  const outWidth = Math.ceil(width / factor);
-  const outHeight = Math.ceil(height / factor);
-  const cells = new Float64Array(outWidth * outHeight);
-  const counts = new Float64Array(outWidth * outHeight);
-  for (let row = 0; row < height; row++) {
-    const sourceRow = flipRows ? height - 1 - row : row;
-    for (let column = 0; column < width; column++) {
-      const value = source[sourceRow * width + column];
-      if (!Number.isFinite(value)) continue;
-      const target = Math.floor(row / factor) * outWidth + Math.floor(column / factor);
-      cells[target] += value;
-      counts[target] += 1;
-    }
-  }
-  const means = Array.from(cells, (total, index) => (counts[index] ? total / counts[index] : 0));
-  const sorted = means.filter(Number.isFinite).sort((a, b) => a - b);
-  const minimum = sorted[Math.floor(sorted.length * 0.01)] ?? 0;
-  const maximum = sorted[Math.floor(sorted.length * 0.99)] ?? 1;
-  const range = maximum - minimum || 1;
-  const bytes = new Uint8Array(means.length);
-  means.forEach((value, index) => {
-    bytes[index] = Math.round(255 * Math.min(1, Math.max(0, (value - minimum) / range)));
-  });
+function makeRaster({
+  capture,
+  width,
+  height,
+  minimum,
+  maximum,
+  bytes
+}: {
+  capture: RecordCapture;
+  width: number;
+  height: number;
+  minimum: number;
+  maximum: number;
+  bytes: Uint8Array;
+}): LensRaster {
   return {
     name: capture.name,
-    width: outWidth,
-    height: outHeight,
+    width,
+    height,
     grid: Buffer.from(bytes).toString('base64'),
     min: round(minimum, 6),
     max: round(maximum, 6),
-    png: `data:image/png;base64,${encodeColoredPng(bytes, outWidth, outHeight)}`
+    png: `data:image/png;base64,${encodeColoredPng(bytes, width, height)}`
   };
 }
 

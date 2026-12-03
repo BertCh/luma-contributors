@@ -13,6 +13,7 @@ import {
   validateGraphViewsBelongToGraph,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {
   createWGSLKernelNode,
   getWGSLKernelBinding
@@ -32,12 +33,22 @@ export function createMultiviewDepthNodes<Parameters>(
   resolved: ReturnType<typeof resolveMultiviewDepthProps>,
   observe?: (stage: string, view: GraphDataView<'float32'>) => readonly GPUCommandNode<Parameters>[]
 ): readonly GPUCommandNode<Parameters>[] {
-  const {id, device, views, layout, buffers, plan} = resolved;
+  const {id, device, views, layout, buffers, plan, cameraPoses} = resolved;
   validateRequirement(id, graph.device === device, 'device must match the target graph device');
   validateGraphChunkBindingRanges(graph, id, views);
   validateGraphViewsBelongToGraph(id, graph, buffers);
 
   const storage = new Map<string, GraphDataView>();
+  const nodes: GPUCommandNode<Parameters>[] = [];
+  if (cameraPoses) {
+    const upload = createSpatialStatisticsParameterNodes(
+      graph,
+      `${id}-camera-pose-encoding`,
+      cameraPoses
+    );
+    storage.set('cameraPoseParameters', upload.parameters);
+    nodes.push(...upload.nodes);
+  }
   for (const [name, view] of Object.entries(views)) {
     if (view) storage.set(name, view);
   }
@@ -60,7 +71,6 @@ export function createMultiviewDepthNodes<Parameters>(
   const floats = (name: string) => resolve(name) as GraphDataView<'float32'>;
   const complete = resolve('stageComplete') as GraphDataView<'uint32'>;
   const invalid = resolve('invalid');
-  const nodes: GPUCommandNode<Parameters>[] = [];
   const captureNames = new Map(
     [...plan.captures].map(([stage, destination]) => [destination, stage])
   );

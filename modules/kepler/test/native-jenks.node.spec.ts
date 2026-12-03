@@ -15,6 +15,7 @@ import {
   type NativeJenksThresholds
 } from '../../../examples/deck/kepler-compute/src/native-style-plan';
 import {computeNativeJenksBreaks} from '../../../examples/deck/kepler-compute/src/native-jenks-breaks';
+import {computeJenksBreaksInWorker} from '../../../examples/deck/kepler-compute/src/native-jenks-worker-client';
 import {
   readNativeJenksThresholds,
   type NativeJenksReadProps
@@ -284,6 +285,96 @@ test('Jenks respects validity and mask and equals native across chunks', async (
   expect(result.values).toEqual(expected);
 });
 
+test('Jenks skips physical padding and aligns validity and mask chunks by logical row', async () => {
+  const firstBuffer = device.createBuffer({data: Float32Array.of(0, 50_000, 1)});
+  const secondBuffer = device.createBuffer({data: Float32Array.of(99_999, 100)});
+  const firstRead = vi.spyOn(firstBuffer, 'readAsync');
+  const values = new GPUVector({
+    type: 'data',
+    name: 'strided-values',
+    format: 'float32',
+    ownsData: true,
+    data: [
+      new GPUData({
+        format: 'float32',
+        buffer: firstBuffer,
+        length: 2,
+        byteStride: 8,
+        ownsBuffer: true
+      }),
+      new GPUData({
+        format: 'float32',
+        buffer: secondBuffer,
+        length: 1,
+        byteOffset: 4,
+        ownsBuffer: true
+      })
+    ]
+  });
+  vectors.push(values);
+  const computeBreaks = vi.fn(async (packed: Float32Array, classCount: number) =>
+    runNativeJenks(packed, classCount)
+  );
+  const validity = makeVector('validity', 'uint32', [[1, 1, 1]]);
+  const mask = makeVector('mask', 'uint32', [[1, 0, 1]]);
+  const strided = await readNativeJenksThresholds(
+    readProps([], {values, classCount: 2, validity, mask, computeBreaks})
+  );
+  expect(firstRead).toHaveBeenCalledExactlyOnceWith(0, 12);
+  expect(computeBreaks).toHaveBeenLastCalledWith(Float32Array.of(0, 100), 2);
+  expect(strided.values).toEqual([100]);
+
+  const reChunked = await readNativeJenksThresholds(
+    readProps([], {
+      values,
+      classCount: 2,
+      validity: makeVector('validity-split', 'uint32', [[1, 0], [1]]),
+      mask: makeVector('mask-split', 'uint32', [[1], [], [0, 1]]),
+      computeBreaks
+    })
+  );
+  expect(computeBreaks).toHaveBeenLastCalledWith(Float32Array.of(0, 100), 2);
+  expect(reChunked.values).toEqual([100]);
+});
+
+test('Jenks refuses a mask that does not cover all logical source rows', async () => {
+  const computeBreaks = vi.fn();
+  await expect(
+    readNativeJenksThresholds(
+      readProps([[0, 1], [100]], {
+        classCount: 2,
+        mask: makeVector('short-mask', 'uint32', [[1, 0]]),
+        computeBreaks
+      })
+    )
+  ).rejects.toThrow('native-jenks mask must cover exactly 3 logical rows');
+  expect(computeBreaks).not.toHaveBeenCalled();
+});
+
+test('Jenks refuses a physical stride that overlaps a Float32 payload', async () => {
+  const values = new GPUVector({
+    type: 'data',
+    name: 'overlapping-values',
+    format: 'float32',
+    ownsData: true,
+    data: [
+      new GPUData({
+        format: 'float32',
+        length: 2,
+        byteStride: 2,
+        buffer: device.createBuffer({data: Float32Array.of(1, 2)}),
+        ownsBuffer: true
+      })
+    ]
+  });
+  vectors.push(values);
+  const reserveMemory = vi.fn();
+  await expect(readNativeJenksThresholds(readProps([], {values, reserveMemory}))).rejects.toThrow(
+    'native-jenks values byte layouts require nonnegative safe offsets and a safe stride of at least 4 bytes'
+  );
+  expect(reserveMemory).not.toHaveBeenCalled();
+});
+
 test('Jenks has no row cap and equals native above 262,144 rows, masked and with non-finite values', async () => {
   const total = 262144 + 50000;
   const values = Array.from({length: total}, (_, index) => {
@@ -353,4 +444,26 @@ test('pure Jenks core wraps native results and errors for the worker', () => {
       throw new Error('boom');
     })
   ).toEqual({error: 'boom'});
+});
+
+test('native worker fallback preserves the pinned repeated thresholds and seeded result', async () => {
+  vi.stubGlobal('Worker', undefined);
+  try {
+    const fixtures = [
+      {values: Float32Array.of(1, 2, 2), classCount: 4, expected: [2, 2, 2]},
+      {
+        values: Float32Array.from({length: 20}, (_, row) => row),
+        classCount: 5,
+        expected: [4, 8, 11, 16]
+      }
+    ];
+    for (const {values, classCount, expected} of fixtures) {
+      expect(runNativeJenks(values, classCount)).toEqual(expected);
+      await expect(
+        computeJenksBreaksInWorker({values, classCount}, async () => runNativeJenks)
+      ).resolves.toEqual(expected);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

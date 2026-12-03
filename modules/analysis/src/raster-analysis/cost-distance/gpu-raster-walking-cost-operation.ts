@@ -4,11 +4,14 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {validateRasterCellSizeMode} from '../../analysis-core/contracts/raster-grid';
+import {validateRasterGridAxisAligned} from '../raster-band-utils';
 import {
   snapshotRasterGrid,
   snapshotRasterWalkingModel
 } from '../raster-grid/raster-construction-snapshot';
 import {GPURasterWalkingCost, type GPURasterWalkingCostProps} from '../gpu-raster-walking-cost';
+import {validateRasterWalkingCostAffine} from './walking-cost-affine';
 import {
   resolveRasterOperationBand,
   snapshotRasterOperationBand,
@@ -70,6 +73,9 @@ export class GPURasterWalkingCostOperation extends GPUContributorOperation {
       })
     });
     const id = props.id ?? 'raster-walking-cost';
+    validateRasterCellSizeMode(id, props.cellSizeMode);
+    validateRasterGridAxisAligned(id, props.grid, props.cellSizeMode);
+    validateRasterWalkingCostAffine(id, props.grid);
     validateRasterOperationOutputNames(
       id,
       {

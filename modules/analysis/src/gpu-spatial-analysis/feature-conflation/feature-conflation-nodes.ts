@@ -63,7 +63,8 @@ export function getFeatureConflationNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   contributor: GPUFeatureConflation,
   leafCapacity: number,
-  featureStride: number
+  featureStride: number,
+  componentActivity?: GraphDataView<'uint32'>
 ): GPUCommandNode<Parameters>[] {
   const {
     id,
@@ -377,7 +378,8 @@ fn publishUnresolved(row: u32) {
         scores: output.scores,
         labels,
         iterationCount,
-        maximumIterations
+        maximumIterations,
+        componentActivity
       })
     );
   }

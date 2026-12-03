@@ -38,13 +38,13 @@ computed both by NetworkX and by two `GPUNetworkReachability` runs.
 
 ## `GPUNetworkTravelTimePercentiles`
 
-Travel-time percentiles over a departure window, the analogue of r5r `time_window`. The window is
-`window = [first departure, step]` with `departureCount <= 60`. Each departure runs a FIFO routing
-solve on the restriction automaton. The percentile kernel reads each vertex's minimum elapsed
-label over its states directly. It sorts the travel times per vertex and selects the value of
-rank `ceil(p / 100 * n)` for the `p`-th percentile (nearest rank).
-A departure that cannot reach the vertex counts as `+Infinity`. `output.reachedCounts` and
-`output.status` (`[valid, converged]` per departure) say how complete the numbers are.
+Travel-time percentiles over a regular departure window, the analogue of r5r `time_window`.
+Each departure solves the same expanded-state network using FIFO costs or a
+[prepared schedule](#prepared-schedules). The percentile pass takes the earliest reachable
+travel time over each vertex's states and selects rank `ceil(p / 100 * n)` across the `n`
+departures for the `p`-th percentile (nearest rank). Unreachable and invalid departures count
+as `+Infinity`. Optional `output.reachedCounts` has one count per vertex, and `output.status`
+has a packed `[valid, converged]` pair per departure.
 
 CPU and GPU ranks use the same exact nearest-rank host calculation for the shortest round-trip
 decimal `String(p)`, without an epsilon. Thus 99.9% of 1,000 CPU departures selects rank 999;
@@ -57,7 +57,8 @@ later changes to the caller's percentile array do not change that computation. E
 slot must contain a finite number in `(0, 100]`; sparse lists are rejected with a named error.
 Declared properties are read by name, so inherited getters (including a zero routing budget)
 have the same meaning as own properties. Caller-owned GPU views retain their identities.
-Both backends honor `maximumRelaxations` for each departure (default: the number of states).
+For FIFO costs, both backends honor `maximumRelaxations` per departure. For prepared schedules,
+use `schedule.maximumIterations`. Both default to the number of states.
 At zero budget, the routing incumbent reaches only the origin and leaves other travel times at
 `+Infinity`, with `[valid, converged] = [1, 0]` per departure. When `output.status` is requested,
 percentile aggregates of those incumbents remain available; inspect every departure certificate
@@ -78,18 +79,51 @@ These are per-window/per-departure limits, not total work across independent win
 drops those GPU dimension caps, including the departure and percentile caps, while an explicit
 `maximumRelaxations` still bounds each departure's sweeps.
 
-Each departure declares one cooperative elapsed-time solve with one 64-lane workgroup. It commits
-transitions in input order with a barrier per transition. Including window preparation and final
-percentile publication, a window declares `2 + departureCount` nodes. Three departures declare five nodes.
-`estimatedCommandNodeCount` matches this declaration; it is not an execution-time or
-dispatch-completion certificate. Arbitrary departure lists are not supported. This describes the
-implementation; fresh GPU qualification is pending.
+Each departure declares one solve on a cooperative 64-lane workgroup. It commits transitions
+in input order with a barrier per transition. Including window preparation and final percentile
+publication, a window declares `2 + departureCount` nodes. Three departures declare five nodes.
+`estimatedCommandNodeCount` reports the number of nodes declared. Departures are generated
+from the first departure and a signed step.
 
 Reached counts include only finite elapsed labels; a disconnected vertex keeps an infinite
 travel time and receives no reached departure. Finiteness is classified from float32 exponent bits.
 
 Verified against a binary64 FIFO Dijkstra with affine arrival `t + base + slope * t` (NetworkX has
 no time-dependent routing), and, for slope 0, against NetworkX distances.
+
+### Prepared schedules
+
+Pass `schedule: {kind, temporalContext, maximumIterations?}` to `GPUNetworkTravelTimePercentiles`,
+`GPUNetworkTravelTimePercentilesOperation`, `CPUNetworkTravelTimePercentilesOperation`, or
+`computeNetworkTravelTimePercentilesOnCPU`. Use `kind: 'transit-timetable'` for one `[departure,
+arrival]` pair per transition or `kind: 'time-windows'` for two adjacent pairs `[opening,
+arrivalIfOpening]` and `[closing, arrivalIfClosing]` per transition. Pack the costs as
+`float32x2` rows in transition order. The solves allow waiting and select predecessors on
+strict arrival improvements, following the [schedule router](./operators.md#routes-with-departure-windows-or-timetables).
+Omit `costModel`, `samplesPerTransition`, `waitingPolicy` and `maximumRelaxations` when supplying
+`schedule`.
+
+Use an irregular `schedule.temporalContext` with `encoding: 'float32-relative'`, a bigint `epoch`,
+a caller-selected `unit` and `axis: {kind: 'irregular'}`. Supply `window` as two packed float32
+words `[first departure, step]` on that clock. At departure index `k`, both backends round
+`k * step` to nearest-even float32, add the first departure and round the sum to nearest-even
+float32. Negative steps give descending windows. Each departure is checked independently, so
+one window can contain valid departures and invalid negative or nonfinite departures.
+
+The GPU keeps the accepted float32 arrival labels on the device and computes `max(0, arrival -
+departure)` from each vertex's earliest finite label. Unreachable samples keep `+Infinity`.
+The CPU boards using float64 arrival labels and subtracts the same packed departure from its
+float64 result. An interpolated arrival at a transfer boundary can therefore change reachability
+between backends. For affine and piecewise FIFO costs, the percentile pass ranks elapsed labels
+directly.
+
+The GPU reference route accepts 1–256 states, 0–4,096 transitions, 1–60 regular departures,
+1–16 ascending percentile levels and 0–65,536 sweeps per departure. `schedule.maximumIterations`
+defaults to the number of states. The routing kernel needs eight storage bindings and one
+64-lane workgroup per departure. The CPU forms use independent dimension limits. Request
+`output.status` to retain valid incumbents when a departure exhausts its budget. If status is
+omitted, any invalid or unconverged departure fills all travel-time rows with NaN and clears
+the reached counts. The standalone CPU helper always returns the certificates and incumbents.
 
 {/* lens:GPUNetworkTravelTimePercentiles */}
 

@@ -11,10 +11,12 @@ import {
 import type {GPURasterCellSizeMode} from '../../analysis-core/contracts/raster-grid';
 import {getRasterGridWGSL} from '../../raster-analysis/cost-distance/raster-grid-utils';
 import {
-  createRasterGatedLoopNodes,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  createRasterIterationFinalizeNode,
+  createGatedLoopNodes,
+  createIterationResetNode,
+  createIterationState,
+  createIterationFinalizeNode
+} from '../../analysis-core/kernels/iteration-gate/index';
+import {
   createRasterTiledRelaxation,
   createRasterTiledRelaxationNodes,
   getRasterRelaxationTileWGSL
@@ -136,7 +138,7 @@ fn getRelaxationCandidate(neighborValue: f32, neighborAuxiliary: f32, centerAuxi
   const nodes = [...resetNodes, initialize, ...relaxNodes];
   if (props.converged || props.iterationCount) {
     nodes.push(
-      createRasterIterationFinalizeNode<Parameters>(graph, {
+      createIterationFinalizeNode<Parameters>(graph, {
         id: `${props.id}-fill-finalize`,
         operation: OPERATION,
         state: relaxation.state,
@@ -312,7 +314,7 @@ ${TERRAIN_FLOW_TOUR_RESOLVED_WGSL}`,
   const nodes = [...tour.nodes, count];
   if (props.converged || props.iterationCount) {
     nodes.push(
-      createRasterIterationFinalizeNode<Parameters>(graph, {
+      createIterationFinalizeNode<Parameters>(graph, {
         id: `${props.id}-accumulate-finalize`,
         operation: OPERATION,
         state: tour.state,
@@ -350,7 +352,7 @@ export function createTerrainFlowAccumulationNodes<Parameters>(
     return createTerrainFlowTourAccumulationNodes(graph, props);
   }
   const cellCount = props.width * props.height;
-  const state = createRasterIterationState(graph, `${props.id}-accumulate`, OPERATION, cellCount);
+  const state = createIterationState(graph, `${props.id}-accumulate`, OPERATION, cellCount);
   const nodes: GPUCommandNode<Parameters>[] = [
     createFillNode<Parameters>(graph, {
       id: `${props.id}-accumulate-init`,
@@ -364,7 +366,7 @@ export function createTerrainFlowAccumulationNodes<Parameters>(
       type: 'u32',
       value: '0xffffffffu'
     }),
-    createRasterIterationResetNode<Parameters>(graph, {
+    createIterationResetNode<Parameters>(graph, {
       id: `${props.id}-accumulate-reset`,
       operation: OPERATION,
       state
@@ -435,7 +437,7 @@ fn tryFinalize(cell: u32) -> bool {
     ${markChangedWGSL}
   }`;
   nodes.push(
-    ...createRasterGatedLoopNodes<Parameters>(graph, {
+    ...createGatedLoopNodes<Parameters>(graph, {
       id: `${props.id}-accumulate-round`,
       gateId: `${props.id}-accumulate-gate`,
       operation: OPERATION,
@@ -457,7 +459,7 @@ fn tryFinalize(cell: u32) -> bool {
   );
   if (props.converged || props.iterationCount) {
     nodes.push(
-      createRasterIterationFinalizeNode<Parameters>(graph, {
+      createIterationFinalizeNode<Parameters>(graph, {
         id: `${props.id}-accumulate-finalize`,
         operation: OPERATION,
         state,

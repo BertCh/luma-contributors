@@ -17,10 +17,17 @@ import {
   validateKNNDMBlockCandidateMethod
 } from '../spatial-cross-validation/spatial-block-design-parameters';
 import {
+  RANGE_SEARCH_STATUS_FIELDS,
+  type GPUSpatialBlockRangeSearchStatus,
+  validateGPUSpatialBlockRangeCapacity,
+  validateSpatialBlockRangeSearch
+} from '../spatial-cross-validation/spatial-block-range-parameters';
+import {
   GPUSpatialCrossValidation,
   type GPUSpatialCrossValidationProps
 } from './gpu-spatial-cross-validation';
 import {
+  getSpatialDesignDiagnosticLength,
   MAXIMUM_PREDICTION_ROW_COUNT,
   snapshotSpatialCrossValidationProps,
   validateSpatialValidationDesignMode,
@@ -31,7 +38,13 @@ type OperationDesign<Design = GPUSpatialValidationDesign> =
   Design extends GPUSpatialValidationDesign
     ? Omit<
         Design,
-        'features' | 'predictionPositions' | 'candidates' | 'diagnostics' | 'response'
+        | 'features'
+        | 'predictionPositions'
+        | 'candidates'
+        | 'diagnostics'
+        | 'response'
+        | 'status'
+        | 'parameters'
       > & {
         diagnostics?: string;
       } & (Design extends {mode: 'environmental'} ? {features: string} : {}) &
@@ -39,7 +52,13 @@ type OperationDesign<Design = GPUSpatialValidationDesign> =
         (Design extends {mode: 'nndm' | 'knndm'}
           ? {predictionPositions: string; predictionRowCount: number}
           : {}) &
-        (Design extends {mode: 'knndm'} ? {candidates?: string} : {})
+        (Design extends {mode: 'knndm'}
+          ? {
+              candidates?: string;
+              parameters?: string;
+              status?: Partial<Record<keyof GPUSpatialBlockRangeSearchStatus, string>>;
+            }
+          : {})
     : never;
 
 /** Graph-value names replace views, with explicit row counts for shape inference. */
@@ -72,6 +91,9 @@ export function getSpatialCrossValidationOperationPorts(
         : {}),
       ...(design?.mode === 'knndm' && design.candidates !== undefined
         ? {candidates: design.candidates}
+        : {}),
+      ...(design?.mode === 'knndm' && design.parameters !== undefined
+        ? {parameters: design.parameters}
         : {})
     },
     outputs: {
@@ -85,9 +107,19 @@ export function getSpatialCrossValidationOperationPorts(
             diagnostics: {
               value: design.diagnostics,
               format: 'float32' as const,
-              length: 4 + (design.mode === 'nndm' ? rowCount : 0)
+              length: getSpatialDesignDiagnosticLength(design, rowCount)
             }
           }
+        : {}),
+      ...(design?.mode === 'knndm' && design.candidateMethod === 'continuous-range'
+        ? Object.fromEntries(
+            RANGE_SEARCH_STATUS_FIELDS.flatMap(field => {
+              const value = design.status?.[field];
+              return value === undefined
+                ? []
+                : [[field, {value, format: 'uint32' as const, length: 1}] as const];
+            })
+          )
         : {})
     }
   };
@@ -113,11 +145,29 @@ export class GPUSpatialCrossValidationOperation extends GPUContributorOperation 
       );
     }
     if (design?.mode === 'knndm') {
-      validateKNNDMBlockCandidateMethod(
-        id,
-        design.candidateMethod,
-        design.candidates !== undefined
-      );
+      if (design.candidateMethod === 'continuous-range') {
+        validateGPUSpatialBlockRangeCapacity(
+          id,
+          rowCount,
+          foldCount,
+          design.rangeSearch?.maximumIterations
+        );
+        validateSpatialBlockRangeSearch(
+          id,
+          design.rangeSearch,
+          rowCount,
+          foldCount,
+          design.maximumFoldFraction,
+          design.candidates !== undefined,
+          design.candidateCount
+        );
+      } else {
+        validateKNNDMBlockCandidateMethod(
+          id,
+          design.candidateMethod,
+          design.candidates !== undefined
+        );
+      }
       if (design.candidateMethod === 'hierarchical') {
         validateHierarchicalBlockDesign(id, rowCount, foldCount, design.candidateCount);
         validateHierarchicalMaximumFoldFraction(id, foldCount, design.maximumFoldFraction);
@@ -159,6 +209,21 @@ export class GPUSpatialCrossValidationOperation extends GPUContributorOperation 
                     ...design,
                     diagnostics,
                     predictionPositions,
+                    parameters:
+                      design.parameters === undefined ? undefined : getView('parameters', 'uint32'),
+                    status: design.status
+                      ? Object.fromEntries(
+                          RANGE_SEARCH_STATUS_FIELDS.map(
+                            field =>
+                              [
+                                field,
+                                design.status?.[field] === undefined
+                                  ? undefined
+                                  : getView<'uint32'>(field)
+                              ] as const
+                          )
+                        )
+                      : undefined,
                     candidates:
                       design.candidates !== undefined ? getView('candidates', 'uint32') : undefined
                   };

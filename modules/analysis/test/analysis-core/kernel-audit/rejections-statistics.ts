@@ -10,6 +10,21 @@ const CORE_STORAGE_BINDING_BYTE_LIMIT = 134217728;
 /** Expected declaration refusals of the statistics cases. */
 export const STATISTICS_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPUFacilityScenarioEvaluation',
+    name: 'demand terms above the maximum',
+    kind: 'dispatch',
+    limit: 1048576,
+    rejects:
+      /^Error: facility-scenario-evaluation decisionCount \* scenarioCount \* scenario\.demandCount must be at most 1048576$/
+  },
+  {
+    exportName: 'GPUFacilityScenarioEvaluation',
+    name: 'input completeness status above one row',
+    kind: 'binding',
+    limit: 1,
+    rejects: /^Error: facility-scenario-evaluation output\.status\.inputIncomplete must have 1 rows$/
+  },
+  {
     exportName: 'GPUKrigingVarianceReduction',
     name: 'observation count above the maximum',
     kind: 'dispatch',
@@ -39,6 +54,45 @@ export const STATISTICS_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'dispatch',
     limit: 32,
     rejects: /^Error: kriging-variance-reduction maximumIterations must be an integer in \[0, 32\]$/
+  },
+  {
+    exportName: 'GPUSpatialInterferenceSensitivity',
+    name: 'configuration count above the maximum',
+    kind: 'dispatch',
+    limit: 16,
+    rejects:
+      /^Error: spatial-interference-sensitivity configurations length must be an integer in \[1, 16\]$/
+  },
+  {
+    exportName: 'GPUKrigingMutualInformation',
+    name: 'observation count above the maximum',
+    kind: 'dispatch',
+    limit: 32,
+    rejects:
+      /^Error: kriging-mutual-information observationPositions\.length must be an integer in \[0, 32\]$/
+  },
+  {
+    exportName: 'GPUKrigingMutualInformation',
+    name: 'candidate count above the maximum',
+    kind: 'dispatch',
+    limit: 128,
+    rejects:
+      /^Error: kriging-mutual-information candidatePositions\.length must be an integer in \[1, 128\]$/
+  },
+  {
+    exportName: 'GPUKrigingMutualInformation',
+    name: 'target count above the maximum',
+    kind: 'dispatch',
+    limit: 256,
+    rejects:
+      /^Error: kriging-mutual-information targetPositions\.length must be an integer in \[1, 256\]$/
+  },
+  {
+    exportName: 'GPUKrigingMutualInformation',
+    name: 'pick budget above the maximum',
+    kind: 'dispatch',
+    limit: 32,
+    rejects: /^Error: kriging-mutual-information maximumIterations must be an integer in \[0, 32\]$/
   },
   ...[false, true].flatMap(includeGramTraces => [
     {

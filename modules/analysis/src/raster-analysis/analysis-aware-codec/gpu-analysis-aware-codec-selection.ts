@@ -32,6 +32,7 @@ import {
   validateGraphChunkBindingRanges
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {resolveRasterBlockCodecLayout} from '../block-codec/block-codec-parameters';
+import {GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_MAXIMUM_RADIUS} from '../block-compressed-statistics/index';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {
   planAnalysisAwareCodecCandidate,
@@ -40,6 +41,7 @@ import {
 } from './analysis-aware-codec-candidates';
 import {getAnalysisAwareCodecNodes} from './analysis-aware-codec-nodes';
 import {
+  ANALYSIS_AWARE_CODEC_COMPRESSED_FOCAL_NODE_COUNT,
   ANALYSIS_AWARE_CODEC_ID,
   ANALYSIS_AWARE_CODEC_REDUCTION_NODE_ALLOWANCE,
   ANALYSIS_AWARE_CODEC_SCORE_WORD_COUNT,
@@ -71,6 +73,16 @@ export type GPUAnalysisAwareCodecTask = {
   /** Set when the adapter issues buffer copies from raster values or validity. */
   copyRaster?: boolean;
   /**
+   * Evaluate BC4 candidates by reading compressed blocks directly. The adapter must evaluate
+   * the same statistic over clipped square windows with radius 0–8 pixels. Windows skip invalid
+   * and nonfinite cells and are missing only when empty, including at missing centers. Supply one
+   * statistic row per grid cell in row-major order. Every supplied center is scored, including
+   * halo centers. The dense adapter must preserve binary32 extrema, including subnormal values.
+   * It still evaluates the source and caller-supplied decoded bands. Each BC4 candidate must
+   * supply its own status.complete. Omit this option to decode BC4 before calling the adapter.
+   */
+  compressedFocal?: {radius: number; statistic: 'minimum' | 'maximum'};
+  /**
    * Return fresh nodes writing all of result on each submission. Use the supplied ID as the
    * resource and node ID prefix. The task must honor band's validity and nonfinite raster values,
    * account for any incomplete stage in result.status.complete, and preserve row identity.
@@ -91,7 +103,15 @@ export type GPUAnalysisAwareCodecTask = {
 };
 
 export type GPUAnalysisAwareCodecCandidate =
-  | {kind: 'bc4'}
+  | {
+      kind: 'bc4';
+      /**
+       * Required for task.compressedFocal. Write 1 only when the dense task on this candidate's
+       * decoded band would produce a complete result for this submission. A fixed 1 is valid for
+       * an adapter that always completes. This certificate gates scoring on either BC4 route.
+       */
+      status?: Required<Pick<GPUCompletenessStatusPort, 'complete'>>;
+    }
   | {
       kind: 'decoded';
       /** A caller-composed lossy round trip from the same source raster and grid. */
@@ -110,9 +130,9 @@ export type GPUAnalysisAwareCodecSelectionOutput = {
     encodedByteLength: WordView;
     /** Largest absolute statistic difference or classification disagreement fraction. NaN when unscorable. */
     error: FloatView;
-    /** Rows present in at least one task result; zero if either result or the codec was incomplete. */
+    /** Rows present in at least one task result. Zero when a required completion certificate fails. */
     count: WordView;
-    /** One when both task results and the codec are complete and the union is nonempty. */
+    /** One when both task results are complete, any candidate certificate passes and the union is nonempty. */
     validity: WordView;
     /** One when the exact measured error is at or below the valid binary32 tolerance. */
     withinTolerance: WordView;
@@ -157,8 +177,9 @@ const TABLE_FIELDS = [
  * approximation is one when the selected setting is a lossy codec.
  *
  * Error feasibility uses exact differences and counts. The reported error is rounded to float32.
- * Compile-time: candidate order and payload sizes, grid, task and view layouts.
- * Per-frame: tolerance, band, decoded candidate, and adapter input contents.
+ * Compile-time: candidate order and payload sizes, grid, task (including the optional
+ * compressed focal radius and statistic), and view layouts.
+ * Per-frame: tolerance, band, candidate data and certificates, and adapter input contents.
  */
 export class GPUAnalysisAwareCodecSelection implements GPUCommandNodeProducer {
   readonly id: string;
@@ -254,6 +275,7 @@ export class GPUAnalysisAwareCodecSelection implements GPUCommandNodeProducer {
       'estimatedCommandNodeCount',
       'inputs',
       'copyRaster',
+      'compressedFocal',
       'getCommandNodes'
     ]);
     validateRequirement(
@@ -279,6 +301,38 @@ export class GPUAnalysisAwareCodecSelection implements GPUCommandNodeProducer {
       task.copyRaster === undefined || typeof task.copyRaster === 'boolean',
       'task.copyRaster must be boolean when supplied'
     );
+    const focalOptions = task.compressedFocal;
+    let compressedFocal: GPUAnalysisAwareCodecTask['compressedFocal'];
+    if (focalOptions !== undefined) {
+      validateRequirement(
+        id,
+        focalOptions !== null && typeof focalOptions === 'object' && !Array.isArray(focalOptions),
+        'task.compressedFocal must supply radius and statistic'
+      );
+      compressedFocal = captureConstructionFields(focalOptions, ['radius', 'statistic']);
+      validateRequirement(
+        id,
+        task.kind === 'statistic',
+        'task.kind must be statistic for task.compressedFocal'
+      );
+      validateRequirement(
+        id,
+        task.rowCount === layout.cellCount,
+        `task.rowCount must be ${layout.cellCount} for task.compressedFocal (one row per grid cell)`
+      );
+      validateCapacity(
+        id,
+        'task.compressedFocal.radius',
+        compressedFocal.radius,
+        0,
+        GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_MAXIMUM_RADIUS
+      );
+      validateRequirement(
+        id,
+        compressedFocal.statistic === 'minimum' || compressedFocal.statistic === 'maximum',
+        'task.compressedFocal.statistic must be minimum or maximum'
+      );
+    }
     const copyRaster = task.copyRaster === true;
     const band = snapshotAnalysisAwareCodecBand(
       id,
@@ -299,7 +353,11 @@ export class GPUAnalysisAwareCodecSelection implements GPUCommandNodeProducer {
       validateTaskInputView(id, path, view);
       inputs[path] = view;
     }
-    this.task = Object.freeze({...task, inputs: taskInputs});
+    this.task = Object.freeze({
+      ...task,
+      inputs: taskInputs,
+      ...(compressedFocal === undefined ? {} : {compressedFocal})
+    });
 
     validateCodecView(
       id,
@@ -387,6 +445,7 @@ export class GPUAnalysisAwareCodecSelection implements GPUCommandNodeProducer {
         layout,
         inputs,
         copyRaster,
+        requiresBlockComplete: compressedFocal !== undefined,
         hasSourceValidity: band.validity !== undefined
       })
     );
@@ -400,6 +459,9 @@ export class GPUAnalysisAwareCodecSelection implements GPUCommandNodeProducer {
       task.estimatedCommandNodeCount +
       this.candidates.reduce((count, candidate) => {
         if (candidate.kind === 'uncompressed') return count + comparisonNodes;
+        if (candidate.kind === 'bc4' && compressedFocal !== undefined) {
+          return count + comparisonNodes + ANALYSIS_AWARE_CODEC_COMPRESSED_FOCAL_NODE_COUNT;
+        }
         const codecNodes = candidate.kind === 'bc4' ? 2 : 0;
         return count + comparisonNodes + task.estimatedCommandNodeCount + codecNodes;
       }, 0);

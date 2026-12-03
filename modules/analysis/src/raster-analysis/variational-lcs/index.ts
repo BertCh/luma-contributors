@@ -16,3 +16,14 @@ export {
   GPU_VARIATIONAL_HYPERBOLIC_LCS_PARAMETER_LENGTH
 } from './variational-lcs-parameters';
 export type {GPUVariationalHyperbolicLCSSettings} from './variational-lcs-parameters';
+export {
+  getGPUVariationalLCSRankingParameterValues,
+  GPU_VARIATIONAL_LCS_RANKING_MAXIMUM_SEED_COUNT,
+  GPU_VARIATIONAL_LCS_RANKING_PARAMETER_LENGTH
+} from './ranking/index';
+export type {
+  GPUVariationalLCSRanking,
+  GPUVariationalLCSRankingOutput,
+  GPUVariationalLCSRankingSettings,
+  GPUVariationalLCSRankingStatus
+} from './ranking/index';

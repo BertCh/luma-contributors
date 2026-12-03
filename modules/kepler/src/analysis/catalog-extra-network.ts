@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {KeplerAllocationError} from '../runtime/dataset-registry';
+import {snapCatalogPointsOnCpu} from './catalog-gpu-snapping';
 import {
   addCatalogDiagnostic,
   appendCatalogRow,
@@ -181,8 +182,10 @@ export function runNetworkCostMatrix(
   const graph = buildNetworkGraph(lines, parameters, limits.maximumEdges, 'network-cost-matrix');
   const originPoints = collectPoints(origins);
   const destinationPoints = collectPoints(destinations);
-  const snappedDestinations = destinationPoints.map(point =>
-    snapPointToNetwork(graph, point.position, parameters.maximumSnapDistance)
+  const snappedPoints = snapCatalogPointsOnCpu(
+    graph,
+    [...originPoints, ...destinationPoints].map(point => point.position),
+    parameters.maximumSnapDistance
   );
   const table = makeCatalogTable('network-cost-matrix', 'Origin-destination costs', {
     pair_id: 'string',
@@ -195,11 +198,7 @@ export function runNetworkCostMatrix(
   });
   const statusCounts: Record<string, number> = {};
   originPoints.forEach((origin, originIndex) => {
-    const snappedOrigin = snapPointToNetwork(
-      graph,
-      origin.position,
-      parameters.maximumSnapDistance
-    );
+    const snappedOrigin = snappedPoints[originIndex];
     const search = snappedOrigin
       ? searchNetwork(
           graph,
@@ -207,7 +206,7 @@ export function runNetworkCostMatrix(
         )
       : undefined;
     destinationPoints.forEach((destination, destinationIndex) => {
-      const snapped = snappedDestinations[destinationIndex];
+      const snapped = snappedPoints[originPoints.length + destinationIndex];
       let status = 'ok';
       let cost: number | null = null;
       if (!snappedOrigin || !search) status = 'origin-not-snapped';

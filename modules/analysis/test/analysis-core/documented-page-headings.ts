@@ -5,7 +5,10 @@
  * Update deliberately when an API moves, independently of the page being tested. */
 export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]>> = {
   'analysis-core/dirty-region-invalidation.md': ['GPUDirtyRegionInvalidation'],
-  'analysis-core/ensemble-kalman-filter.md': ['GPUEnsembleKalmanFilter'],
+  'analysis-core/ensemble-kalman-filter.md': [
+    'GPUEnsembleKalmanFilter',
+    'GPUParticleFilterLocalization'
+  ],
   'analysis-core/active-sets.md': [
     'GPUActiveSet',
     'GPUActiveSetPropagation',
@@ -22,6 +25,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUFittingGradientSums',
     'GPUFittingMinibatchOrder',
     'GPUMultilevelMonteCarlo',
+    'GPUPoseLeastSquares',
     'GPUScenarioEnsemble',
     'TwinExperiment',
     'FiniteDifferenceGradientCheck',
@@ -58,21 +62,44 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUImageDenseFeatures',
     'GPUImageDenseFeaturesOperation',
     'GPUImageObjectDetection',
-    'GPUImageObjectDetectionOperation'
+    'GPUImageObjectDetectionOperation',
+    'GPUDFineObjectDetectionHead',
+    'GPUDFineObjectDetectionHeadOperation'
   ],
-  'gpu-raster/image-feature-match.md': ['GPUImageFeatureMatch', 'GPUImageFeatureMatchOperation'],
+  'gpu-raster/depth-odometry.md': ['GPUDepthOdometry'],
+  'gpu-raster/image-feature-match.md': [
+    'GPUImageFeatureMatch',
+    'GPUImageFeatureMatchOperation',
+    'GPUKeyframeSelection'
+  ],
   'gpu-raster/image-skyline.md': ['GPUImageSkyline'],
   'gpu-raster/sky-segmentation.md': ['GPUImageSkySegmentation', 'GPURasterGuidedFilter'],
   'gpu-raster/image-geometry.md': [
     'GPUImageGeometryEstimate',
     'GPUImageGeometryEstimateOperation',
+    'GPURasterSpatialSuperResolution',
     'GPUImageHeightSurface'
   ],
   'gpu-raster/label-surface-nets.md': ['GPULabelSurfaceNets'],
-  'gpu-raster/model-tensor.md': ['GPUModelTensorInput', 'GPUModelTensorOutput'],
+  'gpu-raster/model-tensor.md': [
+    'GPUModelTensorInput',
+    'GPUModelTensorOutput',
+    'GPUModelMaskDecoder'
+  ],
   'gpu-raster/monocular-depth.md': ['GPURasterMonocularDepth', 'GPURasterMonocularDepthOperation'],
   'gpu-raster/multiview-depth.md': ['GPUImageMultiviewDepth', 'GPUImageMultiviewDepthOperation'],
-  'gpu-raster/optical-flow.md': ['GPURasterOpticalFlow', 'GPURasterOpticalFlowOperation'],
+  'gpu-raster/optical-flow.md': [
+    'GPURasterOpticalFlow',
+    'GPURasterOpticalFlowOperation',
+    'GPURasterMaskWarp',
+    'GPURasterMaskWarpOperation',
+    'GPURasterSceneFlow',
+    'GPURasterSceneFlowOperation'
+  ],
+  'gpu-raster/plane-sweep-depth.md': [
+    'GPUImagePlaneSweepDepth',
+    'GPUImagePlaneSweepDepthOperation'
+  ],
   'gpu-raster/video-point-tracking.md': ['GPUVideoPointTracking', 'GPUVideoPointTrackingOperation'],
   'gpu-raster/physarum-network.md': ['GPUPhysarumNetwork'],
   'gpu-raster/raster-diffusion.md': ['GPURasterDiffusion'],
@@ -82,14 +109,19 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   ],
   'gpu-raster/segment-anything-2.md': [
     'GPUImageSegmentAnything2',
+    'GPUVideoSegmentAnything2',
     'GPUImageSegmentAnything2Operation'
   ],
   'gpu-raster/segment-anything.md': [
     'GPUImageSegmentAnything',
     'GPUImageSegmentAnythingOperation',
     'GPUVideoSegmentAnything',
+    'GPUVideoSegmentAnythingOperation',
     'addPromptExtractionImageRecipe',
     'addPromptExtractionRecipe',
+    'GPUTinyCLIPEncoder',
+    'GPUTinyCLIPDetectionSelection',
+    'addTinyCLIPPromptExtractionRecipe',
     'addInstanceSegmentationRecipe'
   ],
   'gpu-raster/spectral-poisson.md': ['GPURasterSpectralPoisson'],
@@ -100,6 +132,8 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-spatial-analysis/winding-number.md': ['GPUWindingNumber'],
   'geospatial.md': [
     'CPUA5PointToCellOperation',
+    'GPUA5PointToCell',
+    'GPUA5PointToCellOperation',
     'GPUA5CellAggregation',
     'GPUA5CellAggregationOperation',
     'GPUDatumGridTransform',
@@ -108,9 +142,12 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUPointBuffer',
     'GPUAdaptiveS2PredicateFilter',
     'CPUAdaptiveS2PredicateOperation',
+    'GPUS2CoveringMinimization',
+    'GPUS2CoveringMinimizationOperation',
     'CPUS2CoveringMinimizationOperation'
   ],
   'gpu-dataframe-analysis.md': [
+    'GPUAsOfJoin',
     'GPUBivariateClassification',
     'GPUCalendarBuckets',
     'GPUCellPeriodKeys',
@@ -162,10 +199,12 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-network/map-matched-edge-volumes.md': [],
   'gpu-network/network-movement-benchmarks.md': [],
   'gpu-network/network-movement-coverage.md': [
+    'GPUNetworkDeltaSteppingRouting',
     'GPUNetworkCirculation',
     'GPUNetworkLouvain',
     'GPUCapacitatedPMedian',
-    'GPUTensorFieldStreetTracing'
+    'GPUTensorFieldStreetTracing',
+    'GPUStreetParcelExtraction'
   ],
   'gpu-network/network-time-geography.md': [
     'GPUNetworkPotentialPathArea',
@@ -177,7 +216,9 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUEdgeBundling',
     'GPUFlowAggregation',
     'GPUGraphSignalFilter',
+    'GPUGraphFourier',
     'GPUGraphCoarsening',
+    'GPUGraphNeuralOperator',
     'GPUMapMatching',
     'GPUNetworkAccessibility',
     'GPUNetworkAnalyticsColumns',
@@ -199,6 +240,8 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUNetworkSnapping',
     'GPUNetworkStatistics',
     'GPUStreetStatistics',
+    'GPUStreetSimplification',
+    'GPUStreetTurnAngles',
     'GPUNetworkSubgraphFilter',
     'GPUNetworkTraversalAdapter',
     'addDriveTimeCatchmentRecipe'
@@ -210,13 +253,16 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-raster/contrast-equalization.md': ['GPURasterContrastEqualization'],
   'gpu-raster/expansion-lenses.md': [
     'GPURasterTileReprojection',
+    'addPhysarumTrailNetworkRecipe',
     'addRoadExtractionCostMatrix',
-    'addRoadExtractionRecipe'
+    'addRoadExtractionRecipe',
+    'GPURoadEndpointStitching'
   ],
   'gpu-raster/expansion.md': [
     'GPURasterFractionalCoverage',
     'GPURasterReprojection',
     'GPURasterSkeletonNetwork',
+    'GPURasterSuperpixels',
     'GPURasterWalkingCost'
   ],
   'gpu-raster/fill-nodata.md': ['GPURasterFillProvenance'],
@@ -225,6 +271,9 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-raster/fractional-zonal-distribution.md': [],
   'gpu-raster/flow-map-and-particle-diagnostics.md': [
     'GPUFlowPathlines',
+    'GPUFlowRibbonFrames',
+    'GPUDifferentiableFieldSampling',
+    'GPUFlowParameterInverse',
     'GPUFiniteTimeLyapunovExponent',
     'GPULagrangianFlowMap',
     'GPUParticleFootprint',
@@ -244,6 +293,9 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUIsobands',
     'GPUIsolines',
     'GPULineIntegralConvolution',
+    'GPUMPPIController',
+    'GPUMPPIControllerOperation',
+    'GPUNestedEmptySpaceSkipTraversal',
     'GPUNeuralCellularAutomaton',
     'GPUParticleAdvection',
     'GPUPolygonRasterization',
@@ -253,6 +305,8 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPURasterCellStatistics',
     'GPURasterConditional',
     'GPURasterExtremaPyramid',
+    'GPURasterFireSpreadEnsemble',
+    'GPURasterFireFuel',
     'GPURasterJoin',
     'GPURasterMaskPolygons',
     'GPURasterPredictionConfidence',
@@ -260,12 +314,18 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPURasterReclassify',
     'GPURasterSampling',
     'GPURasterStretch',
+    'GPURasterTemporalWaveletTransform',
     'GPURasterZonalDistribution',
     'GPURasterWaveletTransform',
     'GPURasterZonalStatistics',
     'GPUSegmentationTopologyCleanup',
     'GPUSegmentationTopologyCleanupOperation',
+    'GPUSemanticVoxelFusion',
+    'GPUSplineTrajectoryFit',
+    'GPUTiledSegmentationTopologyCleanup',
     'GPUStreamlines',
+    'GPUVolumeOccupancyFusion',
+    'GPUVolumeGradient',
     'GPUVolumeVoxelization',
     'GPUWaveFunctionCollapse',
     'GPUWaveFunctionCollapsePropagation',
@@ -313,6 +373,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   ],
   'gpu-raster/raster-patches.md': [
     'GPURasterConnectedComponents',
+    'GPURasterOccupancyFrontiers',
     'GPUTileSeamReconciliation',
     'GPURasterPatchMetrics',
     'GPURasterSieve',
@@ -347,7 +408,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPURasterCloudMask'
   ],
   'gpu-raster/spectral-filter.md': ['GPURasterSpectralFilter'],
-  'gpu-raster/spectral-indices.md': [],
+  'gpu-raster/spectral-indices.md': ['GPURasterQualityMask'],
   'gpu-raster/tile-reprojection.md': ['GPURasterTileReprojection'],
   'gpu-spatial-analysis-cross-reference.md': [],
   'gpu-spatial-analysis/README.md': [],
@@ -360,6 +421,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUBayesianChangeAccumulation',
     'GPUExpectationBasedSpaceTimeScan',
     'GPULocationChangePoints',
+    'GPUObjectLineageChange',
     'GPUPettittTest',
     'GPUSpatialScanStatistic'
   ],
@@ -385,6 +447,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUSpatialCrossValidatedOLS',
     'GPUSpatialCrossValidation',
     'GPUSpatialInteraction',
+    'GPUSpatialInterferenceSensitivity',
     'GPUSpatialSyntheticControl',
     'GPUSpatialPanelErrorMaximumLikelihood'
   ],
@@ -418,6 +481,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUCategoryPairCounts',
     'GPUConstrainedSingleLinkageRegions',
     'GPUGeographicalDetector',
+    'GPURedcapSSDForestCut',
     'GPURedcapSSDRegions',
     'GPUSpatialEntropy',
     'addContiguityOrderCorrelogramRecipe'
@@ -459,11 +523,21 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUTrajectoryRecursions',
     'GPUUtilizationVolumeIsopleths'
   ],
-  'gpu-spatial-analysis/interpolation-expansion.md': ['GPUGlobalRBF'],
+  'gpu-spatial-analysis/interpolation-expansion.md': [
+    'GPULocalKrigingOperation',
+    'GPUGlobalRBF',
+    'GPUGlobalKriging'
+  ],
   'gpu-spatial-analysis/interpolation-lenses.md': [],
   'gpu-spatial-analysis/landscape-ecology.md': [
+    'CPUPairwiseResistanceOperation',
+    'CPUResistanceConnectivityOperation',
     'GPUPopulationSupportAlignment',
     'GPUPopulationSupportAlignmentOperation',
+    'GPUSegregationCounterfactualTables',
+    'GPUSegregationCounterfactualOperation',
+    'CPUSegregationCounterfactualOperation',
+    'GPUTwoGroupSegregationChangeOperation',
     'addLandscapeMetricsRecipe',
     'addPatchProximityRecipe',
     'addRasterResistanceConnectivityRecipe',
@@ -520,9 +594,11 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUInverseDistanceWeighting',
     'GPUKernelDensity',
     'GPUKriging',
+    'GPUKrigingMutualInformation',
     'GPUKrigingVarianceReduction',
     'GPULocalKriging',
     'GPUPointDensity',
+    'GPUProgressiveDensity',
     'GPURandomPointsInPolygon',
     'GPURandomPointsOnLine',
     'GPUSpaceTimeKriging',
@@ -544,6 +620,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-spatial-analysis/operators-geometry.md': [
     'GPUAffineTransform',
     'GPUBufferSurface',
+    'GPUBufferSurfaceWithMembership',
     'GPUDelaunayTessellation',
     'GPUFeatureConflation',
     'GPUGeometryCleanup',
@@ -556,6 +633,11 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPULineLengthPerPolygon',
     'GPULonLatPolygonPreparation',
     'GPUMeshDifferentialOperators',
+    'GPUMeshHelmholtzHodge',
+    'GPURasterMaskPolygonSimplification',
+    'GPUMeshSignedDistanceFieldOperation',
+    'GPUMeshSignedDistanceField',
+    'GPUMapBufferClosing',
     'GPUMapGeneralization',
     'GPUMinimumBounds',
     'GPUObjectLineage',
@@ -628,6 +710,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUSpatialWeightsTraces',
     'GPULocalRegressionPrediction',
     'GPUSpatialLaggedRegression',
+    'GPUDynamicSpatialPanelRegression',
     'GPUSpatialPanelErrorRandomEffectsMaximumLikelihood'
   ],
   'gpu-spatial-analysis/operators-statistics.md': [
@@ -659,6 +742,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPURegionPartitionEvaluation',
     'GPURegionStatistics',
     'GPURobustFacilityChoice',
+    'GPUFacilityScenarioEvaluation',
     'GPUSimilarLocations',
     'GPUSkaterRegions',
     'GPUSparseFacilityLocation',
@@ -698,9 +782,11 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-spatial-analysis/panel-fixed-effects.md': [],
   'gpu-spatial-analysis/point-process.md': [
     'GPUContinuousSpatialSample',
+    'GPUContinuousSurveyResponse',
     'GPUInhomogeneousPointPattern',
     'GPUOPTICS',
     'GPUPointPatternEnvelope',
+    'GPUPoissonDiskSampleElimination',
     'GPUSpatialBalancedSample',
     'GPUSpatialSampleLocalVariance'
   ],
@@ -718,7 +804,11 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'addStraightLineCatchmentsRecipe'
   ],
   'gpu-spatial-analysis/scoring-rules.md': [],
-  'gpu-spatial-analysis/sinkhorn-divergence.md': ['GPUSinkhornDivergence', 'GPUTransportMorph'],
+  'gpu-spatial-analysis/sinkhorn-divergence.md': [
+    'GPUSinkhornDivergence',
+    'GPUTransportMorph',
+    'GPUPointCloudSinkhorn'
+  ],
   'gpu-spatial-analysis/space-time-clustering.md': [],
   'gpu-spatial-analysis/space-time-density-and-k-function.md': [
     'GPUSpaceTimeDiggleTest',
@@ -772,6 +862,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-terrain/expansion-lenses.md': [],
   'gpu-terrain/operators.md': [
     'GPUGeomorphons',
+    'GPUIncrementalTerrainCastShadow',
     'GPULocalDominance',
     'GPUMeanRadiantTemperature',
     'GPUMultiScaleRelief',
@@ -799,6 +890,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUTerrainLineOfSight',
     'GPUTerrainPeakProminence',
     'GPUTerrainPeakSnap',
+    'GPUTerrainPourPointSnap',
     'GPUTerrainRGBDecode',
     'GPUTerrainRuggedness',
     'GPUTerrainSpikeRepair',
@@ -818,7 +910,12 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   ],
   'gpu-terrain/terrain-processing.md': [
     'TerrainPagedDepressionFill',
+    'TerrainPagedBranchingFlow',
+    'TerrainPagedD8Accumulation',
+    'GPUTerrainShallowWaterRunoff',
     'GPUTerrainRockfallEnsemble',
+    'GPUTerrainRunoffMultilevelMonteCarlo',
+    'createGPUTerrainRunoffCMAESModel',
     'GPUTerrainSedimentTransport',
     'GPUVegetationStandModel'
   ],
@@ -826,6 +923,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'operation-forms-and-cpu-twins.md': [],
   'pointcloud-analysis.md': [
     'GPUPointCloudChange',
+    'GPUPointCloudClothGround',
     'GPUPointCloudFeatures',
     'GPUPointCloudGround',
     'GPUPointCloudGroundHeight',
@@ -843,18 +941,24 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'reused-analysis-preparation.md': ['GPUWideNumericScan'],
   'splat-analysis.md': [
     'GPUSplatAttributeRaster',
+    'GPUSplatBlockedTransportMorph',
     'GPUSplatChangeDetection',
+    'GPUSplatClearanceCorridor',
     'GPUSplatClustering',
+    'GPUSplatCodebookEncode',
+    'GPUSplatCodebookQuery',
     'GPUSplatContribution',
     'GPUSplatCoverage',
     'GPUSplatCrossSection',
     'GPUSplatDensity',
     'GPUSplatDepth',
+    'GPUSplatDepthCamera',
     'GPUSplatDepthToPointCloud',
     'GPUSplatDepthVariance',
     'GPUSplatElevationProfile',
     'GPUSplatFeatureLifting',
     'GPUSplatFrame',
+    'GPUSplatFromTriplet',
     'GPUSplatMeasurement',
     'GPUSplatNormals',
     'GPUSplatOrthomosaic',
@@ -865,6 +969,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUSplatRaycast',
     'GPUSplatRelight',
     'GPUSplatSelection',
+    'GPUSplatSemanticComponents',
     'GPUSplatShapeStatistics',
     'GPUSplatSimplify',
     'GPUSplatSimulateLiDAR',
@@ -874,12 +979,16 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUSplatToDSM',
     'GPUSplatToMesh',
     'GPUSplatToPointCloud',
+    'GPUSplatToTriplet',
     'GPUSplatToVoxelGrid',
+    'GPUSplatTrainingProjection',
+    'GPUSplatTrainingProjectionAdjoint',
     'GPUSplatTrainingStep',
     'GPUSplatTransform',
     'GPUSplatTransportMorph',
     'GPUSplatViewshed',
     'GPUVolumeSplatFit',
+    'GPUVolumeSplatFitSequence',
     'GPUSplatVoxelMerge',
     'GPUSplatWalkableSurface'
   ],

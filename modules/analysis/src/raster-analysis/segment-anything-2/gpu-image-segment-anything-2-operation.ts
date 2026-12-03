@@ -64,7 +64,7 @@ type DecodeProps = Omit<
 
 export type GPUImageSegmentAnything2OperationProps = EncodeProps | DecodeProps;
 
-/** SAM 2.1 image-mode encoding or decoding over logical values in a mixed GPU graph. */
+/** SAM 2.1 encoding or image decoding over logical values in a mixed GPU graph. */
 export class GPUImageSegmentAnything2Operation extends GPUContributorOperation {
   constructor(props: GPUImageSegmentAnything2OperationProps) {
     super(resolveSAM2Operation(props));
@@ -148,7 +148,16 @@ function resolveSAM2Operation(
   });
 
   if (stage === 'encode') {
-    const {image, output} = captureConstructionFields(props as EncodeProps, ['image', 'output']);
+    const {image, output, embeddingMode = 'image'} = captureConstructionFields(props as EncodeProps, [
+      'image',
+      'output',
+      'embeddingMode'
+    ]);
+    validateRequirement(
+      id,
+      embeddingMode === 'image' || embeddingMode === 'video',
+      "embeddingMode must be 'image' or 'video'"
+    );
     validateRequirement(
       id,
       Array.isArray(image) && image.length === 3,
@@ -187,6 +196,7 @@ function resolveSAM2Operation(
         return new GPUImageSegmentAnything2({
           ...common,
           stage,
+          embeddingMode,
           weights: bindWeights(getView),
           image: [bindBand(0), bindBand(1), bindBand(2)],
           output: {

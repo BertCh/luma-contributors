@@ -56,3 +56,21 @@ export {
   FlowFieldViewportTracker
 } from './flow-field-viewport';
 export type {FlowFieldBounds} from './flow-field-viewport';
+
+export {
+  getGPUDifferentiableFieldSamplingParameterValues,
+  getGPUFlowParameterInverseParameterValues,
+  GPU_DIFFERENTIABLE_FIELD_SAMPLING_PARAMETER_LENGTH,
+  GPU_FLOW_PARAMETER_INVERSE_PARAMETER_LENGTH,
+  GPUDifferentiableFieldSampling,
+  GPUFlowParameterInverse
+} from './differentiable-field-sampling/index';
+export type {
+  GPUDifferentiableFieldSamplingOutput,
+  GPUDifferentiableFieldSamplingProps,
+  GPUDifferentiableFieldSamplingSettings,
+  GPUFlowParameterInverseOutput,
+  GPUFlowParameterInverseProps,
+  GPUFlowParameterInverseSettings,
+  GPUFlowParameterInverseStatus
+} from './differentiable-field-sampling/index';

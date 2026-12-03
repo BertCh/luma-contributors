@@ -12,6 +12,12 @@ export const GPU_MEAN_RADIANT_TEMPERATURE_PARAMETER_LENGTH = 12;
 export const MAXIMUM_TEMPERATURE_KELVIN = 1000;
 export const MAXIMUM_IRRADIANCE = 10_000;
 
+/** One float32x4 row per panel, in up, north, east, south, west, down order. */
+export const DIRECTIONAL_SURFACE_ROW_COUNT = 6;
+export const DIRECTIONAL_SURFACE_WORDS_PER_ROW = 4;
+/** The shader indexes scalar words with uint32, including any aligned binding prefix. */
+export const MAXIMUM_DIRECTIONAL_SURFACE_BINDING_WORDS = 0xffffffff;
+
 export const MEAN_RADIANT_TEMPERATURE_ID = 'mean-radiant-temperature';
 
 export type GPUMeanRadiantTemperatureSettings = {

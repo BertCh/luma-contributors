@@ -16,8 +16,10 @@ import {
   GPUImageMultiviewDepth,
   requireMultiviewDepthComplete,
   resolveMultiviewDepthShape,
+  validateMultiviewDepthPosePort,
   type GPUImageMultiviewDepthProps
 } from './gpu-image-multiview-depth';
+import {resolveMultiviewDepthCameraConditioning} from './multiview-depth-camera-conditioning';
 import {
   MULTIVIEW_DEPTH_SMALL,
   MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES,
@@ -28,10 +30,12 @@ type BandPort = {values: string; validity?: string};
 
 export type ImageMultiviewDepthOperationProps = Pick<
   GPUImageMultiviewDepthProps,
-  'id' | 'device' | 'grid' | 'viewCount' | 'referenceViewStrategy'
+  'id' | 'device' | 'grid' | 'viewCount' | 'referenceViewStrategy' | 'cameraConditioning'
 > & {
   image: readonly [BandPort, BandPort, BandPort];
   weights: {buffers: readonly string[]; maximumShardBytes?: number};
+  /** Graph value name of the optional packed float32 camera pose rows. */
+  cameraPoseParameters?: string;
   output: {
     depth: string;
     confidence: string;
@@ -47,11 +51,20 @@ export class GPUImageMultiviewDepthOperation extends GPUContributorOperation {
   constructor(props: ImageMultiviewDepthOperationProps) {
     const {id, device, width, height, viewCount, referenceViewStrategy} =
       resolveMultiviewDepthShape(props);
-    const {image, weights, output} = captureConstructionFields(props, [
-      'image',
-      'weights',
-      'output'
-    ]);
+    const {image, weights, output, cameraConditioning, cameraPoseParameters} =
+      captureConstructionFields(props, [
+        'image',
+        'weights',
+        'output',
+        'cameraConditioning',
+        'cameraPoseParameters'
+      ]);
+    const camera =
+      cameraConditioning === undefined
+        ? undefined
+        : resolveMultiviewDepthCameraConditioning(id, cameraConditioning, viewCount, width, height);
+    validateMultiviewDepthPosePort(id, cameraPoseParameters, camera?.poses.length ?? 0);
+    const cameraDefaults = camera?.snapshot;
     validateRequirement(
       id,
       Array.isArray(image) && image.length === 3,
@@ -65,7 +78,12 @@ export class GPUImageMultiviewDepthOperation extends GPUContributorOperation {
       'weights.buffers must be an array of graph names'
     );
     const maximumShardBytes = weightFields.maximumShardBytes ?? MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES;
-    const layout = planMultiviewDepthWeights(id, MULTIVIEW_DEPTH_SMALL, maximumShardBytes);
+    const layout = planMultiviewDepthWeights(
+      id,
+      MULTIVIEW_DEPTH_SMALL,
+      maximumShardBytes,
+      camera !== undefined
+    );
     const buffers = [...weightFields.buffers];
     validateViewLength(id, 'weights.buffers', buffers, layout.shardLengths.length);
 
@@ -78,8 +96,9 @@ export class GPUImageMultiviewDepthOperation extends GPUContributorOperation {
       output,
       ['depth', 'confidence', 'validity', 'extrinsics', 'intrinsics', 'status']
     );
-    const complete = requireMultiviewDepthComplete(id, status);
+    const complete = requireMultiviewDepthComplete(id, status, 'resource-names');
     const inputs: Record<string, string> = {};
+    if (cameraPoseParameters !== undefined) inputs.cameraPoseParameters = cameraPoseParameters;
     const bands = ['red', 'green', 'blue'].map((name, index) => {
       const band = image[index];
       validateRequirement(id, Boolean(band), `image[${index}] must supply a graph name`);
@@ -126,6 +145,11 @@ export class GPUImageMultiviewDepthOperation extends GPUContributorOperation {
           grid: {width, height},
           viewCount,
           referenceViewStrategy,
+          cameraConditioning: cameraDefaults,
+          cameraPoseParameters:
+            cameraPoseParameters === undefined
+              ? undefined
+              : getView('cameraPoseParameters', 'float32'),
           image: [band(0), band(1), band(2)],
           weights: {buffers: shardNames.map(port => getView(port, 'float32')), maximumShardBytes},
           output: {

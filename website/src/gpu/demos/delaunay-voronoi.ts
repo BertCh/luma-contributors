@@ -141,7 +141,7 @@ const scene: GpuScene = async context => {
   const voronoiEdges = new SegmentListLayer(device, segments, segmentCount, segmentCapacity);
   const sites = new DotLayer(device, positionBuffer, siteValues, SITE_COUNT);
   let carried: [number, number] | null = null;
-  let isMoved = false;
+  let isMoved = Boolean(context.pointerState?.initial);
   let timeSeconds = context.reducedMotion ? 4 : 0;
 
   const draw = () => {
@@ -198,6 +198,7 @@ const scene: GpuScene = async context => {
     kind: 'drag',
     hint: 'drag a site',
     rest: context => context.toUnit([homes[0], homes[1]]),
+    pointerState: context.pointerState,
     reportReadout: context.reportReadout,
     requestDraw: () => scheduler.request(),
     resolve(pointer, pointerContext) {
@@ -235,7 +236,10 @@ const scene: GpuScene = async context => {
       if (position) isMoved = true;
       driver.setPointer(position);
     },
-    resetPointer: driver.resetPointer,
+    resetPointer() {
+      isMoved = false;
+      driver.resetPointer();
+    },
     destroy() {
       isDestroyed = true;
       scheduler.cancel();

@@ -17,12 +17,14 @@ import {
   findWorkflowStepPictures,
   identifyWorkflowView,
   renderWorkflowStagePixels,
+  verifyWorkflowPublication,
   verifyWorkflowStagePixels,
   WORKFLOW_CAPTURE_COLUMNS,
   WORKFLOW_CAPTURE_ID,
   WORKFLOW_CAPTURE_PARAMETERS,
   WORKFLOW_CAPTURE_ROWS,
   type WorkflowIntermediateRun,
+  type WorkflowCaptureTemplate,
   type WorkflowPictureManifest,
   type WorkflowStagePixels
 } from '../../../../website/src/gpu/runs/workflow-intermediates';
@@ -31,6 +33,15 @@ import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {ChainFigure} from '../../../../website/src/components/meta/pages/workflows/chain-figure';
 import pictureManifest from '../../../../website/src/gpu/runs/workflow-intermediates.manifest.json';
+import {
+  createEmergingCaptureObservations,
+  EMERGING_CAPTURE_PARAMETERS
+} from '../../../../website/src/gpu/runs/workflow-intermediate-emerging-hot-spots';
+import {expectEmergingCaptureProvenance} from './workflow-emerging-capture-provenance';
+import {
+  computeEmergingCaptureReference,
+  expectEmergingCaptureReference
+} from './workflow-emerging-capture-reference';
 
 // The website's catalog summaries are supplied by a build plugin, absent in the node project.
 vi.mock('../../../../website/src/catalog/index', () => ({
@@ -202,7 +213,203 @@ function readPixel(image: WorkflowStagePixels, column: number, row: number): num
   );
 }
 
+function createPublicationFixture(templateId: WorkflowCaptureTemplate) {
+  const runId = `publish-fixture-${templateId}`;
+  const graphId = `${runId}-graph`;
+  const emerging = templateId === 'emerging-hot-spots';
+  const inputRevision = emerging ? 'a'.repeat(64) : undefined;
+  const reference = computeEmergingCaptureReference();
+  const emergingStages = [
+    {
+      id: 'space-time-calendar',
+      entryId: 'calendar-buckets',
+      values: [reference.year, reference.month]
+    },
+    {id: 'space-time-period-index', values: [reference.periods]},
+    {id: 'space-time-cube', values: [reference.cube]},
+    {
+      id: 'emerging-hot-spots',
+      entryId: 'emerging-hot-spots',
+      values: [
+        reference.category,
+        Float32Array.from(reference.giZScores),
+        Float32Array.from(reference.trendZ),
+        Float32Array.from(reference.trendP),
+        reference.trendS,
+        reference.hotSliceCount,
+        reference.coldSliceCount
+      ]
+    },
+    {id: 'emerging-hot-spots-color', entryId: 'color-scale', values: [reference.colors]}
+  ];
+  const run: WorkflowIntermediateRun = {
+    runId,
+    captureId: 'fixture',
+    templateId,
+    submissionCount: 1,
+    inputRevision,
+    input: {
+      source: 'fixture',
+      columns: emerging ? 5 : WORKFLOW_CAPTURE_COLUMNS,
+      rows: emerging ? 5 : WORKFLOW_CAPTURE_ROWS,
+      cellSize: 1,
+      sha256: inputRevision ?? 'b'.repeat(64)
+    },
+    parameters: emerging ? EMERGING_CAPTURE_PARAMETERS : WORKFLOW_CAPTURE_PARAMETERS,
+    graph: {id: graphId, form: 'compiled', domain: 'gpu-core', nodes: [], edges: []},
+    stages: emerging
+      ? emergingStages.map(({id, entryId, values}, stepIndex) => ({
+          id,
+          entryId,
+          stepIndex,
+          inputRevision,
+          graphId,
+          snapshots: values.map((words, index) => {
+            const format =
+              words instanceof Float32Array
+                ? 'float32'
+                : words instanceof Int32Array
+                  ? 'sint32'
+                  : 'uint32';
+            const source = {
+              resourceId: `source-${stepIndex}-${index}`,
+              format,
+              length: words.length,
+              byteOffset: 0,
+              byteStride: 4,
+              rowByteLength: 4
+            };
+            const payload = new Uint8Array(words.buffer);
+            const resourceId = `picture-${id}-${index}`;
+            return {
+              source,
+              snapshot: {...source, resourceId},
+              copyNodeId: `${resourceId}-copy`,
+              bytes: Array.from(payload),
+              sha256: hashBytes(payload)
+            };
+          })
+        }))
+      : chain.stages.map((_, index) => createStageFixture(index)),
+    pictures: [],
+    status: []
+  };
+  const images = run.stages.flatMap(stage =>
+    (['dark', 'light'] as const).map(theme => {
+      const path = `workflow-intermediates/${runId}/${stage.id}-${theme}.png`;
+      const pixels = renderWorkflowStagePixels(stage, theme, run.input.cellSize);
+      const bytes = PNG.sync.write({...pixels, data: Buffer.from(pixels.data)});
+      const sha256 = hashBytes(bytes);
+      run.pictures.push({
+        runId,
+        graphId,
+        stageId: stage.id,
+        stepIndex: stage.stepIndex,
+        entryId: stage.entryId,
+        inputRevision,
+        theme,
+        path,
+        sha256,
+        sources: stage.snapshots.map(snapshot => snapshot.snapshot),
+        sourceHashes: stage.snapshots.map(snapshot => snapshot.sha256)
+      });
+      return {path, sha256, pixels: PNG.sync.read(bytes)};
+    })
+  );
+  return {run, images};
+}
+
 describe('workflow intermediate picture provenance', () => {
+  for (const templateId of ['drainage-network', 'emerging-hot-spots'] as const) {
+    it(`requires and replays every expected stage and theme of ${templateId} before publication`, async () => {
+      const {run, images} = createPublicationFixture(templateId);
+      await expect(verifyWorkflowPublication(templateId, run, images)).resolves.toBeUndefined();
+
+      const removed = templateId === 'emerging-hot-spots' ? 'space-time-cube' : 'catchment-summary';
+      const incomplete = {
+        ...run,
+        stages: run.stages.filter(stage => stage.id !== removed),
+        pictures: run.pictures.filter(picture => picture.stageId !== removed)
+      };
+      await expect(
+        verifyWorkflowPublication(
+          templateId,
+          incomplete,
+          images.filter(image => !image.path.includes(`/${removed}-`))
+        )
+      ).rejects.toThrow('expected ordered stages');
+      await expect(
+        verifyWorkflowPublication(templateId, {...run, stages: [...run.stages].reverse()}, images)
+      ).rejects.toThrow('expected ordered stages');
+      const wrongIndex = [{...run.stages[0], stepIndex: 1}, ...run.stages.slice(1)];
+      await expect(
+        verifyWorkflowPublication(templateId, {...run, stages: wrongIndex}, images)
+      ).rejects.toThrow('expected ordered stages');
+
+      await expect(
+        verifyWorkflowPublication(templateId, run, [images[0], images[0], ...images.slice(2)])
+      ).rejects.toThrow('requires one dark and one light image per expected stage');
+      const pictures = [{...run.pictures[0], sha256: images[1].sha256}, ...run.pictures.slice(1)];
+      const substituted = [{...images[1], path: images[0].path}, ...images.slice(1)];
+      await expect(
+        verifyWorkflowPublication(templateId, {...run, pictures}, substituted)
+      ).rejects.toThrow('picture differs from snapshot replay');
+    });
+  }
+
+  it('rejects altered calendar year words even when both PNGs and declared hashes agree', async () => {
+    const {run, images} = createPublicationFixture('emerging-hot-spots');
+    const [calendar] = run.stages;
+    const [year] = calendar.snapshots;
+    const words = Uint8Array.from(year.bytes);
+    const view = new DataView(words.buffer);
+    view.setInt32(0, view.getInt32(0, true) + 1, true);
+    year.bytes = Array.from(words);
+
+    for (const picture of run.pictures.filter(picture => picture.stageId === calendar.id)) {
+      const image = images.find(image => image.path === picture.path)!;
+      expect(picture.sourceHashes[0]).toBe(year.sha256);
+      verifyWorkflowStagePixels(calendar, picture.theme, run.input.cellSize, image.pixels);
+    }
+    await expect(verifyWorkflowPublication('emerging-hot-spots', run, images)).rejects.toThrow(
+      'space-time-calendar snapshot picture-space-time-calendar-0 hash mismatch'
+    );
+
+    year.sha256 = hashBytes(words);
+    await expect(verifyWorkflowPublication('emerging-hot-spots', run, images)).rejects.toThrow(
+      `Invalid picture identity: workflow-intermediates/${run.runId}/space-time-calendar-dark.png`
+    );
+  });
+
+  it('displays both themes of emerging adapter and contributor stages with their own source description', () => {
+    const {run} = createPublicationFixture('emerging-hot-spots');
+    const workflow = WORKFLOWS.find(candidate => candidate.templateId === run.templateId)!;
+    const publication = {
+      runId: run.runId,
+      templateId: run.templateId,
+      inputRevision: run.inputRevision,
+      recordPath: 'fixture',
+      recordSha256: 'fixture',
+      pictures: run.pictures
+    };
+    manifest.runs.unshift(publication);
+    try {
+      const markup = renderToStaticMarkup(
+        createElement(ChainFigure, {steps: workflow.steps, label: 'Emerging hot spots'})
+      );
+      expect(markup.match(new RegExp(`data-run-id="${run.runId}"`, 'g'))).toHaveLength(10);
+      for (const {id} of run.stages) {
+        expect(markup.match(new RegExp(`data-stage-id="${id}"`, 'g'))).toHaveLength(2);
+      }
+      expect(markup).toContain('alt="GPUPeriodIndex from one emerging hot spots run');
+      expect(markup).toContain('alt="Cube kernels from one emerging hot spots run');
+      expect(markup).toContain('synthetic 5 × 5 lattice over six months');
+      expect(markup).not.toContain('Grand Canyon');
+    } finally {
+      manifest.runs.splice(manifest.runs.indexOf(publication), 1);
+    }
+  });
+
   it('prefers a recorded stage over its operation poster while other stages retain their posters', () => {
     const workflow = WORKFLOWS.find(candidate => candidate.templateId === 'hot-spot-map')!;
     const stepIndex = workflow.steps.findIndex(step => step.entry);
@@ -470,7 +677,7 @@ describe('workflow intermediate picture provenance', () => {
     });
   }
 
-  it.skip('CAPTURE GATE (WEB-HIW-03): every workflow needs chain captures; the capture script currently supports drainage only', () => {
+  it.skip('CAPTURE GATE (WEB-HIW-03): every workflow needs chain captures', () => {
     expect(manifest.schemaVersion).toBe(1);
     const missingPictures = WORKFLOWS.flatMap(workflow =>
       workflow.steps.flatMap((step, stepIndex) => {
@@ -494,14 +701,15 @@ describe('workflow intermediate picture provenance', () => {
     );
     expect(
       missingPictures,
-      `Required workflow captures are missing: ${missingPictures.join('; ')}. Capture and commit real chain pictures and records; website/scripts/snapshot-workflow-intermediates.mjs supplies drainage only.`
+      `Required workflow captures are missing: ${missingPictures.join('; ')}. Capture and commit real chain pictures and records.`
     ).toEqual([]);
   });
 
-  it('verifies recorded chain stage/resource identities and exact snapshot bytes for published captures', () => {
+  it('verifies recorded chain stage/resource identities and exact snapshot bytes for published drainage captures', () => {
     expect(manifest.schemaVersion).toBe(1);
-    // New capture producers need their own real-chain oracle before joining this manifest.
-    expect(manifest.runs.every(run => run.templateId === 'drainage-network')).toBe(true);
+    expect(
+      manifest.runs.every(run => ['drainage-network', 'emerging-hot-spots'].includes(run.templateId))
+    ).toBe(true);
     const drainageRuns = manifest.runs.filter(run => run.templateId === 'drainage-network');
     // No captures have landed yet (WEB-HIW-03); every published capture must still pass below.
     for (const published of drainageRuns) {
@@ -590,6 +798,62 @@ describe('workflow intermediate picture provenance', () => {
             PNG.sync.read(imageBytes)
           );
           expect(hashBytes(imageBytes)).toBe(picture.sha256);
+        }
+      }
+    }
+  });
+
+  it('checks published emerging records, their input revision, and both PNGs against the chain snapshots', async () => {
+    const workflow = WORKFLOWS.find(candidate => candidate.templateId === 'emerging-hot-spots')!;
+    const {positions, timestamps} = createEmergingCaptureObservations();
+    const inputRevision = createHash('sha256')
+      .update(new Uint8Array(positions.buffer))
+      .update(new Uint8Array(timestamps.buffer))
+      .digest('hex');
+    const publishedRuns = manifest.runs.filter(run => run.templateId === workflow.templateId);
+    expect(publishedRuns.length).toBeLessThanOrEqual(1);
+    if (process.env['LUMA_CONTRIBUTORS_REQUIRE_EMERGING_CAPTURE'] === '1') {
+      expect(
+        publishedRuns,
+        'browser acceptance requires a published emerging hot spots capture'
+      ).toHaveLength(1);
+    }
+    for (const published of publishedRuns) {
+      expect(published.recordPath).toBe(`workflow-intermediates/${published.runId}/record.json`);
+      const recordBytes = readFileSync(new URL(published.recordPath, publicDirectory));
+      expect(hashBytes(recordBytes)).toBe(published.recordSha256);
+      const run: WorkflowIntermediateRun = JSON.parse(recordBytes.toString('utf8'));
+      expect(run.runId).toBe(published.runId);
+      expect(run.inputRevision).toBe(inputRevision);
+      expect(published.inputRevision).toBe(inputRevision);
+      expect(run.pictures).toEqual(published.pictures);
+      expect(run.pictures).toHaveLength(2 * workflow.steps.length);
+      expect(new Set(run.pictures.map(picture => picture.path)).size).toBe(run.pictures.length);
+      expectEmergingCaptureProvenance(run);
+      expectEmergingCaptureReference(run);
+      const images = published.pictures.map(picture => {
+        const bytes = readFileSync(new URL(picture.path, publicDirectory));
+        return {path: picture.path, sha256: hashBytes(bytes), pixels: PNG.sync.read(bytes)};
+      });
+      await verifyWorkflowPublication('emerging-hot-spots', run, images);
+      for (const stage of run.stages) {
+        expect(stage.entryId).toBe(workflow.steps[stage.stepIndex].entry);
+        const pictures = findWorkflowStepPictures(
+          manifest,
+          run.templateId,
+          stage.stepIndex,
+          stage.entryId
+        );
+        expect(pictures.map(picture => picture.theme).sort()).toEqual(['dark', 'light']);
+        for (const picture of pictures) {
+          expect(picture).toMatchObject({
+            runId: run.runId,
+            graphId: run.graph.id,
+            stageId: stage.id,
+            inputRevision,
+            sources: stage.snapshots.map(snapshot => snapshot.snapshot),
+            sourceHashes: stage.snapshots.map(snapshot => snapshot.sha256)
+          });
         }
       }
     }

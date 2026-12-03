@@ -24,6 +24,10 @@ import {
   MULTIVIEW_DEPTH_BACKBONE,
   MULTIVIEW_DEPTH_BLOCK_COUNT,
   MULTIVIEW_DEPTH_CAMERA,
+  MULTIVIEW_DEPTH_CAMERA_ENCODER,
+  MULTIVIEW_DEPTH_CAMERA_ENCODER_BLOCK_COUNT,
+  MULTIVIEW_DEPTH_CAMERA_ENCODER_HEAD_COUNT,
+  MULTIVIEW_DEPTH_CAMERA_POSE_WIDTH,
   MULTIVIEW_DEPTH_HEAD,
   MULTIVIEW_DEPTH_PATCH_SIZE,
   MULTIVIEW_DEPTH_TAPS,
@@ -109,6 +113,7 @@ type StageOptions = {
   publishValidity: boolean;
   referenceViewStrategy: 'first' | 'saddle-balanced';
   maximumAttentionSummaryBytes?: number;
+  cameraConditioning?: {slots: readonly number[]; poseCount: number};
 };
 
 const read = (name: string, storage: string): Binding => [name, storage];
@@ -126,7 +131,8 @@ export function createMultiviewDepthPlan(options: StageOptions) {
     masks,
     publishValidity,
     referenceViewStrategy,
-    maximumAttentionSummaryBytes = ATTENTION_MAXIMUM_SUMMARY_BYTES
+    maximumAttentionSummaryBytes = ATTENTION_MAXIMUM_SUMMARY_BYTES,
+    cameraConditioning
   } = options;
   const {
     width: channels,
@@ -232,16 +238,185 @@ export function createMultiviewDepthPlan(options: StageOptions) {
     return destination;
   }
 
-  function scaledResidual(name: string, source: string, residual: string, scale: string) {
+  function scaledResidual(
+    name: string,
+    source: string,
+    residual: string,
+    scale: string,
+    rowCount = rows
+  ) {
     return transform(
       name,
       source,
-      rows * channels,
+      rowCount * channels,
       `
 destination[destinationOffset + index] = residual[residualOffset + index] +
   source[sourceOffset + index] * scale[scaleOffset + index % ${channels}u];`,
       [read('residual', residual), read('scale', scale)]
     );
+  }
+
+  function splitHeads(
+    stage: string,
+    packed: string,
+    sequence: number,
+    heads: number,
+    rowCount: number
+  ) {
+    const widthPerHead = channels / heads;
+    const query = allocate(`${stage}-query`, rowCount * channels);
+    const key = allocate(`${stage}-key`, rowCount * channels);
+    const value = allocate(`${stage}-value`, rowCount * channels);
+    kernel(
+      `${stage}-split-heads`,
+      rowCount * channels,
+      [read('source', packed), write('query', query), write('keys', key), write('values', value)],
+      `
+let channel = index % ${widthPerHead}u;
+let token = (index / ${widthPerHead}u) % ${sequence}u;
+let head = (index / ${widthPerHead * sequence}u) % ${heads}u;
+let batch = index / ${widthPerHead * sequence * heads}u;
+let start = sourceOffset + (batch * ${sequence}u + token) * ${3 * channels}u + head * ${widthPerHead}u + channel;
+query[queryOffset + index] = source[start];
+keys[keysOffset + index] = source[start + ${channels}u];
+values[valuesOffset + index] = source[start + ${2 * channels}u];`
+    );
+    return {query, key, value};
+  }
+
+  function joinHeadsBody(sequence: number, queryCount: number, first: number, heads: number) {
+    const widthPerHead = channels / heads;
+    return `
+let channel = index % ${widthPerHead}u;
+let token = (index / ${widthPerHead}u) % ${queryCount}u + ${first}u;
+let head = (index / ${widthPerHead * queryCount}u) % ${heads}u;
+let batch = index / ${widthPerHead * queryCount * heads}u;
+let row = batch * ${sequence}u + token;
+destination[destinationOffset + row * ${channels}u + head * ${widthPerHead}u + channel] = source[sourceOffset + index];`;
+  }
+
+  function activateGelu(name: string, source: string, length: number) {
+    const destination = allocate(name, length);
+    kernel(
+      destination,
+      length,
+      [read('source', source), write('destination', destination)],
+      {
+        declarations: DEPTH_GELU_WGSL,
+        body: 'destination[destinationOffset + index] = gelu(source[sourceOffset + index]);'
+      }
+    );
+    return destination;
+  }
+
+  function encodeCameraTokens(poseCount: number) {
+    const encoder = MULTIVIEW_DEPTH_CAMERA_ENCODER;
+    const heads = MULTIVIEW_DEPTH_CAMERA_ENCODER_HEAD_COUNT;
+    const widthPerHead = channels / heads;
+    const embedded = linear(
+      'camera-pose-embed',
+      `${encoder}.pose_branch.fc1`,
+      'cameraPoseParameters',
+      poseCount,
+      MULTIVIEW_DEPTH_CAMERA_POSE_WIDTH,
+      channels / 2
+    );
+    const projected = linear(
+      'camera-pose-project',
+      `${encoder}.pose_branch.fc2`,
+      activateGelu('camera-pose-gelu', embedded, (poseCount * channels) / 2),
+      poseCount,
+      channels / 2,
+      channels
+    );
+    let encoded = normalize(
+      'camera-token-norm',
+      `${encoder}.token_norm`,
+      projected,
+      poseCount,
+      channels
+    );
+    captures.set(encoded, encoded);
+    for (let block = 0; block < MULTIVIEW_DEPTH_CAMERA_ENCODER_BLOCK_COUNT; block++) {
+      const stage = `camera-encoder-block-${block}`;
+      const layer = `${encoder}.trunk.${block}`;
+      const normalized = normalize(`${stage}-norm1`, `${layer}.norm1`, encoded, poseCount, channels);
+      const packed = linear(
+        `${stage}-qkv`,
+        `${layer}.attn.qkv`,
+        normalized,
+        poseCount,
+        channels,
+        3 * channels
+      );
+      const {query, key, value} = splitHeads(stage, packed, poseCount, heads, poseCount);
+      const attendedHeads = allocate(`${stage}-attention`, poseCount * channels);
+      steps.push({
+        name: attendedHeads,
+        kind: 'attention',
+        query,
+        key,
+        value,
+        destination: attendedHeads,
+        shape: {
+          batchSize: 1,
+          headCount: heads,
+          queryCount: poseCount,
+          keyCount: poseCount,
+          queryWidth: widthPerHead,
+          valueWidth: widthPerHead
+        },
+        // At most eight keys, so one tile and no summary merge passes.
+        invocationCount: heads * poseCount * MULTIVIEW_DEPTH_WORKGROUP_SIZE,
+        mergePasses: 0
+      });
+      const attended = transform(
+        `${stage}-join`,
+        attendedHeads,
+        poseCount * channels,
+        joinHeadsBody(poseCount, poseCount, 0, heads)
+      );
+      if (block === 0) captures.set(attended, attended);
+      const residual = scaledResidual(
+        `${stage}-attention-residual`,
+        linear(`${stage}-proj`, `${layer}.attn.proj`, attended, poseCount, channels, channels),
+        encoded,
+        `${layer}.ls1.gamma`,
+        poseCount
+      );
+      const preactivation = linear(
+        `${stage}-mlp-expand`,
+        `${layer}.mlp.fc1`,
+        normalize(`${stage}-norm2`, `${layer}.norm2`, residual, poseCount, channels),
+        poseCount,
+        channels,
+        4 * channels
+      );
+      const expanded = activateGelu(`${stage}-gelu`, preactivation, poseCount * 4 * channels);
+      encoded = scaledResidual(
+        `${stage}-output`,
+        linear(
+          `${stage}-mlp-contract`,
+          `${layer}.mlp.fc2`,
+          expanded,
+          poseCount,
+          4 * channels,
+          channels
+        ),
+        residual,
+        `${layer}.ls2.gamma`,
+        poseCount
+      );
+    }
+    const output = normalize(
+      'camera-encoder-tokens',
+      `${encoder}.trunk_norm`,
+      encoded,
+      poseCount,
+      channels
+    );
+    captures.set(output, output);
+    return output;
   }
 
   function convolution(
@@ -465,7 +640,8 @@ if (!(redValid && greenValid && blueValid)) { atomicOr(&invalid[invalidOffset], 
   let local = hidden;
   const featureStorage: string[] = [];
   let cameraTokens = hidden;
-  const selectReference = viewCount >= 3 && referenceViewStrategy === 'saddle-balanced';
+  const selectReference =
+    !cameraConditioning && viewCount >= 3 && referenceViewStrategy === 'saddle-balanced';
   for (let block = 0; block < MULTIVIEW_DEPTH_BLOCK_COUNT; block++) {
     const stage = `block-${block}`;
     const name = `${backbone}.blocks.${block}`;
@@ -493,11 +669,46 @@ if (!(redValid && greenValid && blueValid)) { atomicOr(&invalid[invalidOffset], 
       );
     }
     if (block === MULTIVIEW_DEPTH_ALTERNATION_START) {
-      hidden = transform(
-        'camera-token-injection',
-        hidden,
-        rows * channels,
-        `
+      if (cameraConditioning) {
+        const {slots, poseCount} = cameraConditioning;
+        const conditioned = encodeCameraTokens(poseCount);
+        // Slots match the compact encoder rows. An unconditioned view keeps its learned token.
+        const destination = allocate('camera-token-injection', rows * channels);
+        kernel(
+          destination,
+          rows * channels,
+          [
+            read('source', hidden),
+            write('destination', destination),
+            read('cameraWeight', `${backbone}.camera_token`),
+            read('encoded', conditioned)
+          ],
+          {
+            declarations: `const cameraSlots = array<u32, ${viewCount}>(${slots.map(slot => `${slot}u`).join(', ')});`,
+            body: `
+let row = index / ${channels}u;
+let channel = index % ${channels}u;
+let viewIndex = row / ${tokens}u;
+if (row % ${tokens}u != 0u) {
+  destination[destinationOffset + index] = source[sourceOffset + index];
+} else {
+  let slot = cameraSlots[viewIndex];
+  if (slot < ${poseCount}u) {
+    destination[destinationOffset + index] = encoded[encodedOffset + slot * ${channels}u + channel];
+  } else {
+    let token = select(1u, 0u, viewIndex == 0u);
+    destination[destinationOffset + index] = cameraWeight[cameraWeightOffset + token * ${channels}u + channel];
+  }
+}`
+          }
+        );
+        hidden = destination;
+      } else {
+        hidden = transform(
+          'camera-token-injection',
+          hidden,
+          rows * channels,
+          `
 let row = index / ${channels}u;
 let channel = index % ${channels}u;
 let viewIndex = row / ${tokens}u;
@@ -508,11 +719,12 @@ if (row % ${tokens}u == 0u) {
 } else {
   destination[destinationOffset + index] = source[sourceOffset + index];
 }`,
-        [
-          read('cameraWeight', `${backbone}.camera_token`),
-          ...(selectReference ? [read('referenceView', 'reference-index')] : [])
-        ]
-      );
+          [
+            read('cameraWeight', `${backbone}.camera_token`),
+            ...(selectReference ? [read('referenceView', 'reference-index')] : [])
+          ]
+        );
+      }
       captures.set('camera-token-injection', hidden);
     }
 
@@ -535,23 +747,9 @@ if (row % ${tokens}u == 0u) {
       channels,
       3 * channels
     );
-    let query = allocate(`${stage}-query`, rows * channels);
-    let key = allocate(`${stage}-key`, rows * channels);
-    const value = allocate(`${stage}-value`, rows * channels);
-    kernel(
-      `${stage}-split-heads`,
-      rows * channels,
-      [read('source', packed), write('query', query), write('keys', key), write('values', value)],
-      `
-let channel = index % ${headWidth}u;
-let token = (index / ${headWidth}u) % ${sequence}u;
-let head = (index / ${headWidth * sequence}u) % ${headCount}u;
-let batch = index / ${headWidth * sequence * headCount}u;
-let start = sourceOffset + (batch * ${sequence}u + token) * ${3 * channels}u + head * ${headWidth}u + channel;
-query[queryOffset + index] = source[start];
-keys[keysOffset + index] = source[start + ${channels}u];
-values[valuesOffset + index] = source[start + ${2 * channels}u];`
-    );
+    const split = splitHeads(stage, packed, sequence, headCount, rows);
+    let {query, key} = split;
+    const {value} = split;
     if (block >= MULTIVIEW_DEPTH_ALTERNATION_START) {
       const rotate = getMultiviewRotaryBody(patchWidth, tokens, headWidth, sequence, global);
       const normalizedQuery = normalize(
@@ -634,13 +832,7 @@ destination[destinationOffset + index] = source[sourceOffset + head * ${sequence
         first + queryCount === sequence ? attended : `${stripe}-join`,
         batchSize * headCount * queryCount * headWidth,
         [read('source', destination), write('destination', attended)],
-        `
-let channel = index % ${headWidth}u;
-let token = (index / ${headWidth}u) % ${queryCount}u + ${first}u;
-let head = (index / ${headWidth * queryCount}u) % ${headCount}u;
-let batch = index / ${headWidth * queryCount * headCount}u;
-let row = batch * ${sequence}u + token;
-destination[destinationOffset + row * ${channels}u + head * ${headWidth}u + channel] = source[sourceOffset + index];`
+        joinHeadsBody(sequence, queryCount, first, headCount)
       );
     }
     captures.set(`${stage}-attended`, attended);
@@ -665,16 +857,7 @@ destination[destinationOffset + row * ${channels}u + head * ${headWidth}u + chan
       channels,
       4 * channels
     );
-    const expanded = allocate(`${stage}-gelu`, rows * 4 * channels);
-    kernel(
-      expanded,
-      rows * 4 * channels,
-      [read('source', preactivation), write('destination', expanded)],
-      {
-        declarations: DEPTH_GELU_WGSL,
-        body: 'destination[destinationOffset + index] = gelu(source[sourceOffset + index]);'
-      }
-    );
+    const expanded = activateGelu(`${stage}-gelu`, preactivation, rows * 4 * channels);
     hidden = scaledResidual(
       `${stage}-output`,
       linear(`${stage}-mlp-contract`, `${name}.mlp.fc2`, expanded, rows, 4 * channels, channels),

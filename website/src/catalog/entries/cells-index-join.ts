@@ -311,7 +311,15 @@ const compiled = await graph.compileAsync();`,
     title: 'Cell aggregation',
     summary: 'Bins rows into grid cells and reduces them to a compact, sorted per-cell table.',
     explanation:
-      'Turns millions of points into a heat grid. Rows are keyed, sorted and reduced with integer atomics, so counts and sums are exact and repeatable. Output capacity is fixed; on overflow the smallest keys are kept and a flag is set.',
+      'Counts Quadbin point rows or pre-keyed Quadbin, H3 and S2 rows. A finer key contributes to its ancestor, while invalid or coarser keys are skipped. Aligned input chunks share fixed tile scratch, and packed output must fit device bindings.',
+    interpretation: {
+      summary:
+        'Counts Quadbin point rows or pre-keyed Quadbin, H3 and S2 rows. A finer key contributes to its ancestor, while invalid or coarser keys are skipped.',
+      cautions: [
+        {text: 'Output keys are ascending unsigned low/high pairs. On overflow the smallest keys are kept.'},
+        {text: 'Aligned input chunks share fixed tile scratch, and packed output must fit device bindings.'}
+      ]
+    },
     dataTypes: {input: ['points', 'cells'], output: ['cells', 'table']},
     useCases: ['summarize', 'index'],
     domains: ['urban', 'data-engineering'],
@@ -320,13 +328,13 @@ const compiled = await graph.compileAsync();`,
         name: 'family',
         type: 'GPUCellAggregationFamily',
         required: true,
-        description: "'quadbin' or 'h3'."
+        description: "'quadbin', 'h3' or 's2'. S2 takes pre-keyed CellIds."
       },
       {
         name: 'resolution',
         type: 'number',
         required: true,
-        description: 'Output resolution; finer keys are truncated.'
+        description: 'Output resolution is 0–26 for Quadbin, 0–15 for H3 and 0–30 for S2.'
       },
       {
         name: 'positions',
@@ -497,6 +505,85 @@ graph.add(new GPUA5CellAggregation({
     maturity: 'stable'
   },
   {
+    id: 'a5-point-to-cell',
+    symbol: 'GPUA5PointToCell',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'A5 point to cell',
+    summary: 'Looks up A5 0.8 keys for WGS84 points on the GPU and flags unresolved rows.',
+    explanation:
+      'Look up one A5 key per packed point at resolutions 0–29 and feed resolved keys directly to A5 aggregation for nonempty batches. The search stays within one face and quintant and reports unresolved boundary rows for CPU reference lookup. Exact poles resolve only at resolution 0.',
+    dataTypes: {input: ['points', 'table'], output: ['cells', 'table']},
+    useCases: ['index'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      {
+        name: 'positions',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: '0–1,048,576 packed WGS84 longitude/latitude pairs in degrees.'
+      },
+      {
+        name: 'resolution',
+        type: 'number',
+        required: true,
+        description: 'Integer A5 0.8 resolution, from 0 through 29.'
+      },
+      {
+        name: 'mask',
+        type: 'GraphDataView<"uint32">',
+        description: 'Packed row flags. Nonzero selects the row.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Defaults to WGS84 longitude/latitude. A supplied datum must be WGS84.'
+      },
+      {
+        name: 'output',
+        type: 'GPUA5PointToCellOutput',
+        required: true,
+        description: 'Caller-owned key, validity, flag and three status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'cells',
+        type: 'GraphDataView<"uint32x2">',
+        description: 'Low then high key words. Excluded rows have two 0xffffffff words.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a resolved key, zero otherwise. Use as the aggregation mask.'
+      },
+      {
+        name: 'flags',
+        type: 'GraphDataView<"uint32">',
+        description: '0 resolved, 1 masked, 2 invalid coordinate, 4 unresolved.'
+      },
+      {
+        name: 'status',
+        type: 'GPUA5PointToCellOutput["status"]',
+        description: 'Invalid and unresolved counts. Complete means no unresolved rows.'
+      }
+    ],
+    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUA5PointToCell, type GPUA5PointToCellOutput}
+  from '@luma-contributors/analysis/geospatial-analysis';
+
+declare const graph: GPUCommandGraph;
+declare const positions: GraphDataView<'float32x2'>;
+declare const output: GPUA5PointToCellOutput;
+
+graph.add(new GPUA5PointToCell({positions, resolution: 2, output}));
+// Pass output.cells and output.validity as cells and mask for nonempty batches.`,
+    preview: {kind: 'cells', seed: 9007, caption: 'Synthetic points across an A5 face seam.'},
+    related: ['a5-cell-aggregation', 'point-to-cell', 'cell-geometry'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
+  },
+  {
     id: 'cell-rollup',
     symbol: 'GPUCellRollup',
     kind: 'class',
@@ -505,7 +592,15 @@ graph.add(new GPUA5CellAggregation({
     summary:
       'Rolls a sorted cell table up to a coarser resolution without re-reading the source rows.',
     explanation:
-      'Zooms out a grid you already aggregated. Parent keys truncate the cell path, which keeps key order, so no sort is needed. Counts and sums are integer sums and match direct aggregation bit for bit.',
+      'Parent keys retain their ascending unsigned order, so rollup needs no new sort. Counts and fixed-point sums match direct aggregation when all contributions are retained and no intermediate published sum saturates. Source loss sets candidateOverflow and makes requiredCount a lower bound.',
+    interpretation: {
+      summary:
+        'Parent keys retain their ascending unsigned order, so rollup needs no new sort. Counts and fixed-point sums match direct aggregation when all contributions are retained and no intermediate published sum saturates.',
+      cautions: [
+        {text: 'Source loss sets candidateOverflow and makes requiredCount a lower bound.'},
+        {text: 'The source rejects `status.complete`.'}
+      ]
+    },
     dataTypes: {input: ['cells', 'table'], output: ['cells', 'table']},
     useCases: ['summarize'],
     domains: ['urban', 'data-engineering'],
@@ -514,25 +609,25 @@ graph.add(new GPUA5CellAggregation({
         name: 'family',
         type: 'GPUCellAggregationFamily',
         required: true,
-        description: "'quadbin' or 'h3'."
+        description: "'quadbin', 'h3' or 's2'. S2 levels are 0–30."
       },
       {
         name: 'sourceResolution',
         type: 'number',
         required: true,
-        description: 'Resolution of the source table.'
+        description: 'Resolution of every live source key.'
       },
       {
         name: 'resolution',
         type: 'number',
         required: true,
-        description: 'Coarser target resolution.'
+        description: 'Target resolution, at most sourceResolution.'
       },
       {
         name: 'source',
         type: 'GPUCellTable',
         required: true,
-        description: 'Sorted table from aggregation or another rollup.'
+        description: 'Live prefix of canonical little-endian keys in ascending unsigned order.'
       },
       {name: 'sumScale', type: 'number', description: 'Fixed-point scale; must match the source.'},
       {
@@ -580,7 +675,7 @@ const compiled = await graph.compileAsync();`,
     summary:
       'Aggregates rows once at the finest level, then rolls each coarser level out of the one below.',
     explanation:
-      'Best for zoomable heat maps: every zoom level is ready before the user pans. List `resolutions` finest first. Pair it with level selection to switch levels without recomputing.',
+      'The first stage skips inputs coarser than the finest level, and each level publishes a packed table within device binding limits. The conservative 32,768-command budget includes every level and optional level-count packing. Pair it with level selection to switch displayed levels without recomputing.',
     dataTypes: {input: ['points', 'cells'], output: ['cells', 'table']},
     useCases: ['summarize', 'index'],
     domains: ['urban', 'cartography'],
@@ -589,13 +684,13 @@ const compiled = await graph.compileAsync();`,
         name: 'family',
         type: 'GPUCellAggregationFamily',
         required: true,
-        description: "'quadbin' or 'h3'."
+        description: "'quadbin', 'h3' or 's2'. S2 takes pre-keyed CellIds."
       },
       {
         name: 'resolutions',
         type: 'readonly number[]',
         required: true,
-        description: 'Levels to build, finest first.'
+        description: 'Strictly decreasing levels. S2 allows up to 31 levels in the range 0–30.'
       },
       {
         name: 'positions',
@@ -732,7 +827,17 @@ activeLevel.write(Uint32Array.of(2)); // switch zoom: no recompile`,
     title: 'Cell table compare',
     summary: 'Outer-joins two sorted cell tables into a before/after diff map.',
     explanation:
-      'Best for period-over-period or A-versus-B maps on the same grid. Cells present in only one table are kept and marked in `presence`. Choose `count` or `sum` as the measure, and request delta, ratio, percent change or a z-score.',
+      'Compares two sorted tables on the same grid and at the same resolution. Choose `count` or `sum` and request delta, ratio, percent change or a z-score.',
+    interpretation: {
+      summary:
+        'Choose `count` or `sum` and request delta, ratio, percent change or a z-score. Cells present in only one table are kept and marked in `presence`.',
+      cautions: [
+        {text: 'Both tables must use the same grid and resolution, with sorted keys.'},
+        {
+          text: 'Both inputs reject `status.complete`. Report prior capacity loss with `status.overflow` or `status.candidateOverflow`.'
+        }
+      ]
+    },
     dataTypes: {input: ['cells', 'table'], output: ['cells', 'table']},
     useCases: ['detect-change', 'summarize'],
     domains: ['urban', 'spatial-statistics'],
@@ -1542,7 +1647,21 @@ const compiled = await graph.compileAsync();`,
     summary:
       'Certifies spherical orientation and proper arc crossing, flagging uncertain rows for CPU recheck.',
     explanation:
-      'Use packed xyz directions to test which side of a great circle a point lies on or whether two minor arcs cross. The GPU flags rows it cannot certify, and the mixed graph form resolves those rows on the CPU with exact coplanar zeros.',
+      'Use 1–262,144 packed binary32 xyz directions per column, each nonzero with finite components in [-1, 1]. One GPU dispatch emits signed band codes using a determinant error band of 2 ** -17. The mixed operation materializes the band and reads back GPU-resident directions as needed.',
+    interpretation: {
+      summary: 'The CPU resolver defaults to geometric orientation and proper minor-arc crossing.',
+      cautions: [
+        {
+          text: "Set signConvention to 's2-symbolic' on the mixed or CPU operation to break exact ties between distinct triples on fallback rows and test crossing in the perturbed geometry."
+        },
+        {
+          text: 'Use 1–262,144 packed binary32 xyz directions per column, each nonzero with finite components in [-1, 1].'
+        },
+        {
+          text: 'One GPU dispatch emits signed band codes using a determinant error band of 2 ** -17. The mixed operation materializes the band and reads back GPU-resident directions as needed.'
+        }
+      ]
+    },
     dataTypes: {input: ['points'], output: ['table']},
     useCases: ['relate'],
     domains: ['cartography', 'data-engineering'],
@@ -1601,6 +1720,86 @@ graph.add(new GPUAdaptiveS2PredicateFilter({
       caption: 'Magnified equatorial directions show the band that needs CPU rechecking.'
     },
     related: ['spherical-arc-overlay', 'spherical-polygon-contains', 's2-polygon-covering'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
+  },
+  {
+    id: 's2-covering-minimization',
+    symbol: 'GPUS2CoveringMinimization',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'S2 covering minimization',
+    summary: 'Normalizes a supplied S2 cell union on the GPU and applies a cell budget.',
+    explanation:
+      'Use one complete union of up to 4,096 packed S2 cell IDs from any of the six faces. Exterior mode greedily promotes deeper parents first and can add coverage. Interior mode only normalizes, and either mode can publish a clipped prefix when the budget is too small.',
+    dataTypes: {input: ['cells', 'table'], output: ['cells', 'table']},
+    useCases: ['transform'],
+    domains: ['cartography', 'data-engineering'],
+    params: [
+      {
+        name: 'inputCapacity',
+        type: 'number',
+        required: true,
+        description: 'Number of packed input rows, 1–4,096.'
+      },
+      {
+        name: 'maximumCellCount',
+        type: 'number',
+        required: true,
+        description: 'Cell budget and output length, 0–65,536.'
+      },
+      {
+        name: 'minimumLevel',
+        type: 'number',
+        default: '0',
+        description: 'Shallowest permitted level, 0–30.'
+      },
+      {
+        name: 'mode',
+        type: "'exterior' | 'interior'",
+        required: true,
+        description: 'Greedy exterior promotion or exact interior normalization.'
+      },
+      {
+        name: 'input',
+        type: 'GPUS2CoveringMinimizationProps["input"]',
+        required: true,
+        description: 'Low/high CellIds, one [written, required] row and producer status.'
+      },
+      {
+        name: 'output',
+        type: 'GPUS2CoveringMinimizationOutput',
+        required: true,
+        description: 'Packed destination cells and seven one-row uint32 status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'cells',
+        type: "GraphDataView<'uint32x2'>",
+        description: 'Disjoint ascending CellIds followed by zeros through maximumCellCount.'
+      },
+      {
+        name: 'status',
+        type: 'GPUS2CoveringMinimizationStatus',
+        description: 'Counts, overflow, completeness, approximation and input diagnostics.'
+      }
+    ],
+    example: `import {GPUS2CoveringMinimization} from '@luma-contributors/analysis/geospatial-analysis';
+
+// For a prepared union, supply counts = [written, written] and producer status = 0.
+// outputCells has 64 packed rows. Each outputStatus field is one uint32 view.
+graph.add(new GPUS2CoveringMinimization({
+  mode: 'exterior', inputCapacity: 128, maximumCellCount: 64,
+  input: {cells, counts, status: producerStatus},
+  output: {cells: outputCells, status: outputStatus}
+}));`,
+    preview: {
+      kind: 'cells',
+      seed: 9020,
+      caption: 'Blue retains coverage, gold adds coverage, and muted blue marks omitted input.'
+    },
+    related: ['s2-cap-covering', 's2-polygon-covering', 's2-cell-hierarchy'],
     reference: 'api/geospatial',
     maturity: 'experimental'
   },

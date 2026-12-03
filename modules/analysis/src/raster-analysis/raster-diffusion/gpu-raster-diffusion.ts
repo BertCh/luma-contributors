@@ -65,6 +65,11 @@ const STATUS_KEYS = [
 
 /** Published raster neighborhood and texture conversion both use 8 × 8 workgroups. */
 const DIFFUSION_BAND_WORKGROUP_SIZE = 8;
+/** The implicit update adds the fixed right-hand-side state to the explicit update's bindings. */
+const DIFFUSION_EXPLICIT_UPDATE_BINDINGS = 7;
+const DIFFUSION_IMPLICIT_UPDATE_BINDINGS = 8;
+/** State, settings, control, domain and forcing, before optional input bands and validity. */
+const DIFFUSION_DOMAIN_BASE_BINDINGS = 5;
 
 export type GPURasterDiffusionMethod = 'explicit' | 'implicit-jacobi';
 export type GPURasterDiffusionBoundary = 'neumann' | 'dirichlet';
@@ -135,6 +140,8 @@ export type GPURasterDiffusionProps = {
  * State validity zero or NaN excludes a cell and closes its faces. Active cells require valid
  * diffusivity, and active unpinned cells require valid source rates. Invalid controls or input
  * prevent evolution. If arithmetic fails during evolution, the last completed state is kept.
+ * An open face whose positive weight rounds to zero after implicit diagonal scaling counts
+ * as an arithmetic failure for that cell.
  * An exhausted implicit solve commits its latest iterate and later time steps continue from it.
  */
 export class GPURasterDiffusion implements GPUCommandNodeProducer {
@@ -260,8 +267,8 @@ export class GPURasterDiffusion implements GPUCommandNodeProducer {
         (state.noDataValue === undefined || Number.isNaN(state.noDataValue)),
       'state must use identity calibration and NaN for no-data'
     );
-    const diffusivity = captured.diffusivity && snapshotRasterBand(captured.diffusivity);
-    const source = captured.source && snapshotRasterBand(captured.source);
+    const diffusivity = snapshotOptionalDiffusionBand(id, 'diffusivity', captured.diffusivity);
+    const source = snapshotOptionalDiffusionBand(id, 'source', captured.source);
     validateRequirement(id, captured.output != null, 'output must supply alternate and status');
     const capturedOutput = captureConstructionFields(captured.output, [
       'alternate',
@@ -381,6 +388,24 @@ export class GPURasterDiffusion implements GPUCommandNodeProducer {
     validateGraphViewsBelongToGraph(id, graph, views);
     if (diffusivity) validateRasterBandBelongsToGraph(id, graph, diffusivity, []);
     if (source) validateRasterBandBelongsToGraph(id, graph, source, []);
+    const updateBindings =
+      props.method === 'implicit-jacobi'
+        ? DIFFUSION_IMPLICIT_UPDATE_BINDINGS
+        : DIFFUSION_EXPLICIT_UPDATE_BINDINGS;
+    const domainBindings =
+      DIFFUSION_DOMAIN_BASE_BINDINGS +
+      Number(Boolean(state.validity)) +
+      Number(Boolean(diffusivity)) +
+      Number(Boolean(source));
+    // All other passes, including the status and mass passes, use at most seven bindings.
+    const requiredBindings = Math.max(updateBindings, domainBindings);
+    const bindingLimit = graph.device.limits.maxStorageBuffersPerShaderStage;
+    validateRequirement(
+      id,
+      requiredBindings <= bindingLimit,
+      `method '${props.method}' requires ${requiredBindings} storage bindings per shader stage ` +
+        `(device limit ${bindingLimit})`
+    );
     validateRasterStorageBindings(graph, id, views, {
       'four packed face weights per cell': grid.width * grid.height * 16
     });
@@ -405,6 +430,35 @@ export class GPURasterDiffusion implements GPUCommandNodeProducer {
   }
 }
 
+function snapshotOptionalDiffusionBand(
+  id: string,
+  name: 'diffusivity' | 'source',
+  band: GPURasterBand | undefined
+): GPURasterBand | undefined {
+  if (band === undefined) return undefined;
+  validateRequirement(
+    id,
+    band != null && typeof band === 'object',
+    `${name} must supply a raster band`
+  );
+  // Guard the same storage read that the shared snapshot uses, including getter-backed bands.
+  return snapshotRasterBand(
+    new Proxy(band, {
+      get(target, field) {
+        const value: unknown = Reflect.get(target, field);
+        if (field === 'storage') {
+          validateRequirement(
+            id,
+            value !== null && typeof value === 'object',
+            `${name}.storage must be a buffer or texture`
+          );
+        }
+        return value;
+      }
+    })
+  );
+}
+
 function validateDiffusionBand(
   id: string,
   name: string,
@@ -413,6 +467,39 @@ function validateDiffusionBand(
   cellCount: number
 ): void {
   const label = `${id} ${name}`;
+  const {storage} = band;
+  validateRequirement(
+    id,
+    storage.kind === 'buffer' || storage.kind === 'texture',
+    `${name}.storage must be a buffer or texture`
+  );
+  if (storage.kind === 'buffer') {
+    validateSinglePackedView(storage.values, [band.format], `${label}.storage.values`, id);
+  } else {
+    const {view} = storage;
+    // Graph texture views from the import and require entries have different constructors.
+    validateRequirement(
+      id,
+      view != null &&
+        typeof view === 'object' &&
+        typeof view.width === 'number' &&
+        typeof view.height === 'number' &&
+        typeof view.format === 'string' &&
+        typeof view.dimension === 'string' &&
+        typeof view.aspect === 'string' &&
+        typeof view.baseMipLevel === 'number' &&
+        typeof view.mipLevelCount === 'number' &&
+        typeof view.baseArrayLayer === 'number' &&
+        typeof view.arrayLayerCount === 'number' &&
+        view.texture != null &&
+        typeof view.texture === 'object' &&
+        typeof view.texture.id === 'string' &&
+        typeof view.texture.usage === 'number' &&
+        view.texture.graph != null &&
+        typeof view.texture.graph === 'object',
+      `${name}.storage.view must be a graph texture view`
+    );
+  }
   validateRasterBand(band, grid, label);
   if (band.scale !== undefined) validateFiniteNumber(id, `${name}.scale`, band.scale);
   if (band.offset !== undefined) validateFiniteNumber(id, `${name}.offset`, band.offset);
@@ -421,7 +508,6 @@ function validateDiffusionBand(
     validateViewLength(id, `${name}.validity`, band.validity, cellCount);
   }
   if (band.storage.kind === 'buffer') {
-    validateSinglePackedView(band.storage.values, [band.format], `${label}.storage.values`, id);
     validateViewLength(id, `${name}.storage.values`, band.storage.values, cellCount);
     // Use the published raster contract for native nodata and metadata checks.
     new GPURaster({id: label, metadata: grid, bands: [band]});

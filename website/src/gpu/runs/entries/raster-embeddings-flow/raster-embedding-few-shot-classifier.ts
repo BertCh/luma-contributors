@@ -7,6 +7,9 @@ import {
   GPUEmbeddingFewShotClassifier,
   GPU_EMBEDDING_FEW_SHOT_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/raster-analysis';
+import type {FewShotMapCorrectionLens} from '@luma-contributors/lenses/gpu-raster/computation-pack/index';
+import type {Buffer, Device} from '@luma.gl/core';
+import {acquireGpuSlot} from '../../../device';
 import {defineOperationRun} from '../../define-run';
 import {chooseSticky, createPointIndex, getRasterCellCenter} from '../../pick';
 import {parameters} from './raster-embedding-few-shot-classifier.parameters';
@@ -222,3 +225,135 @@ export default defineOperationRun({
     }
   ]
 });
+
+/** Opens a separate correction session on the small synthetic raster from the browser fixture. */
+export async function mountFewShotCorrectionDemo(
+  target: HTMLElement,
+  signal: AbortSignal
+): Promise<() => Promise<void>> {
+  signal.throwIfAborted();
+  const releaseSlot = await acquireGpuSlot();
+  const buffers: Buffer[] = [];
+  let device: Device | undefined;
+  let lens: FewShotMapCorrectionLens | undefined;
+  let unmount: (() => void) | undefined;
+  const dispose = async () => {
+    try {
+      unmount?.();
+      await lens?.destroy();
+    } finally {
+      try {
+        for (const buffer of buffers) buffer.destroy();
+        device?.destroy();
+      } finally {
+        releaseSlot();
+      }
+    }
+  };
+
+  try {
+    signal.throwIfAborted();
+    const [{Buffer, luma}, {webgpuAdapter}, {FewShotMapCorrectionLens, mountFewShotMapCorrectionLens}] =
+      await Promise.all([
+        import('@luma.gl/core'),
+        import('@luma.gl/core/webgpu'),
+        import('@luma-contributors/lenses/gpu-raster/computation-pack/index')
+      ]);
+    signal.throwIfAborted();
+    const correctionDevice = await luma.createDevice({type: 'webgpu', adapters: [webgpuAdapter]});
+    device = correctionDevice;
+    signal.throwIfAborted();
+
+    const width = 3;
+    const height = 2;
+    const pixelCount = width * height;
+    const classCount = 3;
+    const dimensions = 2;
+    const labelCapacity = 4;
+    const editCapacity = 6;
+    lens = new FewShotMapCorrectionLens(correctionDevice, {
+      classes: ['Forest', 'Water', 'Built'],
+      temperature: 1,
+      bind(importBuffer) {
+        const allocate = <Format extends 'float32' | 'uint32'>(
+          name: string,
+          format: Format,
+          length: number,
+          data?: Float32Array | Uint32Array
+        ) => {
+          const buffer = correctionDevice.createBuffer({
+            id: name,
+            byteLength: length * 4,
+            usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
+          });
+          buffers.push(buffer);
+          if (data) buffer.write(data);
+          return importBuffer(name, buffer, format, length);
+        };
+        const floats = (name: string, length: number) => allocate(name, 'float32', length);
+        const words = (name: string, length = 1) => allocate(name, 'uint32', length);
+        return {
+          grid: {width, height, affine: [0, 2, 10, -3, 1, 20], pixelInterpretation: 'area'},
+          dimensions,
+          classCount,
+          labelCapacity,
+          editCapacity,
+          vectors: allocate(
+            'vectors',
+            'float32',
+            pixelCount * dimensions,
+            Float32Array.of(1, 0, 0, 1, 1, 1, 1, 1, -1, 0, 1, 0)
+          ),
+          mask: allocate('mask', 'uint32', pixelCount, Uint32Array.of(1, 1, 1, 1, 1, 0)),
+          positions: floats('positions', editCapacity * 2),
+          edits: words('edits', editCapacity * 2),
+          parameters: words('parameters', GPU_EMBEDDING_FEW_SHOT_PARAMETER_LENGTH),
+          state: {
+            words: words(
+              'state',
+              getGPUEmbeddingFewShotClassifierStateWordCount(
+                pixelCount,
+                dimensions,
+                classCount,
+                labelCapacity
+              )
+            ),
+            memoryVectors: floats('memory-vectors', labelCapacity * dimensions),
+            memoryClasses: words('memory-classes', labelCapacity)
+          },
+          output: {
+            labels: words('labels', pixelCount),
+            probabilities: floats('probabilities', pixelCount * classCount),
+            margin: floats('margin', pixelCount),
+            validity: words('validity', pixelCount),
+            prototypes: floats('prototypes', classCount * dimensions),
+            classCounts: words('class-counts', classCount),
+            suggestions: {
+              ids: words('suggestions', pixelCount),
+              status: {
+                count: words('suggestion-count'),
+                requiredCount: words('required-count'),
+                overflow: words('suggestion-overflow')
+              }
+            },
+            status: {
+              invalidCount: words('invalid-count'),
+              candidateOverflow: words('edit-overflow'),
+              complete: words('complete')
+            }
+          }
+        };
+      }
+    });
+    await lens.applyEdits(0, [
+      {kind: 'set-pixel', slot: 0, classIndex: 0, pixelId: 0},
+      {kind: 'set-pixel', slot: 1, classIndex: 1, pixelId: 1}
+    ]);
+    signal.throwIfAborted();
+    unmount = mountFewShotMapCorrectionLens(target, lens);
+    return dispose;
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+}

@@ -14,5 +14,31 @@ export {
   packMultiviewDepthSafetensors
 } from './multiview-depth-parameters';
 export type {MultiviewDepthWeightLayout} from './multiview-depth-parameters';
+export {packMultiviewDepthCameraPoses} from './multiview-depth-camera-conditioning';
+export type {MultiviewDepthCameraConditioning} from './multiview-depth-camera-conditioning';
 export {GPUImageMultiviewDepthOperation} from './gpu-image-multiview-depth-operation';
 export type {ImageMultiviewDepthOperationProps} from './gpu-image-multiview-depth-operation';
+
+export {
+  GPUTwoViewTriangulation,
+  GPUTwoViewTriangulationOperation,
+  getGPUTwoViewTriangulationParameterValues
+} from './two-view-triangulation/index';
+export type {
+  GPUTwoViewTriangulationOutput,
+  GPUTwoViewTriangulationParameters,
+  GPUTwoViewTriangulationProps,
+  TwoViewTriangulationOperationProps
+} from './two-view-triangulation/index';
+export {
+  getGPUImagePlaneSweepDepthParameterValues,
+  GPUImagePlaneSweepDepth,
+  GPUImagePlaneSweepDepthOperation
+} from './plane-sweep/index';
+export type {
+  GPUImagePlaneSweepDepthOutput,
+  GPUImagePlaneSweepDepthParameters,
+  GPUImagePlaneSweepDepthProps,
+  GPUImagePlaneSweepDepthStatus,
+  ImagePlaneSweepDepthOperationProps
+} from './plane-sweep/index';

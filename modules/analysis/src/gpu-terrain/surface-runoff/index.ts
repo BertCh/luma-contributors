@@ -20,3 +20,30 @@ export {
   GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH
 } from './terrain-surface-runoff-parameters';
 export type {GPUTerrainSurfaceRunoffSettings} from './terrain-surface-runoff-parameters';
+
+export {
+  GPUTerrainShallowWaterRunoff,
+  GPU_TERRAIN_SHALLOW_WATER_RUNOFF_MAXIMUM_ITERATIONS,
+  GPU_TERRAIN_SHALLOW_WATER_RUNOFF_MAXIMUM_RETRIES
+} from './shock-flow/index';
+export type {
+  GPUTerrainShallowWaterRunoffOutput,
+  GPUTerrainShallowWaterRunoffProps,
+  GPUTerrainShallowWaterRunoffState,
+  GPUTerrainShallowWaterRunoffStatus
+} from './shock-flow/index';
+
+export {
+  createGPUTerrainRunoffCMAESModel,
+  getGPUTerrainRunoffForcingParameterValues,
+  GPUTerrainRunoffMultilevelMonteCarlo
+} from './scenario-evaluator/index';
+export type {
+  BindGPUTerrainRunoffCMAESScenario,
+  GPUTerrainRunoffCMAESScenario,
+  GPUTerrainRunoffForcingOptions,
+  GPUTerrainRunoffMultilevelMonteCarloOutput,
+  GPUTerrainRunoffMultilevelMonteCarloProps,
+  GPUTerrainRunoffObservation,
+  GPUTerrainRunoffScenarioLevel
+} from './scenario-evaluator/index';

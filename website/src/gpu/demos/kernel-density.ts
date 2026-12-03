@@ -123,6 +123,7 @@ const scene: GpuScene = async context => {
     kind: 'reach',
     hint: 'size the kernel',
     rest: [getFractionOf(bandwidthParameter, bandwidthParameter.default, 'logarithmic'), 0.5],
+    pointerState: context.pointerState,
     reportReadout: context.reportReadout,
     requestDraw: () => scheduler.request(),
     resolve(pointer) {

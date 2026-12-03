@@ -4,6 +4,7 @@
 
 import {toDegrees, toRadians} from '@math.gl/core/matrix';
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
+import {copyKeplerOwnRecord, isKeplerPlainRecord} from './kepler-plain-record';
 import {EARTH_RADIUS_METERS} from '../analysis/catalog-geodesy';
 import {KeplerAllocationError} from '../runtime/dataset-registry';
 import {
@@ -1407,14 +1408,8 @@ function readNonnegativeFloat32(value: unknown): number {
 }
 
 function readObject(value: unknown): Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    Object.getPrototypeOf(value) !== Object.prototype
-  )
-    throw new Error('Expected a plain recipe object');
-  return value as Record<string, unknown>;
+  if (!isKeplerPlainRecord(value)) throw new Error('Expected a plain recipe object');
+  return copyKeplerOwnRecord(value);
 }
 function readName(value: unknown): string {
   if (typeof value !== 'string' || !value.length || value.length > 1024)

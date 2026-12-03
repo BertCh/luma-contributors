@@ -6,7 +6,7 @@ import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contri
 import {GPUMapColoring, type GPUMapColoringPriority} from './gpu-map-coloring';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {validateRasterIterations} from '../../raster-analysis/cost-distance/raster-relaxation';
+import {validateIterationBudget} from '../../analysis-core/kernels/iteration-gate/index';
 
 /** Packed, unchunked CSR graph values. Distances and weights metadata are unused and omitted. */
 export type MapColoringOperationProps = {
@@ -101,7 +101,7 @@ export class GPUMapColoringOperation extends GPUContributorOperation {
     props = snapshotMapColoringOperationProps(props);
     const id = props.id ?? 'map-coloring';
     if (props.maximumIterations !== undefined)
-      validateRasterIterations(id, 'maximumIterations', props.maximumIterations);
+      validateIterationBudget(id, 'maximumIterations', props.maximumIterations);
     validateRequirement(
       id,
       ['largest-degree-first', 'random'].includes(props.priority ?? 'largest-degree-first'),

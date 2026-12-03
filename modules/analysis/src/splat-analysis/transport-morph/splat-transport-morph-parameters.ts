@@ -13,6 +13,13 @@ export const GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ITERATIONS = 256;
 /** Parameter words in [t, epsilon, tolerance] order. */
 export const GPU_SPLAT_TRANSPORT_MORPH_PARAMETER_LENGTH = 3;
 
+/** Bounds the scene-wide count reduction and the number of independent solver dispatch chains. */
+export const GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCKS = 64;
+/** Keeps 17-bit marginal reduction limbs exact in float32 and their scaled carries in uint32. */
+export const GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCK_ROWS = 128;
+/** One lane per pair in an 8 by 8 tile; edge tiles do not allocate padded pair rows. */
+export const MORPH_PAIR_TILE_SIDE = 8;
+
 // Absolute bounds keep the covariance, squared coordinate differences and interpolation normal.
 // The within-splat scale ratio bounds the condition number of the pair's polar factorization.
 export const MORPH_MINIMUM_SCALE = Math.fround(1e-6);

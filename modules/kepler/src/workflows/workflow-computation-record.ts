@@ -28,6 +28,7 @@ export function makeWorkflowComputationRecord(
       .filter(stepId => !recordedIds.has(stepId))
   );
   const edges: GPUComputationEdge[] = [];
+  const usedResidentHandoff = run.steps.some(step => step.inputs.some(input => input.residentRaster));
   const nodes: GPUComputationNode[] = [...externalIds].sort().map(stepId => ({
     id: stepId,
     label: stepId,
@@ -42,6 +43,7 @@ export function makeWorkflowComputationRecord(
   }));
   for (const step of run.steps) {
     const operation = registry.get(step.operationId);
+    const resident = step.inputs.find(input => input.residentRaster)?.residentRaster;
     nodes.push({
       id: step.stepId,
       label: operation?.title ?? step.operationId,
@@ -60,8 +62,9 @@ export function makeWorkflowComputationRecord(
         dispatchedContributors: (step.dispatchedContributors ?? []).join(', '),
         inputs: JSON.stringify(step.inputs),
         outputRows: JSON.stringify(step.outputRows ?? {}),
-        materialization:
-          'CPU tables between steps (decoded bands for rasters); GPU outputs read back before handoff',
+        materialization: resident
+          ? `GPU-resident raster input, ${resident.width} × ${resident.height} cells and ${resident.byteLength} bytes (float32 values and uint32 validity)`
+          : 'CPU tables between steps (decoded bands for rasters); GPU outputs read back before handoff',
         ...(step.fallbackReason ? {fallbackReason: step.fallbackReason} : {}),
         ...(step.error ? {errorCode: step.error.code, error: step.error.message} : {})
       }
@@ -90,7 +93,9 @@ export function makeWorkflowComputationRecord(
         attrs: {
           status: run.status,
           durationMilliseconds: run.durationMilliseconds,
-          scope: 'Actual workflow steps and CPU materialisation boundaries; no kernel captures'
+          scope: usedResidentHandoff
+            ? 'Actual workflow steps with CPU and resident raster handoffs; no kernel captures'
+            : 'Actual workflow steps and CPU materialisation boundaries; no kernel captures'
         }
       }
     ],

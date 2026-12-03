@@ -25,8 +25,8 @@ import {
   type CatalogFeatureCollection,
   type CatalogPosition
 } from './catalog-geojson';
-import {snapCatalogPointsOnGpu} from './catalog-gpu-snapping';
-import {buildNetworkGraph, snapPointToNetwork, type SnappedPoint} from './catalog-network';
+import {snapCatalogPointsOnCpu, snapCatalogPointsOnGpu} from './catalog-gpu-snapping';
+import {buildNetworkGraph, type SnappedPoint} from './catalog-network';
 
 type Inputs = Readonly<Record<string, CatalogFeatureCollection>>;
 type Values = Readonly<Record<string, CatalogParameterValue>>;
@@ -122,7 +122,7 @@ function makeSnapOutput(
       'info',
       graph.coordinateSystem === 'planar'
         ? 'Distances are in coordinate units.'
-        : 'Distances are meters in a local equirectangular frame around the network.'
+        : 'Distances are meters in a local azimuthal equidistant frame around the network.'
     );
     return {
       tables: [table],
@@ -139,10 +139,10 @@ function makeSnapOutput(
   return Array.isArray(snapped) ? finish(snapped) : snapped.then(finish);
 }
 
-/** CPU snap used as the oracle and as the fallback of the GPUNetworkSnapping path. */
+/** CPU snap used for an explicit CPU run or a fallback of the GPUNetworkSnapping path. */
 export function runSnapPoints(inputs: Inputs, values: Values): CatalogRunOutput {
   return makeSnapOutput(inputs, values, (graph, points) =>
-    points.map(point => snapPointToNetwork(graph, point, values['maximumSnapDistance'] as number))
+    snapCatalogPointsOnCpu(graph, points, values['maximumSnapDistance'] as number)
   );
 }
 
@@ -151,18 +151,22 @@ export function runGpuSnapPoints(
   inputs: Inputs,
   values: Values
 ): Promise<CatalogRunOutput> {
-  let search = 'scan';
+  let search: 'bvh' | 'scan' | 'scan-after-overflow' | undefined;
   return makeSnapOutput(inputs, values, (graph, points) =>
     snapCatalogPointsOnGpu(context, graph, points, values['maximumSnapDistance'] as number, {
       onSearch: ran => {
         search = ran;
       }
     })
-  ).then(output => ({
-    ...output,
-    summary: {...output.summary, snap_search: search},
-    dispatchedContributors: ['GPUNetworkSnapping']
-  }));
+  ).then(output =>
+    search
+      ? {
+          ...output,
+          summary: {...output.summary, snap_search: search},
+          dispatchedContributors: ['GPUNetworkSnapping']
+        }
+      : {...output, dispatchedContributors: []}
+  );
 }
 
 export const SNAP_POINTS_CPU_BINDING: Omit<CatalogOperationBinding, 'gpuContributorNames'> = {
@@ -188,12 +192,14 @@ export const SNAP_POINTS_CPU_BINDING: Omit<CatalogOperationBinding, 'gpuContribu
   cleanup:
     'CPU only; no retained GPU resources. Published results are removed through native Sources.',
   declaredBehavior: [
-    'Every point is snapped to the nearest polyline segment within the maximum snap distance; ties go to the lowest edge and segment.',
-    'Unsnapped points stay at their own position with status unsnapped and null edge fields.',
-    'fraction is measured along the whole edge from its first node; distance is meters (EPSG:4326, local frame) or coordinate units (planar).',
-    'More than 50,000 edges throws before any result is produced.'
+    'Point and MultiPoint inputs produce one row per point in input order, with point and edge source identities, whole-edge fraction, distance and Point geometry.',
+    'The maximum snap distance is inclusive. Ties go to the lowest edge and segment.',
+    'Unsnapped points keep their position with status unsnapped and null edge, fraction and distance fields.',
+    'Automatic execution prefers WebGPU when a device is present. Explicit CPU execution and GPU fallback share a path that uses the map-matching CPU twin to seed eligible searches.',
+    'The GPU path checks radius boundaries and ambiguous winners on the host, and retains float32 results for well-separated interior hits.',
+    'An empty network returns unsnapped rows with an empty dispatched contributor list and no search label.'
   ],
   limitation:
-    'The GPU engine scans every segment for every point (points x segments, no spatial index); float32 distances and fractions, so near-ties can choose a different segment than the float64 CPU engine. At most 5,000 points.',
+    'Up to 5,000 points and 50,000 built edges. The inclusive maximum snap distance ranges from 0 to 1,000,000, in planar coordinate units or local-frame meters for EPSG:4326. CPU searches check segment bounds per point. Large positive-radius GPU searches can use a BVH, with a scan on candidate overflow, and GPU hits can still require a host pass over all segment bounds.',
   run: (inputs, values) => runSnapPoints(inputs, values)
 };

@@ -15,6 +15,7 @@ export type CreateGeometryFixture = (
   output: object;
   nodes: readonly GPUCommandNode[];
   expected: Record<string, number[]>;
+  headlessExpected?: Record<string, number[]>;
   reciprocalExpected?: Record<string, number[]>;
 };
 
@@ -346,6 +347,7 @@ export function createRingExtentCase(graph: GPUCommandGraph, allocate: OracleAll
   const output = {
     positions: allocate('positions', 'float32x2', 7),
     ringOffsets: allocate('ring-offsets', 'uint32', 2),
+    ringAreas: allocate('ring-areas', 'float32', 1),
     status: {
       count: allocate('count', 'uint32', 1),
       overflow: allocate('overflow', 'uint32', 1),
@@ -357,13 +359,16 @@ export function createRingExtentCase(graph: GPUCommandGraph, allocate: OracleAll
     vertexTolerance: 1 / 64,
     output
   });
-  // The rectangle's area is 2^126, but its relative x span exceeds float32.
-  // Until the area path handles that span, the returned ring must signal overflow.
+  // The relative x span is 2^128. The exact area is 2^126 and fits in float32.
   return {
     output,
     nodes: assembly.getCommandNodes(graph),
     expected: {
-      'status.overflow': [1]
-    }
+      ringOffsets: [0, 7],
+      'status.count': [1],
+      'status.openSegmentCount': [0],
+      'status.overflow': [0]
+    },
+    headlessExpected: {ringAreas: [2 ** 126]}
   };
 }

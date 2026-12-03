@@ -4,7 +4,11 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateRequirement,
+  validateViewLength
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   GPUOffsetCurveComponents,
   type GPUOffsetCurveComponentsProps
@@ -13,7 +17,13 @@ import {
 /** Graph names and explicit output lengths; all properties are compile-time. */
 export type OffsetCurveComponentsOperationProps = Pick<
   GPUOffsetCurveComponentsProps,
-  'id' | 'distance' | 'tolerance' | 'rowsPerVertex' | 'intersectionCapacity' | 'segmentCapacity'
+  | 'id'
+  | 'distance'
+  | 'tolerance'
+  | 'rowsPerVertex'
+  | 'intersectionCapacity'
+  | 'segmentCapacity'
+  | 'maximumIterations'
 > & {
   original: {positions: string; lineOffsets: string; featureOffsets?: string};
   raw: {positions: string; lineOffsets: string; featureOffsets?: string};
@@ -36,6 +46,7 @@ export class GPUOffsetCurveComponentsOperation extends GPUContributorOperation {
       'rowsPerVertex',
       'intersectionCapacity',
       'segmentCapacity',
+      'maximumIterations',
       'vertexCapacity',
       'componentCapacity',
       'output'
@@ -55,13 +66,16 @@ export class GPUOffsetCurveComponentsOperation extends GPUContributorOperation {
         'status'
       ])
     });
+    const id = props.id ?? 'offset-curve-components';
+    validateCapacity(id, 'lineCount', props.lineCount);
+    validateCapacity(id, 'maximumIterations', props.maximumIterations ?? 0, 0);
     validateRequirement(
-      props.id ?? 'offset-curve-components',
+      id,
       Boolean(props.original.featureOffsets) === Boolean(props.raw.featureOffsets),
       'original.featureOffsets and raw.featureOffsets must both be absent or both name identical feature-to-part grouping; provide both input values'
     );
     super({
-      id: props.id ?? 'offset-curve-components',
+      id,
       inputs: {
         originalPositions: props.original.positions,
         originalOffsets: props.original.lineOffsets,
@@ -88,19 +102,24 @@ export class GPUOffsetCurveComponentsOperation extends GPUContributorOperation {
         },
         status: {value: props.output.status, format: 'uint32x4', length: 2}
       },
-      createContributor: getView =>
-        new GPUOffsetCurveComponents({
+      createContributor: getView => {
+        const originalOffsets = getView('originalOffsets', 'uint32');
+        const rawOffsets = getView('rawOffsets', 'uint32');
+        const offsetCount = props.lineCount + 1;
+        validateViewLength(id, 'original.lineOffsets', originalOffsets, offsetCount, 'lineCount + 1');
+        validateViewLength(id, 'raw.lineOffsets', rawOffsets, offsetCount, 'lineCount + 1');
+        return new GPUOffsetCurveComponents({
           ...props,
           original: {
             positions: getView('originalPositions', 'float32x2'),
-            lineOffsets: getView('originalOffsets', 'uint32'),
+            lineOffsets: originalOffsets,
             featureOffsets: props.original.featureOffsets
               ? getView('originalFeatures', 'uint32')
               : undefined
           },
           raw: {
             positions: getView('rawPositions', 'float32x2'),
-            lineOffsets: getView('rawOffsets', 'uint32'),
+            lineOffsets: rawOffsets,
             featureOffsets: props.raw.featureOffsets ? getView('rawFeatures', 'uint32') : undefined
           },
           output: {
@@ -109,7 +128,8 @@ export class GPUOffsetCurveComponentsOperation extends GPUContributorOperation {
             sourceEdges: getView<'uint32'>('sourceEdges'),
             status: getView<'uint32x4'>('status')
           }
-        }),
+        });
+      },
       emptyOutputPorts: ['positions', 'components', 'sourceEdges']
     });
   }

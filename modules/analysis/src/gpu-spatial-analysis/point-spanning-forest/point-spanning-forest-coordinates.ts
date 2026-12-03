@@ -12,7 +12,7 @@ import {getWGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-node
 import {
   FOREST_DYADIC_COORDINATES_WGSL,
   FOREST_POINT_WORDS_WGSL
-} from './point-spanning-forest-kernels';
+} from '../../analysis-core/kernels/exact-planar-squared-distance-wgsl';
 import {
   GPU_POINT_SPANNING_FOREST_MAXIMUM_ABSOLUTE_COORDINATE,
   POINT_SPANNING_FOREST_OPERATION

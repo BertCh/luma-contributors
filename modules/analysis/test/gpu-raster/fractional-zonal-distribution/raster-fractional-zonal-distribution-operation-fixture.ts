@@ -7,7 +7,9 @@ import type {RasterFractionalZonalDistributionOperationProps} from '../../../src
 import type {CPURasterFractionalZonalDistributionInput} from '../../../src/raster-analysis/raster-zonal-statistics/cpu-raster-fractional-zonal-distribution-operation';
 import type {OperationGraphProps} from '../../utils/mixed-execution-test-utils';
 
-export const DISTRIBUTION_PROPS: RasterFractionalZonalDistributionOperationProps = {
+export const DISTRIBUTION_PROPS: Omit<RasterFractionalZonalDistributionOperationProps, 'output'> & {
+  output: Omit<RasterFractionalZonalDistributionOperationProps['output'], 'zoneStatus'>;
+} = {
   id: 'distribution',
   grid: makeGPURasterMetadata({width: 3, height: 1}),
   input: {

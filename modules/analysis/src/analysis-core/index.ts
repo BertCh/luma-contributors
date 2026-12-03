@@ -11,6 +11,7 @@ export {
   convertWideNumericVector,
   getGPUTemporalContextFromPreparedArrowColumn,
   isWideNumericType,
+  makeGPUTimeSpanVectorFromPreparedArrowColumn,
   makeGPUTimeVectorFromPreparedArrowColumn,
   prepareArrowBatchesForGPUAnalytics,
   prepareArrowKeyPairForGPUAnalytics,
@@ -21,6 +22,7 @@ export type {
   ArrowAnalyticsColumnConversion,
   ArrowAnalyticsFloat64Policy,
   ArrowAnalyticsTimeUnit,
+  GPUTimeSpanVectorFromPreparedArrowColumn,
   GPUTimeVectorFromPreparedArrowColumn,
   GPUTimeVectorWithTemporalContext,
   PrepareArrowTableForGPUAnalyticsOptions,
@@ -28,7 +30,8 @@ export type {
   PreparedArrowAnalyticsKeyPair,
   PreparedArrowAnalyticsMeasureColumn,
   PreparedArrowAnalyticsTable,
-  PreparedArrowAnalyticsTimeColumn
+  PreparedArrowAnalyticsTimeColumn,
+  PreparedArrowAnalyticsTimeSpanColumn
 } from './graph-support/index';
 export {createWGSLKernelNode} from './kernels/wgsl-kernel-nodes';
 export type {
@@ -48,6 +51,7 @@ export type {
   WGSLKernelTextureSampleType
 } from './kernels/wgsl-kernel-nodes';
 export {getGraphViewChunks} from './kernels/gpu-contributor-utils';
+export {isPlainRecordPrototype, isRootObjectPrototype} from './kernels/construction-snapshot';
 
 // The contributor contract (dev-docs/contributor-contract.md): contracts, construction-time
 // validators and kernel helpers a contributor needs. This is the only entry point that exports
@@ -384,6 +388,26 @@ export type {
 } from './cma-es/index';
 
 export {
+  CPUPoseLeastSquaresOperation,
+  GPUPoseLeastSquares,
+  GPUPoseLeastSquaresOperation,
+  POSE_LEAST_SQUARES_FLAGS,
+  POSE_LEAST_SQUARES_MAXIMUM_BATCH_COUNT,
+  POSE_LEAST_SQUARES_MAXIMUM_OBSERVATIONS,
+  computePoseLeastSquaresOnCPU,
+  getGPUPoseLeastSquaresParameterValues
+} from './kernels/pose-least-squares/index';
+export type {
+  CPUPoseLeastSquaresInput,
+  CPUPoseLeastSquaresResult,
+  GPUPoseLeastSquaresOutput,
+  GPUPoseLeastSquaresProps,
+  PoseLeastSquaresOperationProps,
+  PoseLeastSquaresParameters,
+  PoseLeastSquaresShape
+} from './kernels/pose-least-squares/index';
+
+export {
   GPUNeuralActivation,
   GPUNeuralConvolution,
   GPUNeuralDeformableConvolution,
@@ -481,6 +505,26 @@ export type {
   GPUEnsembleKalmanFilterParameters,
   GPUEnsembleKalmanFilterProps,
   GPUEnsembleKalmanFilterStatus
+} from './ensemble-kalman/index';
+
+export {
+  GPUParticleFilterLocalization,
+  getGPUParticleFilterLocalizationParameterValues,
+  getGPUParticleFilterLocalizationRandomKeyValues,
+  getGPUParticleFilterLocalizationRangeValues,
+  MAXIMUM_PARTICLE_LOCALIZATION_COUNT,
+  MAXIMUM_PARTICLE_LOCALIZATION_GRID_CELL_COUNT,
+  MAXIMUM_PARTICLE_LOCALIZATION_LENGTH,
+  MINIMUM_PARTICLE_LOCALIZATION_RANGE_STANDARD_DEVIATION
+} from './ensemble-kalman/index';
+export type {
+  GPUParticleFilterLocalizationObservation,
+  GPUParticleFilterLocalizationOutput,
+  GPUParticleFilterLocalizationParameters,
+  GPUParticleFilterLocalizationProps,
+  GPUParticleFilterLocalizationRandomKey,
+  GPUParticleFilterLocalizationRange,
+  GPUParticleFilterLocalizationStatus
 } from './ensemble-kalman/index';
 
 export {

@@ -73,13 +73,18 @@ export function getRoadBinaryMaskNode<Parameters>(
   });
 }
 
-/** One sorted slot per orientation, with a single slot for a self-edge. */
+/**
+ * One sorted slot per orientation, with a single slot for a self-edge. A supplied count delimits
+ * the packed live prefix. Without a count, idle rows use nodeCapacity for both endpoints.
+ */
 export function getRoadCSRNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  {skeleton, csrStorage: topology}: GPURoadExtractionRecipeOutput
+  edges: Pick<GPURoadExtractionRecipeOutput['skeleton']['edges'], 'endpoints' | 'lengths'>,
+  topology: GPURoadExtractionRecipeOutput['csrStorage'],
+  edgeCount?: GraphDataView<'uint32'>,
+  operation: string = OPERATION
 ) {
-  const {edges} = skeleton;
   const nodeCapacity = topology.offsets.length - 1;
   const slotCapacity = topology.neighbors.length;
   const keys = createTransientView(graph, `${id}-csr-row-keys`, 'uint32', slotCapacity);
@@ -95,20 +100,22 @@ export function getRoadCSRNodes<Parameters>(
   const values = createTransientView(graph, `${id}-csr-values`, 'float32', slotCapacity);
   const rowKeys = createWGSLKernelNode(graph, {
     id: `${id}-csr-orient-edges`,
-    operation: OPERATION,
+    operation,
     invocationCount: slotCapacity,
     declarations: 'override NODE_CAPACITY: u32;',
     constants: {NODE_CAPACITY: nodeCapacity},
     bindings: [
       {name: 'endpoints', view: edges.endpoints, type: 'u32', access: 'read'},
-      {name: 'edgeCount', view: edges.status.count, type: 'u32', access: 'read'},
+      ...(edgeCount
+        ? [{name: 'edgeCount', view: edgeCount, type: 'u32', access: 'read'} as const]
+        : []),
       {name: 'rowKeys', view: keys, type: 'u32', access: 'read_write'},
       {name: 'slotRows', view: slotRows, type: 'u32', access: 'read_write'}
     ],
     body: `let edge = index / 2u;
   let orientation = index % 2u;
   var rowKey = NODE_CAPACITY;
-  if (edge < edgeCount[edgeCountOffset]) {
+  if (edge < ${edgeCount ? 'edgeCount[edgeCountOffset]' : `${edges.endpoints.length}u`}) {
     let firstNode = endpoints[endpointsOffset + 2u * edge];
     let secondNode = endpoints[endpointsOffset + 2u * edge + 1u];
     if (orientation == 0u || firstNode != secondNode) {
@@ -128,7 +135,7 @@ export function getRoadCSRNodes<Parameters>(
   });
   const gather = createWGSLKernelNode(graph, {
     id: `${id}-csr-gather`,
-    operation: OPERATION,
+    operation,
     invocationCount: slotCapacity,
     declarations: 'override NODE_CAPACITY: u32;',
     constants: {NODE_CAPACITY: nodeCapacity},

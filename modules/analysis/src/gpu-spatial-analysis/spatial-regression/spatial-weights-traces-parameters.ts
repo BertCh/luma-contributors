@@ -218,10 +218,19 @@ export type SpatialLagImpacts = {direct: number; indirect: number; total: number
 /** @internal Relative tolerance for the indirect impact. */
 export const SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE = 3e-6;
 
+function averageSpatialLagImpact(beta: number, multiplier: number, rowCount: number): number {
+  const product = beta * multiplier;
+  if (!Number.isFinite(product) && Number.isFinite(beta) && Number.isFinite(multiplier)) {
+    return beta * (multiplier / rowCount);
+  }
+  return product / rowCount;
+}
+
 /**
  * Float64 mirror of `GPUSpatialLagImpacts` for one coefficient: `direct = beta tr((I - rho W)^-1) / n`,
  * `total = beta 1'(I - rho W)^-1 1 / n`, `indirect = total - direct`, with the series truncated at
- * the supplied power terms. Near cancellation, evaluates the indirect series of per-power differences.
+ * the supplied power terms. Near cancellation or overflow, use the independent series if its
+ * float64 rounding bound certifies a more accurate result.
  */
 export function getSpatialLagImpactsFromTraces(
   rho: number,
@@ -231,20 +240,25 @@ export function getSpatialLagImpactsFromTraces(
   rowCount: number,
   infinityNorm = 1
 ): SpatialLagImpacts {
-  const direct =
-    (beta * getSpatialMultiplierTraceFromTraces(rho, powerTraces, rowCount, infinityNorm)) /
-    rowCount;
-  const total =
-    (beta * getSpatialMultiplierTotalFromPowerSums(rho, powerSums, rowCount, infinityNorm)) /
-    rowCount;
+  const direct = averageSpatialLagImpact(
+    beta,
+    getSpatialMultiplierTraceFromTraces(rho, powerTraces, rowCount, infinityNorm),
+    rowCount
+  );
+  const total = averageSpatialLagImpact(
+    beta,
+    getSpatialMultiplierTotalFromPowerSums(rho, powerSums, rowCount, infinityNorm),
+    rowCount
+  );
   let indirect = total - direct;
   const scaledRho = rho * infinityNorm;
   if (
     scaledRho !== 0 &&
     beta !== 0 &&
-    Number.isFinite(indirect) &&
-    Math.abs(indirect) * SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE <=
-      2 * Number.EPSILON * Math.max(Math.abs(total), Math.abs(direct))
+    Number.isFinite(beta) &&
+    (!Number.isFinite(indirect) ||
+      Math.abs(indirect) * SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE <=
+        2 * Number.EPSILON * Math.max(Math.abs(total), Math.abs(direct)))
   ) {
     let accumulator = 0;
     let magnitude = 0;
@@ -259,14 +273,19 @@ export function getSpatialLagImpactsFromTraces(
       magnitude = magnitude * ratio + Math.abs(difference);
       roundingMagnitude = roundingMagnitude * ratio + magnitude;
     }
-    // Match the shader's weighted Horner bound at float64 precision.
-    const errorBound = Number.EPSILON * (2 * roundingMagnitude + 4 * magnitude);
-    const recovered = (beta * (scaledRho * accumulator)) / rowCount;
+    // Each Horner step contributes the rounding of the product and sum, and the coefficient
+    // difference. Its error is weighted by the remaining powers of |scaledRho|.
+    const errorBound = Number.EPSILON * (4 * roundingMagnitude + 4 * magnitude);
+    const recovered = averageSpatialLagImpact(beta, scaledRho * accumulator, rowCount);
+    const relativeError = errorBound / Math.abs(accumulator) + 8 * Number.EPSILON;
+    const relativeBudget = SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE /
+      (1 + SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE);
     if (
       Number.isFinite(recovered) &&
-      accumulator !== 0 &&
-      errorBound <= (SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE / 2) * Math.abs(accumulator) &&
-      Math.abs(indirect - recovered) > SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE * Math.abs(recovered)
+      recovered !== 0 &&
+      relativeError <= relativeBudget &&
+      (!Number.isFinite(indirect) ||
+        Math.abs(indirect - recovered) > (relativeBudget - relativeError) * Math.abs(recovered))
     ) {
       indirect = recovered;
     }

@@ -16,15 +16,18 @@ import {FIXED_POINT_WGSL} from '../../analysis-core/kernels/fixed-point-accumula
 import {validateMaximumCount} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {TIME_WORDS_WGSL} from '../time-window-filter/time-words';
-import type {GPUStreamingWindowAggregationProps} from './gpu-streaming-window-aggregation';
+import type {
+  GPUStreamingWindowAggregationProps,
+  StreamingWindowValueFormat
+} from './gpu-streaming-window-aggregation';
 import {GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT} from './streaming-window-parameters';
 
 const FRAME_FLAG_COUNT = 3;
 const OPERATION = 'GPUStreamingWindowAggregation';
 // The shared dispatch guard represents its exclusive linear workgroup limit in uint32.
-const MINIMUM_WORKGROUP_SIZE = 2;
+export const MINIMUM_WORKGROUP_SIZE = 2;
 
-const FRAME_FLAGS_WGSL = /* wgsl */ `
+export const FRAME_FLAGS_WGSL = /* wgsl */ `
 const WINDOW_VALIDITY: u32 = 0u;
 const BATCH_INVALID: u32 = 1u;
 const RESIDENT_OVERFLOW: u32 = 2u;
@@ -39,7 +42,7 @@ fn hasResidentOverflow() -> bool {
 }
 `;
 
-const PARAMETERS_WGSL = /* wgsl */ `
+export const PARAMETERS_WGSL = /* wgsl */ `
 fn getWindowStart() -> vec2<u32> {
   return vec2<u32>(parameters[parametersOffset], parameters[parametersOffset + 1u]);
 }
@@ -78,7 +81,7 @@ fn getGroupSummary(groupIndex: u32) -> GroupSummary {
 }
 `;
 
-const GROUP_ROWS_WGSL = /* wgsl */ `
+export const GROUP_ROWS_WGSL = /* wgsl */ `
 override BATCH_ROW_CAPACITY: u32;
 override RESIDENT_ROW_CAPACITY: u32;
 
@@ -142,12 +145,11 @@ fn toSquareSumWords(value: i32) -> vec3<u32> {
 }
 `;
 
-export function createStreamingWindowNodes<Parameters>(
+export function getStreamingWindowWorkgroupSize<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: Readonly<GPUStreamingWindowAggregationProps>
-): GPUCommandNode<Parameters>[] {
-  const {groupCount, batchRowCapacity, residentRowCapacity, state, output} = props;
+  groupCount: number
+): number {
   const {maxComputeInvocationsPerWorkgroup, maxComputeWorkgroupSizeX} = graph.device.limits;
   const groupWorkgroupLimit = Math.min(
     getAutomaticWGSLKernelWorkgroupSize(groupCount),
@@ -161,7 +163,46 @@ export function createStreamingWindowNodes<Parameters>(
     groupWorkgroupLimit,
     'device workgroup limit'
   );
-  const groupWorkgroupSize = 2 ** Math.floor(Math.log2(groupWorkgroupLimit));
+  return 2 ** Math.floor(Math.log2(groupWorkgroupLimit));
+}
+
+export const PREPARE_WINDOW_WGSL = /* wgsl */ `
+let start = getWindowStart();
+let end = getWindowEnd();
+let resetWord = parameters[parametersOffset + 4u];
+var usable = resetWord <= 1u && timeWordsCompare(start, end) <= 0i;
+if (!isReset()) {
+  let previousStart = vec2<u32>(windowState[windowStateOffset], windowState[windowStateOffset + 1u]);
+  let previousEnd = vec2<u32>(windowState[windowStateOffset + 2u], windowState[windowStateOffset + 3u]);
+  usable = usable && windowState[windowStateOffset + 4u] == 1u &&
+    timeWordsCompare(start, previousStart) >= 0i && timeWordsCompare(end, previousEnd) >= 0i;
+}
+atomicStore(&frameFlags[frameFlagsOffset + WINDOW_VALIDITY], u32(usable));
+atomicStore(&frameFlags[frameFlagsOffset + BATCH_INVALID], 0u);
+atomicStore(&frameFlags[frameFlagsOffset + RESIDENT_OVERFLOW], 0u);
+`;
+
+export const COMMIT_WINDOW_STATE_WGSL = /* wgsl */ `
+if (complete) {
+  let start = getWindowStart();
+  let end = getWindowEnd();
+  windowState[windowStateOffset] = start.x;
+  windowState[windowStateOffset + 1u] = start.y;
+  windowState[windowStateOffset + 2u] = end.x;
+  windowState[windowStateOffset + 3u] = end.y;
+  windowState[windowStateOffset + 4u] = 1u;
+}`;
+
+export function createStreamingWindowNodes<
+  Parameters,
+  ValueFormat extends StreamingWindowValueFormat
+>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  props: Readonly<GPUStreamingWindowAggregationProps<ValueFormat>>
+): GPUCommandNode<Parameters>[] {
+  const {groupCount, batchRowCapacity, residentRowCapacity, state, output} = props;
+  const groupWorkgroupSize = getStreamingWindowWorkgroupSize(graph, id, groupCount);
   const frame = createTransientView(graph, `${id}-frame`, 'uint32', FRAME_FLAG_COUNT);
   const frameBinding = getWGSLKernelBinding('frameFlags', frame, 'atomic');
   const parametersBinding = getWGSLKernelBinding('parameters', props.parameters);
@@ -192,21 +233,7 @@ export function createStreamingWindowNodes<Parameters>(
       invocationCount: 1,
       workgroupSize: MINIMUM_WORKGROUP_SIZE,
       declarations: frameDeclarations,
-      body: /* wgsl */ `
-let start = getWindowStart();
-let end = getWindowEnd();
-let resetWord = parameters[parametersOffset + 4u];
-var usable = resetWord <= 1u && timeWordsCompare(start, end) <= 0i;
-if (!isReset()) {
-  let previousStart = vec2<u32>(windowState[windowStateOffset], windowState[windowStateOffset + 1u]);
-  let previousEnd = vec2<u32>(windowState[windowStateOffset + 2u], windowState[windowStateOffset + 3u]);
-  usable = usable && windowState[windowStateOffset + 4u] == 1u &&
-    timeWordsCompare(start, previousStart) >= 0i && timeWordsCompare(end, previousEnd) >= 0i;
-}
-atomicStore(&frameFlags[frameFlagsOffset + WINDOW_VALIDITY], u32(usable));
-atomicStore(&frameFlags[frameFlagsOffset + BATCH_INVALID], 0u);
-atomicStore(&frameFlags[frameFlagsOffset + RESIDENT_OVERFLOW], 0u);
-`
+      body: PREPARE_WINDOW_WGSL
     }),
     createWGSLKernelNode(graph, {
       id: `${id}-preflight`,
@@ -354,15 +381,7 @@ putGroupSummary(index, statistics);
 let usable = isFrameInputValid();
 let candidateOverflow = hasResidentOverflow();
 let complete = usable && !candidateOverflow;
-if (complete) {
-  let start = getWindowStart();
-  let end = getWindowEnd();
-  windowState[windowStateOffset] = start.x;
-  windowState[windowStateOffset + 1u] = start.y;
-  windowState[windowStateOffset + 2u] = end.x;
-  windowState[windowStateOffset + 3u] = end.y;
-  windowState[windowStateOffset + 4u] = 1u;
-}
+${COMMIT_WINDOW_STATE_WGSL}
 statusComplete[statusCompleteOffset] = u32(complete);
 statusCandidateOverflow[statusCandidateOverflowOffset] = u32(candidateOverflow);
 statusValidity[statusValidityOffset] = u32(usable);

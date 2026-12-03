@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {Device} from '@luma.gl/core';
 import type {
   GPUCommandGraph,
   GPUCommandNode,
@@ -33,6 +34,7 @@ import {
 import {ROBUST_FACILITY_COST_WORKGROUP_BYTES} from './robust-facility-cost-sums';
 import {
   getRobustFacilityChoiceNodes,
+  ROBUST_FACILITY_CHOICE_INFEASIBILITY_NODE_COUNT,
   ROBUST_FACILITY_CHOICE_KERNEL_BINDING_COUNT,
   ROBUST_FACILITY_CHOICE_NODE_COUNT,
   ROBUST_FACILITY_CHOICE_REDUCTION_WIDTH
@@ -50,7 +52,7 @@ export type GPURobustFacilityChoiceStatus = Readonly<
 
 /** Packed caller-owned destinations. An incomplete run publishes NaN in all float outputs. */
 export type GPURobustFacilityChoiceOutput = {
-  /** Minimum cost among the supplied decisions, one row per scenario. */
+  /** Minimum cost among eligible decisions, one row per scenario. */
   readonly scenarioMinimum: GraphDataView<'float32'>;
   /** Cost minus scenarioMinimum, in the same decision-major order as costs. */
   readonly regrets: GraphDataView<'float32'>;
@@ -62,7 +64,7 @@ export type GPURobustFacilityChoiceOutput = {
   readonly expectedCost: GraphDataView<'float32'>;
   /** Three decision indices in GPU_ROBUST_FACILITY_CHOICE_SELECTION order, or 0xffffffff. */
   readonly selectedDecisions: GraphDataView<'uint32'>;
-  /** complete certifies all outputs. invalidCount counts nonfinite, subnormal or oversized costs. */
+  /** complete certifies the ranking. invalidCount counts malformed costs, excluding opted-in +Infinity. */
   readonly status: GPURobustFacilityChoiceStatus;
 };
 
@@ -76,6 +78,8 @@ export type GPURobustFacilityChoiceProps = {
   readonly parameters: GraphDataView<'float32'>;
   /** Optional upstream one-row uint32 certificate. When supplied, only 1 certifies the matrix. */
   readonly costsComplete?: GraphDataView<'uint32'>;
+  /** Treat +Infinity as known infeasibility and exclude its entire decision row from ranking. */
+  readonly allowInfeasibleCosts?: boolean;
   readonly output: GPURobustFacilityChoiceOutput;
 };
 
@@ -87,15 +91,18 @@ const STATUS_FIELDS = ['complete', 'invalidCount'] as const;
  * by lowest decision index. The scenario minima compare only the decisions supplied by the caller.
  * Use graph.add() to declare the fixed schedule. All inputs and outputs stay on the graph device.
  *
- * Compile-time: counts, view shapes and presence of the upstream certificate. Per-frame: contents
- * of costs, the alpha parameter and the upstream certificate. Costs can be signed with magnitude
+ * Compile-time: counts, view shapes, presence of the upstream certificate and allowInfeasibleCosts.
+ * Per-frame: contents of costs, the alpha parameter and the upstream certificate. Costs can be signed with magnitude
  * in `[2^-126, GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_ABSOLUTE_COST]` or zero and must share units
  * across scenarios. Subnormal result values become +0. Invalid cost cells, an invalid alpha or a
  * supplied certificate other than 1 invalidate the frame.
+ * With allowInfeasibleCosts, positive infinity excludes its decision in every scenario.
+ * Excluded decisions have NaN scores and regrets, and an empty eligible set clears complete.
+ * Malformed cells still invalidate the frame, including cells in excluded rows.
  */
 export class GPURobustFacilityChoice implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly estimatedCommandNodeCount = ROBUST_FACILITY_CHOICE_NODE_COUNT;
+  readonly estimatedCommandNodeCount: number;
   private readonly props: GPURobustFacilityChoiceProps;
 
   constructor(props: GPURobustFacilityChoiceProps) {
@@ -105,7 +112,8 @@ export class GPURobustFacilityChoice implements GPUCommandNodeProducer {
       'scenarioCount',
       'costs',
       'parameters',
-      'costsComplete'
+      'costsComplete',
+      'allowInfeasibleCosts'
     ]);
     this.id = input.id ?? ROBUST_FACILITY_CHOICE_ID;
     const suppliedOutput = props.output;
@@ -146,6 +154,14 @@ export class GPURobustFacilityChoice implements GPUCommandNodeProducer {
       1,
       GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_SCENARIO_COUNT
     );
+    validateRequirement(
+      id,
+      input.allowInfeasibleCosts === undefined || typeof input.allowInfeasibleCosts === 'boolean',
+      'allowInfeasibleCosts must be a boolean'
+    );
+    this.estimatedCommandNodeCount =
+      ROBUST_FACILITY_CHOICE_NODE_COUNT +
+      (input.allowInfeasibleCosts ? ROBUST_FACILITY_CHOICE_INFEASIBILITY_NODE_COUNT : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     const cellCount = decisionCount * scenarioCount;
@@ -184,41 +200,7 @@ export class GPURobustFacilityChoice implements GPUCommandNodeProducer {
     const {decisionCount, scenarioCount, costs, parameters, costsComplete} = props;
     const views = {costs, parameters, costsComplete, ...this.getOutputViews()};
     validateGraphChunkBindingRanges(graph, id, views);
-    const limits = graph.device.limits;
-    const maximumScratchRows = Math.max(
-      decisionCount * scenarioCount,
-      3 * decisionCount,
-      decisionCount + 1,
-      scenarioCount + 1,
-      4
-    );
-    const scratchBytes = maximumScratchRows * 4;
-    validateGPUStorageBindingByteLength(
-      graph.device,
-      id,
-      'decisionCount and scenarioCount scratch',
-      scratchBytes,
-      'reduce decisionCount or scenarioCount'
-    );
-    validateMaximumCount(id, 'scratch byteLength', scratchBytes, limits.maxBufferSize);
-    validateMaximumCount(
-      id,
-      'storage bindings per kernel',
-      ROBUST_FACILITY_CHOICE_KERNEL_BINDING_COUNT,
-      limits.maxStorageBuffersPerShaderStage
-    );
-    validateMaximumCount(
-      id,
-      'segmented reduction workgroupSize',
-      ROBUST_FACILITY_CHOICE_REDUCTION_WIDTH,
-      Math.min(limits.maxComputeWorkgroupSizeX, limits.maxComputeInvocationsPerWorkgroup)
-    );
-    validateMaximumCount(
-      id,
-      'cost accumulation workgroup storage bytes',
-      ROBUST_FACILITY_COST_WORKGROUP_BYTES,
-      limits.maxComputeWorkgroupStorageSize
-    );
+    validateRobustFacilityChoiceDeviceLimits(graph.device, id, decisionCount, scenarioCount);
     return getRobustFacilityChoiceNodes(graph, id, props);
   }
 
@@ -235,4 +217,48 @@ export class GPURobustFacilityChoice implements GPUCommandNodeProducer {
       'output.status.invalidCount': output.status.invalidCount
     };
   }
+}
+
+/** @internal Preflights the selector before a composing contributor declares resources. */
+export function validateRobustFacilityChoiceDeviceLimits(
+  device: Device,
+  id: string,
+  decisionCount: number,
+  scenarioCount: number
+): void {
+  const {limits} = device;
+  const maximumScratchRows = Math.max(
+    decisionCount * scenarioCount,
+    3 * decisionCount,
+    decisionCount + 1,
+    scenarioCount + 1,
+    4
+  );
+  const scratchBytes = maximumScratchRows * 4;
+  validateGPUStorageBindingByteLength(
+    device,
+    id,
+    'decisionCount and scenarioCount scratch',
+    scratchBytes,
+    'reduce decisionCount or scenarioCount'
+  );
+  validateMaximumCount(id, 'scratch byteLength', scratchBytes, limits.maxBufferSize);
+  validateMaximumCount(
+    id,
+    'storage bindings per kernel',
+    ROBUST_FACILITY_CHOICE_KERNEL_BINDING_COUNT,
+    limits.maxStorageBuffersPerShaderStage
+  );
+  validateMaximumCount(
+    id,
+    'segmented reduction workgroupSize',
+    ROBUST_FACILITY_CHOICE_REDUCTION_WIDTH,
+    Math.min(limits.maxComputeWorkgroupSizeX, limits.maxComputeInvocationsPerWorkgroup)
+  );
+  validateMaximumCount(
+    id,
+    'cost accumulation workgroup storage bytes',
+    ROBUST_FACILITY_COST_WORKGROUP_BYTES,
+    limits.maxComputeWorkgroupStorageSize
+  );
 }

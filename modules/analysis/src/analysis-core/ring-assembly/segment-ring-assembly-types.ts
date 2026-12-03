@@ -66,12 +66,17 @@ export type GPUSegmentRingAssemblyOutput = {
    * whose float32 sum is exactly 0 although it encloses area (a face thinner than one float32
    * step; it has an exact non-zero turn at a lowest vertex it passes once) reports the smallest
    * normal float, `1.17549435e-38`, with the sign of that turn, so it is never taken for empty.
+   * A ring with any coordinate of magnitude at least `2^46` or with a subnormal coordinate uses
+   * its represented coordinates for the exact shoelace sum. Nonzero magnitudes below the smallest normal float use
+   * the same signed floor. An area beyond finite float32 range is clamped to the signed maximum
+   * and sets `status.overflow`.
    */
   ringAreas?: GraphDataView<'float32'>;
   /**
    * Optional 1 for rings that are holes (interior on the outside of the ring), else 0. The ring's
    * orientation is the exact turn at its lowest vertex (smallest y, then x), so it is correct for
    * thin rings whose f32 `ringAreas` sign is not; a zero turn falls back to the area sign.
+   * With extreme or subnormal coordinates the exact shoelace sign supplies the orientation.
    */
   ringIsHole?: GraphDataView<'uint32'>;
   /**
@@ -80,7 +85,8 @@ export type GPUSegmentRingAssemblyOutput = {
    * contains it. Containment is the exact ray test of a point beside the hole's first edge. Of two
    * shells that contain it, the inner one is the one whose bounding box lies inside the other's
    * (exact for a planar boundary, whose rings do not cross); only shells whose boxes are equal or
-   * do not nest are ordered by float32 area (smaller first, lowest index on ties). Float32 areas
+   * do not nest are ordered by their published area magnitude (smaller first, lowest index
+   * on ties). Rounded and saturated area words can tie even when their exact areas differ. Float32 areas
    * are not otherwise used: a thin shell and its hole can have areas that round to the same value
    * or the wrong order. A full-coordinate Morton-sorted BVH supplies shells whose boxes contain
    * the hole box; only those candidates receive the exact vertex walk.
@@ -101,9 +107,9 @@ export type GPUSegmentRingAssemblyOutput = {
   polygons?: GPUSegmentRingPolygonOutput;
   /**
    * One-row status scalars. `count` receives the number of rings written. `overflow` receives 1
-   * when ring or vertex capacity dropped rings, or when a valid segment has a non-finite
-   * coordinate (such vertices cannot be matched). The optional `requiredCount` receives the
-   * unclamped ring count.
+   * when ring or vertex capacity dropped rings, when a valid segment has a non-finite coordinate,
+   * or when an exact area exceeds float32 range. For out-of-range areas, the ring geometry is
+   * still written. The optional `requiredCount` receives the unclamped ring count.
    */
   status: GPUCardinalityPort &
     GPUOverflowStatusPort & {
@@ -146,7 +152,8 @@ export type GPUSegmentRingAssemblyProps = {
    * both coordinates differ by at most this value. Choose at least four times the f32 spacing of
    * the coordinates (7.6e-6 degrees near longitude 100) and well below the shortest segment.
    * Defaults to `extent * 2^-21`, where the GPU measures the largest axis difference from the
-   * first segment's start. With an explicit tolerance, distant groups leave local cells
+   * start of the first live segment with finite endpoints. The tolerance is computed even if
+   * that difference exceeds float32 range. With an explicit tolerance, distant groups leave local cells
    * unchanged. Where float32 spacing reaches the cell width, a cell can hold two consecutive
    * representable coordinates. Candidates are compared against the matching distance.
    */

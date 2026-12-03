@@ -8,7 +8,10 @@ import {
   validateCapacity,
   validateRequirement
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
-import {getCPUOperationFloat32Rows} from '../../../analysis-core/operations/cpu-operation-rows';
+import {
+  getCPUOperationFloat32Rows,
+  getCPUOperationUint32Rows
+} from '../../../analysis-core/operations/cpu-operation-rows';
 import {validateOperationGraphNames} from '../../../analysis-core/operations/gpu-contributor-operation';
 import {resolveSurveyVarianceSpatialContext} from './gpu-spatial-sample-local-variance';
 import {
@@ -28,7 +31,9 @@ export type CPUSpatialSampleLocalVarianceResult = {
 };
 
 /**
- * Computes finite-stratum Horvitz–Thompson design variance.
+ * Computes the finite-stratum local estimate for the Horvitz–Thompson total.
+ * Validity describes the local calculation on this draw. It gives no guarantee of
+ * unbiasedness or agreement with design variance for response-dependent samples.
  *
  * What differs from the GPU contributor:
  * - The dense system, distance ordering, and response contrasts use float64. Nearly tied distances
@@ -40,10 +45,14 @@ export function computeSpatialSampleLocalVarianceOnCPU(
   positions: Float32Array,
   values: Float32Array,
   probabilities: Float32Array,
-  id = 'spatial-sample-local-variance'
+  id = 'spatial-sample-local-variance',
+  populationCount?: number
 ): CPUSpatialSampleLocalVarianceResult {
   const siteCount = probabilities.length;
   validateCapacity(id, 'inclusionProbabilities rows', siteCount);
+  if (populationCount !== undefined) {
+    validateCapacity(id, 'populationCount', populationCount, 0);
+  }
   validateRequirement(
     id,
     positions.length === siteCount * 2,
@@ -73,7 +82,9 @@ export function computeSpatialSampleLocalVarianceOnCPU(
     }
   }
   if (result.status.invalidCount[0] > 0) return result;
+  if (populationCount !== undefined && populationCount < siteCount) return result;
   if (probabilities.every(probability => probability === 1)) {
+    if (populationCount !== undefined && populationCount > siteCount) return result;
     result.variance[0] = 0;
     result.validity[0] = 1;
     return result;
@@ -206,6 +217,13 @@ export class CPUSpatialSampleLocalVarianceOperation extends GPUCPUOperation {
         ])
       ),
       execute({inputs}) {
+        const parameters =
+          props.parameters === undefined
+            ? undefined
+            : getCPUOperationUint32Rows(id, inputs, 'parameters');
+        if (parameters !== undefined) {
+          validateRequirement(id, parameters.length === 1, 'parameters must have exactly 1 rows');
+        }
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         validateRequirement(
           id,
@@ -216,7 +234,8 @@ export class CPUSpatialSampleLocalVarianceOperation extends GPUCPUOperation {
           positions,
           getCPUOperationFloat32Rows(id, inputs, 'values'),
           getCPUOperationFloat32Rows(id, inputs, 'inclusionProbabilities'),
-          id
+          id,
+          parameters?.[0]
         );
         return {
           [props.output.variance]: result.variance,

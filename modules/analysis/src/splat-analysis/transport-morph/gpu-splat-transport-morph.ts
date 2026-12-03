@@ -65,6 +65,25 @@ const DISTANCE_SUPPORT = {
   measure: 'distance'
 } as const satisfies GPUSpatialContextSupport;
 
+/** @internal */
+export function resolveSplatTransportSpatialContext(
+  id: string,
+  spatialContext?: GPUSpatialContext,
+  destinationSpatialContext?: GPUSpatialContext
+): GPUSpatialContext {
+  const resolved = resolveGPUSpatialContext(id, spatialContext, DISTANCE_SUPPORT);
+  const destinationContext = resolveGPUSecondarySpatialContext(
+    id,
+    'destination',
+    destinationSpatialContext,
+    resolved
+  );
+  if (destinationSpatialContext !== undefined) {
+    resolveGPUSpatialContext(`${id} destinationSpatialContext`, destinationContext, DISTANCE_SUPPORT);
+  }
+  return resolved;
+}
+
 const OUTPUT_FIELDS = [
   'positions',
   'scales',
@@ -176,20 +195,11 @@ export class GPUSplatTransportMorph implements GPUCommandNodeProducer {
     const id = fields.id ?? SPLAT_TRANSPORT_MORPH_ID;
     this.id = id;
     validateRequirement(id, fields.search === 'exhaustive', "search must be 'exhaustive'");
-    this.spatialContext = resolveGPUSpatialContext(id, fields.spatialContext, DISTANCE_SUPPORT);
-    const destinationContext = resolveGPUSecondarySpatialContext(
+    this.spatialContext = resolveSplatTransportSpatialContext(
       id,
-      'destination',
-      fields.destinationSpatialContext,
-      this.spatialContext
+      fields.spatialContext,
+      fields.destinationSpatialContext
     );
-    if (fields.destinationSpatialContext !== undefined) {
-      resolveGPUSpatialContext(
-        `${id} destinationSpatialContext`,
-        destinationContext,
-        DISTANCE_SUPPORT
-      );
-    }
 
     validateRequirement(id, fields.source != null, 'source must be given');
     validateRequirement(id, fields.destination != null, 'destination must be given');

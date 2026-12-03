@@ -5,7 +5,6 @@
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {
   validateCapacity,
-  validateFiniteNumber,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -16,6 +15,10 @@ import type {SpatialLagImpactsOperationProps} from './gpu-spatial-lag-impacts-op
 import {getSpatialLagImpactsFromTraces} from './spatial-weights-traces-parameters';
 import {snapshotSpatialLagImpactsProps} from './spatial-lag-impacts-snapshot';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
+import {
+  GPU_SPATIAL_LAG_IMPACTS_PARAMETER_LENGTH,
+  resolveSpatialLagImpactsBound
+} from './spatial-lag-impacts-parameters';
 
 /** Packed input rows, in the contributor's scalar float32 layout. */
 export type CPUSpatialLagImpactsInput = {
@@ -23,7 +26,10 @@ export type CPUSpatialLagImpactsInput = {
   powerTraces: Float32Array;
   powerSums: Float32Array;
   infinityNorm: Float32Array;
+  /** Optional packed fit status. Only its first word is read. */
   status?: Uint32Array;
+  /** Optional one-word runtime rhoBound. */
+  parameters?: Float32Array;
 };
 
 /** Compile-time settings; the CPU has no 256-power shader limit. */
@@ -41,7 +47,11 @@ export type CPUSpatialLagImpactsOptions = Pick<
 /** Three float32 values [direct, indirect, total] per predictor row. */
 export type CPUSpatialLagImpactsResult = {impacts: Float32Array};
 
-function validateOptions(id: string, options: CPUSpatialLagImpactsOptions): void {
+function validateOptions(
+  id: string,
+  options: CPUSpatialLagImpactsOptions,
+  hasParameters: boolean
+): number {
   validateCapacity(id, 'predictorCount', options.predictorCount);
   validateCapacity(id, 'rowCount', options.rowCount);
   validateCapacity(id, 'maximumPower', options.maximumPower);
@@ -55,8 +65,7 @@ function validateOptions(id: string, options: CPUSpatialLagImpactsOptions): void
       options.rhoIndex >= firstPredictorIndex + options.predictorCount,
     'rhoIndex must not be a predictor row'
   );
-  validateFiniteNumber(id, 'rhoBound', options.rhoBound ?? 1, 0);
-  validateRequirement(id, (options.rhoBound ?? 1) > 0, 'rhoBound must be positive');
+  return resolveSpatialLagImpactsBound(id, options.rhoBound, hasParameters);
 }
 
 /**
@@ -67,8 +76,7 @@ function validateOptions(id: string, options: CPUSpatialLagImpactsOptions): void
  * What differs from the GPU contributor:
  * - Float64 intermediate arithmetic, rounded once at output; compare with relative tolerance 3e-6.
  * - The shader-only maximumPower <= 256 limit is dropped; the requested truncation is retained.
- * - rhoBound must be finite. Its float32 representation is used for the same strict bound as
- *   the shader constant, but rho * infinityNorm is evaluated in float64 at that bound.
+ * - Both forms of rhoBound compare against the exact product of the float32 input words.
  * - Non-finite coefficients and traces propagate through the public helper; subnormals are kept.
  *
  * @throws If an input array cannot hold the rows the GPU reads, naming that argument.
@@ -78,7 +86,16 @@ export function computeSpatialLagImpactsOnCPU(
   options: CPUSpatialLagImpactsOptions
 ): CPUSpatialLagImpactsResult {
   const id = 'computeSpatialLagImpactsOnCPU';
-  validateOptions(id, options);
+  const rhoBound = validateOptions(id, options, input.parameters !== undefined);
+  return evaluateSpatialLagImpactsOnCPU(id, input, options, rhoBound);
+}
+
+function evaluateSpatialLagImpactsOnCPU(
+  id: string,
+  input: CPUSpatialLagImpactsInput,
+  options: CPUSpatialLagImpactsOptions,
+  rhoBound: number
+): CPUSpatialLagImpactsResult {
   const firstPredictorIndex = options.firstPredictorIndex ?? 1;
   const lastRow = Math.max(options.rhoIndex, firstPredictorIndex + options.predictorCount - 1);
   if (input.coefficients.length < lastRow * options.coefficientStride + 1) {
@@ -90,13 +107,29 @@ export function computeSpatialLagImpactsOnCPU(
     }
   }
   if (input.infinityNorm.length < 1) throw new Error(`${id} infinityNorm must hold one value`);
-  if (input.status && input.status.length < 1) throw new Error(`${id} status must hold one value`);
+  if (input.status) validateCapacity(id, 'status.length', input.status.length);
+  if (input.parameters) {
+    validateCapacity(
+      id,
+      'parameters.length',
+      input.parameters.length,
+      GPU_SPATIAL_LAG_IMPACTS_PARAMETER_LENGTH,
+      GPU_SPATIAL_LAG_IMPACTS_PARAMETER_LENGTH
+    );
+  }
   const impacts = new Float32Array(options.predictorCount * 3).fill(NaN);
   const rho = input.coefficients[options.rhoIndex * options.coefficientStride];
   const infinityNorm = input.infinityNorm[0];
+  const scaledMagnitude = Math.abs(rho) * infinityNorm;
+  const runtimeBound = input.parameters?.[0];
+  const bound = runtimeBound ?? rhoBound;
   if (
     !Number.isFinite(rho) ||
-    !(Math.abs(rho) * infinityNorm < Math.fround(options.rhoBound ?? 1)) ||
+    !Number.isFinite(bound) ||
+    bound <= 0 ||
+    !Number.isFinite(infinityNorm) ||
+    infinityNorm < 0 ||
+    !(scaledMagnitude < bound) ||
     (input.status && input.status[0] !== 0)
   ) {
     return {impacts};
@@ -123,36 +156,35 @@ export class CPUSpatialLagImpactsOperation extends GPUCPUOperation {
   constructor(props: SpatialLagImpactsOperationProps) {
     props = snapshotSpatialLagImpactsProps(props);
     const id = props.id ?? 'spatial-lag-impacts';
-    validateOptions(id, props);
-    validateOperationGraphNames(
-      id,
-      {
-        coefficients: props.coefficients,
-        ...props.traces,
-        ...(props.status !== undefined ? {status: props.status} : {})
-      },
-      props.output
-    );
+    const rhoBound = validateOptions(id, props, props.parameters !== undefined);
+    const inputs = {
+      coefficients: props.coefficients,
+      ...props.traces,
+      ...(props.status !== undefined ? {status: props.status} : {}),
+      ...(props.parameters !== undefined ? {parameters: props.parameters} : {})
+    };
+    validateOperationGraphNames(id, inputs, props.output);
     super({
       id,
-      inputs: {
-        coefficients: props.coefficients,
-        ...props.traces,
-        ...(props.status ? {status: props.status} : {})
-      },
+      inputs,
       outputs: {
         [props.output.impacts]: gpuGraph.vector('float32', {length: props.predictorCount * 3})
       },
       execute({inputs}) {
-        const result = computeSpatialLagImpactsOnCPU(
+        const result = evaluateSpatialLagImpactsOnCPU(
+          id,
           {
             coefficients: getCPUOperationFloat32Rows(id, inputs, 'coefficients'),
             powerTraces: getCPUOperationFloat32Rows(id, inputs, 'powerTraces'),
             powerSums: getCPUOperationFloat32Rows(id, inputs, 'powerSums'),
             infinityNorm: getCPUOperationFloat32Rows(id, inputs, 'infinityNorm'),
-            status: props.status ? getCPUOperationUint32Rows(id, inputs, 'status') : undefined
+            status: props.status ? getCPUOperationUint32Rows(id, inputs, 'status') : undefined,
+            parameters: props.parameters
+              ? getCPUOperationFloat32Rows(id, inputs, 'parameters')
+              : undefined
           },
-          props
+          props,
+          rhoBound
         );
         return {[props.output.impacts]: result.impacts};
       }

@@ -6,8 +6,12 @@ import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateRegressionAllocations} from '../spatial-regression/spatial-likelihood-allocations';
 import type {GPUSpatialCrossValidationProps} from './gpu-spatial-cross-validation';
-import {getSpatialDesignInputs} from './spatial-validation-design';
+import {getSpatialBlockRangeOutputViews, getSpatialDesignInputs} from './spatial-validation-design';
 import {getHierarchicalCandidateCount} from '../spatial-cross-validation/spatial-block-design-parameters';
+import {
+  GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH,
+  RANGE_STATE_LENGTH
+} from '../spatial-cross-validation/spatial-block-range-parameters';
 
 /** All bindings of a fold builder, without declaring its generated masks or candidate partitions. */
 export function getSpatialCrossValidationBindingViews(props: GPUSpatialCrossValidationProps) {
@@ -22,6 +26,7 @@ export function getSpatialCrossValidationBindingViews(props: GPUSpatialCrossVali
     ...Object.fromEntries(
       getSpatialDesignInputs(props.design).map((view, index) => [`design input ${index}`, view])
     ),
+    ...getSpatialBlockRangeOutputViews(props.design),
     designDiagnostics: props.design?.diagnostics
   };
 }
@@ -33,6 +38,15 @@ export function getSpatialCrossValidationAllocationLengths(
   const rows = props.positions.length;
   const design = props.design;
   if (!design) return {'block order': 2 * rows};
+  if (design.mode === 'knndm' && design.candidateMethod === 'continuous-range') {
+    return {
+      ...(design.parameters
+        ? {}
+        : {'range search parameters': GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH}),
+      'range search state': RANGE_STATE_LENGTH,
+      'range search distances': (rows + design.predictionPositions.length) * rows
+    };
+  }
   if (design.mode === 'knndm' && design.candidateMethod === 'hierarchical') {
     return {
       'design state': 4,

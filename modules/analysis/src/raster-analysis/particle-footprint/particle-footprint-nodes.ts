@@ -14,11 +14,23 @@ import {
   getWGSLFloatLiteral
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUParticleFootprintProps} from './gpu-particle-footprint';
+import {getParticleFootprintCompositionRowCount} from './particle-footprint-composition';
+import {COMPOSE_PARTICLE_FOOTPRINT_WGSL} from './particle-footprint-composition-kernels';
+import {
+  createParticleFootprintCompositionPublishNode,
+  createParticleFootprintShortMapNode
+} from './particle-footprint-composition-nodes';
 import {
   getParticleFootprintIntegrationBody,
   getParticleFootprintIntegrationWGSL
 } from './particle-footprint-kernels';
 import {
+  createParticleFootprintOriginNodes,
+  PARTICLE_FOOTPRINT_ENDPOINT_CODES_WGSL
+} from './particle-footprint-origin-nodes';
+import {
+  PARTICLE_FOOTPRINT_COMPOSITION_FALLBACK_COUNTER,
+  PARTICLE_FOOTPRINT_COMPOSITION_ROWS_PER_PARTICLE,
   PARTICLE_FOOTPRINT_OPERATION,
   PARTICLE_FOOTPRINT_TIME_QUANTA
 } from './particle-footprint-parameters';
@@ -30,24 +42,49 @@ export function createParticleFootprintNodes<Parameters>(
   props: Readonly<GPUParticleFootprintProps>,
   particleCount: number
 ): readonly GPUCommandNode<Parameters>[] {
-  const {grid, velocitySlices, parameters, output, release, maximumSteps} = props;
+  const {grid, velocitySlices, parameters, output, release, maximumSteps, originAttribution} =
+    props;
   const operation = PARTICLE_FOOTPRINT_OPERATION;
   const cellCount = grid.width * grid.height;
   const hasFirstArrival = output.firstArrivalTime !== undefined;
   const binWidth = hasFirstArrival ? 4 : 3;
+  const compositionState = output.composition
+    ? createTransientView(
+        graph,
+        `${id}-composition-state`,
+        'float32x2',
+        getParticleFootprintCompositionRowCount(particleCount, cellCount * maximumSteps)
+      )
+    : undefined;
+  const integrationConstants = {
+    MAXIMUM_STEPS: maximumSteps,
+    SLICE_COUNT: velocitySlices.length,
+    HAS_FIRST_ARRIVAL: Number(hasFirstArrival)
+  };
+  const compositionConstants = {
+    SHORT_MAP_WORD_OFFSET: 2 * PARTICLE_FOOTPRINT_COMPOSITION_ROWS_PER_PARTICLE * particleCount
+  };
   const accumulators = createTransientView(
     graph,
     `${id}-accumulators`,
     hasFirstArrival ? 'uint32x4' : 'uint32x3',
     cellCount
   );
-  const counters = createTransientView(graph, `${id}-counters`, 'uint32', 5);
+  const counters = createTransientView(
+    graph,
+    `${id}-counters`,
+    'uint32',
+    PARTICLE_FOOTPRINT_COMPOSITION_FALLBACK_COUNTER + Number(Boolean(compositionState))
+  );
   const velocities = createTransientView(
     graph,
     `${id}-velocity-slices`,
     'float32x2',
     cellCount * velocitySlices.length
   );
+  const endpoints = originAttribution
+    ? createTransientView(graph, `${id}-endpoints`, 'uint32', particleCount)
+    : undefined;
   const nodes = [
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-initialize`,
@@ -68,7 +105,8 @@ export function createParticleFootprintNodes<Parameters>(
     counters[countersOffset + 1u] = 0u;
     counters[countersOffset + 2u] = 0u;
     counters[countersOffset + 3u] = 0u;
-    counters[countersOffset + 4u] = 0u;
+    counters[countersOffset + 4u] = 0u;${compositionState ? /* wgsl */ `
+    counters[countersOffset + ${PARTICLE_FOOTPRINT_COMPOSITION_FALLBACK_COUNTER}u] = 0u;` : ''}
   }`
     })
   ];
@@ -142,6 +180,21 @@ export function createParticleFootprintNodes<Parameters>(
     );
   }
 
+  if (compositionState && maximumSteps > 0) {
+    nodes.push(
+      createParticleFootprintShortMapNode(
+        graph,
+        id,
+        grid.width,
+        grid.height,
+        velocities,
+        parameters,
+        compositionState,
+        {...integrationConstants, ...compositionConstants}
+      )
+    );
+  }
+
   const receptors =
     release.kind === 'cells'
       ? release.receptorCells
@@ -183,15 +236,34 @@ export function createParticleFootprintNodes<Parameters>(
           ? [{name: 'maskCount', view: maskCount, type: 'u32', access: 'read'} as const]
           : []),
         {name: 'accumulators', view: accumulators, type: 'atomic<u32>', access: 'read_write'},
-        {name: 'counters', view: counters, type: 'atomic<u32>', access: 'read_write'}
+        {name: 'counters', view: counters, type: 'atomic<u32>', access: 'read_write'},
+        // Share one binding for diagnostic rows and the map table to fit alongside optional ports.
+        ...(compositionState
+          ? [{name: 'compositionState', view: compositionState, type: 'f32', access: 'read_write'} as const]
+          : []),
+        ...(endpoints
+          ? [{name: 'endpoints', view: endpoints, type: 'u32', access: 'read_write'} as const]
+          : [])
       ],
-      declarations: getParticleFootprintIntegrationWGSL(grid.width, grid.height),
+      declarations:
+        getParticleFootprintIntegrationWGSL(
+          grid.width,
+          grid.height,
+          compositionState ? 'composition' : 'direct'
+        ) +
+        (compositionState
+          ? 'override SHORT_MAP_WORD_OFFSET: u32;\n' + COMPOSE_PARTICLE_FOOTPRINT_WGSL
+          : '') +
+        (endpoints ? PARTICLE_FOOTPRINT_ENDPOINT_CODES_WGSL : ''),
       constants: {
-        MAXIMUM_STEPS: maximumSteps,
-        SLICE_COUNT: velocitySlices.length,
-        HAS_FIRST_ARRIVAL: Number(hasFirstArrival)
+        ...integrationConstants,
+        ...(compositionState ? compositionConstants : {})
       },
-      body: getParticleFootprintIntegrationBody(maskCount !== undefined)
+      body: getParticleFootprintIntegrationBody(
+        maskCount !== undefined,
+        endpoints !== undefined,
+        compositionState !== undefined
+      )
     }),
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-publish`,
@@ -284,6 +356,34 @@ export function createParticleFootprintNodes<Parameters>(
   approximation[approximationOffset] = 1u;`
     })
   );
+  if (compositionState && output.composition) {
+    nodes.push(
+      createParticleFootprintCompositionPublishNode(
+        graph,
+        id,
+        output.composition,
+        particleCount,
+        compositionState,
+        counters
+      )
+    );
+  }
+  if (originAttribution && output.originAttribution && endpoints) {
+    nodes.push(
+      ...createParticleFootprintOriginNodes(
+        graph,
+        id,
+        {
+          attribution: originAttribution,
+          endpoints,
+          receptors,
+          maskCount,
+          footprintComplete: output.status.complete
+        },
+        output.originAttribution
+      )
+    );
+  }
   return nodes;
 }
 

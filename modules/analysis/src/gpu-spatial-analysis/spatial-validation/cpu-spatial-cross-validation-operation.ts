@@ -9,6 +9,7 @@ import {
 } from './validation-buffer-membership-wgsl';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
+  getSpatialDesignDiagnosticLength,
   snapshotSpatialCrossValidationProps,
   validateSpatialValidationDesignMode
 } from './spatial-validation-design';
@@ -39,6 +40,15 @@ import {
   validateBalancedBlockResponseStrata,
   validateKNNDMBlockCandidateMethod
 } from '../spatial-cross-validation/spatial-block-design-parameters';
+import {getSpatialBlockRangeFoldsOnCPU} from '../spatial-cross-validation/spatial-block-range-cpu';
+import {
+  decodeSpatialBlockRangeParameters,
+  getSpatialBlockRangeSearchParameters,
+  GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH,
+  RANGE_SEARCH_STATUS_FIELDS,
+  RANGE_STATE_WORD,
+  validateSpatialBlockRangeSearch
+} from '../spatial-cross-validation/spatial-block-range-parameters';
 
 const NONE = 0xffffffff;
 // The shader's finite sentinel is an output value in NNDM diagnostics, not Number.MAX_VALUE.
@@ -54,6 +64,8 @@ type NumericDesign<Design = NonNullable<SpatialCrossValidationOperationProps['de
         | 'predictionRowCount'
         | 'candidates'
         | 'diagnostics'
+        | 'status'
+        | 'parameters'
         | 'response'
       >
     : never;
@@ -68,6 +80,8 @@ export type CPUSpatialCrossValidationInput = {
   response?: Uint32Array | Float32Array;
   predictionPositions?: Float32Array;
   candidates?: Uint32Array;
+  /** The five runtime words from a continuous-range design's parameters port. */
+  rangeParameters?: Uint32Array;
 };
 /** Numeric design properties. Candidate count still defines the requested restart/candidate set. */
 export type CPUSpatialCrossValidationOptions = Pick<
@@ -82,6 +96,8 @@ export type CPUSpatialCrossValidationResult = {
   counts: Uint32Array;
   status: Uint32Array;
   diagnostics?: Float32Array;
+  /** Named one-word range-search results, present only for continuous-range. */
+  searchStatus?: Record<(typeof RANGE_SEARCH_STATUS_FIELDS)[number], Uint32Array>;
 };
 
 function validateOptions(
@@ -129,6 +145,19 @@ function validateOptions(
     );
   }
   if (design.mode === 'knndm') {
+    if (design.candidateMethod === 'continuous-range') {
+      validateSpatialBlockRangeSearch(
+        id,
+        design.rangeSearch,
+        rowCount,
+        options.foldCount,
+        design.maximumFoldFraction,
+        hasCandidates,
+        design.candidateCount
+      );
+      validateMaximumCount(id, 'range distance table entries', rowCount * rowCount, NONE);
+      return;
+    }
     validateKNNDMBlockCandidateMethod(id, design.candidateMethod, hasCandidates);
     const hierarchical = design.candidateMethod === 'hierarchical';
     if (hierarchical) validateCapacity(id, 'foldCount', options.foldCount, 2, rowCount);
@@ -301,7 +330,8 @@ export function computeSpatialCrossValidationOnCPU(
   options: CPUSpatialCrossValidationOptions
 ): CPUSpatialCrossValidationResult {
   options = snapshotSpatialCrossValidationProps(options);
-  const {positions, blocks, mask, features, response, predictionPositions, candidates} = input;
+  const {positions, blocks, mask, features, response, predictionPositions, candidates, rangeParameters} =
+    input;
   const rowCount = blocks.length;
   if (positions.length !== rowCount * 2)
     throw new Error('positions length must equal blocks length * 2');
@@ -328,6 +358,24 @@ export function computeSpatialCrossValidationOnCPU(
     (!predictionPositions || predictionPositions.length < 2 || predictionPositions.length % 2 !== 0)
   )
     throw new Error('predictionPositions must contain at least one xy pair');
+  if (rangeParameters !== undefined) {
+    validateRequirement(
+      id,
+      design?.mode === 'knndm' && design.candidateMethod === 'continuous-range',
+      'rangeParameters require design.candidateMethod continuous-range with design.mode knndm'
+    );
+    validateRequirement(
+      id,
+      rangeParameters instanceof Uint32Array,
+      'rangeParameters must be a packed uint32 array'
+    );
+    validateViewLength(
+      id,
+      'rangeParameters',
+      rangeParameters,
+      GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH
+    );
+  }
   if (
     design?.mode === 'knndm' &&
     candidates &&
@@ -341,16 +389,17 @@ export function computeSpatialCrossValidationOnCPU(
       Number.isFinite(positions[row * 2 + 1]) &&
       (mask?.[row] ?? 1) !== 0
   );
+  const diagnosticLength = design ? getSpatialDesignDiagnosticLength(design, rowCount) : 4;
   const result: CPUSpatialCrossValidationResult = {
     folds: new Uint32Array(rowCount).fill(NONE),
     training: new Uint32Array(rowCount * foldCount),
     testing: new Uint32Array(rowCount * foldCount),
     counts: new Uint32Array(foldCount * 3),
     status: new Uint32Array(foldCount),
-    diagnostics: design ? new Float32Array(4 + (design.mode === 'nndm' ? rowCount : 0)) : undefined
+    diagnostics: design ? new Float32Array(diagnosticLength) : undefined
   };
   // Keep all design state in float64 until the very end; masks must not read rounded radii.
-  const diagnostics = new Float64Array(4 + (design?.mode === 'nndm' ? rowCount : 0));
+  const diagnostics = new Float64Array(diagnosticLength);
   const adaptiveNeighbors = new Uint32Array(design?.mode === 'nndm' ? rowCount : 0).fill(NONE);
   diagnostics[2] = diagnostics[3] = NaN;
   const getRowDistance = (first: number, second: number) =>
@@ -411,6 +460,30 @@ export function computeSpatialCrossValidationOnCPU(
     );
     result.folds.set(clustered.assignments);
     diagnostics.set([clustered.status, clustered.iterations, clustered.objective, NaN]);
+  } else if (design.mode === 'knndm' && design.candidateMethod === 'continuous-range') {
+    const defaults = getSpatialBlockRangeSearchParameters(
+      design.rangeSearch!,
+      rowCount,
+      options.seed ?? 0,
+      design.maximumFoldFraction
+    );
+    const range = getSpatialBlockRangeFoldsOnCPU(
+      positions,
+      predictionPositions!,
+      usable,
+      foldCount,
+      rangeParameters
+        ? decodeSpatialBlockRangeParameters(rangeParameters, rowCount, defaults.maximumIterations)
+        : defaults
+    );
+    result.folds.set(range.folds);
+    diagnostics.set(range.state.subarray(0, diagnosticLength));
+    result.searchStatus = {
+      iterationCount: Uint32Array.of(range.state[RANGE_STATE_WORD.iterationCount]),
+      converged: Uint32Array.of(range.state[RANGE_STATE_WORD.converged]),
+      iterationLimitReached: Uint32Array.of(range.state[RANGE_STATE_WORD.iterationLimitReached]),
+      approximation: Uint32Array.of(range.state[RANGE_STATE_WORD.approximation])
+    };
   } else {
     const predictionCount = predictionPositions!.length / 2;
     if (usable.some(valid => !valid) || !predictionPositions!.every(Number.isFinite))
@@ -612,7 +685,8 @@ export function computeSpatialCrossValidationOnCPU(
 
 /**
  * CPU fold design. kNNDM accepts at most 16,777,216 candidates. Fold masks, fold counts,
- * environmental feature cells and kNNDM candidate cells each cap at 4,294,967,295 entries.
+ * environmental feature cells, kNNDM candidate cells and continuous-range distance table cells
+ * each cap at 4,294,967,295 entries.
  * The explicit iteration budget still applies to environmental clustering.
  */
 export class CPUSpatialCrossValidationOperation extends GPUCPUOperation {
@@ -680,14 +754,20 @@ export class CPUSpatialCrossValidationOperation extends GPUCPUOperation {
             candidates:
               design?.mode === 'knndm' && design.candidates !== undefined
                 ? getCPUOperationUint32Rows(id, inputs, 'candidates')
+                : undefined,
+            rangeParameters:
+              design?.mode === 'knndm' && design.parameters !== undefined
+                ? getCPUOperationUint32Rows(id, inputs, 'parameters')
                 : undefined
           },
           props
         );
+        const {searchStatus, ...foldOutputs} = result;
+        const values = {...foldOutputs, ...searchStatus};
         return Object.fromEntries(
           Object.entries(ports.outputs).map(([port, output]) => [
             output.value,
-            result[port as keyof CPUSpatialCrossValidationResult]!
+            values[port as keyof typeof values]!
           ])
         );
       }

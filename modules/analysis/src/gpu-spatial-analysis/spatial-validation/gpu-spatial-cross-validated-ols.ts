@@ -4,10 +4,7 @@
 
 import {getOrdinaryLeastSquaresAllocationLengths} from '../spatial-regression/gpu-ordinary-least-squares';
 import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
-import {
-  captureConstructionFields,
-  snapshotConstructionSpatialContext
-} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {validateSpatialCrossValidationBindings} from './validation-binding-plans';
 
@@ -30,14 +27,17 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateRegressionOutputDispatches} from '../spatial-regression/regression-output-dispatches';
 import {validateGraphOutputsDisjointFromInputs} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {getSpatialDesignInputs} from './spatial-validation-design';
+import {
+  getSpatialBlockRangeOutputViews,
+  getSpatialDesignInputs,
+  snapshotSpatialCrossValidationProps
+} from './spatial-validation-design';
 import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {GPUOrdinaryLeastSquares} from '../spatial-regression/gpu-ordinary-least-squares';
 import {
   GPUSpatialCrossValidation,
   type GPUSpatialCrossValidationProps
 } from './gpu-spatial-cross-validation';
-import {captureSpatialValidationDesign} from './spatial-validation-design';
 
 export type GPUSpatialCrossValidatedOLSProps = {
   id?: string;
@@ -79,17 +79,6 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
       'response',
       'output'
     ]);
-    const capturedFolds = captureConstructionFields(captured.folds, [
-      'spatialContext',
-      'positions',
-      'blocks',
-      'mask',
-      'design',
-      'foldCount',
-      'seed',
-      'bufferDistance',
-      'output'
-    ]);
     this.props = Object.freeze({
       ...captured,
       output: captureConstructionFields(captured.output, [
@@ -99,42 +88,7 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
         'metrics',
         'metricStatus'
       ]),
-      folds: Object.freeze({
-        ...capturedFolds,
-        ...(capturedFolds.spatialContext
-          ? {spatialContext: snapshotConstructionSpatialContext(capturedFolds.spatialContext)}
-          : {}),
-        ...(capturedFolds.design
-          ? {
-              design: captureSpatialValidationDesign(capturedFolds.design, [
-                'mode',
-                'diagnostics',
-                'features',
-                'featureCount',
-                'standardize',
-                'maximumIterations',
-                'predictionPositions',
-                'maximumDistance',
-                'minimumTrainingFraction',
-                'candidates',
-                'candidateCount',
-                'candidateMethod',
-                'maximumFoldFraction',
-                'responseKind',
-                'response',
-                'classCount',
-                'quantileCount'
-              ])
-            }
-          : {}),
-        output: captureConstructionFields(capturedFolds.output, [
-          'folds',
-          'training',
-          'testing',
-          'counts',
-          'status'
-        ])
-      })
+      folds: snapshotSpatialCrossValidationProps(captured.folds)
     });
     props = this.props;
     this.id = props.id ?? 'spatial-cross-validated-ols';
@@ -155,6 +109,7 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
       validateSinglePackedView(view, [format], this.id);
       if (view.length !== length) throw new Error(`${this.id}: shape mismatch`);
     }
+    const searchStatusViews = getSpatialBlockRangeOutputViews(props.folds.design);
     validateRegressionOutputDispatches(
       this.id,
       {
@@ -162,7 +117,8 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
         ...Object.fromEntries(
           Object.entries(props.folds.output).map(([name, view]) => [`fold ${name}`, view])
         ),
-        diagnostics: props.folds.design?.diagnostics
+        diagnostics: props.folds.design?.diagnostics,
+        ...searchStatusViews
       },
       [
         ['coefficients', 'fitStatus', 'predictions'],
@@ -175,6 +131,7 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
       [
         ...Object.values(props.output),
         ...Object.values(props.folds.output),
+        ...Object.values(searchStatusViews),
         ...(props.folds.design?.diagnostics ? [props.folds.design.diagnostics] : [])
       ],
       [
@@ -183,7 +140,9 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
         props.folds.positions,
         ...(!props.folds.design ||
         props.folds.design.mode === 'groups' ||
-        props.folds.design.mode === 'balanced-blocks'
+        props.folds.design.mode === 'balanced-blocks' ||
+        (props.folds.design.mode === 'knndm' &&
+          props.folds.design.candidateMethod === 'continuous-range')
           ? [props.folds.blocks]
           : []),
         ...(props.folds.mask ? [props.folds.mask] : []),

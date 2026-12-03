@@ -8,6 +8,7 @@
 import {GPUStudyWindowPreparation} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {makeRandom} from '../../../demos/kit';
 import {defineOperationRun} from '../../define-run';
+import {createChartAxes, getChartRectangle} from '../../text/index';
 import {
   applyVertexDrag,
   createPolygonSet,
@@ -19,10 +20,14 @@ import {addBoxSegmentsOfRows, addKernel} from './shared/shape-segments';
 import {parameters} from './study-window-preparation.parameters';
 
 const WINDOW_OPTIONS = {rows: 1, columns: 1, vertexCount: 16, hasHoles: true};
+const MEASURE_RECTANGLE = [0.62, 0.15, 0.95, 0.85] as const;
+const MEASURE_RANGE = [0, 6] as const;
+const BOUNDS_COLOR = [1, 0.6, 0.2, 1] as const;
 
 export default defineOperationRun({
   parameters,
-  caption: 'The window polygon, its summary bounds, and its area and perimeter.',
+  caption:
+    'Window outline and bounds. Bars show window area and bounds area (both ×10), and window perimeter.',
   createInputs: ({seed, world}) => {
     const panel = {width: world.width * 0.55, height: 1};
     const set = createPolygonSet(makeRandom(seed), panel, {...WINDOW_OPTIONS, irregularity: 0.4});
@@ -94,15 +99,37 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({inputs, outputs}) => [
-    {layer: 'lines', context: true, segments: outputs.outline, count: inputs.set.outlineCount},
-    {layer: 'lines', segments: outputs.boxSegments, color: [1, 0.6, 0.2, 1], radius: 2},
-    {
-      layer: 'chart',
-      kind: 'bars',
-      values: outputs.measures,
-      rectangle: [0.62, 0.15, 0.95, 0.85],
-      range: [0, 6]
-    }
-  ]
+  draw: ({inputs, outputs, world}) => {
+    const {grid, labels, rules} = createChartAxes({
+      rectangle: getChartRectangle(world, MEASURE_RECTANGLE),
+      x: {categories: ['area×10', 'perim.', 'box×10']},
+      y: {range: MEASURE_RANGE, ticks: [2, 4, 6]}
+    });
+    return [
+      {layer: 'lines', context: true, segments: outputs.outline, count: inputs.set.outlineCount},
+      {layer: 'text', ...grid},
+      {layer: 'lines', segments: outputs.boxSegments, color: BOUNDS_COLOR, radius: 2},
+      {
+        layer: 'chart',
+        kind: 'bars',
+        values: outputs.measures,
+        rectangle: MEASURE_RECTANGLE,
+        range: MEASURE_RANGE
+      },
+      {
+        layer: 'text',
+        rules,
+        labels: [
+          {
+            text: 'bounds',
+            at: [inputs.panel.width / 2, world.height],
+            anchor: 'top',
+            offset: [0, -4],
+            swatch: [BOUNDS_COLOR[0], BOUNDS_COLOR[1], BOUNDS_COLOR[2]]
+          },
+          ...(labels ?? [])
+        ]
+      }
+    ];
+  }
 });

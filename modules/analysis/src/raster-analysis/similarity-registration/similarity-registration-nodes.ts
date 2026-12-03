@@ -10,7 +10,7 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getRasterBufferBandNodes} from '../raster-band-utils';
@@ -42,6 +42,15 @@ import {
 } from './similarity-registration-parameters';
 import {createSimilarityTileNodes} from './similarity-registration-tiles';
 import {buildPhaseRegistration} from './similarity-phase';
+import {
+  createRegistrationPyramidLevel,
+  type RegistrationPyramidLevel
+} from './registration-pyramid-nodes';
+import {
+  createSimilarityRefinementStatusNode,
+  refineSimilarityPyramidLevel
+} from './similarity-pyramid-refinement-nodes';
+import {SIMILARITY_CONTRAST_NORMALIZATION_WGSL} from './similarity-pyramid-refinement-kernels';
 import {resolvePeriodicSimilarityShift} from './similarity-shift-resolution';
 
 const OPERATION = SIMILARITY_REGISTRATION_OPERATION;
@@ -74,22 +83,19 @@ export function createSimilarityRegistrationNodes<Parameters>(
   // Canonicalization yields calibrated float32 samples and NaNs for rejected pixels.
   const referenceCleaned = reference.band.storage.values as GraphDataView<'float32'>;
   const movingCleaned = moving.band.storage.values as GraphDataView<'float32'>;
-  const direct = buildSimilaritySearch(graph, nodes, id, grid, parameters, {
+  const inputs = {
     reference: referenceCleaned,
     moving: movingCleaned,
     referenceValidity: reference.band.validity,
     movingValidity: moving.band.validity
-  });
-  const selected = buildCoarseRefinement(
-    graph,
-    nodes,
-    id,
-    grid,
-    parameters,
-    referenceCleaned,
-    movingCleaned,
-    direct.selected
-  );
+  };
+  const levelCount = props.maximumPyramidLevels ?? 1;
+  const pyramid =
+    levelCount > 1
+      ? buildGaussianRegistration(graph, nodes, id, grid, parameters, inputs, levelCount)
+      : undefined;
+  const selected =
+    pyramid?.selected ?? buildLegacyRegistration(graph, nodes, id, grid, parameters, inputs);
 
   const alignedMoving = createTransientView(graph, `${id}-aligned-moving`, 'float32', count);
   nodes.push(
@@ -136,6 +142,18 @@ export function createSimilarityRegistrationNodes<Parameters>(
       body: 'approximation[approximationOffset] = validity[validityOffset];'
     })
   );
+
+  const {converged, iterationLimitReached} = output.status;
+  if (pyramid && converged && iterationLimitReached) {
+    nodes.push(
+      createSimilarityRefinementStatusNode(graph, `${id}-publish-refinement-status`, {
+        fit: pyramid.fit,
+        validity: output.validity,
+        converged,
+        iterationLimitReached
+      })
+    );
+  }
 
   for (const [row, tile] of props.tiles.entries()) {
     nodes.push(
@@ -269,7 +287,7 @@ function buildSpatialCandidate<Parameters>(
   moving: GraphDataView<'float32'>,
   polar: GraphDataView<'float32'>,
   halfTurn: boolean,
-  seeded = false
+  seedMultiplier: 0 | 1 | 2 = 0
 ): GraphDataView<'float32'> {
   const {width, height} = grid;
   const count = width * height;
@@ -286,7 +304,7 @@ function buildSpatialCandidate<Parameters>(
         binding('warped', warped, 'read_write')
       ],
       declarations: RASTER_FINITE_WGSL + geometry + NORMALIZE_WGSL + SAMPLE_MOVING_WGSL,
-      body: getCandidateWarpBody(halfTurn, seeded)
+      body: getCandidateWarpBody(halfTurn, seedMultiplier)
     })
   );
   const phase = buildPhaseRegistration(graph, nodes, `${id}-phase`, grid, linearReference, warped);
@@ -300,8 +318,176 @@ function buildSpatialCandidate<Parameters>(
     parameters,
     polar,
     halfTurn,
-    seeded
+    seedMultiplier
   });
+}
+
+function buildLegacyRegistration<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  nodes: GPUCommandNode<Parameters>[],
+  id: string,
+  grid: GPURasterMetadata,
+  parameters: GraphDataView<'float32'>,
+  inputs: SearchInputs
+): GraphDataView<'float32'> {
+  const direct = buildSimilaritySearch(graph, nodes, id, grid, parameters, inputs);
+  return buildCoarseRefinement(
+    graph,
+    nodes,
+    id,
+    grid,
+    parameters,
+    inputs.reference,
+    inputs.moving,
+    direct.selected
+  );
+}
+
+function buildGaussianRegistration<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  nodes: GPUCommandNode<Parameters>[],
+  id: string,
+  grid: GPURasterMetadata,
+  parameters: GraphDataView<'float32'>,
+  inputs: SearchInputs,
+  levelCount: number
+): {selected: GraphDataView<'float32'>; fit: GraphDataView<'float32'>} {
+  const {width, height} = grid;
+  const cellCount = width * height;
+  const linearReference = createTransientView(
+    graph,
+    `${id}-pyramid-linear-reference`,
+    'float32',
+    cellCount
+  );
+  const finest = {
+    width,
+    height,
+    cellCount,
+    reference: normalize('reference', inputs.reference, inputs.referenceValidity),
+    moving: normalize('moving', inputs.moving, inputs.movingValidity)
+  };
+  const pyramid: RegistrationPyramidLevel[] = [finest];
+  // With the center-aligned 2:1 sampler, a level coordinate relative to its center
+  // is exactly a full-resolution relative coordinate divided by 2^level.
+  for (let levelIndex = 1; levelIndex < levelCount; levelIndex++) {
+    const spacing = 2 ** levelIndex;
+    const coarseWidth = width / spacing;
+    const coarseHeight = height / spacing;
+    const coarse = createRegistrationPyramidLevel(
+      graph,
+      `${id}-pyramid-${levelIndex}`,
+      OPERATION,
+      pyramid[levelIndex - 1],
+      {width: coarseWidth, height: coarseHeight, cellCount: coarseWidth * coarseHeight}
+    );
+    pyramid.push(coarse.level);
+    nodes.push(...coarse.nodes);
+  }
+
+  // Published FFT passes have static dispatches. Emit each level's seed search so the
+  // GPU can choose a fresh seed on replay only when the previous level was unusable.
+  const refine = (levelIndex: number, priorFit?: GraphDataView<'float32'>) => {
+    const level = pyramid[levelIndex];
+    const seed = buildSimilaritySearch(
+      graph,
+      nodes,
+      `${id}-pyramid-seed-${levelIndex}`,
+      makePhaseGrid(level.width, level.height),
+      parameters,
+      {reference: level.reference.storage.values, moving: level.moving.storage.values}
+    );
+    return refineSimilarityPyramidLevel(
+      graph,
+      nodes,
+      `${id}-pyramid-fit-${levelIndex}`,
+      level,
+      2 ** levelIndex,
+      seed.selected,
+      parameters,
+      priorFit
+    );
+  };
+
+  let fit = refine(levelCount - 1);
+  for (let levelIndex = levelCount - 2; levelIndex >= 0; levelIndex--) {
+    fit = refine(levelIndex, fit);
+  }
+
+  const refined = buildSpatialCandidate(
+    graph,
+    nodes,
+    `${id}-pyramid-final`,
+    grid,
+    parameters,
+    finest.reference.storage.values,
+    linearReference,
+    finest.moving.storage.values,
+    fit,
+    false,
+    1
+  );
+  const selected = createTransientView(graph, `${id}-pyramid-selected`, 'float32', 6);
+  nodes.push(
+    createWGSLKernelNode(graph, {
+      id: `${id}-pyramid-publish-fit`,
+      operation: OPERATION,
+      invocationCount: selected.length,
+      bindings: [
+        binding('fit', fit),
+        binding('refined', refined),
+        binding('selected', selected, 'read_write')
+      ],
+      body: `
+if (index < 2u) {
+  selected[selectedOffset + index] = fit[fitOffset + index];
+} else {
+  selected[selectedOffset + index] = refined[refinedOffset + index - 2u];
+}
+`
+    })
+  );
+  return {selected, fit};
+
+  function normalize(
+    name: 'reference' | 'moving',
+    input: GraphDataView<'float32'>,
+    validity?: GraphDataView<'uint32'>
+  ): GPURasterBufferBand<'float32'> {
+    const bandId = `${id}-pyramid-${name}`;
+    const extent = createTransientView(graph, `${bandId}-extent`, 'float32', 2);
+    const values = createTransientView(graph, `${bandId}-normalized`, 'float32', cellCount);
+    // Normalize before smoothing so large calibrated float32 values cannot overflow
+    // the Gaussian tap sums. The local fit estimates gain and bias between the bands.
+    nodes.push(
+      ...new GPUReduction({
+        id: `${bandId}-reduce-extent`,
+        input,
+        mask: validity,
+        output: extent,
+        operation: 'extent'
+      }).getCommandNodes(graph),
+      createWGSLKernelNode(graph, {
+        id: `${bandId}-normalize`,
+        operation: OPERATION,
+        invocationCount: cellCount,
+        bindings: [
+          binding('inputValues', input),
+          binding('extent', extent),
+          binding('values', values, 'read_write'),
+          ...(name === 'reference' ? [binding('linearReference', linearReference, 'read_write')] : [])
+        ],
+        declarations:
+          RASTER_FINITE_WGSL + NORMALIZE_WGSL + SIMILARITY_CONTRAST_NORMALIZATION_WGSL,
+        body: `
+let value = contrastNormalized(inputValues[inputValuesOffset + index], extent[extentOffset], extent[extentOffset + 1u]);
+values[valuesOffset + index] = value;
+${name === 'reference' ? 'linearReference[linearReferenceOffset + index] = zeroIfMissing(value);' : ''}
+`
+      })
+    );
+    return {id: bandId, format: 'float32', storage: {kind: 'buffer', values}};
+  }
 }
 
 function buildCoarseRefinement<Parameters>(
@@ -419,7 +605,7 @@ ${index === 0 ? 'linearReference[linearReferenceOffset + index] = zeroIfMissing(
     filteredMoving,
     coarse.selected,
     false,
-    true
+    2
   );
   const selected = createTransientView(graph, `${id}-final-selection`, 'float32', 6);
   nodes.push(

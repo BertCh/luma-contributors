@@ -110,7 +110,7 @@ export function prepareSurfacePreparation(
  * compare a rounded sentinel against rounded donors. This is upload preparation, not a CPU
  * validation pass; non-finite sample handling remains with the recipe's canonicalizer.
  */
-function uploadSurfacePreparationBand(
+export function uploadSurfacePreparationBand(
   session: CatalogGpuSession,
   surface: CatalogRasterInput
 ): GPURasterBufferBand {

@@ -4,6 +4,7 @@
 
 import {
   getGPUDatumKey,
+  isGraphDataView,
   resolveGPUSpatialContext,
   validateCapacity,
   validateCommandNodeBudget,
@@ -49,6 +50,10 @@ import {
 const STATUS_FIELDS = ['complete', 'approximation'] as const;
 /** Six acoustic passes, two possible raster conversions and allowance for the final reduction. */
 const MAXIMUM_TERRAIN_NOISE_COMMAND_NODES = 16;
+/** One barrier raster conversion and one pass to pack optional profile inputs. */
+const TERRAIN_NOISE_BARRIER_COMMAND_NODES = 2;
+/** Two DEM bindings, a packed raster, positions, spectra, settings and pair levels. */
+const TERRAIN_NOISE_BARRIER_PROFILE_BINDINGS = 7;
 /** Both upstream band canonicalization routes dispatch fixed 8×8 workgroups. */
 const ACOUSTIC_RASTER_CONVERSION_TILE_SIZE = 8;
 
@@ -109,6 +114,13 @@ export type GPUTerrainNoisePropagationProps = {
   spatialContext?: GPUSpatialContext;
   /** DEM, with calibrated ordinates in metres. */
   elevation: GPURasterBand;
+  /**
+   * Optional calibrated barrier height in metres above the DEM, on the same grid. Zero represents
+   * bare terrain. Bilinear interior screening samples require each contributing corner to have a
+   * finite height in [0, 2^116] metres. Values outside that range leave the path unresolved.
+   * Source and receiver altitudes use elevation alone.
+   */
+  barrierHeight?: GPURasterBand;
   /** Optional calibrated ground factor G in [0, 1], on the same grid as elevation. */
   groundFactor?: GPURasterBand;
   /**
@@ -121,7 +133,7 @@ export type GPUTerrainNoisePropagationProps = {
   sourceSoundPowerLevels: GraphDataView<'float32'>;
   /** Packed float32 settings with cellSizeMode matching this contributor, as returned by the packer. */
   parameters: GraphDataView<'float32'>;
-  /** Maximum interior samples per ray, 0–256. Defaults to 128. Zero disables interior sampling. */
+  /** Maximum distinct interior sample positions per ray, 0–256. Defaults to 128. Zero disables interior sampling. */
   maximumProfileSamples?: number;
   output: GPUTerrainNoisePropagationOutput;
 };
@@ -130,18 +142,19 @@ export type GPUTerrainNoisePropagationProps = {
  * Estimated outdoor point-source levels using simplified ISO 9613-2:1996 ground and single-edge
  * diffraction terms. Uses one path-averaged G for the three ground regions, a single vertical
  * diffraction path over the sample with greatest resolvable positive clearance above the direct
- * ray, with equal clearances resolved by greatest diffracted path excess,
- * Kmet = 1, isotropic sources, straight rays and no reflection paths. A coarse profile budget
- * can miss narrow obstructions. These are screening estimates, without ISO conformance claims.
+ * ray, with clearance ties resolved by greatest diffracted path excess. A screened ray with a
+ * barrier band revisits its profile positions to resolve ties against the final maximum. The
+ * model uses Kmet = 1, isotropic sources, straight rays and no reflection paths. A coarse profile
+ * budget can miss narrow obstructions. These are screening estimates, without ISO conformance claims.
  *
  * Compile-time: grid dimensions, pixel interpretation, cellSizeMode, spatialContext, profile
- * budget, view layouts and optional ground raster presence. Per-frame: affine-derived cell sizes
- * and row edges, receiver height, scalar G, absorption, source positions/heights and spectra,
- * and calibrated raster data (including validity).
+ * budget, view layouts and presence of optional barrier and ground-factor rasters. Per-frame:
+ * affine-derived cell sizes and row edges, receiver height, scalar G, absorption, source
+ * positions/heights and spectra, and raster values and validity.
  */
 export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly estimatedCommandNodeCount = MAXIMUM_TERRAIN_NOISE_COMMAND_NODES;
+  readonly estimatedCommandNodeCount: number;
   private readonly props: TerrainNoiseKernelProps;
 
   constructor(props: GPUTerrainNoisePropagationProps) {
@@ -151,6 +164,7 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
       'cellSizeMode',
       'spatialContext',
       'elevation',
+      'barrierHeight',
       'groundFactor',
       'sourcePositions',
       'sourceSoundPowerLevels',
@@ -171,6 +185,10 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
       captured.cellSizeMode
     );
     const elevation = snapshotNoiseBand(id, 'elevation', captured.elevation);
+    const barrierHeight =
+      captured.barrierHeight === undefined
+        ? undefined
+        : snapshotNoiseBand(id, 'barrierHeight', captured.barrierHeight);
     const groundFactor =
       captured.groundFactor === undefined
         ? undefined
@@ -286,9 +304,25 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
       validateSinglePackedView(output.outOfRange, ['uint32'], `${id} output.outOfRange`);
     }
 
-    for (const [name, band] of Object.entries({elevation, groundFactor})) {
+    for (const [name, band] of Object.entries({elevation, groundFactor, barrierHeight})) {
       if (!band) continue;
       const label = `${id} ${name}`;
+      if (name === 'barrierHeight') {
+        const {storage} = band;
+        if (storage.kind === 'buffer') {
+          validateRequirement(
+            id,
+            isGraphDataView(storage.values),
+            'barrierHeight.storage.values must supply a graph data view'
+          );
+        } else if (storage.kind === 'texture') {
+          validateRequirement(
+            id,
+            storage.view?.texture != null,
+            'barrierHeight.storage.view must supply a graph texture view'
+          );
+        }
+      }
       validateRasterBand(band, grid, label);
       validateRasterTextureBand(label, band, grid);
       if (band.storage.kind === 'buffer') {
@@ -318,14 +352,18 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
         captured.sourceSoundPowerLevels,
         captured.parameters,
         ...getRasterBandViews(elevation),
-        ...(groundFactor ? getRasterBandViews(groundFactor) : [])
+        ...(groundFactor ? getRasterBandViews(groundFactor) : []),
+        ...(barrierHeight ? getRasterBandViews(barrierHeight) : [])
       ]
     );
+    this.estimatedCommandNodeCount =
+      MAXIMUM_TERRAIN_NOISE_COMMAND_NODES + (barrierHeight ? TERRAIN_NOISE_BARRIER_COMMAND_NODES : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.props = Object.freeze({
       ...captured,
       grid,
       elevation,
+      barrierHeight,
       groundFactor,
       output,
       cellSizeMode,
@@ -366,12 +404,23 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
     );
     validateTerrainBindings(graph, id, props, {
       'canonical raster': 4 * cellCount,
+      'barrierHeight profile raster': props.barrierHeight
+        ? (props.groundFactor ? 8 : 4) * cellCount
+        : 0,
       'receiver segment offsets': 4 * (cellCount + 1),
       'receiver/source pairs':
         (props.output.outOfRange ? 8 : 4) * cellCount * props.sourcePositions.length
     });
     validateRasterBandBelongsToGraph(id, graph, props.elevation, []);
     if (props.groundFactor) validateRasterBandBelongsToGraph(id, graph, props.groundFactor, []);
+    if (props.barrierHeight) {
+      validateRasterBandBelongsToGraph(`${id} barrierHeight`, graph, props.barrierHeight, []);
+      validateRequirement(
+        id,
+        limits.maxStorageBuffersPerShaderStage >= TERRAIN_NOISE_BARRIER_PROFILE_BINDINGS,
+        `barrierHeight profiles require maxStorageBuffersPerShaderStage of at least ${TERRAIN_NOISE_BARRIER_PROFILE_BINDINGS}`
+      );
+    }
     validateGraphViewsBelongToGraph(id, graph, [
       props.sourcePositions,
       props.sourceSoundPowerLevels,

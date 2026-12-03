@@ -5,6 +5,7 @@
 import {
   GPUSplatToVoxelGrid,
   GPUVolumeSplatFit,
+  GPUVolumeSplatFitSequence,
   GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS,
   GPU_SPLAT_MAXIMUM_VOXEL_REACH_CELLS,
   GPU_SPLAT_MAXIMUM_VOXEL_SCENE_ROWS,
@@ -14,6 +15,7 @@ import {
   GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS,
   GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS,
   GPU_VOLUME_SPLAT_FIT_PARAMETER_LENGTH,
+  GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES,
   GPU_VOLUME_SPLAT_FIT_TILE_SIZE,
   type GPUSplatVoxelGrid
 } from '@luma-contributors/analysis/splat-analysis';
@@ -81,6 +83,61 @@ const REJECTION_OPTIONS: Parameters<typeof buildVoxelGrid>[1][] = [
   {dimensions: [2, 1, 1], rowCount: GPU_SPLAT_MAXIMUM_VOXEL_SCENE_ROWS + 1},
   {dimensions: [2, 1, 1], bindingLimit: 55}
 ];
+
+function buildVolumeFitSequence(
+  {graph, view}: KernelAuditContext,
+  dimensions: GPUSplatVoxelGrid['dimensions'],
+  frameCount: number,
+  splatCount: number,
+  batchSize: number,
+  maximumIterations: number
+) {
+  const voxelCount = dimensions.reduce((count, dimension) => count * dimension, 1);
+  const tileCount = dimensions.reduce(
+    (count, dimension) => count * Math.ceil(dimension / GPU_VOLUME_SPLAT_FIT_TILE_SIZE),
+    1
+  );
+  const error = (count: number) => ({
+    maximumAbsoluteError: view('float32', count),
+    rootMeanSquaredError: view('float32', count),
+    peakSignalToNoiseRatio: view('float32', count),
+    validCount: view('uint32', count),
+    precisionLimited: view('uint32', count)
+  });
+  const statusWord = () => view('uint32', 1);
+  graph.add(
+    new GPUVolumeSplatFitSequence({
+      search: 'exhaustive',
+      dimensions,
+      splatCount,
+      batchSize,
+      maximumIterations,
+      parameters: view('float32', GPU_VOLUME_SPLAT_FIT_PARAMETER_LENGTH),
+      frames: Array.from({length: frameCount}, () => ({
+        volume: {values: view('float32', voxelCount), validity: view('uint32', voxelCount)},
+        output: {
+          splats: {
+            positions: view('float32x3', splatCount),
+            scales: view('float32x3', splatCount),
+            rotations: view('float32x4', splatCount),
+            opacities: view('float32', splatCount)
+          },
+          densityScale: view('float32', 1),
+          error: error(tileCount),
+          frameError: error(1),
+          status: {
+            validity: statusWord(),
+            iterationCount: statusWord(),
+            converged: statusWord(),
+            iterationLimitReached: statusWord(),
+            invalidCount: statusWord(),
+            approximation: statusWord()
+          }
+        }
+      }))
+    })
+  );
+}
 
 /** Maximum all-field and count-only voxel shapes, paired with cap refusals. */
 export const SPLAT_VOXEL_CASES: KernelAuditCase[] = [
@@ -152,6 +209,25 @@ export const SPLAT_VOXEL_CASES: KernelAuditCase[] = [
         })
       );
     }
+  },
+  {
+    exportName: 'GPUVolumeSplatFitSequence',
+    name: 'two frames at maximum volume, splat, batch and update capacities with validity',
+    build: context =>
+      buildVolumeFitSequence(
+        context,
+        [GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS, 16, 8],
+        2,
+        GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS,
+        GPU_VOLUME_SPLAT_FIT_MAXIMUM_BATCH_SIZE,
+        GPU_VOLUME_SPLAT_FIT_MAXIMUM_ITERATIONS
+      )
+  },
+  {
+    exportName: 'GPUVolumeSplatFitSequence',
+    name: 'maximum frame count on a small grid within the shared command budget',
+    build: context =>
+      buildVolumeFitSequence(context, [2, 2, 2], GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES, 1, 8, 1)
   },
   ...SPLAT_VOXEL_REJECTIONS.map(
     ({name, exportName}, index): KernelAuditCase => ({

@@ -8,11 +8,12 @@ import type {SpatialLagImpactsOperationProps} from './gpu-spatial-lag-impacts-op
 export function snapshotSpatialLagImpactsProps<
   Props extends Omit<
     SpatialLagImpactsOperationProps,
-    'coefficients' | 'traces' | 'status' | 'output'
+    'coefficients' | 'traces' | 'status' | 'parameters' | 'output'
   > & {
     coefficients: unknown;
     traces: {powerTraces: unknown; powerSums: unknown; infinityNorm: unknown};
     status?: unknown;
+    parameters?: unknown;
     output: {impacts: unknown};
   }
 >(input: Props) {
@@ -28,6 +29,7 @@ export function snapshotSpatialLagImpactsProps<
     'traces',
     'status',
     'rhoBound',
+    'parameters',
     'output'
   ]);
   const traceFields = ['powerTraces', 'powerSums', 'infinityNorm'] as const;

@@ -15,3 +15,18 @@ export {
   type GPURasterFireSpreadProps,
   type GPURasterFireSpreadStatus
 } from './gpu-raster-fire-spread';
+export {
+  getGPURasterFireFuelParameterValues,
+  GPU_RASTER_FIRE_FUEL_PARAMETER_LENGTH,
+  GPURasterFireFuel
+} from './fuel-to-spread-rate/index';
+export type {
+  GPURasterFireFuelOutput,
+  GPURasterFireFuelProps,
+  GPURasterFireFuelSettings
+} from './fuel-to-spread-rate/index';
+export {GPURasterFireSpreadEnsemble} from './scenario-ensemble/index';
+export type {
+  GPURasterFireSpreadEnsembleProps,
+  GPURasterFireSpreadWorld
+} from './scenario-ensemble/index';

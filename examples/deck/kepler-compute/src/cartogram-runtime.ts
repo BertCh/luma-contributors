@@ -356,6 +356,8 @@ export class CartogramRuntime {
     const program = this.current;
     if (!this.isPublished(program)) return undefined;
     const selectionRevision = this.props.explorer.currentRevision;
+    const isCurrent = () =>
+      this.isPublished(program) && this.props.explorer.currentRevision === selectionRevision;
     const columns = {
       [this.columnName('analysis_cartogram_center_x')]: program.outputs.centerX,
       [this.columnName('analysis_cartogram_center_y')]: program.outputs.centerY,
@@ -370,8 +372,11 @@ export class CartogramRuntime {
         [this.columnName('analysis_cartogram_center_y')]: program.outputs.validity,
         [this.resultColumn]: program.outputs.validity
       },
-      isCurrent: () =>
-        this.isPublished(program) && this.props.explorer.currentRevision === selectionRevision
+      isCurrent,
+      retainRead: completion => {
+        if (!isCurrent()) throw new Error('Cartogram results are unavailable or stale');
+        this.trackRead(program, Promise.resolve(completion));
+      }
     };
   }
   /** Borrowed GPU vectors for an explicitly approved result view; this method never creates a map layer. */

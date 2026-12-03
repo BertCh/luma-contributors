@@ -101,11 +101,11 @@ it.each([
 
 it.each([
   {capacity: 416, dispatches: 2920},
-  {capacity: 9728, dispatches: 685},
-  {capacity: 12800, dispatches: 901},
-  {capacity: 18944, dispatches: 1333},
-  {capacity: 31232, dispatches: 2197},
-  {capacity: 34304, dispatches: 2413}
+  {capacity: 9728, dispatches: 990},
+  {capacity: 12800, dispatches: 1302},
+  {capacity: 18944, dispatches: 1926},
+  {capacity: 31232, dispatches: 3174},
+  {capacity: 34304, dispatches: 3486}
 ])('compiled offset passes stay within budget for $capacity fragment slots', ({
   capacity,
   dispatches

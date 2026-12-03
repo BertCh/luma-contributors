@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, Device} from '@luma.gl/core';
+import type {Buffer, CommandBuffer, Device} from '@luma.gl/core';
 import {
   GPUBufferCapture,
   type CompiledGPUCommandGraph,
@@ -71,8 +71,15 @@ export function createGraphBufferImporter<Parameters>(graph: GPUCommandGraph<Par
 /** Encodes a compiled graph that takes no per-frame parameters and submits it to the device queue. */
 export function submitGraph(device: Device, compiled: CompiledGPUCommandGraph<undefined>): void {
   const commandEncoder = device.createCommandEncoder({id: `${compiled.id}-encoder`});
-  compiled.encode(commandEncoder, {parameters: undefined});
-  device.submit(commandEncoder.finish());
+  let commandBuffer: CommandBuffer;
+  try {
+    compiled.encode(commandEncoder, {parameters: undefined});
+    commandBuffer = commandEncoder.finish();
+  } catch (error) {
+    commandEncoder.destroy();
+    throw error;
+  }
+  device.submit(commandBuffer);
 }
 
 /**

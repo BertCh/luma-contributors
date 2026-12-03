@@ -90,6 +90,8 @@ filter, or aggregation plan.
   categorical keys and standard aggregations.
 - `GPUKeyLookup` looks up each left row's key in a right table and supports 1:n aggregates and 64-bit
   keys. Use `GPUDataFrameJoinQuery` for a unique right-side key lookup between dataframes.
+- `GPUAsOfJoin` finds the latest eligible right time at or before each left time, with optional
+  groups and tolerance.
 - `GPUColumnProfile` fuses count, nulls, moments, histogram, distinct estimate, and top categories
   into one statistics panel. Use `GPUDataFrameHistogramQuery` when you only need an explicit
   histogram.
@@ -418,8 +420,9 @@ Parameter-buffer settings packed by `getGPUTimeWindowFilterWordParameterValues`:
 Maintain exact grouped statistics as batches arrive and older observations expire. Import
 `GPUStreamingWindowAggregation` from `@luma-contributors/analysis/dataframe-analysis`. Both window
 edges are inclusive. Use the same signed Int64 tick unit and epoch for the packed timestamps,
-`temporalContext`, and per-frame settings. Observations are signed 32-bit integers. The sum is in
-observation units and the sum of squares is in squared units.
+`temporalContext`, and per-frame settings. The sum is in observation units and the sum of squares
+is in squared units. The table and integer behavior below apply to signed 32-bit observations
+(`sint32`). See [Float32 observations](#float32-observations) for the alternate view layouts.
 
 | View | Packed format | Length |
 | --- | --- | --- |
@@ -468,6 +471,47 @@ group. `groupCount` is 1–65,536. `batchRowCapacity` and `residentRowCapacity` 
 The device must support eight storage bindings per shader stage and each packed view must fit
 its binding byte limit. The maximum group and resident
 capacities together exceed a 128 MiB binding. The graph uses five nodes per update.
+
+### Float32 observations
+
+Use a packed `float32` `values` view. The constructor infers the route from the view format.
+Use `GPUStreamingWindowAggregationProps<'float32'>` for explicitly typed props and
+`GPUStreamingWindowAggregationOutput<'float32'>` for explicitly typed outputs. Allocate
+`output.sum`, `output.sumOfSquares`, `output.minimum` and `output.maximum` as packed `float32`
+columns with `groupCount` rows. The per-group count and validity columns use `uint32`.
+
+Each occupied `uint32x3` row in `state.rows` holds the timestamp low word, timestamp high word
+and observation bits. Allocate `state.summary` with
+`groupCount * GPU_STREAMING_WINDOW_AGGREGATION_FLOAT_SUMMARY_WORD_COUNT` `uint32` words. Its
+seven words per group hold the count, sum bits, sum-of-squares bits, minimum bits, maximum bits,
+and the low and high words of the earliest timestamp. `state.window` and the parameter packer
+use the five-word layouts described above. Clear the initialized word, start with a reset, and
+dedicate the state buffers to one format, group layout and temporal context.
+
+A zero mask skips the row. The preflight counts and skips unmasked NaN and infinities before
+examining their timestamps. Finite observations before `start` have already expired. A finite
+observation after `end` refuses the update. Both endpoints are inclusive, and equal timestamps
+count as separate observations. Expiration keeps the surviving rows in arrival order. For a group
+with an active batch prefix, an expiry or a reset, preflight accumulates the surviving and eligible
+new observations exactly. Sums and sums of squares round once to the nearest Float32, with ties
+to even and support for subnormal results. Zero sums and empty statistics publish positive zero.
+For extrema, negative zero precedes positive zero.
+
+Supply `sumOverflow` and `invalidCount` as additional one-row `uint32` destinations in
+`output.status`. `sumOverflow` marks an in-capacity group whose sum or sum of squares would round
+to infinity. `invalidCount` counts nonfinite, unmasked observations in checked prefixes, including
+ones whose timestamps are outside the requested window. An unusable window or malformed reset
+skips all prefixes. An oversized prefix is refused without reading that group's rows.
+`candidateOverflow` marks a checked group whose eligible count after expiry and insertion exceeds
+resident capacity. Either overflow clears `complete`. `validity` reports whether the window and
+batch inputs are usable. A refused update preserves every word of all three persistent buffers
+and republishes the previous committed statistics, or zeros before the first commit.
+`complete = 1` certifies the update over finite, unmasked, eligible observations.
+
+The Float32 route supports 1–65,536 groups and 1–256 batch and resident slots per group. It uses
+five command nodes, a transient seven-word candidate summary per group and a ten-word frame view.
+A group with no batch rows, expiry or reset reuses its committed summary. The device must support
+eight storage bindings per shader stage, and every packed binding must fit the device's byte limit.
 
 {/* lens:GPUStreamingWindowAggregation */}
 
@@ -591,13 +635,11 @@ For equal-interval-only methods, the same 660 one-row chunks estimate 5,384 node
   rows are skipped (class `0xffffffff`, the no-data colour). Colours are `r | g << 8 | b << 16 | a << 24`.
 - `GPUColumnQuantiles`: exact order statistics by four 8-bit radix-select passes over the ordered
   keys (no sort): up to 64 per-frame probabilities, `'lower' | 'higher' | 'nearest' | 'linear' |
-  'midpoint'` (numpy names; `'linear'` is d3 and R-7). The rank is `fround(fround(n - 1) * p)` and
-  every interpolation step is rounded separately (no fused multiply-add), so the GPU rank policy is reproducible; CPU interpolation uses wider arithmetic. `filterRange` gives deck.gl/kepler
-  lower/upper percentile filtering: bounds `x[floor(n * lower)]` and `x[ceil(n * upper) - 1]`, and a
-  `outputMask` of the rows inside them. Float ranks or any filter output admit at most 2^24 total
-  rows; rational probabilities without filter outputs admit at most 2^31 - 1 total rows, subject
-  to per-binding limits below. About 1.8 ms at 1M rows and 3.5 ms at
-  4M rows for 9 quantiles plus the filter (Apple M-series, headless Chromium).
+  'midpoint'` (numpy names; `'linear'` is d3 and R-7). The default rank is `fround(fround(n - 1) * p)` and
+  every interpolation step is rounded separately (no fused multiply-add). CPU interpolation uses
+  wider arithmetic. The packed `filterRange` controls select observed values for `filterBounds`
+  and `outputMask`. See [Percentile filter ranks](#percentile-filter-ranks). About 1.8 ms at
+  1M rows and 3.5 ms at 4M rows for 9 quantiles plus the filter (Apple M-series, headless Chromium).
   - Which rank is exact. The default rank `fround(fround(n - 1) * p)` is a float32 product and is
     not exact: its fraction is lost from rank 2^23 (16,777,216 rows at `p = 0.95`: `linear`
     returns `x[lo]`, numpy interpolates by 0.25), and the float32 `p` can put `floor(h)` one rank
@@ -611,17 +653,17 @@ For equal-interval-only methods, the same 660 one-row chunks estimate 5,384 node
     `(n - 1) * q` lands just below or just above an integer the exact product equals: just below,
     `lower` and `midpoint` are one rank off (101 rows, `q = 0.29`: numpy `lower` returns `x[28]`,
     the exact rank is 29); just above, `higher` and `midpoint` are (101 rows, `q = 0.55`: numpy
-    `higher` returns `x[56]`, the exact rank is 55). With it the column may
-    exceed 2^24 rows (at most 2^31 - 1 rows in total; one packed `values` view is limited by one storage binding, 2^25 rows at the default limit, and chunked `values` span several bindings) when no filter
-    output is requested; the filter ranks stay float32. `GPUClassBreaks` and `GPUGroupStatistics`
-    use the float32 rank only. Fixture and generator:
+    `higher` returns `x[56]`, the exact rank is 55). `GPUGroupStatistics` uses the
+    float32 rank. See [Quantile-only ranks](#quantile-only-ranks) for the large
+    `GPUClassBreaks` route. Fixture and generator:
     `modules/analysis/test/oracles/dataframe-quantile-rational-rank.py`.
-  - Row admission is independent of chunk capacity: rational unfiltered total <=2,147,483,647;
-    float-rank or any filter output total <=16,777,216. A 128 MiB float32 binding holds
-    33,554,432 rows. Aligned 20M/empty/20M chunks demonstrate 40M rational unfiltered rows.
-    CPU packed-float ranks use the same rounded products through 16,777,216 valid rows and
-    wider products above that GPU limit. For `p=.7`, lower interpolation on rows 0..10 is 7;
-    filtering rows 0..9 by `[.7,1]` gives bounds `[7,9]` and excludes row 6.
+  - The total counts all logical rows, including masked or missing rows. With
+    `rationalProbabilities` the cap is 2,147,483,647 rows across chunks with either, both or
+    neither filter output. With float32 probabilities alone the cap is 16,777,216 rows.
+    A 128 MiB float32 binding holds 33,554,432 rows per chunk. Device binding and command
+    budgets apply. CPU float-only ranks use the same rounded products through 16,777,216
+    valid rows and float64 products above that count. For `p=.7`, lower interpolation on rows
+    0..10 is 7. Filtering rows 0..9 by `[.7,1]` gives bounds `[7,9]` and excludes row 6.
     Invalid original probabilities such as `-1e-50` and `1+Number.EPSILON` remain invalid and
     yield NaN instead of rounding to valid endpoints.
 
@@ -662,12 +704,12 @@ for (const rationalProbabilities of [undefined, ratios]) {
 }
 ```
 
-- One order-statistic policy for `GPUColumnQuantiles`, the `GPUClassBreaks` quantile and box-plot
-  methods, and the `GPUGroupStatistics` medians and percentiles: the sample is the finite unmasked
-  values (NaN and ±Infinity are missing), `-0` equals `+0`, and a probability that is NaN or outside
-  `[0, 1]`, or an empty sample, gives NaN. The result is `numpy.quantile(x[numpy.isfinite(x)], p)`;
-  numpy itself keeps infinities and raises on an invalid `p`. When `x[high] - x[low]` overflows f32
-  the convex form `x[low] (1 - t) + x[high] t` keeps the result finite.
+- `GPUColumnQuantiles`, the `GPUClassBreaks` quantile and box-plot methods, and the
+  `GPUGroupStatistics` medians and percentiles share a sample policy. They use finite unmasked
+  values, exclude NaN and ±Infinity, and treat `-0` and `+0` as equal. An invalid probability or
+  an empty sample yields NaN for the affected quantile. See [Quantile-only ranks](#quantile-only-ranks)
+  for how an invalid inner-edge probability affects class breaks. When `x[high] - x[low]` overflows
+  float32, the convex form `x[low] * (1 - t) + x[high] * t` keeps linear interpolation finite.
 - Custom class edges must remain nondecreasing after float32 packing; repeated edges are allowed.
   Signed zeros compare equal for class membership and maximum-gap distinctness. Ordered opacity
   endpoints that collapse to one float32 value are rejected; deliberately equal endpoints retain
@@ -697,7 +739,8 @@ for (const rationalProbabilities of [undefined, ratios]) {
   edges, classCount 2 and counts `[0,0]`. GPU forms reject a resolved zero-row view, so guard
   only the GPU route. A nonempty view with no eligible finite sample remains admissible.
 - `GPUClassBreaks`: per-frame `method` and `classCount` among the compiled `methods`:
-  `'equal-interval'`, `'quantile'` (exact linear quantiles at `i / k`), `'standard-deviation'`
+  `'equal-interval'`, `'quantile'` (linear quantiles at nominal probabilities `i / k`, with
+  [exact ranks on the large quantile-only route](#quantile-only-ranks)), `'standard-deviation'`
   (classes of `interval` sample standard deviations centred on the mean, as mapclassify `StdMean`
   and R classInt `'sd'`), `'head-tail'` (Jiang's
   breaks with a per-frame head ratio, default 0.4; 1 gives mapclassify's rule), `'box-plot'`
@@ -887,9 +930,10 @@ A logical total is distinct from a physical binding size. “Chunkable” below 
 | GPUPeriodIndex, fixed | timestamps, mask, output.periods | status.invalidCount; fixed origin/width/count are captured host options | No global row sort. Logical total <=4,294,967,295, each word chunk <=16,777,216 at default binding. Period count <=4,294,967,293. |
 | GPUPeriodIndex, calendar | columns.year/month/dayOfMonth/hour as required by unit, mask, output.periods | status.invalidCount; calendar origin/step/count host options | No global row sort. Logical total <=4,294,967,295; scalar chunk binding limits apply. Period count <=4,294,967,293. Origins use valid Gregorian civil dates. |
 | GPUCellPeriodKeys | cells, periods, mask, output.keys | status.invalidCount; fill/layout/periodCount host options | No global order scratch. Logical total <=4,294,967,295; cell/key chunks are 8 bytes per row (16,777,216 at default binding). periodCount <=4,294,967,293. `layout` is required. For one period, `'zero-period-bit-identity'` uses zero period bits. Select `'legacy-one-bit'` explicitly for multiple periods or to match legacy keys. |
-| GPUColumnQuantiles, ordinary or filter output | values, mask, output.outputMask | parameters, rationalProbabilities if present, quantile outputs, filterBounds and count/status fields | Radix-selection reductions span chunks without gathering the entire column. Logical total <=16,777,216 for float ranks or any requested filter output, even if values are chunked. 64 quantiles maximum. |
-| GPUColumnQuantiles, rational unfiltered | values and mask | Exact rational probability words, parameters, quantile outputs/status | Logical total <=2,147,483,647 across chunks. Each float chunk separately fits a binding (33,554,432 at default); there is no full-column values binding. Requesting outputMask/filterBounds restores the 16,777,216 total cap. |
-| GPUClassBreaks, chunk-compatible methods | values and mask for approximate natural breaks, extrema, quantiles, class counts, standard deviation/head-tail | parameters, breaks, classCount, classCounts | Total <=16,777,216; maximumClassCount <=64. Standard-deviation/head-tail preserve global moment order with packed row scratch; integer conversion also uses packed f32 scratch. Approximate histogram/refinement reductions span chunks. Node budget for compiled approximate natural breaks (methods ['natural-breaks'], naturalBreaksMode 'approximate') bounds chunk count: 18 classes and 659 nonempty chunks estimate 32,725; 660 estimate 32,771 and reject. Equal-interval-only at 660 one-row chunks estimates 5,384 nodes and is feasible. |
+| GPUColumnQuantiles, float32 probabilities | values, mask, output.outputMask | parameters, quantiles, validCount, filterBounds | Logical total <=16,777,216, including when a filter output is requested. Up to 64 quantiles. Radix selection spans chunks without gathering the full column. |
+| GPUColumnQuantiles, rational probabilities | values, mask, output.outputMask | rationalProbabilities, parameters, quantiles, validCount, filterBounds | Logical total <=2,147,483,647 with either, both or neither filter output. Up to 64 quantiles. A 128 MiB float32 binding holds 33,554,432 rows per chunk. Aligned binding and command-node budgets apply. |
+| GPUClassBreaks, quantile-only | values and mask | parameters, breaks, classCount, classCounts | Compile `methods: ['quantile']`. Logical total <=2,147,483,647 and maximumClassCount <=64. Aligned binding and command-node budgets apply. Integer input conversion requires packed float32 scratch. |
+| GPUClassBreaks, other chunk-compatible method sets | values and mask for approximate natural breaks, extrema, quantiles, class counts, standard deviation/head-tail | parameters, breaks, classCount, classCounts | Total <=16,777,216 and maximumClassCount <=64. Standard deviation and head/tail preserve global moment order with packed row scratch. Integer conversion uses packed float32 scratch. Approximate histogram and refinement reductions span chunks. For `methods: ['natural-breaks']` and `naturalBreaksMode: 'approximate'`, 18 classes and 659 nonempty chunks estimate 32,725 nodes. At 660 chunks, the estimate is 32,771 and the graph rejects. Equal interval alone at 660 one-row chunks estimates 5,384 nodes and is feasible. |
 | GPUClassBreaks, maximum-breaks and exact/monotone natural breaks | None for the compiled global-sort routes, even if inactive this frame | All inputs, controls and outputs packed | Exact natural breaks accepts up to 1,024 total rows with `materialized`, 8,192 with `recompute`, or 16,384 with `divide-and-conquer`. The last route allows 128 classes when only natural breaks is compiled and 64 otherwise. Monotone accepts up to 262,144 rows. The general total is 16,777,216 when the smaller route limits do not apply. |
 | GPUColorScale | values, mask, output.colors/classIndices | domain, classCount, palette, parameters, classCounts | Independent row chunks; optional class counts aggregate globally as uint32. Counted total <=4,294,967,295; each scalar chunk separately fits a binding. Controls/class counts are never chunked. |
 | GPUScalarScale | values, mask, output.values/validity | domain, range, parameters | Independent row chunks, no global order scratch. Shared logical chunk total <=4,294,967,295; domain capacity 2..256; scalar bindings separately fit the device. |
@@ -960,6 +1004,27 @@ Compute choropleth class edges and per-class counts from a float column, with a 
 ::lens{scenario=gpu-dataframe.class-breaks rung=kernel caption="Look at the equal-interval branch: edges step from the sample minimum by (max - min) / k."}
 ::lens{scenario=gpu-dataframe.class-breaks rung=graph caption="Moment, quantile and method nodes compiled for the chosen methods, publishing breaks and counts."}
 
+#### Quantile-only ranks
+
+For columns longer than 16,777,216 logical rows, compile `methods: ['quantile']`.
+The route allows up to 2,147,483,647 logical rows across chunks and up to 64 classes.
+Per-chunk bindings and the command-node budget apply, and integer conversion uses packed
+float32 scratch. Other method sets are capped at 16,777,216 logical rows or a smaller
+method-specific limit.
+
+Through 16,777,216 finite, unmasked values, the GPU uses the existing float32 rank product
+with the packed probability. For `n` valid values above that threshold, inner edge `i` of
+`k` classes uses the integer quotient and remainder of `(n - 1) * i / k` when the probability matches
+the packer's `fround(i / k)`. A different hand-written probability uses the exact ratio
+represented by its binary32 value. The quotient selects the lower observation and the
+remainder determines interpolation with the next observation. Repeated observations can
+produce repeated edges.
+
+Hand-written probabilities must be in `[0, 1]`, including either signed zero. An invalid
+inner-edge probability in a nonconstant sample produces zero classes and NaN breaks.
+Above the threshold, the CPU quantile-only route selects the same ranks and interpolates in
+float64 before writing the float32 edge. The GPU interpolates in float32.
+
 
 #### Tiled exact natural breaks
 
@@ -1008,6 +1073,53 @@ summaries require `O(n log n)` work and storage and split evaluation takes up to
 The solver reuses a tile-winner binding of up to 16 MiB across class layers. Device binding,
 workgroup and command budgets still apply. Interactive performance at the combined row and class
 limits has yet to be measured.
+
+#### Tiled exact Jenks in the Kepler compute example
+
+Open the example with `?jenksMethod=tiled-exact`, or set `jenksMethod: 'tiled-exact'` on
+`NativeStyleRuntime`. For a resident Jenks color scale, the host reads the source or selection
+in chunks and packs valid, finite Float32 observations in the column's units. The worker uses
+`GPUClassBreaks` with only `natural-breaks` compiled, `naturalBreaksMode: 'exact'`, and
+`naturalBreaksExactStorage: 'divide-and-conquer'`. A request can hold up to 16,384 packed values
+and ask for 1–128 classes, subject to device limits and the session memory budget. Resident
+Kepler palettes take 1–63 colors.
+
+The worker returns strictly increasing interior thresholds. Each is the inclusive lower bound
+of an upper class and can equal the maximum observation if it starts the final class. Equal
+observations stay together, and the number of distinct values caps the number of classes. An
+empty population returns zero thresholds. The resident style uses one palette color per
+published interval and assigns values equal to a threshold to the upper interval.
+
+The host takes the source ID, revision and Arrow columns from the typed dataset snapshot. The
+returned controls carry the source, column, requested class count and selection revision when
+applicable. Tiled controls identify the objective as
+`fisher-jenks-tiled-exhaustive-double-single`. The search compares every eligible split and
+prefers the lower last split on a score tie. Float64 scoring can produce different thresholds
+when it rounds close scores differently.
+
+The default `native` method uses Kepler's pinned seeded search, preserves its repeated
+thresholds and uses its CPU fallback when browser workers are unavailable. Tiled exact needs
+a dedicated module worker with WebGPU for nonempty requests. Worker creation or GPU execution
+failures surface as errors.
+
+The example-local `computeJenksBreaksInWorker` borrows and snapshots tiled inputs by default.
+The native browser client transfers a whole `ArrayBuffer` by default. Set `transferValues: false`
+to borrow or `transferValues: true` to offer ownership. Partial views and shared backing buffers
+are copied, and the native CPU fallback snapshots its input. The style host transfers its own
+freshly packed buffer.
+
+Masked requests become eligible once the host acknowledges submission for the encoded scope.
+The reader aligns values, validity and mask by logical row across different chunk boundaries,
+decodes physical byte strides and checks the generation before and after each chunk read. It
+discards stale results. Obsolete requests are invalidated even while replacement columns or
+geometry are being prepared. Column-only editor lookup returns thresholds when the matching
+derived requests have completed and agree on the controls.
+
+The host reserves GPU scratch before dispatch for the planned class-breaks graph, sort and scan,
+worker buffers and staging readback. On cooperative cancellation, the tiled worker waits for
+submitted GPU work and destroys its resources before sending its terminal acknowledgement. The
+host keeps the GPU reservation through that acknowledgement and retains borrowed source buffers
+until pending reads settle. Native worker cancellation can terminate the worker immediately.
 
 {/* parameters: GPUClassBreaks generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -1190,6 +1302,24 @@ Select exact quantiles of a float column and a percentile-range row mask, from c
 ::lens{scenario=gpu-dataframe.column-quantiles rung=formula bind=page datum=0}
 ::lens{scenario=gpu-dataframe.column-quantiles rung=kernel caption="Look at the interpolation: rank h, its fractional part, then the two neighbouring order statistics."}
 ::lens{scenario=gpu-dataframe.column-quantiles rung=graph caption="Four radix passes, each a histogram plus a select node, then a finish node and the filter mask."}
+
+#### Percentile filter ranks
+
+For `n > 0` finite, unmasked values in ascending order, `filterRange: [lower, upper]`
+selects observations at ranks `floor(n * lower)` and `ceil(n * upper) - 1`. Both ranks
+are clamped to `[0, n - 1]`. The observed values form `filterBounds`. The `outputMask`
+includes every valid row between those values, including ties at either bound. With no
+valid rows, the bounds are NaN and the mask is all zero. For `[0, 10, 20, 30]`, a lower
+endpoint of 49% selects rank 1 and includes 10.
+
+The endpoints come from the existing packed float32 `filterRange` controls and are
+clamped to `[0, 1]`. NaN endpoints default to 0 for the lower bound and 1 for the upper
+bound. With `rationalProbabilities`, both filter outputs are available through 2,147,483,647
+logical rows, subject to binding and command-node limits. The GPU and CPU use exact
+integer arithmetic on the packed binary32 endpoints above 16,777,216 valid rows. Through
+that valid-count threshold the products round to float32, preserving the ordinary masks
+and bounds. With float32 probabilities alone, GPU admission is capped at 16,777,216
+logical rows. The float-only CPU route uses float64 products above the valid-count threshold.
 
 {/* parameters: GPUColumnQuantiles generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -1397,6 +1527,11 @@ that the key exists.
   caller-scale row clamping or a final signed-64-bit total outside its range for retained groups,
   independently of compact capacity overflow. The `fixedPointSum` words retain their clamp/wrap semantics;
   float `sum` and `mean` are independent. Requesting the flag adds parallel guarded reductions.
+- Construction captures supported fields in the table and column output records and their
+  status records. When columns share a record with the same supported field list, construction
+  reuses the first values for alias checks and checks the live descriptors again without
+  rerunning the getters. Rejection names the field if a descriptor-visible change would leave a
+  GPU destination unbound. Unsupported accessor bodies stay unread.
 - Exactness: counts, the fixed-point `fixedPointSum` words, minimum, maximum, median, percentiles, mode and unique counts are bit-identical to a CPU reference. `sum` rounds the accumulated quantized integer total once to float32; shared-scale quantization can lose small values across keys (see below). `mean` divides the fixed-point total by the exact integer finite count before rounding to float32 (a few float32 units in the last place), independently of the published `sum`: values 1.0e-4, 1.2e-4, 1.4e-4 have mean 1.2e-4. When the sum is past the float32 range, `sum` is infinite but `mean` is taken from the exact accumulator and stays finite (four values of 1e38 have mean 1e38). A value keeps all its bits in the sum while its magnitude is at least `max * 2^(h - 71)`, where `max` is the largest value of the column in a kept group and `h` the bit length of the row count. Percentiles use the numpy `linear` rule (`h = (n - 1) p`, `lo + (hi - lo) * (h - floor h)` in f32) and the order-statistic policy shared with `GPUColumnQuantiles`, with `p` read per frame; a fraction that is NaN or outside [0, 1] gives NaN (it is no longer clamped). Mode is the longest run of equal values (ties: smallest value). `-0` is treated as `+0`; NaN and infinities are excluded.
 - Percentiles at `p = 0` and `p = 1` read the smallest and largest finite values by integer index,
   including for groups above float32 integer precision. Interior probabilities use float32 ranks.
@@ -2088,6 +2223,68 @@ Input contents (keys, masks, values) are per-frame and need no rebuild; view len
 ::lens{scenario=gpu-dataframe.key-join rung=kernel caption="Look at the binary search of each left key over the unique right keys, in unsigned (high, low) order."}
 ::lens{scenario=gpu-dataframe.key-join rung=graph caption="A radix sort of the valid right keys, segment heads and a scan, then the per-left-row lookup and gather."}
 
+## `GPUAsOfJoin`
+
+`GPUAsOfJoin` adds a backward as-of lookup to a command graph. It writes one row per left input,
+in left input order. It selects the last eligible right row whose time is at or before the left
+time, within the same group when group IDs are supplied. The last eligible right input row wins
+duplicate-time ties.
+
+- `leftTimestamps` and `rightTimestamps` are packed `float32` relative ticks or signed Int64
+  timestamps stored low word first in `uint32x2`. Both inputs share a unit and epoch, which can be
+  declared with `temporalContext`. Left rows can arrive in any order. Eligible right rows must be
+  nondecreasing by timestamp within each group, or across the right view without groups.
+  Groups can interleave.
+- Supply `leftGroupIds` and `rightGroupIds` together as packed `uint32`. The group ID
+  `0xffffffff` denotes missing. Nonfinite scalar times are missing. Optional `leftMask` and
+  `rightMask` are packed `uint32` views with zero for excluded rows, including null Int64 times.
+  Missing or masked right rows can occur anywhere.
+- Omit `parameters` for an unbounded lookup. Use `getGPUAsOfJoinParameterValues(tolerance)` with
+  a finite nonnegative number within the float32 range for a one-word `float32` parameter view.
+  For Int64 times, pass an unsigned bigint duration from zero through `2^64 - 1` for a
+  two-word `uint32` view. Tolerance uses the timestamp unit and is inclusive. The scalar route
+  compares the exact gap between encoded float32 values and treats both signs of zero equally.
+  The Int64 route compares the full unsigned gap, including gaps above `INT64_MAX`. A negative
+  or nonfinite scalar tolerance written directly to the parameter view makes every row a miss.
+- `output.rightRows[i]` is the right input view's row index. `output.validity[i]` is 1 for a
+  match and 0 for a miss. Misses write `0xffffffff` to `rightRows` and optional `rightIds`.
+  Pair `leftSourceIds` with `output.leftIds` and `rightSourceIds` with `output.rightIds`
+  to carry opaque uint32 IDs. All left IDs are copied, and validity disambiguates a matched
+  right ID of `0xffffffff`.
+- `output.status.count` is a one-row `uint32` view and receives the left row count, including
+  misses. An empty left input writes only the count. An empty right input writes misses and
+  copies left IDs when requested. Row outputs must have capacity for every left row. Extra
+  capacity stays untouched. Active inputs and outputs use separate physical buffers. Active
+  outputs sharing a physical buffer must use disjoint aligned bindings on one graph handle.
+
+View formats, lengths and optional bindings are fixed at construction. Input contents and
+tolerance can change between submissions. The graph uses the published `GPUScan` to compact
+eligible ungrouped right rows, or the published stable `GPUSort` to index grouped rows by group ID
+with original right row indices as payloads. Preserve the right timestamp ordering on each
+submission. Each left lookup uses at most three binary searches of up to 31 steps apiece.
+
+Each side is capped at 2,147,483,616 rows before device buffer and storage binding limits.
+The largest packed scratch binding is the larger of the right timestamps' packed byte length and
+four bytes per left row. Each dispatch uses at most eight storage bindings. The contributor
+writes caller-owned GPU outputs without readback.
+
+{/* lens:GPUAsOfJoin */}
+
+{/* parameters: GPUAsOfJoin generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUAsOfJoin` parameters
+
+Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUAsOfJoin`.
+
+- Packer: `getGPUAsOfJoinParameterValues(tolerance)`, writes the `float32` parameter view.
+  - `tolerance` (`number`)
+- Packer: `getGPUAsOfJoinParameterValues(tolerance)`, writes the `uint32` parameter view.
+  - `tolerance` (`bigint`)
+- Packer: `getGPUAsOfJoinParameterValues(tolerance)`, writes the `uint32 | float32` parameter view.
+  - `tolerance` (`number | bigint`)
+
+{/* /parameters */}
+
 ## `GPUVariogram`, `GPUSpatialCorrelogram`, `GPURipley`, `GPURipleyDistanceFunctions`, and `GPUPointPatternIndices`
 
 Every contributor here accepts at most `getGPUPairStatisticsMaximumRowCount(device)` (11,184,810 on a default device, never above 2^24 - 1) `positions`
@@ -2125,6 +2322,10 @@ origin. Every caller-owned output view goes in one `output` prop (`GPUVariogramO
 `GPUSpatialCorrelogramOutput`, `GPURipleyOutput`, `GPURipleyEnvelopeOutput`,
 `GPURipleyDistanceFunctionsOutput`, `GPUPointPatternIndicesOutput`); only `GPUVariogramOutput`
 and `GPUSpatialCorrelogramOutput` carry the optional `overflow` status word.
+
+When adding multiple variogram or correlogram instances to one graph, give each a distinct `id`
+and keep caller resource IDs separate from `<id>-internal-statistics`. A collision on that
+scratch ID fails graph construction and identifies the contributor and resource.
 
 All five classes (and `GPURipleyEnvelope`) take an optional `spatialContext` and are planar only:
 distances and window areas are Euclidean in the units of `positions`. Omitting it means native
@@ -2423,6 +2624,39 @@ Tests whether points cluster or spread out, from nearest-neighbour distances and
 ::lens{scenario=gpu-dataframe.point-pattern-indices rung=formula bind=page datum=0}
 ::lens{scenario=gpu-dataframe.point-pattern-indices rung=kernel caption="Look at the Donnelly edge term added to 0.5 sqrt(A / n), and the guard and none alternatives beside it."}
 ::lens{scenario=gpu-dataframe.point-pattern-indices rung=graph caption="A cell sort, nearest-neighbour and guard reductions, then Clark-Evans and quadrat statistics nodes."}
+
+The shared point-neighbour grid uses exact integer cell keys and preserves input row order within
+each cell. The walk and the quadrat counts use the same finite positions, inclusive study window
+and optional nonzero mask. Each focus row is excluded from its own search. Coincident points on
+distinct rows are eligible, and equal squared distances resolve to the smallest input row index.
+
+`indexCellSizeHint` controls cell size and search work. The walk expands through lattice rings and
+stops when a conservative lower bound on squared distance to every unseen cell strictly exceeds
+the current best squared distance. The initial ceiling can also prune in very wide windows. The
+walk can visit the entire grid, and a single-cell lattice scans its complete accepted row span for
+each focus row. The index has room for every eligible row, and candidate work can be quadratic in
+a dense cell.
+
+Window extents must be finite in float32. The search admits float32 squared distances up to
+`3.0e38` inclusive and guards against overflow in candidate distance arithmetic. For an excluded
+row or a row with no eligible neighbour within that ceiling, `nearestNeighborIds` contains
+`GPU_NO_NEAREST_NEIGHBOR` (`0xffffffff`) and `nearestNeighborDistances` contains quiet NaN.
+`clarkEvans[0]` still counts the full accepted population. When a focus row has a missing
+distance, the observed mean, ratio, z-score and p-value are NaN. The expected distance and
+standard error remain available when their window and population inputs are usable. With guard
+correction, this rule applies to focus rows at least `guardDistance` from the boundary.
+
+Supply at least one position and at most `getGPUPairStatisticsMaximumRowCount(device)` rows. The
+row count and the product of `gridSize` are each below 2^24. The device must fit the 12-byte
+sorted point record for every row in one storage binding. The quadrat grid supports up to 65,536
+quadrats, with `quadratCount * quadratSamples² <= 2^24`.
+
+Use disjoint logical byte ranges for all caller-owned outputs and separate their buffers from
+`positions`, `parameters` and `mask`. `nearestNeighborIds` and `nearestNeighborDistances` are
+written in one dispatch and require disjoint aligned storage bindings. Give `quadratCounts` and
+`quadratStatistics` separate buffers when supplying both, because the statistics dispatch reads the
+counts while writing the summary. `nearestNeighborIds` and `quadratCounts` can use adjacent ranges
+of one buffer because their writes occur in separate dispatches.
 
 {/* parameters: GPUPointPatternIndices generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -3061,7 +3295,7 @@ weekday, day of year, ISO week, ISO week-year, quarter) and an hour by weekday c
 time-of-day and weekday charts and calendar bucket keys need no per-row `Date` on the CPU. The
 columns are plain `uint32` and `sint32` outputs for heatmaps and charts. They do not feed
 `GPUTemporalReduction` (which buckets by fixed width) or `GPUCellAggregation` keys (which accept
-only Quadbin or H3 cells).
+Quadbin, H3 or S2 cells).
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';

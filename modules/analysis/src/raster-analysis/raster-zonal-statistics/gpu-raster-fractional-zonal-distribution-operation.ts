@@ -8,7 +8,9 @@ import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contri
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {
   validateRasterFractionalDistributionOptions,
-  snapshotRasterFractionalDistributionOutput
+  snapshotRasterFractionalDistributionOutput,
+  getRasterFractionalDistributionZoneStatusEntries,
+  type RasterFractionalZonalDistributionZoneStatus
 } from './raster-fractional-distribution-options';
 import {
   resolveRasterOperationBand,
@@ -44,7 +46,9 @@ export type RasterFractionalZonalDistributionOperationProps = {
     status: {count: string; requiredCount: string; overflow: string; candidateOverflow?: string};
   };
   probabilities: string;
-  output: {[Port in keyof GPURasterFractionalZonalDistributionOutput]: string};
+  output: {
+    [Port in Exclude<keyof GPURasterFractionalZonalDistributionOutput, 'zoneStatus'>]: string;
+  } & {zoneStatus?: RasterFractionalZonalDistributionZoneStatus<string>};
 };
 
 /** Operation form of the vector-backed fractional zonal distribution contributor. */
@@ -72,6 +76,7 @@ export class GPURasterFractionalZonalDistributionOperation extends GPUContributo
       'zoneValidity',
       'status'
     ]);
+    const id = captured.id ?? 'raster-fractional-zonal-distribution';
     const props = Object.freeze({
       ...captured,
       grid: snapshotRasterGrid(captured.grid),
@@ -85,9 +90,10 @@ export class GPURasterFractionalZonalDistributionOperation extends GPUContributo
           'candidateOverflow'
         ])
       }),
-      output: snapshotRasterFractionalDistributionOutput(captured.output)
+      output: snapshotRasterFractionalDistributionOutput(id, captured.output)
     });
-    const id = props.id ?? 'raster-fractional-zonal-distribution';
+    const {zoneStatus, ...packedOutput} = props.output;
+    const statusEntries = getRasterFractionalDistributionZoneStatusEntries(zoneStatus);
     validateRasterOperationBand(id, props.input, props.grid);
     validateRasterFractionalDistributionOptions(id, props, props.cellAreas !== undefined);
     super({
@@ -112,21 +118,29 @@ export class GPURasterFractionalZonalDistributionOperation extends GPUContributo
         ...(props.cellAreas !== undefined ? {cellAreas: props.cellAreas} : {}),
         ...(props.parameters !== undefined ? {parameters: props.parameters} : {})
       },
-      outputs: Object.fromEntries(
-        Object.entries(props.output).map(([port, value]) => [
-          port,
-          {
-            value,
-            format:
-              port === 'validity' || port === 'status' || port === 'quantileValidity'
-                ? ('uint32' as const)
-                : ('float32' as const),
-            length:
-              props.zoneCount *
-              (port === 'quantiles' || port === 'quantileValidity' ? props.probabilityCount : 1)
-          }
-        ])
-      ),
+      outputs: Object.fromEntries([
+        ...Object.entries(packedOutput).map(
+          ([port, value]) => [
+            port,
+            {
+              value,
+              format:
+                port === 'validity' || port === 'status' || port === 'quantileValidity'
+                  ? ('uint32' as const)
+                  : ('float32' as const),
+              length:
+                props.zoneCount *
+                (port === 'quantiles' || port === 'quantileValidity' ? props.probabilityCount : 1)
+            }
+          ] as const
+        ),
+        ...statusEntries.map(
+          ([field, value]) => [
+            `zoneStatus.${field}`,
+            {value, format: 'uint32' as const, length: props.zoneCount}
+          ] as const
+        )
+      ]),
       createContributor: getView =>
         new GPURasterFractionalZonalDistribution({
           ...props,
@@ -169,7 +183,17 @@ export class GPURasterFractionalZonalDistributionOperation extends GPUContributo
             quantiles: getView<'float32'>('quantiles'),
             quantileValidity: getView<'uint32'>('quantileValidity'),
             validity: getView<'uint32'>('validity'),
-            status: getView<'uint32'>('status')
+            status: getView<'uint32'>('status'),
+            ...(statusEntries.length > 0
+              ? {
+                  zoneStatus: Object.fromEntries(
+                    statusEntries.map(([field]) => [
+                      field,
+                      getView<'uint32'>(`zoneStatus.${field}`)
+                    ])
+                  )
+                }
+              : {})
           }
         })
     });

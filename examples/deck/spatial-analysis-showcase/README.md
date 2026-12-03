@@ -9,6 +9,29 @@ An interactive WebGPU atlas of luma.gl's experimental spatial-analysis contribut
 The standalone showcase's `build:pages` script sets the Vite base to `/luma.gl/`. Local
 development uses `/`.
 
+## Earth Simulator
+
+Start the showcase and choose **Earth Simulator** in the navigation. The page runs one adaptive
+surface-runoff step on an original 48 × 32 synthetic channel and tributary generated for this
+showcase. Choose an upstream or tributary tracer release and request 0.01 to 0.5 seconds. The
+viewer displays accepted water depth, bed elevation change, suspended thickness, and tracer
+concentration beside water, bed-plus-suspension, and tracer ledgers for the same accepted timestep.
+
+For a programmatic run, pass `createEarthSimulatorInputs(release, timeStep)` to `new EarthSimulator(inputs)`
+and call `run(device)` with a WebGPU device. The constructor snapshots the packed float32 inputs.
+`GPUTerrainSurfaceRunoff` uses the initial bed and hands its face discharge and accepted duration
+to `GPUTerrainSedimentTransport`. The example reads back five scalar acceptance words before the
+transport submission and packs that duration for `GPURasterTracerTransport` in continuity mode.
+It publishes results only after all three stages complete the accepted interval. The example
+entry point is [earth-simulator/index.ts](earth-simulator/index.ts).
+
+Each run restarts from the initial fields. The example supports up to 64 cells per axis on a local
+one-meter square grid and at most eight tracer substeps. The perimeter is closed, with zero rain
+and infiltration and zero tracer diffusion, decay, and settling. The changed bed is available
+for display after the flow solve. The depth panel includes the runoff depth remainder. The
+material ledger reports the native bed-plus-suspension balance alongside separate initial and
+final suspension volumes over valid cells. Catchment calibration and throughput studies remain open.
+
 ## Authoring and verification
 
 Read the [scene builder guide](src/scenes/BUILDER-GUIDE.md),
@@ -24,6 +47,17 @@ a dataset's `displayDelivery.revision` when changing previously published inputs
 Least Cost Paths also uses a prepared copy of its original Canyon terrain from the
 same AWS tile recipe, so its two landscapes can load together.
 
+The BIXI scenes use the attributed August 2024 `bixi-flows` table. In development, Vite starts
+preparing it in the background and waits for preparation when a BIXI column is requested. Static
+builds require verified columns and emit them under `data/bixi-flows/` beneath the Vite base.
+From the repository root, run `yarn fetch-data --refresh bixi-flows` to rebuild the cache from
+the pinned archive. See the [BIXI builder guide](scripts/data/bixi-flows/README.md) for the source,
+aggregation limits and offline options.
+
+With `SHOWCASE_SKIP_DISPLAY_PREPARATION=1`, development startup leaves BIXI preparation idle.
+The first BIXI column request uses a verified cache or seeds an absent cache from the complete
+committed table if all 19 fingerprints match. It returns HTTP 503 if neither source supplies
+verified bytes. Warm the cache before running the BIXI scenes in this mode after cutover.
 
 From the repository root:
 

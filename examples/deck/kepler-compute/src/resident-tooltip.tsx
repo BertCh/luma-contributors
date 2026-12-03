@@ -2,29 +2,34 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {useEffect, useState} from 'react';
+import React, {useCallback} from 'react';
 export {ResidentHoverIdentity, getResidentHoverIdentity} from './resident-hover-identity';
 import {ResidentSelectGeometryControl} from './resident-select-geometry-control';
-import {getConsumerStateMessage, type ResidentConsumerState} from './resident-consumer-state';
+import {getConsumerStateMessage, makeConsumerState} from './resident-consumer-state';
 import {
   formatTooltipValue,
   getTooltipComputedProvider,
+  getTooltipComputedRevision,
   readTooltipValues,
   resolveTooltipFields,
-  type ResidentTooltipFieldConfig,
-  type ResidentTooltipValue
+  subscribeTooltipComputedProvider,
+  type ResidentTooltipFieldConfig
 } from './resident-tooltip-fields';
 import {
   compareTooltipValues,
   formatTooltipDifference,
   type ResidentTooltipCompareType
 } from './resident-tooltip-compare';
+import {useResidentPanelRequest} from './resident-panel-request';
+import type {ResidentTooltipPin} from './resident-tooltip-pin';
+export type {ResidentTooltipPin} from './resident-tooltip-pin';
 
 export type ResidentTooltipReader = (
   datasetId: string,
   layerId: string,
   sourceRowIndex: number,
-  fieldNames: readonly string[]
+  fieldNames: readonly string[],
+  isCurrent?: () => boolean
 ) => Promise<Record<string, string | number | boolean | null> | null>;
 
 export function ResidentTooltip({
@@ -35,6 +40,8 @@ export function ResidentTooltip({
   fieldNames,
   fields,
   revisionKey = '',
+  getRevision = () => revisionKey,
+  subscribe,
   compare,
   geometrySelectionUnavailable
 }: {
@@ -47,46 +54,74 @@ export function ResidentTooltip({
   fields?: readonly ResidentTooltipFieldConfig[];
   /** Changes whenever the displayed dataset/selection revision changes. */
   revisionKey?: string;
+  getRevision?: () => string;
+  subscribe?: (listener: () => void) => () => void;
   /** Native compare mode: the click-pinned row to compare the hovered row against. */
-  compare?: {sourceRowIndex: number; type: ResidentTooltipCompareType};
+  compare?: {type: ResidentTooltipCompareType; pin: ResidentTooltipPin};
   geometrySelectionUnavailable?: boolean;
-}) {
+}): React.JSX.Element {
   const resolved = resolveTooltipFields(fields ?? fieldNames.map(name => ({name})));
-  const fieldKey = JSON.stringify(resolved.fields);
-  const compareKey = compare ? `${compare.sourceRowIndex}:${compare.type}` : '';
-  const [state, setState] = useState<ResidentConsumerState<
-    Record<string, ResidentTooltipValue>
-  > | null>(null);
-  const [pinned, setPinned] = useState<Record<string, ResidentTooltipValue> | null>(null);
-  useEffect(() => {
-    let current = true;
-    // Never keep the previous row's values visible as current.
-    setState(null);
-    setPinned(null);
-    const names = resolved.fields.map(field => field.name);
-    const readRow = (row: number) => readTooltip(datasetId, layerId, row, names);
-    const computedProvider = getTooltipComputedProvider(datasetId);
-    void readTooltipValues({
-      getRevision: () => revisionKey,
-      readOriginal: () => readRow(sourceRowIndex),
-      readComputed: computedProvider
-        ? () => computedProvider(datasetId, layerId, sourceRowIndex)
-        : undefined
-    }).then(result => {
-      if (current) setState(result);
-    });
-    if (compare)
-      void readRow(compare.sourceRowIndex)
-        .then(result => {
-          if (current) setPinned(result);
-        })
-        .catch(() => {
-          if (current) setPinned(null);
-        });
-    return () => {
-      current = false;
-    };
-  }, [datasetId, layerId, sourceRowIndex, readTooltip, fieldKey, revisionKey, compareKey]);
+  const requestKey = JSON.stringify([datasetId, layerId, sourceRowIndex, resolved.fields]);
+  const names = resolved.fields.map(field => field.name);
+  const getTooltipRevision = () => JSON.stringify([getRevision(), getTooltipComputedRevision(datasetId)]);
+  const subscribeTooltip = useCallback(
+    (listener: () => void) => {
+      const unsubscribeSource = subscribe?.(listener);
+      const unsubscribeComputed = subscribeTooltipComputedProvider(datasetId, listener);
+      return () => {
+        unsubscribeSource?.();
+        unsubscribeComputed();
+      };
+    },
+    [datasetId, subscribe]
+  );
+  const {response, viewAvailable} = useResidentPanelRequest({
+    source: readTooltip,
+    subscribe: subscribeTooltip,
+    getRevision: getTooltipRevision,
+    requestKey,
+    read: () => {
+      const computedProvider = getTooltipComputedProvider(datasetId);
+      return readTooltipValues({
+        getRevision: getTooltipRevision,
+        readOriginal: () => readTooltip(datasetId, layerId, sourceRowIndex, names),
+        readComputed: computedProvider
+          ? () => computedProvider(datasetId, layerId, sourceRowIndex)
+          : undefined
+      });
+    }
+  });
+  const pin = compare?.pin;
+  const subscribePin = useCallback(
+    (listener: () => void) => {
+      const unsubscribeSource = subscribe?.(listener);
+      const unsubscribeView = pin?.view.subscribe(listener);
+      return () => {
+        unsubscribeSource?.();
+        unsubscribeView?.();
+      };
+    },
+    [pin, subscribe]
+  );
+  const {response: comparison} = useResidentPanelRequest({
+    source: pin,
+    subscribe: subscribePin,
+    getRevision: () => JSON.stringify([getRevision(), pin?.datasetRevision, pin?.getRevision()]),
+    requestKey,
+    read: () => {
+      const revision = pin?.getRevision();
+      if (!pin || revision == null) return Promise.resolve(null);
+      return readTooltip(
+        pin.datasetId, pin.layerId, pin.sourceRowIndex, names, () => pin.getRevision() === revision
+      );
+    }
+  });
+  const state = !viewAvailable
+    ? makeConsumerState('stale', 'tooltip', 'This map view is unavailable.')
+    : response?.error !== undefined
+      ? makeConsumerState('error', 'tooltip', response.error)
+      : (response?.value ?? null);
+  const pinned = comparison?.value ?? null;
   const formats = new Map(resolved.fields.map(field => [field.name, field.format]));
   const comparisons =
     state?.status === 'ready' && compare && pinned
@@ -102,7 +137,7 @@ export function ResidentTooltip({
       aria-label="Data inspection"
       data-resident-tooltip
       data-resident-tooltip-row={sourceRowIndex}
-      data-resident-tooltip-compare-row={compare?.sourceRowIndex}
+      data-resident-tooltip-compare-row={pin?.sourceRowIndex}
     >
       {state === null ? (
         <p role="status" data-resident-consumer-state="pending">

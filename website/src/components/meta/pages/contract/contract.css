@@ -11,9 +11,9 @@
 .contract-anatomy__box[data-active='true'] { fill: var(--color-surface); stroke-width: 2.5; }
 .contract-anatomy__box[data-kind='kernel'][data-active='true'] { fill: var(--color-accent-soft); }
 .contract-anatomy__box[data-kind='status'][data-active='true'] { fill: var(--color-signal-soft); }
-.contract-anatomy text { font-family: var(--font-code); fill: var(--color-text); font-size: 12px; }
-.contract-anatomy .contract-anatomy__title { font-size: 13px; font-weight: 600; }
-.contract-anatomy .contract-anatomy__note { fill: var(--color-muted); font-size: 11px; }
+.contract-anatomy__diagram text { font-family: var(--font-code); fill: var(--color-text); font-size: 12px; }
+.contract-anatomy__diagram .contract-anatomy__title { font-size: 13px; font-weight: 600; }
+.contract-anatomy__diagram .contract-anatomy__note { fill: var(--color-muted); font-size: 11px; }
 .contract-anatomy__arrow { stroke: var(--color-muted); stroke-width: 1.5; fill: none; }
 
 .contract-validators { display: grid; gap: var(--space-3); }

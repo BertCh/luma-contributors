@@ -24,6 +24,84 @@
         }
       }
     },
+    "bixi-flows": {
+      "count.bin": {
+        "sha256": "1fd56a8ee85853b919131aa555d83ed99cffc05938a140c9c6921dc2c3e54c0d",
+        "bytes": 278590
+      },
+      "destination.bin": {
+        "sha256": "33e453c4a7702efcde15907c49996d25d6748644cbb61c0cbf9b9f4d71180972",
+        "bytes": 278590
+      },
+      "hourlyCount.bin": {
+        "sha256": "4cb871666dd856ba778d879fbf48d6500147e533009e43cffb7c74d536384139",
+        "bytes": 609919
+      },
+      "hourlyDaytype.bin": {
+        "sha256": "2e6f2184dc5079f61cdac50a0ea4c5a337641ccf0bc38dd1c096dca9f7552610",
+        "bytes": 609919
+      },
+      "hourlyDestination.bin": {
+        "sha256": "e1d77e36105cc3946c78f12eb55ade77d7121aa3f5995f52111932ef44a3e3b1",
+        "bytes": 1219838
+      },
+      "hourlyHour.bin": {
+        "sha256": "629347094eb553087b0b1f9f394df76fe4abc8cec6499f980739a65abf2a6596",
+        "bytes": 609919
+      },
+      "hourlyOrigin.bin": {
+        "sha256": "fc89b3815cb528baceeb0e8411d62ab8dc896d3dbd23c57505f35007e9e430e4",
+        "bytes": 1219838
+      },
+      "locations.bin": {
+        "sha256": "247f6f629b3b6d3814769a0613a2ea87dc3bc1711a89d6c9b99a473a1b428328",
+        "bytes": 7240
+      },
+      "manifest.json": {
+        "sha256": "25df78bc7bf86620a2486d54b24ec6e5eefa36fc0d0d2f70268099381bf62d2a",
+        "bytes": 35838
+      },
+      "monthHourly.bin": {
+        "sha256": "9f324850184371c09570ca6f90235626058d9e936b04fcd9be0fa1dd4d5c1a59",
+        "bytes": 2976
+      },
+      "origin.bin": {
+        "sha256": "cef22fe557c785e8ce39d90d34f05afcde249a627e5f55c00355b1f30a24ff5e",
+        "bytes": 278590
+      },
+      "residualCount.bin": {
+        "sha256": "578e77fb25c07878105727ec649f84087b279d305dd02cdbee761edc747442e3",
+        "bytes": 150038
+      },
+      "residualDaytype.bin": {
+        "sha256": "41d45cba77274decb18c379bdf8f30bfcb5a1450960f39f4ca5abc90d90e35c9",
+        "bytes": 75019
+      },
+      "residualDestination.bin": {
+        "sha256": "05b745d0f24b026d2e35d00e528e140d0b4791985bb095119cd04f0a447d2c52",
+        "bytes": 150038
+      },
+      "residualHour.bin": {
+        "sha256": "5700cb8b5e7c96b90b69c37cfd23bb10f7d4de54b799a4ae29b64780fbcdec2b",
+        "bytes": 75019
+      },
+      "residualOrigin.bin": {
+        "sha256": "cbcfc51779d7c3e74d8942945c2de6ee812783aecd906eb9f1b7dbd129f7c914",
+        "bytes": 150038
+      },
+      "stationArrivals.bin": {
+        "sha256": "54980419dbe1214b36aa04a286cca026610d3b02359c71716b6f2c8aba9adde7",
+        "bytes": 3620
+      },
+      "stationBorough.bin": {
+        "sha256": "7b7a1b15508952d0b866f351357611244ccbf95231db13ad19f84312c8e70ed8",
+        "bytes": 905
+      },
+      "stationDepartures.bin": {
+        "sha256": "d898bdf4bb0b02e4a550103b1c8403793b6099d2c61d6ad02c435c213d2e7b94",
+        "bytes": 3620
+      }
+    },
     "grand-canyon-dem": {
       "dem.png": {
         "sha256": "bc5b7bb49925ec538e4fe6e21fd35d556cd5eb98521c1166a6fe1741863a7541",

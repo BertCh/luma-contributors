@@ -18,6 +18,10 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {getReservedWGSLWords} from '../spatial-join/wgsl-reserved-words';
 import {
+  getLiveReconciliationReference,
+  LIVE_RECONCILIATION_FRAMES
+} from './live-reconciliation-reference';
+import {
   createReconciliationProps,
   type ReconciliationTestFormat,
   type TestZoneMode
@@ -45,6 +49,188 @@ function createFixture(zoneMode?: TestZoneMode) {
 }
 
 describe('GPUPredictionReconciliation', () => {
+  it('counts the hand-derived live events after growth, replacement, emptying and recovery', () => {
+    const frames = LIVE_RECONCILIATION_FRAMES.map(getLiveReconciliationReference);
+    expect(frames.map(frame => frame.summary.counts)).toEqual([
+      [1, 2, 0],
+      [2, 1, 1],
+      [0, 3, 1],
+      [0, 3, 0],
+      [1, 2, 1]
+    ]);
+    expect(frames.map(frame => frame.zones.map(zone => zone.counts))).toEqual([
+      [[1, 1, 0], [0, 1, 0]],
+      [[2, 0, 0], [0, 1, 1]],
+      [[0, 2, 0], [0, 1, 1]],
+      [[0, 2, 0], [0, 1, 0]],
+      [[1, 1, 0], [0, 1, 1]]
+    ]);
+    expect(frames[1].prediction.map(row => row.matchRow)).toEqual([0, 1, NO_ROW]);
+    expect(frames[2].prediction[0].flags).toBe(2);
+    expect(frames[3].summary.metrics).toEqual([0, NaN, 0]);
+  });
+
+  it('validates the resident count shape and output aliasing before declaration', () => {
+    const {device, props, view} = createFixture();
+    try {
+      const wrongFormat = view('wrong-count-format', 'float32', 1) as unknown as NonNullable<
+        GPUPredictionReconciliationProps['predictionCount']
+      >;
+      const longCount = view('long-count', 'uint32', 2);
+      const emptyCount = view('empty-count', 'uint32', 0);
+      expect(
+        () => new GPUPredictionReconciliation({...props, predictionCount: wrongFormat})
+      ).toThrow(/GPUPredictionReconciliation predictionCount.*uint32/);
+      for (const predictionCount of [emptyCount, longCount]) {
+        expect(() => new GPUPredictionReconciliation({...props, predictionCount})).toThrow(
+          /GPUPredictionReconciliation predictionCount must have 1 rows/
+        );
+      }
+      expect(() =>
+        new GPUPredictionReconciliation({...props, predictionCount: props.output.status.complete})
+      ).toThrow(/GPUPredictionReconciliation outputs must not share buffers with inputs/);
+    } finally {
+      device.destroy();
+    }
+  });
+
+  it('keeps polygonizer views and snapshots the live count while declaring suffix masks', () => {
+    const {device, graph, props, view} = createFixture('polygons');
+    try {
+      const polygonOffsets = view(
+        'source-polygon-offsets',
+        'uint32',
+        props.prediction.featureOffsets.length
+      );
+      const count = view('polygonizer-count', 'uint32', 1);
+      const status = {count, complete: view('polygonizer-complete', 'uint32', 1)};
+      const polygonizer = {...props.prediction, polygonOffsets, status};
+      expect(() =>
+        addGPUPredictionReconciliationPolygonInput(
+          graph,
+          'wrong-length',
+          polygonOffsets,
+          polygonizer
+        )
+      ).toThrow(/GPUPredictionReconciliation polygonCount must have 1 rows/);
+      expect(() =>
+        addGPUPredictionReconciliationPolygonInput(
+          graph,
+          'wrong-format',
+          props.parameters as unknown as typeof count,
+          polygonizer
+        )
+      ).toThrow(/GPUPredictionReconciliation polygonCount.*uint32/);
+      expect(() =>
+        addGPUPredictionReconciliationPolygonInput(graph, 'missing-terminal', count, {
+          ...polygonizer,
+          polygonOffsets: view('missing-terminal', 'uint32', 0)
+        })
+      ).toThrow(/GPUPredictionReconciliation polygons.polygonOffsets.length.*1/);
+
+      const foreignCount = createTransientView(
+        new GPUCommandGraph(device),
+        'foreign-count',
+        'uint32',
+        1
+      );
+      expect(() =>
+        addGPUPredictionReconciliationPolygonInput(graph, 'foreign-count', foreignCount, polygonizer)
+      ).toThrow(/GPUPredictionReconciliation views must belong to the target graph/);
+      expect(() =>
+        new GPUPredictionReconciliation({...props, predictionCount: foreignCount}).getCommandNodes(
+          graph
+        )
+      ).toThrow(/GPUPredictionReconciliation views must belong to the target graph/);
+
+      const adapted = addGPUPredictionReconciliationPolygonInput(
+        graph,
+        'polygonizer',
+        count,
+        polygonizer
+      );
+      expect(adapted.predictionCount).toBe(count);
+      expect(adapted.predictionStatus).toBe(status);
+      expect(adapted.prediction.polygonOffsets).toBe(polygonOffsets);
+      expect(adapted.prediction.ringOffsets).toBe(polygonizer.ringOffsets);
+      expect(adapted.prediction.featureOffsets.length).toBe(polygonOffsets.length);
+      const liveProps = {...props, ...adapted};
+      const contributor = new GPUPredictionReconciliation(liveProps);
+      liveProps.predictionCount = undefined;
+      expect(contributor.props.predictionCount).toBe(count);
+
+      const nodes = contributor.getCommandNodes(graph);
+      expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+      const nodeIds = nodes.map(node => node.id);
+      expect(nodeIds.indexOf('GPUPredictionReconciliation-mask-prediction-offsets')).toBeLessThan(
+        nodeIds.indexOf('GPUPredictionReconciliation-conflation-prepare-left')
+      );
+      const sources = getParsedKernelSources(nodes);
+      expect(sources.get('GPUPredictionReconciliation-mask-prediction-offsets')).toContain(
+        'min(index, liveCount)'
+      );
+      expect(sources.get('GPUPredictionReconciliation-translate-zone-centroids')).toContain(
+        'positions[positionsOffset + index * 2u] = INACTIVE_ZONE_QUERY;'
+      );
+      expect(sources.get('GPUPredictionReconciliation-classify')).toContain(
+        'writeResultWords(index, NO_ROW, NO_ROW, NO_ROW, vec3u(NAN_BITS), vec2u(NAN_BITS));'
+      );
+      expect(sources.get('GPUPredictionReconciliation-publish-prediction')).toContain(
+        'var<storage, read_write> metrics: array<u32>'
+      );
+      expect(sources.get('GPUPredictionReconciliation-publish-prediction')).toContain(
+        'var<storage, read_write> distances: array<u32>'
+      );
+      const componentGate = 'GPUPredictionReconciliation-conflation-arm-components';
+      expect(nodeIds.indexOf('GPUPredictionReconciliation-read-prediction-count')).toBeLessThan(
+        nodeIds.indexOf(componentGate)
+      );
+      const gateSource = sources.get(componentGate);
+      expect(gateSource).toContain('var<storage, read> componentActivity: array<u32>');
+      expect(gateSource).toContain('const componentActivityOffset: u32 = 3u;');
+      expect(gateSource).toContain('if (componentActivity[componentActivityOffset] == 0u)');
+      expect(sources.has('GPUPredictionReconciliation-gate-empty-prediction-components')).toBe(
+        false
+      );
+      expect(sources.get('GPUPredictionReconciliation-publish-iterations')).toContain(
+        'iterationCount[iterationCountOffset] = sourceIterations[sourceIterationsOffset];'
+      );
+      for (const {id, operation, source} of sources.configurations) {
+        if (operation !== 'GPUPredictionReconciliation') continue;
+        expect(getReservedWGSLWords(source), id).toEqual([]);
+        expect(getStorageBindingCount(source), id).toBeLessThanOrEqual(8);
+      }
+    } finally {
+      device.destroy();
+    }
+  });
+
+  it('refuses over-capacity identity offsets without taking the graph resource ID', () => {
+    const {device, graph, props, view} = createFixture();
+    try {
+      const count = view('resident-polygon-count', 'uint32', 1);
+      const oversized = {
+        ...props.prediction,
+        polygonOffsets: view('oversized-polygon-offsets', 'uint32', 16386)
+      };
+      expect(() =>
+        addGPUPredictionReconciliationPolygonInput(graph, 'live', count, oversized)
+      ).toThrow(/GPUPredictionReconciliation polygons\.polygonOffsets feature capacity.*\[0, 16384\]/);
+      expect(() =>
+        addGPUPredictionReconciliationPolygonInput(graph, 'fixed', 16385, oversized)
+      ).toThrow(/GPUPredictionReconciliation polygonCount.*\[0, 16384\]/);
+      expect(
+        addGPUPredictionReconciliationPolygonInput(graph, 'live', count, props.prediction)
+          .predictionCount
+      ).toBe(count);
+      const fixed = addGPUPredictionReconciliationPolygonInput(graph, 'fixed', 1, oversized);
+      expect(fixed.prediction.featureOffsets.length).toBe(2);
+      expect({...props, predictionCount: count, ...fixed}.predictionCount).toBeUndefined();
+    } finally {
+      device.destroy();
+    }
+  });
+
   it('distinguishes displacement, shape, asymmetric area coverage, omission and commission', () => {
     const result = referenceReconciliation(RECONCILIATION_SCENE);
     expect(result.summary).toEqual({
@@ -367,6 +553,9 @@ describe('GPUPredictionReconciliation', () => {
         ).toBe(true);
       }
       const sources = getParsedKernelSources(nodes);
+      expect(sources.get('GPUPredictionReconciliation-conflation-arm-components')).not.toContain(
+        'componentActivity'
+      );
       expect(sources.get('GPUPredictionReconciliation-publish-summary')).toContain(
         'control[controlOffset + GLOBAL_VALID]'
       );

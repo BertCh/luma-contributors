@@ -96,19 +96,53 @@ export async function readTooltipValues(options: {
   );
 }
 
-const computedProviders = new Map<string, ResidentTooltipComputedProvider>();
+type TooltipComputedRevision = {getRevision(): string; subscribe(listener: () => void): () => void};
+const computedProviders = new Map<
+  string,
+  {provider: ResidentTooltipComputedProvider; registration: number; revision?: TooltipComputedRevision}
+>();
+const computedListeners = new Map<string, Set<() => void>>();
+let computedRegistration = 0;
+
+export function getTooltipComputedRevision(datasetId: string): string {
+  const entry = computedProviders.get(datasetId);
+  return entry ? `${entry.registration}:${entry.revision?.getRevision() ?? ''}` : '';
+}
+
+export function subscribeTooltipComputedProvider(datasetId: string, listener: () => void): () => void {
+  const listeners = computedListeners.get(datasetId) ?? new Set<() => void>();
+  computedListeners.set(datasetId, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size && computedListeners.get(datasetId) === listeners)
+      computedListeners.delete(datasetId);
+  };
+}
+
 /** Analysis panels register one provider per dataset; returns an unregister function. */
 export function registerTooltipComputedProvider(
   datasetId: string,
-  provider: ResidentTooltipComputedProvider
+  provider: ResidentTooltipComputedProvider,
+  revision?: TooltipComputedRevision
 ): () => void {
-  computedProviders.set(datasetId, provider);
+  const entry = {provider, registration: ++computedRegistration, revision};
+  const notify = () => computedListeners.get(datasetId)?.forEach(listener => listener());
+  computedProviders.set(datasetId, entry);
+  const unsubscribe = revision?.subscribe(() => {
+    if (computedProviders.get(datasetId) === entry) notify();
+  });
+  notify();
   return () => {
-    if (computedProviders.get(datasetId) === provider) computedProviders.delete(datasetId);
+    unsubscribe?.();
+    if (computedProviders.get(datasetId) === entry) {
+      computedProviders.delete(datasetId);
+      notify();
+    }
   };
 }
 export function getTooltipComputedProvider(
   datasetId: string
 ): ResidentTooltipComputedProvider | undefined {
-  return computedProviders.get(datasetId);
+  return computedProviders.get(datasetId)?.provider;
 }

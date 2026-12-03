@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// Run from the repository root: node website/scripts/snapshot-workflow-intermediates.mjs
-// Requires a real WebGPU browser. Captures one chained run (not one operation per picture), then
-// publishes all twelve pictures and their record together. Follow with the provenance node spec.
+// Run from the repository root:
+// node website/scripts/snapshot-workflow-intermediates.mjs [drainage-network|emerging-hot-spots]
+// Requires a real WebGPU browser. Captures one chained run and publishes both themes per stage.
 import {createHash} from 'node:crypto';
 import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -11,8 +11,8 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {createServer} from 'vite';
 import {PNG} from 'pngjs';
-import {verifyWorkflowStagePixels} from '../src/gpu/runs/workflow-intermediates.ts';
 
+const templateId = process.argv[2] ?? 'drainage-network';
 const websiteDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const publicDirectory = path.join(websiteDirectory, 'public');
 const manifestPath = path.join(websiteDirectory, 'src/gpu/runs/workflow-intermediates.manifest.json');
@@ -32,7 +32,10 @@ const server = await createServer({
 import {captureWorkflowIntermediates} from '/src/gpu/runs/workflow-intermediates.ts';
 window.workflowCapture = {status: 'loading'};
 try {
-  window.workflowCapture.result = await captureWorkflowIntermediates(document.querySelector('canvas'));
+  window.workflowCapture.result = await captureWorkflowIntermediates(
+    document.querySelector('canvas'),
+    ${JSON.stringify(templateId)}
+  );
   window.workflowCapture.status = 'ready';
 } catch (error) {
   window.workflowCapture.error = error.stack || String(error);
@@ -45,6 +48,12 @@ try {
 });
 let browser;
 try {
+  const {WORKFLOW_CAPTURE_TEMPLATES, verifyWorkflowPublication} = await server.ssrLoadModule(
+    '/src/gpu/runs/workflow-intermediates.ts'
+  );
+  if (!WORKFLOW_CAPTURE_TEMPLATES.includes(templateId) || process.argv.length > 3) {
+    throw new Error(`Expected one of ${WORKFLOW_CAPTURE_TEMPLATES.join(', ')}`);
+  }
   await server.listen();
   browser = await chromium.launch({
     args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist',
@@ -59,20 +68,18 @@ try {
   if (capture.status !== 'ready') throw new Error(capture.error);
   if (errors.length) throw new Error(errors.join('\n'));
   const {run, images} = capture.result;
-  if (run.submissionCount !== 1 || images.length !== 12) throw new Error('Expected one submission and twelve pictures');
+  const decodedImages = images.map(({path: picturePath, dataUrl}) => {
+    const prefix = 'data:image/png;base64,';
+    if (!dataUrl.startsWith(prefix)) throw new Error(`PNG encoding failed: ${picturePath}`);
+    const bytes = Buffer.from(dataUrl.slice(prefix.length), 'base64');
+    return {path: picturePath, bytes, sha256: hashBytes(bytes), pixels: PNG.sync.read(bytes)};
+  });
+  await verifyWorkflowPublication(templateId, run, decodedImages);
   const existing = JSON.parse(await readFile(manifestPath, 'utf8'));
   const directory = path.join(publicDirectory, 'workflow-intermediates', run.runId);
   await mkdir(directory, {recursive: true});
-  for (const image of images) {
-    const picture = run.pictures.find(candidate => candidate.path === image.path);
-    if (!picture || !image.path.startsWith(`workflow-intermediates/${run.runId}/`)) throw new Error('Invalid picture identity');
-    if (!image.dataUrl.startsWith('data:image/png;base64,')) throw new Error(`PNG encoding failed: ${image.path}`);
-    const bytes = Buffer.from(image.dataUrl.split(',')[1], 'base64');
-    if (hashBytes(bytes) !== picture.sha256) throw new Error(`Picture hash mismatch: ${image.path}`);
-    const stage = run.stages.find(candidate => candidate.id === picture.stageId);
-    if (!stage) throw new Error(`Missing stage ${picture.stageId}`);
-    verifyWorkflowStagePixels(stage, picture.theme, run.input.cellSize, PNG.sync.read(bytes));
-    await writeFile(path.join(publicDirectory, image.path), bytes, {flag: 'wx'});
+  for (const {path: picturePath, bytes} of decodedImages) {
+    await writeFile(path.join(publicDirectory, picturePath), bytes, {flag: 'wx'});
   }
   const recordPath = `workflow-intermediates/${run.runId}/record.json`;
   const record = `${JSON.stringify(run)}\n`;
@@ -81,15 +88,24 @@ try {
     schemaVersion: 1,
     runs: [
       ...existing.runs.filter(candidate => candidate.templateId !== run.templateId),
-      {runId: run.runId, templateId: run.templateId, recordPath,
-        recordSha256: hashBytes(record), pictures: run.pictures}
+      {
+        runId: run.runId,
+        templateId: run.templateId,
+        ...(run.inputRevision && {inputRevision: run.inputRevision}),
+        recordPath,
+        recordSha256: hashBytes(record),
+        pictures: run.pictures
+      }
     ]
   };
   const temporaryManifest = `${manifestPath}.${process.pid}.tmp`;
   await writeFile(temporaryManifest, `${JSON.stringify(manifest, null, 2)}\n`, {flag: 'wx'});
   await rename(temporaryManifest, manifestPath);
   console.log(`Captured ${run.runId}: ${images.length} pictures from one chained submission.`);
-  console.log('Run .ax/node-spec.sh modules/kepler/test/curated/workflow-intermediate-provenance.node.spec.ts, then review all six stages in both themes on /workflows.');
+  console.log(
+    'Run the workflow intermediate provenance specs and review both themes on /workflows. ' +
+      'Set LUMA_CONTRIBUTORS_REQUIRE_EMERGING_CAPTURE=1 for emerging acceptance.'
+  );
 } finally {
   await browser?.close();
   await server.close();

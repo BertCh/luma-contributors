@@ -38,6 +38,12 @@ import {
   snapshotWeightsDescription,
   snapshotWeightsFields
 } from '../../spatial-weights/weights-construction-snapshot';
+import {GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_ROWS} from '../ssd-forest-cut/redcap-ssd-forest-cut-parameters';
+import {
+  createRedcapFirstOrderNodes,
+  REDCAP_FIRST_ORDER_COMMAND_NODE_ALLOWANCE,
+  REDCAP_FIRST_ORDER_MAXIMUM_SLOTS
+} from './redcap-first-order-nodes';
 import {
   GPU_REDCAP_SSD_MAXIMUM_ROWS,
   GPU_REDCAP_SSD_PARAMETER_LENGTH,
@@ -70,7 +76,7 @@ export type GPURedcapSSDRegionsOutput = {
     inputIncomplete?: GraphDataView<'uint32'>;
     /** Counts non-finite attribute cells. Any such cell makes the cut unavailable. */
     invalidCount?: GraphDataView<'uint32'>;
-    /** Pairs with a nonzero scaled attribute difference below 2^-61. Any such pair withholds the cut. */
+    /** Numerical work that withholds the cut. The reference route counts under-resolved row pairs. */
     unresolvedCount?: GraphDataView<'uint32'>;
   };
 };
@@ -111,12 +117,19 @@ export type GPURedcapSSDRegionsProps = {
  * Compile-time: shapes, linkage, constraint, standardize and presence of outputs/status views.
  * Per-frame: attribute/CSR/status contents and the two parameter words. The complete word
  * certifies a feasible minimum-SSD partition at the exact requested region count.
+ *
+ * Explicit `linkage: 'single', constraint: 'first-order'` above 16 rows uses a minimum
+ * spanning forest and scores zero or one removed edge, up to the supplied-forest scorer's
+ * row and device limits. Tree ties use lower-row CSR slots. Equal eligible cut gains use
+ * the resulting deterministic preorder. Use `getGPURedcapSSDForestCutParameterValues` to
+ * pack counts and floors above 16. Other linkage configurations retain the reference cap.
  */
 export class GPURedcapSSDRegions implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPURedcapSSDRegionsProps;
   readonly estimatedCommandNodeCount: number;
   private readonly rowCount: number;
+  private readonly useScalableFirstOrder: boolean;
 
   constructor(input: GPURedcapSSDRegionsProps) {
     const captured = snapshotWeightsFields(input, [
@@ -157,7 +170,22 @@ export class GPURedcapSSDRegions implements GPUCommandNodeProducer {
     validateRequirement(id, !('chunks' in props.weights), 'weights must be a single packed CSR');
     this.rowCount = validateGPUSpatialWeights(id, props.weights);
     validateWeightsOverflowEvidence(id, props.weights);
-    validateCapacity(id, 'weights row count', this.rowCount, 1, GPU_REDCAP_SSD_MAXIMUM_ROWS);
+    this.useScalableFirstOrder =
+      this.rowCount > GPU_REDCAP_SSD_MAXIMUM_ROWS &&
+      props.linkage === 'single' && props.constraint === 'first-order';
+    validateCapacity(
+      id,
+      'weights row count',
+      this.rowCount,
+      1,
+      this.useScalableFirstOrder ? GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_ROWS : GPU_REDCAP_SSD_MAXIMUM_ROWS
+    );
+    if (this.useScalableFirstOrder) {
+      validateCapacity(
+        id, 'weights.neighbors length', props.weights.neighbors.length, 1,
+        REDCAP_FIRST_ORDER_MAXIMUM_SLOTS
+      );
+    }
     const columnCount = props.columnCount ?? 1;
     validateCapacity(id, 'columnCount', columnCount, 1, GPU_MINIMUM_SPANNING_TREE_MAXIMUM_COLUMNS);
     validateRequirement(
@@ -199,6 +227,11 @@ export class GPURedcapSSDRegions implements GPUCommandNodeProducer {
       props.parameters,
       ...getGraphOutputViews(props.weights)
     ]);
+    if (this.useScalableFirstOrder) {
+      this.estimatedCommandNodeCount = REDCAP_FIRST_ORDER_COMMAND_NODE_ALLOWANCE;
+      validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+      return;
+    }
     // There are two nonempty packed reductions. Each has at least one level and a final pass.
     const levelCount = Math.max(
       1,
@@ -230,6 +263,15 @@ export class GPURedcapSSDRegions implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props, rowCount} = this;
+    if (this.useScalableFirstOrder) {
+      validateGraphViewsBelongToGraph(id, graph, [
+        ...getGraphOutputViews(props.weights),
+        props.values,
+        props.parameters,
+        ...Object.values(this.getOutputViews())
+      ]);
+      return createRedcapFirstOrderNodes(graph, id, props, rowCount);
+    }
     const {
       weights,
       output,

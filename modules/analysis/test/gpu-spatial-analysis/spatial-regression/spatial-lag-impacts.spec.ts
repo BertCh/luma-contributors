@@ -31,7 +31,11 @@ type Scene = ReturnType<typeof createLagScene>;
 type Result = {status: number; table: Float32Array; impacts: Float32Array};
 
 /** Runs 2SLS, the exact traces of the same W and the impacts node in one graph. */
-async function runLagImpacts(device: Device, scene: Scene): Promise<Result> {
+async function runLagImpacts(
+  device: Device,
+  scene: Scene,
+  replayFitStatusTail: boolean
+): Promise<Result> {
   const rows = scene.response.length;
   const k = scene.predictorCount;
   const tableLength = (k + 2) * 4;
@@ -65,9 +69,10 @@ async function runLagImpacts(device: Device, scene: Scene): Promise<Result> {
     )
   };
   const tableBuffer = track(createOutputBuffer(device, tableLength));
-  const statusBuffer = track(createOutputBuffer(device, 1));
+  const statusLength = replayFitStatusTail ? 2 : 1;
+  const statusBuffer = track(createOutputBuffer(device, statusLength));
   const table = importGraphBuffer(graph, 'table', tableBuffer, 'float32', tableLength);
-  const status = importGraphBuffer(graph, 'status', statusBuffer, 'uint32', 1);
+  const status = importGraphBuffer(graph, 'status', statusBuffer, 'uint32', statusLength);
   const powerTraces = importGraphBuffer(
     graph,
     'power-traces',
@@ -146,17 +151,30 @@ async function runLagImpacts(device: Device, scene: Scene): Promise<Result> {
     })
   );
   const compiled = graph.compile();
-  submitGraph(device, compiled, undefined);
-  const result = {
-    status: (await readUint32(statusBuffer, 1))[0],
-    table: Float32Array.from(await readFloat32(tableBuffer, tableLength)),
-    impacts: Float32Array.from(await readFloat32(impactsBuffer, k * 3))
-  };
-  compiled.destroy();
-  for (const buffer of buffers) {
-    buffer.destroy();
+  try {
+    submitGraph(device, compiled, undefined);
+    const result = {
+      status: (await readUint32(statusBuffer, 1))[0],
+      table: Float32Array.from(await readFloat32(tableBuffer, tableLength)),
+      impacts: Float32Array.from(await readFloat32(impactsBuffer, k * 3))
+    };
+    if (replayFitStatusTail) {
+      expect(result.status).toBe(0);
+      expect(result.impacts.every(Number.isFinite)).toBe(true);
+      // Replay with the same fit output view and a nonzero trailing word.
+      statusBuffer.write(Uint32Array.of(1), Uint32Array.BYTES_PER_ELEMENT);
+      impactsBuffer.write(new Float32Array(k * 3).fill(NaN));
+      submitGraph(device, compiled, undefined);
+      expect(await readUint32(statusBuffer)).toEqual([0, 1]);
+      expect(await readUint32(impactsBuffer)).toEqual(
+        Array.from(new Uint32Array(result.impacts.buffer))
+      );
+    }
+    return result;
+  } finally {
+    compiled.destroy();
+    for (const buffer of buffers) buffer.destroy();
   }
-  return result;
 }
 
 function expectClose(
@@ -189,7 +207,7 @@ it('GPUSpatialLagImpacts turns a 2SLS fit into impacts that match spreg full mul
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   for (const [name, scene, reference] of referenceScenes) {
-    const actual = await runLagImpacts(device, scene);
+    const actual = await runLagImpacts(device, scene, name === 'lattice');
     expect(actual.status).toBe(0);
     const rows = scene.response.length;
     const rho = actual.table[(scene.predictorCount + 1) * 4];

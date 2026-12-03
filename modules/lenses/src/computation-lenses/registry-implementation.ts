@@ -228,38 +228,31 @@ function transformRecordValues(value: unknown, restore: boolean): unknown {
 function transformValues(value: unknown, restore: boolean): unknown {
   if (Array.isArray(value)) return value.map(item => transformValues(item, restore));
   if (!isObject(value)) return value;
-  const result: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value)) {
-    const isArrayLike =
-      item !== null &&
-      typeof item === 'object' &&
-      'length' in item &&
-      typeof item.length === 'number';
-    // Free-form attributes may also be named "values" without representing a capture.
-    if (key !== 'values' || (!isArrayLike && value['elementType'] === undefined)) {
-      result[key] = transformValues(item, restore);
-      continue;
-    }
-    if (
-      item === null ||
-      typeof item !== 'object' ||
-      !('length' in item) ||
-      typeof item.length !== 'number'
-    )
-      throw new Error('Invalid record values: expected an array');
-    const values = Array.from(item as ArrayLike<unknown>, entry => {
-      if (restore) {
-        if (entry === 'NaN') return NaN;
-        if (entry === 'Infinity') return Infinity;
-        if (entry === '-Infinity') return -Infinity;
-        if (typeof entry !== 'number')
-          throw new Error('Invalid record values: expected numbers or non-finite tokens');
-        return entry;
-      }
-      if (typeof entry !== 'number') throw new Error('Invalid record values: expected numbers');
-      return Number.isFinite(entry) ? entry : String(entry);
-    });
-    result[key] = values;
-  }
-  return result;
+  // Own data properties preserve dictionary ids such as "__proto__" on both routes.
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => {
+      const isArrayLike =
+        item !== null &&
+        typeof item === 'object' &&
+        'length' in item &&
+        typeof item.length === 'number';
+      // Free-form attributes may also be named "values" without representing a capture.
+      if (key !== 'values' || (!isArrayLike && value['elementType'] === undefined))
+        return [key, transformValues(item, restore)];
+      if (!isArrayLike) throw new Error('Invalid record values: expected an array');
+      const values = Array.from(item as ArrayLike<unknown>, entry => {
+        if (restore) {
+          if (entry === 'NaN') return NaN;
+          if (entry === 'Infinity') return Infinity;
+          if (entry === '-Infinity') return -Infinity;
+          if (typeof entry !== 'number')
+            throw new Error('Invalid record values: expected numbers or non-finite tokens');
+          return entry;
+        }
+        if (typeof entry !== 'number') throw new Error('Invalid record values: expected numbers');
+        return Number.isFinite(entry) ? entry : String(entry);
+      });
+      return [key, values];
+    })
+  );
 }

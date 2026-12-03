@@ -19,6 +19,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {prepareRunData} from './prepare-run-data.mjs';
 import {getEntrySeed} from '../src/catalog/entry-seed.ts';
+import {getRunPosterFilename, shouldCaptureSizedRunPosters} from '../src/gpu/runs/text/display.ts';
 
 const websiteDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const entriesDirectory = path.join(websiteDirectory, 'src/catalog/entries');
@@ -119,10 +120,10 @@ function requireSettlement(settlement, id) {
   }
 }
 
-export async function renderRun(context, converter, options, id, theme, seed) {
+export async function renderRun(context, converter, options, id, theme, seed, size = 'card') {
   const page = await context.newPage();
   try {
-    const query = new URLSearchParams({id, theme, poster: '1', seed: String(seed)});
+    const query = new URLSearchParams({id, theme, poster: size, seed: String(seed)});
     await page.goto(`http://localhost:${options.port}/run-harness.html?${query}`);
     await page.waitForFunction(
       () => window.runHarness && window.runHarness.state.status !== 'loading',
@@ -144,7 +145,7 @@ export async function renderRun(context, converter, options, id, theme, seed) {
     });
     if (errors.length) throw new Error(errors.join('\n'));
     const webp = await encodeWebp(converter, png, options);
-    const destination = path.join(outputDirectory, `${id}-${theme}.webp`);
+    const destination = path.join(outputDirectory, getRunPosterFilename(id, theme, size));
     const temporary = `${destination}.${process.pid}.tmp`;
     try {
       fs.writeFileSync(temporary, webp);
@@ -159,9 +160,13 @@ export async function renderRun(context, converter, options, id, theme, seed) {
 }
 
 async function capturePosters(browser, options, seeds, ids) {
-  const context = await browser.newContext({viewport: {width: 960, height: 540}});
+  const context = await browser.newContext({viewport: {width: 960, height: 600}});
   const converter = await context.newPage();
-  const queue = ids.flatMap(id => THEMES.map(theme => ({id, theme})));
+  const queue = ids.flatMap(id => {
+    const sizes = shouldCaptureSizedRunPosters(id) ? ['card', 'compact', 'hero'] : ['card'];
+    return THEMES.flatMap(theme => sizes.map(size => ({id, theme, size})));
+  });
+  const jobCount = queue.length;
   const failures = [];
   let totalBytes = 0;
   let done = 0;
@@ -170,7 +175,9 @@ async function capturePosters(browser, options, seeds, ids) {
       let lastError = null;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const bytes = await renderRun(context, converter, options, job.id, job.theme, seeds.get(job.id));
+          const bytes = await renderRun(
+            context, converter, options, job.id, job.theme, seeds.get(job.id), job.size
+          );
           totalBytes += bytes;
           lastError = null;
           break;
@@ -184,12 +191,14 @@ async function capturePosters(browser, options, seeds, ids) {
         const message = lastError instanceof RunSettlementError ? lastError.message : String(lastError).slice(0, 200);
         failures.push({...job, error: message});
       }
-      if (done % 20 === 0) console.log(`${done}/${ids.length * THEMES.length} (${(totalBytes / 1e6).toFixed(1)} MB)`);
+      if (done % 20 === 0) console.log(`${done}/${jobCount} (${(totalBytes / 1e6).toFixed(1)} MB)`);
     }
   }
   await Promise.all(Array.from({length: options.workers}, work));
   console.log(`rendered ${done - failures.length}/${done}, ${(totalBytes / 1e6).toFixed(2)} MB`);
-  for (const failure of failures) console.log(`FAIL ${failure.id} [${failure.theme}] ${failure.error}`);
+  for (const failure of failures) {
+    console.log(`FAIL ${failure.id} [${failure.theme}, ${failure.size}] ${failure.error}`);
+  }
   process.exitCode = failures.length > 0 ? 1 : 0;
 }
 

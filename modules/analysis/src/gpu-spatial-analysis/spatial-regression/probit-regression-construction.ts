@@ -51,6 +51,7 @@ export function snapshotProbitRegressionProps(
     'mask',
     'maximumIterations',
     'tolerance',
+    'parameters',
     'spatialDiagnostics',
     'spatialLag',
     'output'

@@ -6,7 +6,7 @@ import {GPUScan, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/
 import {createParallelTreeBuilder} from '../../analysis-core/kernels/parallel-merge-tree';
 import {getWGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPU_NEIGHBOR_SEARCH_MAXIMUM_K} from '../neighbor-search/neighbor-search-limits';
-import {FOREST_EXACT_SQUARED_DISTANCE_WGSL} from './point-spanning-forest-kernels';
+import {FOREST_EXACT_SQUARED_DISTANCE_WGSL} from '../../analysis-core/kernels/exact-planar-squared-distance-wgsl';
 import {POINT_SPANNING_FOREST_OPERATION} from './point-spanning-forest-parameters';
 
 /** Ask the indexed search for the first excluded neighbor when its k limit allows. */

@@ -74,10 +74,43 @@ export function planSAM2Decoder(
   options: SAM2PromptShape & {multimask: boolean; dynamicMultimask: boolean}
 ) {
   const program = new SAM2Program();
+  const {logits, scores, objectScore, lowSide, checks} = planSAM2DecoderHeads(
+    program,
+    model,
+    grid,
+    options
+  );
+  const complete = combineSAM2Completion(program, 'decode-complete', [
+    ...checks,
+    ...findSAM2InvalidWeights(program)
+  ]);
+  planSAM2MaskOutputs(
+    program,
+    grid,
+    lowSide,
+    options.multimask,
+    options.dynamicMultimask,
+    logits,
+    scores,
+    complete
+  );
+  publishSAM2Tensor(program, 'output.objectScoreLogit', objectScore, complete);
+  publishSAM2Completion(program, complete);
+  return program;
+}
+
+/** Shared mask decoder heads. Video supplies a memory-conditioned embedding. */
+export function planSAM2DecoderHeads(
+  program: SAM2Program,
+  model: SAM2ModelShape,
+  grid: SAM2Grid,
+  options: SAM2PromptShape,
+  videoImage?: MobileSAMTensor
+) {
   const {channels, decoderHeads, decoderDepth} = model;
   const side = model.imageSize / SAM2_EMBEDDING_STRIDE;
   const sizes = getSAM2FeatureSizes(model);
-  const embedding = mobileSAMPort('features.embedding', sizes.embedding, 'float32');
+  const embedding = videoImage ?? mobileSAMPort('features.embedding', sizes.embedding, 'float32');
   const fine = mobileSAMPort(
     'features.highResolutionFeatures[0]',
     sizes.highResolutionFeatures[0],
@@ -97,7 +130,7 @@ export function planSAM2Decoder(
     invalid,
     invalidMask,
     keys: initialKeys
-  } = planSAM2Prompts(program, model, grid, options);
+  } = planSAM2Prompts(program, model, grid, options, videoImage);
   const invalidProjections: SAM2CompletionCheck[] = [];
   const {queries, keys} = planSAMTwoWayTransformer(
     program,
@@ -209,27 +242,14 @@ export function planSAM2Decoder(
     invalidObjectScore
   ];
   if (invalidMask) invalidValues.push(invalidMask);
-  const complete = combineSAM2Completion(program, 'decode-complete', [
+  const checks: SAM2CompletionCheck[] = [
     ...invalidValues.map(value => ({value, expected: 0 as const})),
-    ...invalidProjections,
-    ...findSAM2InvalidWeights(program)
-  ]);
-  planSAM2MaskOutputs(
-    program,
-    grid,
-    lowSide,
-    options.multimask,
-    options.dynamicMultimask,
-    logits,
-    scores,
-    complete
-  );
-  publishSAM2Tensor(program, 'output.objectScoreLogit', objectScore, complete);
-  publishSAM2Completion(program, complete);
-  return program;
+    ...invalidProjections
+  ];
+  return {logits, scores, objectScore, queries, lowSide, checks};
 }
 
-function selectSAM2StableMask(
+export function selectSAM2StableMask(
   program: SAM2Program,
   logits: MobileSAMTensor,
   scores: MobileSAMTensor,

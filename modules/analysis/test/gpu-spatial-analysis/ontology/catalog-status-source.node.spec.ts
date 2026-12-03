@@ -42,6 +42,8 @@ const UNAUDITED_STATUS_RECORDS: readonly string[] = [];
  */
 const CODED_STATUS_RECORDS: Readonly<Record<string, string>> = {
   GPUSegmentSnap: 'candidateOverflow is per-line; counts is a packed uint32x4 row per line',
+  GPUSplatBlockedTransportMorph:
+    'blockDiagnostics publishes one row per block; the output omits the inherited dense scalar status',
   GPUAreaOfApplicability: 'one status code word (GPU_AREA_OF_APPLICABILITY_STATUS_*)',
   GPUConditionalGaussianSimulation: 'one status code per replicate',
   GPUConformalPredictionIntervals: 'status bits per query row',
@@ -306,6 +308,14 @@ describe('catalog status claims against the source', () => {
     // space-time-hawkes/gpu-space-time-hawkes.ts status; trajectory-cleaning/gpu-trajectory-split.ts
     // status; recipes/rate-mapping-recipes.ts stage `excess-risk`).
     const expected: Record<string, readonly string[]> = {
+      GPUContinuousSurveyResponse: [
+        'count',
+        'requiredCount',
+        'overflow',
+        'complete',
+        'unresolvedCount',
+        'inputIncomplete'
+      ],
       GPUCellCover: [
         'count',
         'requiredCount',
@@ -326,7 +336,9 @@ describe('catalog status claims against the source', () => {
         'requiredCount',
         'overflow',
         'candidateOverflow',
-        'uncertainCount'
+        'uncertainCount',
+        'complete',
+        'inputIncomplete'
       ],
       GPUSpaceTimeHawkes: [
         'candidateOverflow',
@@ -378,14 +390,16 @@ describe('catalog status claims against the source', () => {
 describe('wave three staged writer registrations', () => {
   const packageName = '@luma-contributors/analysis/gpu-spatial-analysis' as const;
   it('W3-02 discovers inherited island loss and optional emitted count in both catalogs', () => {
-    // The staged writer reduces inherited final/candidate loss and writes offsets[rows] to count.
+    // The staged writer combines inherited loss and input truncation, then publishes the count.
     const source = readFileSync(
       `${SOURCE_ROOT}/gpu-spatial-analysis/spatial-weights/gpu-island-attachment.ts`,
       'utf8'
     );
     expect(source).toContain('if (props.output.status.count)');
     expect(source).toContain('count[countOffset] = offsets[offsetsOffset +');
-    expect(source).toContain('[...inherited.overflow, ...inherited.candidateOverflow]');
+    expect(source).toMatch(
+      /\[\s*\.\.\.inherited\.overflow,\s*\.\.\.inherited\.candidateOverflow,\s*\.\.\.\(requiredCountLoss \? \[requiredCountLoss\] : \[\]\)\s*\]/
+    );
     expect(source).toContain('createWeightsLossNodes(');
     // Empty loss inputs still execute the first batch and initialize the destination to zero.
     const device = createNullWebGPUDevice();

@@ -5,13 +5,15 @@
 import type {
   GPUAnalysisPackage,
   GPUAnalysisOperatorIdentity,
-  GPUAnalysisRoute
+  GPUAnalysisRoute,
+  GPUAnalysisTier
 } from '../../analysis-core/contracts/analysis-execution-planning';
 export type {
   GPUAnalysisPackage,
   GPUAnalysisOperatorIdentity,
   GPUAnalysisRoute,
-  GPUAnalysisExecutionPlanner
+  GPUAnalysisExecutionPlanner,
+  GPUAnalysisTier
 } from '../../analysis-core/contracts/analysis-execution-planning';
 
 /** Canonical kinds of data exchanged by GPU spatial-analysis contributors. */
@@ -374,6 +376,7 @@ export type GPUSpatialAnalysisStatusKind =
   | 'appearanceCount'
   | 'changedCount'
   | 'clusterCount'
+  | 'componentCount'
   | 'cursorLimitReached'
   | 'disappearanceCount'
   | 'escapedCount'
@@ -399,6 +402,7 @@ export type GPUSpatialAnalysisStatusKind =
   | 'propagationLimitReached'
   | 'restartCount'
   | 'stationOverflow'
+  | 'sumOverflow'
   | 'unplacedCount'
   | 'validCount'
   | 'validity'
@@ -426,9 +430,6 @@ export type GPUAnalysisCapability = GPUSpatialAnalysisCapability &
   Readonly<{
     operatorIdentities: readonly GPUAnalysisOperatorIdentity[];
   }>;
-
-/** Whether an operator is built for GPU-scale inputs or is a size-limited reference implementation. */
-export type GPUAnalysisTier = 'scale' | 'reference' | 'unknown';
 
 /** One enforced maximum size of an operator. */
 export type GPUAnalysisLimit = Readonly<{

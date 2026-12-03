@@ -410,6 +410,28 @@ later batches. The runner also accepts booleans: `true`/`1` replaces totals and 
 when reset is omitted); `false`/`0` adds node/edge totals, takes the minimum `converged`, and retains
 earlier failure and approximation flags. Its per-pivot outputs still describe only the current batch.
 
+#### GPU-gated dependency windows
+
+The continuation bounds each phase of a pivot batch with `maximumIterations` (1 to 4,294,967,294,
+defaulting to the topology node count). Each window contains at most `roundsPerStep` rounds
+(1 to 1,023, default 64) and reads one `uint32` frontier count. Frontier and score storage persist
+across windows. A phase that exhausts its budget publishes incumbent scores with
+`output.status.iterationLimitReached = 1` when that status view is supplied. Zero-weight cycles
+have a separate status flag.
+
+With luma.gl 10.0.0, the public runner uses conditioned dispatch in every phase, including when
+the optional boolean `iterationBatch` is set to `true`. This lets the runner destroy the command
+encoder if encoding throws.
+
+The internal `GPUIterationBatch` pilot applies only to the sigma (path-count) and delta (dependency
+accumulation) phases when either node or edge betweenness is requested and the topology node count
+times the pivot view capacity is at most 256. Cost search and larger expanded frontiers use
+conditioned dispatch. The pilot reuses the existing kernels, tight-edge order and scratch layout.
+A GPU acknowledgement records the next queue count, queue parity and phase flag. A zero count
+gates the remaining visits in that window. Between windows, the carry pass rebases the queue and
+clears stamps. The pilot caches a batch for each required window length, including a shorter
+final window, and releases them with the runner.
+
 #### How it computes
 
 {/* lens:GPUNetworkCentralityScheduleStep */}
@@ -984,6 +1006,91 @@ Device storage bindings bound the view sizes.
 
 {/* lens:GPUStreetStatistics */}
 
+### `GPUStreetSimplification`
+
+`GPUStreetSimplification` from `@luma-contributors/analysis/gpu-network` contracts eligible
+degree-two physical street chains. A degree-two node contracts when its two distinct links
+permit matching directed continuations. Parallel links to the same neighbor, self-loops and
+explicitly preserved nodes are barriers. A pure cycle becomes a loop anchored at its lowest
+original node row. Retain the original node table for endpoint identities and isolated nodes.
+
+#### `GPUStreetSimplification` parameters
+
+| Field | Type | Description |
+|---|---|---|
+| `edgeNodes` | `GraphDataView<'uint32x2'>` | Original endpoint node rows. Supply one row per physical link, including a two-way link once. |
+| `edgeIds` | `GraphDataView<'uint32'>` | Application ID per physical link. IDs may repeat. `0xffffffff` is reserved. |
+| `weights` | `GraphDataView<'float32x2'>` | Forward and reverse costs in endpoint order. Positive infinity closes one direction. |
+| `nodePositions` | `GraphDataView<'float32x2'>` | XY by original node row in one planar native frame. |
+| `spatialContext` (optional) | `GPUSpatialContext` | Planar coordinates with the native metric. |
+| `preservedNodes` (optional) | `GraphDataView<'uint32'>` | Nonzero flags preserve origins, destinations and other significant nodes. |
+| `output` | `GPUStreetSimplificationOutput` | Chain rows, ordered CSR provenance and scalar status views. |
+
+Allocate `ids`, `chainNodes`, `chainCosts` and `endpointBearings` with the same chain capacity.
+Rows sort by `ids`, the canonical outward half-edge encoded as twice the original edge row
+plus one for reverse order. `chainNodes` holds the chain endpoints and `chainCosts` holds both
+directional float32 tree sums. `endpointBearings` holds the outward XY displacement of the first
+usable segment at each end, in input units. Coincident segments are skipped. An entirely
+coincident chain has zero bearing vectors.
+
+Allocate chain capacity plus one row for `chainOffsets` and one row per input physical edge for
+each provenance column. Read the chain prefix through `status.count` and the provenance prefix
+through `chainOffsets[status.count]`. `sourceEdgeIds` and `sourceEdgeRows` identify the application
+edge and original physical row respectively. `sourceEdgeDirections` is 0 in source endpoint order
+and 1 in reverse order. Each published chain has its full provenance.
+
+`status.requiredCount` reports the count before truncation, `status.overflow` flags omitted chains
+and `status.invalidCount` counts rejected physical links. Zero chain capacity still reports the
+required count and any losses. A complete result accepts every edge,
+publishes every chain and preserves directed reachability between retained nodes. Routing that
+depends on the original per-edge float32 rounding and tie order must use the original directed
+graph in its original order. The instance's `routingSource` retains the input `edgeNodes`,
+`edgeIds`, `weights` and `nodeCount` for constructing that graph. A scalar `chainCosts` shortcut
+can change the winning route.
+
+The physical edge and output chain capacities are each capped at 2^20 rows, and the node table
+at 2^22 rows. Each of the two gated doubling stages takes at most
+`ceil(log2(max(1, edgeCount)))` rounds. Costs may be zero, normal nonnegative float32 up to
+2^95, or positive infinity for a closed direction. Every physical edge needs an open direction.
+Each coordinate component must be zero or have magnitude between 2^-103 and 2^120, inclusive,
+so nonzero component differences remain normal. Invalid nodes referenced by links, invalid
+coordinates, reserved application IDs and invalid costs reject those links. Device storage
+bindings also apply. View extents stay fixed while contents may change on replay.
+
+{/* lens:GPUStreetSimplification */}
+
+### `GPUStreetTurnAngles`
+
+`GPUStreetTurnAngles` from `@luma-contributors/analysis/gpu-network` evaluates caller-requested
+directed transitions using the terminal segments of simplified chains. Use `GPUStreetStatistics`
+alongside it with separate physical length and distance inputs when length and circuity are needed.
+
+#### `GPUStreetTurnAngles` parameters
+
+| Field | Type | Description |
+|---|---|---|
+| `streets` | `Pick<GPUStreetSimplificationOutput, 'chainNodes' \| 'chainCosts' \| 'endpointBearings' \| 'status'>` | Chain columns and all five simplification status words. |
+| `turnPairs` | `GraphDataView<'uint32x2'>` | Incoming and outgoing oriented chain rows. Encode each as twice the chain row plus one for reverse travel. |
+| `turnOffsets` | `GraphDataView<'uint32'>` | Nondecreasing CSR partition from zero through the pair count, with at least one group. |
+| `output` | `GPUStreetTurnAnglesOutput` | Per-pair signed angles, per-group summaries and scalar status views. |
+
+`signedAngles` has one radian angle per pair. Counterclockwise turns in XY are positive, straight
+travel gives zero and exact U-turns give +π. Near reversal, an integer orientation predicate
+recovers the sign from the stored float32 displacements. Out-of-range pairs, closed directions,
+mismatched junctions, missing bearings and near reversals outside the predicate's exponent span
+yield NaN. Pair and group counts are each capped at 2^22, the input chain capacity is capped at
+2^20, and device storage bindings apply. The supplied terminal vectors must have normal nonzero
+magnitudes up to 2^121 to represent a usable bearing.
+
+Each group gets a `validCount`, an absolute angle `sum` and `mean`, and a `validity` flag. Empty
+groups have zero sum, NaN mean and zero validity. A malformed partition suppresses all angles
+and sets every group sum and mean to NaN. A valid pair inside a partial chain prefix can still
+contribute. `status.inputIncomplete` reports an incomplete chain input. For a well-formed
+partition `status.invalidCount` counts rejected pairs. `status.complete` requires a valid
+partition, all pairs usable and a complete chain input.
+
+{/* lens:GPUStreetTurnAngles */}
+
 ### `GPUNetworkSubgraphFilter`
 
 Keep road edges and intersections that pass range predicates, returning consistent node and edge masks with live counts.
@@ -1191,8 +1298,8 @@ up to 8,388,608 stored slots, at most 256 slots per row, and 1–8 filters. Supp
 are 2^-16 through 16, weights are 2^-40 through 2^40, and signal magnitude is at most
 2^60. Shapes and budgets must also fit the device storage limits and the shared
 32,768-command budget. The API provides forward responses at caller-selected scales.
-Explicit Fourier coefficients, inverse wavelet synthesis and automatic scale placement
-remain open.
+See [GPUGraphFourier](#gpugraphfourier) for projection onto supplied Laplacian modes.
+Inverse wavelet synthesis and automatic scale placement remain open.
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
@@ -1231,6 +1338,68 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUGraphSignalFilter`.
   - `tolerance` (`unknown`)
 
 {/* /parameters */}
+
+### `GPUGraphFourier`
+
+Project a real vertex signal onto supplied orthonormal eigenvectors of the same weighted
+undirected graph's symmetric normalized Laplacian. For weighted adjacency `W` and degree
+matrix `D`, use `L = D^(-1/2) (D - W) D^(-1/2)`, as in
+[GPUGraphSignalFilter](#gpugraphsignalfilter). An isolated vertex has a zero Laplacian row.
+A self loop contributes once to the degree and cancels in `D - W`.
+
+For mode `m`, the coefficient is the float32 inner product of the signal and the contiguous
+basis vector beginning at `m * vertexCount`. The contributor exposes `normalization` as
+`'orthonormal'` and preserves the supplied order and signs with direct Euclidean inner
+products. A complete basis supports reconstruction with the same vectors. A subset
+supports reconstruction of the projection onto its span. Within a repeated eigenspace,
+the individual coefficients follow the supplied basis. The projection and total coefficient
+energy for the entire eigenspace are invariant under rotations of its orthonormal basis.
+
+#### `GPUGraphFourier` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`.
+
+| Prop | Contract |
+| --- | --- |
+| `signal` | Packed `float32` with one finite value per vertex and magnitude at most `2^60`. |
+| `basis.vectors` | Packed `float32` with one contiguous vector per mode, in signal vertex order. The caller supplies the eigenvectors and guarantees graph provenance and mutual orthogonality. |
+| `basis.status` | Optional upstream producer status record. The contributor reads its packed, one-row `uint32` `complete` view. |
+| `output` | Caller-owned packed views with exactly one row per mode in `coefficients`, `basisNormSquared` and `validity`, and one `uint32` row per status field. |
+| `id` | Optional command prefix. Defaults to `graph-fourier`. |
+
+The operator obtains squared basis norms by float32 reductions. A mode passes when the
+float32 distance from one is at most `1e-4`. For example, the squared norm of
+`Float32Array.of(1, 0.01)` rounds to `1.000100016593933` and fails the cutoff.
+`basisNormSquared` reports the measured norm for passing modes independently of signal and
+certificate validity. It is NaN for a failing mode. An unusable coefficient is NaN and has
+`validity = 0`. A bad mode norm affects its own coefficient. A bad signal vertex or
+an incomplete certificate suppresses every coefficient.
+
+| One-row `uint32` status | Meaning |
+| --- | --- |
+| `complete` | One when every requested mode is usable, including when requesting a subset. |
+| `invalidCount` | Number of nonfinite or out-of-range signal vertices. |
+| `inputIncomplete` | One when a supplied input certificate's `complete` value differs from one. |
+
+Contents can change on replay. The view identities and lengths and the presence of the
+certificate are fixed at construction. The contributor computes coefficients with the public
+luma.gl `GPUMatVec` and squared norms with a segmented sum. Results stay GPU-resident.
+For `V` vertices and `K` modes, the work and dense storage are both `O(VK)` and the
+largest scratch view is capped at 16 MiB.
+
+Use 1–16,384 vertices and 1–`vertexCount` modes, with at most 4,194,304 basis elements.
+The device must support 256 lanes along X and per workgroup, 3 KiB of workgroup storage
+and at least six storage bindings per shader stage, or seven with an input certificate.
+Device buffer size and storage binding limits also apply.
+
+```ts
+import {GPUGraphFourier, type GPUGraphFourierProps} from '@luma-contributors/analysis/gpu-network';
+
+declare const ports: Pick<GPUGraphFourierProps, 'signal' | 'basis' | 'output'>;
+graph.add(new GPUGraphFourier(ports));
+```
+
+{/* lens:GPUGraphFourier */}
 
 ### `GPUGraphCoarsening`
 
@@ -1316,6 +1485,71 @@ and requires a distinct buffer for every output view. The device's storage, work
 memory limits can lower usable capacity.
 
 {/* lens:GPUGraphCoarsening */}
+
+### `GPUGraphNeuralOperator`
+
+Evaluates one message-passing layer on a caller-supplied irregular spatial graph. Let `A` be the
+receiver-major adjacency after removing edges incident to masked vertices. Let `P` divide each
+nonempty row of `A` by its retained weight sum and keep empty rows zero. For vertex features `X`,
+the layer computes `M = (P X) W_message` and `Y = activation([X, M] W_update + updateBias)`.
+The update concatenates the self channels first. A retained vertex with no retained neighbors
+receives its learned self update and the bias. Each stored self edge counts once in the weighted mean.
+
+| Prop | Layout |
+| --- | --- |
+| `topology.offsets` | One `uint32` per vertex plus a terminal offset. Starts at zero, is nondecreasing and ends at the stored slot count. |
+| `topology.neighbors` | Sorted, unique `uint32` source vertex indices per receiver row. Directed rows and explicit self edges are supported. |
+| `topology.weights` | One positive `float32` per slot in the inclusive range 2^-40 to 2^40. |
+| `topology.status.complete` | Optional one-word `uint32` view. When supplied, only one admits the submission. |
+| `inputChannelCount`, `messageChannelCount`, `outputChannelCount` | Input feature, message and output feature widths. Each must be an integer from 1 to 64. |
+| `input` | `float32` laid out as `[vertexCount, inputChannelCount]`. |
+| `mask` | Optional `uint32` per vertex. A nonzero word retains a vertex as a source and receiver. |
+| `weights.message` | `float32` laid out as `[inputChannelCount, messageChannelCount]`. |
+| `weights.update` | `float32` laid out as `[inputChannelCount + messageChannelCount, outputChannelCount]`. |
+| `weights.updateBias` | One signed finite `float32` per output channel. |
+| `activation` | `identity` by default or `relu` after the affine update. |
+| `output.values` | Caller-owned `float32` laid out as `[vertexCount, outputChannelCount]`. |
+| `output.validity` | Caller-owned `uint32` per vertex. One marks a usable row. |
+| `output.status` | Separate one-word `uint32` views. `complete` certifies admitted topology and finite inference for all retained vertices. `inputIncomplete` reports a supplied topology certificate other than one. |
+
+Views are packed and exactly sized. Use distinct writable buffers disjoint from the input buffers.
+Any bound input contents, including the CSR, mask, matrices and bias, can change between submissions.
+Rebuild the graph when channel counts, activation, view bindings or optional view presence change.
+
+The operator accepts 1–1,048,576 vertices, up to 8,388,608 stored slots and at most 256 slots per row.
+Shapes must also fit the device's buffer, storage-binding and workgroup limits and the shared
+32,768-command budget. Retained features, model matrices and update bias must be finite with
+absolute magnitude at most 2^32. With a conservative coefficient bound of two, absolute sums
+before rounding are bounded by 2^41 for the sparse mean, 2^79 for the message and 2^118 + 2^32
+for the affine update. Float32 products and sums can round or underflow. Malformed CSR, rejected
+operands or a nonfinite stored intermediate suppress the whole inference. Masked rows and suppressed
+results carry NaN values and zero validity.
+
+The GPU route uses published luma.gl adaptive sparse matrix-vector multiplication for retained
+neighbor means and the analysis package's shared neural matrix multiplication for the dense maps.
+
+```ts
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUGraphNeuralOperator,
+  type GPUGraphNeuralOperatorProps
+} from '@luma-contributors/analysis/gpu-network';
+
+declare const graph: GPUCommandGraph;
+declare const ports: Pick<
+  GPUGraphNeuralOperatorProps,
+  'topology' | 'input' | 'mask' | 'weights' | 'output'
+>;
+
+graph.add(new GPUGraphNeuralOperator({
+  ...ports,
+  inputChannelCount: 2,
+  messageChannelCount: 3,
+  outputChannelCount: 2
+}));
+```
+
+{/* lens:GPUGraphNeuralOperator */}
 
 ### `GPUAdjacencyMatrix` and `GPUAdjacencyMatrixOrder`
 
@@ -2407,9 +2641,58 @@ incumbents and sets `iterationLimitReached = 1`. The optional `iterationCount` i
 final unchanged sweep. Buffer contents can change on each submission. Schedule settings,
 view shapes and optional destinations are fixed at construction.
 
-Supply prepared service legs and any walking or transfer rules. Feed parsing, service calendars,
-frequency expansion, scalable schedule routing and schedules in
-`GPUNetworkTravelTimePercentiles` remain outside this reference route.
+Supply prepared service legs and any walking or transfer rules. Pass the same schedule clock
+and cost rows to [`GPUNetworkTravelTimePercentiles`](./network-time-geography.md#prepared-schedules)
+to rank travel times over a regular window of departures.
+
+#### Prepare a transit timetable
+
+Import `prepareGPUNetworkTransitFeed` and the `NetworkTransitFeedProps` and
+`NetworkTransitFeedResult` types from `@luma-contributors/analysis/gpu-network`. Pass parsed
+GTFS-style `stopIds`, `trips` and `stopTimes`, with optional `serviceCalendars`,
+`calendarExceptions` and `frequencies`. Select at least one service date in `serviceDays`.
+Include an earlier service date if its after-midnight trips should appear. For each unique
+`YYYYMMDD` date, provide `epoch` as signed 64-bit bigint UTC seconds at local noon minus 12
+elapsed hours, using the agency time zone and its daylight-saving rules. Epochs must increase
+in service date order. Weekly calendars use inclusive date ranges. A dated exception overrides
+the weekly flag and can define service on its own. Each trip must name a service defined in
+the calendar or exceptions.
+
+Use whole seconds or time strings such as `25:05:10` for stop times. Each trip needs at least
+two events with distinct `stopSequence` values and nondecreasing times in sequence order.
+The helper emits one transition from each permitted boarding to every later permitted
+alighting on the same trip instance. It uses departure time to board and arrival time to
+alight. `pickupType` and `dropOffType` accept `0` (ordinary service, the default) and `1`
+(prohibited). A rider can stay aboard through restricted stops.
+
+Frequency windows require `exactTimes: 1` and a positive whole-second `headwaySeconds`.
+Windows for a trip cannot overlap. Departures start at `startTime` and repeat strictly before
+`endTime`, including when the end falls on the headway grid. Other stop events retain their
+offsets from the template trip's first departure. Frequency windows replace the template's
+standalone departure.
+
+The result contains fresh `stateVertices` (`uint32`), `transitions` (`uint32x2`) and `costs`
+(`float32x2`) arrays. Use `formats`, `stateCount` and `transitionCount` to upload the arrays,
+and pass the returned `schedule` to the router. Each index in the lexicographically sorted
+`stopIds` gives both a state and its physical vertex. The returned `schedule.temporalContext`
+uses irregular `float32-relative` seconds with the earliest supplied service-day origin as its
+epoch. Express query departures on that same clock. The helper accepts 1–256 stops and at most
+4,096 transitions across all selected dates. The origin span and timetable labels are bounded
+by `2^24` seconds, so every whole second in `[0, 2^24]` is representable. Invalid inputs or
+capacity violations throw. A selection with no active trips still returns the declared stop
+states and zero transitions.
+
+The helper retains parallel rides and sorts rows by source state, destination state, departure
+and arrival. An explicit timetable with the same ordered rows uses the same predecessor
+indices. One state per stop allows zero-time same-stop transfers. Supply a separate routing
+graph for walking connections, minimum transfer times or prohibited transfers. Feed acquisition,
+CSV parsing, missing-time interpolation, request-based service, inexact headways and larger
+routing graphs are outside this helper's scope.
+
+The [Node spec](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/test/gpu-network/network-optimization/time-routing-schedule/transit-feed.node.spec.ts)
+and [WebGPU spec](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/test/gpu-network/network-optimization/time-routing-schedule/transit-feed.spec.ts)
+compare the packed input and routing outputs with a hand-expanded timetable and synthetic
+cases for exceptions, overnight trips, overtaking and exact boarding boundaries.
 
 ### `GPUNetworkCostTable`
 

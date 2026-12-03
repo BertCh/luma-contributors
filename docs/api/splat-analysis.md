@@ -151,6 +151,7 @@ by centre depth. The ray walk clips by peak distance and tests support per respo
 | Which Gaussians can affect each image tile? | [`GPUSplatFrame`](#gpusplatframe) |
 | What color does each Gaussian emit toward this camera? | [`GPUSplatViewColor`](#gpusplatviewcolor) |
 | How can I fit projected Gaussians to a reference image? | [`GPUSplatTrainingStep`](#gpusplattrainingstep) |
+| How can I project 3D Gaussians for image fitting and differentiate through the camera? | [`GPUSplatTrainingProjection`](#gpusplattrainingprojection) and [`GPUSplatTrainingProjectionAdjoint`](#gpusplattrainingprojectionadjoint) |
 | How does a new sun and sky change each Gaussian's color? | [`GPUSplatRelight`](#gpusplatrelight) |
 | How much of each pixel is covered or transmitted? | [`GPUSplatCoverage`](#gpusplatcoverage) |
 | What depth represents the visible surface? | [`GPUSplatDepth`](#gpusplatdepth) |
@@ -159,6 +160,8 @@ by centre depth. The ray walk clips by peak distance and tests support per respo
 | What attribute or semantic class is visible? | [`GPUSplatAttributeRaster`](#gpusplatattributeraster) |
 | Which splats contribute enough to keep? | [`GPUSplatContribution`](#gpusplatcontribution) |
 | Which Gaussians match features or foreground masks across camera views? | [`GPUSplatFeatureLifting`](#gpusplatfeaturelifting) |
+| How can I store a code for each Gaussian feature and score a new query? | [`GPUSplatCodebookEncode`](#gpusplatcodebookencode) and [`GPUSplatCodebookQuery`](#gpusplatcodebookquery) |
+| Which neighboring Gaussians form semantic components? | [`GPUSplatSemanticComponents`](#gpusplatsemanticcomponents) |
 | What colour is visible from above? | [`GPUSplatOrthomosaic`](#gpusplatorthomosaic) |
 | What elevation is visible from above? | [`GPUSplatToDSM`](#gpusplattodsm) |
 | Is each target visible from an observer or sun direction? | [`GPUSplatViewshed`](#gpusplatviewshed) |
@@ -168,13 +171,17 @@ by centre depth. The ray walk clips by peak distance and tests support per respo
 | How can I sample points from the Gaussians? | [`GPUSplatToPointCloud`](#gpusplattopointcloud) |
 | What is the sampled density or occupancy in 3D cells? | [`GPUSplatToVoxelGrid`](#gpusplattovoxelgrid) |
 | Which Gaussian splats approximate a scalar voxel field? | [`GPUVolumeSplatFit`](#gpuvolumesplatfit) |
+| How can I carry Gaussian slots through an ordered series of voxel fields? | [`GPUVolumeSplatFitSequence`](#gpuvolumesplatfitsequence) |
 | Which floor cells are walkable and how do they connect? | [`GPUSplatWalkableSurface`](#gpusplatwalkablesurface) |
+| How far along a supplied path can I certify clearance? | [`GPUSplatClearanceCorridor`](#gpusplatclearancecorridor) |
 | How do several depth views constrain a surface? | [`GPUSplatTSDFFusion`](#gpusplattsdffusion) |
 | Where does a voxel field cross an isovalue? | [`GPUSplatToMesh`](#gpusplattomesh) |
 | How much area does the sampled splat surface cover, and how far away is it? | [`GPUSplatMeasurement`](#gpusplatmeasurement) |
 | Can I merge splats into one Gaussian per voxel? | [`GPUSplatVoxelMerge`](#gpusplatvoxelmerge) |
 | Where does survey change exceed the detection limit? | [`GPUSplatChangeDetection`](#gpusplatchangedetection) |
 | How do I move a capture into a survey frame? | [`GPUSplatTransform`](#gpusplattransform) |
+| How do I expose flat Gaussian axes to a point deformation? | [`GPUSplatToTriplet`](#gpusplattotriplet) |
+| How do I recover flat Gaussian moments after deformation? | [`GPUSplatFromTriplet`](#gpusplatfromtriplet) |
 | How do I rotate the color lobes with the capture? | [`GPUSplatSHRotation`](#gpusplatshrotation) |
 | Which rows meet a box, sphere or attribute filter? | [`GPUSplatSelection`](#gpusplatselection) |
 | Which Gaussians are flat, elongated or spherical? | [`GPUSplatShapeStatistics`](#gpusplatshapestatistics) |
@@ -186,8 +193,10 @@ by centre depth. The ray walk clips by peak distance and tests support per respo
 | Which Gaussians form connected groups? | [`GPUSplatClustering`](#gpusplatclustering) |
 | Can I merge Gaussians by cluster or voxel and attributes? | [`GPUSplatSimplify`](#gpusplatsimplify) |
 | How do I interpolate between two small Gaussian splat scenes? | [`GPUSplatTransportMorph`](#gpusplattransportmorph) |
+| How do I interpolate only between compatible groups of splats? | [`GPUSplatBlockedTransportMorph`](#gpusplatblockedtransportmorph) |
 | Which Gaussians can affect each 3D cell? | [`GPUSplatRayGrid`](#gpusplatraygrid) |
 | What does a segment hit or transmit? | [`GPUSplatRaycast`](#gpusplatraycast) |
+| What range and incidence would a virtual camera measure from splat ray hits? | [`GPUSplatDepthCamera`](#gpusplatdepthcamera) |
 | What ranges would a simulated scanner return? | [`GPUSplatSimulateLiDAR`](#gpusplatsimulatelidar) |
 | What fraction of the sky is visible? | [`GPUSplatSkyViewFactor`](#gpusplatskyviewfactor) |
 | How much scheduled direct sun reaches a location? | [`GPUSplatSolarExposure`](#gpusplatsolarexposure) |
@@ -422,6 +431,17 @@ and a diffuse upper sky. See [glTF 2.0 Appendix B](https://registry.khronos.org/
 and [Heitz's masking-shadowing derivation](https://jcgt.org/published/0003/02/03/).
 
 {/* lens:GPUSplatRelight */}
+
+Inspect four locally rebased samples from the synthetic summit mast. The material route uses
+Lambert and GGX with one directional sun and diffuse sky. The three usable rows receive a
+clear, half-transmitted or fully shaded direct beam and keep their source alpha. The fourth
+row has unusable visibility, so its RGB is missing and its alpha is zero. The batch reports
+the supplied candidate loss and incomplete visibility certificate.
+
+::lens{scenario=splat-analysis.splat-relight rung=result caption="Material colors under clear, partial and zero direct sun, with an unavailable fourth row."}
+::lens{scenario=splat-analysis.splat-relight rung=formula datum=1 caption="Head-on Lambert and GGX with diffuse sky. The pinned second row transmits half the direct beam."}
+::lens{scenario=splat-analysis.splat-relight rung=kernel caption="Prepare visibility and material, then shade one row per Gaussian."}
+::lens{scenario=splat-analysis.splat-relight rung=graph caption="Relighting passes, invalid-row reduction and one observation tap."}
 
 {/* parameters: GPUSplatRelight generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -918,15 +938,27 @@ Parameter-buffer settings packed by `getGPUSplatDepthVarianceParameterValues`:
 
 ### `GPUSplatAttributeRaster`
 
+
 Answers which splat contributes the most to each pixel and what attribute value is visible there.
 Perspective and orthographic frames use front-to-back weights `w = T * alpha`, with initial
 transmittance `T = 1` and an early stop below `1e-4`. Slice frames use `w = alpha` and visit the
 entire bounded tile list. All alphas are capped at `0.99`. Validity requires a positive-weight
-visit and compares accumulated opacity with `minimumOpacity` using two-word transparency. The
-float32 attribute sum is `sum(w * attribute)` over finite tuples. The accumulator scales very
-large attributes before weighting so small normal weights can still contribute. Opacity
-normalization divides by those tuples' `sum(w)`. Semantic confidence is the fraction of all
-weight contributed by the dominant row's class.
+visit and compares accumulated opacity with `minimumOpacity` using two-word transparency.
+Semantic confidence is the fraction of all weight contributed by the dominant row's class.
+
+Each component accumulates `sum(w * attribute)` over finite tuples in tile visit order. Ordinary
+components retain the existing product expression and native division. A source magnitude above
+`2^111` switches that component to the [cross-section accumulator's extreme path](#gpusplatcrosssection)
+while keeping the ordinary prefix. This path rounds each product before addition and uses a second
+correction word to retain rounding lost by the primary correction. Opacity normalization divides by
+the sum of the contributing finite tuples' weights before restoring scale. Extreme mixed-sign
+components use integer nearest-even rounding when the quotient operands and result are normal
+float32 values.
+
+For example, the ordered weighted terms `[2^111, 1, 2^25, -2^111, -2^25]` have a premultiplied
+sum of `1` and, with total contributing weight `31/32`, a normalized result of `fround(32/31)`.
+Product rounding and the finite precision of the correction words can still lose smaller
+residuals. An out-of-range premultiplied result writes a zero tuple and sets validity bit 2.
 
 For slice density, `GPUSplatCoverage.output.alphaSum` sums capped alphas.
 `GPUSplatCrossSection.output.fieldDensity` sums uncapped Gaussian values and its
@@ -1213,6 +1245,194 @@ Parameter-buffer settings packed by `getGPUSplatFeatureLiftingParameterValues`:
 
 {/* /parameters */}
 
+### `GPUSplatCodebookEncode`
+
+Import `GPUSplatCodebookEncode` from `@luma-contributors/analysis/splat-analysis`. It assigns
+each eligible scene row to the codeword of greatest float32 cosine using the published
+`GPUSimilaritySearch`. Score ties at float32 precision choose the smallest codebook row.
+The encoder reads the input feature words in place and preserves them bit for bit.
+
+To compose with [`GPUSplatFeatureLifting`](#gpusplatfeaturelifting) in feature mode, pass its
+`mean`, `validity`, `weightSum` and `status` as `features`, `validity`, `weightSum`
+and `inputStatus`. Supply a usable lifting query because lifting's validity follows its
+cosine-query contract. Keep the original Gaussian row order and the same embedding basis
+through both stages.
+
+#### `GPUSplatCodebookEncode` parameters
+
+| Prop | Contract |
+| --- | --- |
+| `id` | Optional contributor identifier. |
+| `rowCount` | Integer from 0 through 4,194,304, including invisible or masked rows. |
+| `featureCount` | Integer from 1 through 1,024 contiguous components per vector. |
+| `codebookCount` | Integer from 1 through 256. |
+| `features` | Packed `float32`, exactly `rowCount * featureCount` components. |
+| `codebook` | Packed row-major `float32`, exactly `codebookCount * featureCount` components in code-index order. |
+| `mask`, `validity` | Optional packed `uint32` scene columns. Each supplied word must be nonzero to admit its row. |
+| `weightSum` | Optional packed `float32` scene column. A supplied weight must be positive and finite to admit its row. |
+| `inputStatus` | Optional lifting certificate. Requires `complete` and accepts `candidateOverflow`, `precisionCullCount`, `inputIncomplete` and `approximation`. Each field is a one-word `uint32` view. |
+| `output` | Caller-owned `codes` and `status` views. |
+
+The shape, view layouts and optional ports are fixed at construction. The buffer contents
+may change between submissions. Each view uses a single packed binding, including alignment
+padding where required. The device's storage-binding limit constrains usable shapes, and
+`rowCount * featureCount` must also fit the 4,294,967,232-word address ceiling. The dimension
+limits apply together.
+
+Each usable feature or codeword contains finite components and at least one normal float32
+component. A zero, entirely subnormal or nonfinite feature gives no data. Smaller components
+in otherwise usable vectors may flush to zero in native float32 arithmetic.
+
+Allocate `ceil(rowCount / 2)` `uint32` words in `output.codes`. The low half stores an
+even row's code, and the high half stores the following odd row's code. The constant
+`GPU_SPLAT_CODEBOOK_MISSING_INDEX` (`0xffff`) marks no data and fills the unused high
+half of an odd-length scene. The encoder sets `approximation` to one for lossy assignment.
+Invalid codebook rows, unresolved assignments and supplied lifting loss clear `complete`
+while usable codes remain available. `inputIncomplete` reports supplied lifting loss,
+including a nonzero supplied lifting approximation flag.
+
+{/* lens:GPUSplatCodebookEncode */}
+
+### `GPUSplatCodebookQuery`
+
+Import `GPUSplatCodebookQuery` from `@luma-contributors/analysis/splat-analysis`. It
+uses published `GPUSimilaritySearch` to evaluate one cosine per dictionary row in float32
+and gathers scores by packed code index. It can consume those resident resources in a
+separate graph by importing the buffers there. The resident inputs are the codebook, codes,
+query, IDs and optional status. Scores and validity retain scene order, and all source IDs
+are copied verbatim, including on rows without scores. Rank available scores externally
+with scene-row tie breaks.
+
+#### `GPUSplatCodebookQuery` parameters
+
+| Prop | Contract |
+| --- | --- |
+| `id` | Optional contributor identifier. |
+| `rowCount`, `featureCount`, `codebookCount` | Same dimensions and inclusive maxima as the encoder, subject to packed device-binding limits. |
+| `codebook` | Same packed `float32` codebook, in the same row order and basis. |
+| `codes` | `ceil(rowCount / 2)` packed `uint32` words in the encoder layout. |
+| `query` | One packed `float32` vector of length `featureCount` in the codebook basis. |
+| `sourceIds` | One opaque `uint32` identifier per scene row. |
+| `inputStatus` | Optional code certificate. Requires one-word `uint32` `complete` and accepts `inputIncomplete` and `approximation` with the same layout. |
+| `output` | Caller-owned `scores`, `validity`, `sourceIds` and `status` views. |
+
+The output uses one float32 cosine in `[-1, 1]` and one uint32 validity word per scene
+row. Missing codes give NaN and zero validity as ordinary no data. An unusable query,
+invalid codebook row or out-of-range index clears `complete`. An affected row gives NaN
+and zero validity. A complete stage scored all nonmissing codes with a usable query and
+dictionary and received no upstream loss. Without input status, `complete` certifies the
+local stage and `approximation` defaults to one. With supplied status, code-stage loss is
+reported in `inputIncomplete` and the supplied approximation flag is carried forward.
+
+Both stages require separate one-word uint32 destinations for `complete`,
+`inputIncomplete` and `approximation`. Use separate buffers for inputs and writable
+ports. In an empty scene, zero-length result columns may share backing storage and status
+is still written on every submission. Supply construction-stable input status records.
+Each allowed field is captured once. Additions, deletions and replacements during capture
+are rejected. Plain records from another realm may supply local graph views. Custom prototypes
+are subject to the same status-field allowlist.
+
+Packed indices use `4 * ceil(rowCount / 2)` bytes, approaching two bytes per Gaussian.
+The shared dictionary uses `4 * codebookCount * featureCount` bytes. The fixed 11-row,
+8-component, 4-codeword fixture uses 24 bytes of indices and 128 bytes of dictionary storage,
+or 152 bytes (13.82 bytes per Gaussian) against 352 bytes (32 bytes per Gaussian) for the
+original float32 features. This compares feature representations and excludes IDs, outputs
+and transient workspace. The fixture's hand-derived decoded ranking agrees with exhaustive
+CPU cosine on the original eligible features at the top rank for one of two queries (50%).
+The GPU spec compares the scores and ranks to CPU cosine on the decoded vectors. Language
+calibration and ray-query composition remain open.
+
+{/* lens:GPUSplatCodebookQuery */}
+
+### `GPUSplatSemanticComponents`
+
+Group rows on one Gaussian page using fixed-stride `neighbors` in the same row order as the
+semantic input. A link listed in either direction connects both endpoints. The kernels ignore
+self links and admit isolated rows as singleton components. The scene `mask` and the lifted
+`input.validity` each admit nonzero rows. Excluded rows cannot bridge components.
+
+| Mode | Input and rule |
+| --- | --- |
+| `labels` | Link neighbors with equal `input.labels`. Zero is a label and `0xffffffff` is missing. |
+| `scores` | Link adjacent rows whose `input.scores` both meet the inclusive `minimumSimilarity` cutoff. The cutoff applies to each row's lifted cosine or foreground vote. |
+
+Pass the caller-owned output of [`GPUSplatFeatureLifting`](#gpusplatfeaturelifting) as `input`.
+Score mode also accepts the output of `GPUSplatCodebookQuery`, including its optional read-only
+`sourceIds`. All supplied semantic columns and neighbor views are read-only.
+
+```ts
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUSplatSemanticComponents,
+  type GPUSplatFeatureLiftingOutput,
+  type GPUSplatNeighborsPort,
+  type GPUSplatSemanticComponentsOutput
+} from '@luma-contributors/analysis/splat-analysis';
+
+declare const graph: GPUCommandGraph;
+declare const lifted: GPUSplatFeatureLiftingOutput;
+declare const neighbors: GPUSplatNeighborsPort;
+declare const output: GPUSplatSemanticComponentsOutput;
+
+graph.add(new GPUSplatSemanticComponents({mode: 'labels', input: lifted, neighbors, output}));
+```
+
+Score mode supports normal float32 values in [-1, 1] and both signed zeros. Subnormal scores
+are missing. The constructor cutoff defaults to 0.5 and rejects a subnormal encoded value.
+A one-word packed `parameters` view takes precedence and can change the cutoff on replay.
+An invalid runtime cutoff excludes all rows and clears `complete`.
+
+Supply separate buffers for the two scene-sized outputs and each scalar status word.
+At convergence, `componentIds` contains the smallest scene row index in each component and
+`componentSizes` repeats that component's member count. Excluded rows receive `0xffffffff`
+and size zero. When the round budget runs out, the operation flattens the provisional forest
+and publishes its IDs, sizes and count. Provisional IDs can depend on scheduling. With zero
+rounds, every admitted row in a nonempty input is a provisional singleton. An empty input
+converges with zero rounds.
+
+| Status | Meaning |
+| --- | --- |
+| `componentCount` | Distinct IDs in the published partition, excluding missing IDs. |
+| `converged`, `iterationCount`, `iterationLimitReached` | Fixed-point flag, rounds taken and round-budget exhaustion. |
+| `candidateOverflow` | Count above capacity, neighbor producer loss, or an out-of-range endpoint in a counted slot, including on excluded rows. |
+| `inputIncomplete` | Supplied semantic certificate differs from one or a supported semantic loss flag is set. |
+| `complete` | Converged, with a valid cutoff in score mode and no reported or detected input loss. |
+
+The supported semantic status views are `complete`, `candidateOverflow`,
+`precisionCullCount`, `inputIncomplete` and `approximation`. If a producer supplies a status
+port, `complete` is required. Approximation remains producer provenance and can accompany a
+complete grouping. Ordinary missing semantic values are exclusions. The consumer rewrites every
+status word on replay.
+
+One call accepts up to 524,288 rows, 1–64 neighbor slots per row and 0–64 relaxation rounds
+(default 32). Filtered adjacency uses 4 bytes per allocated slot, up to 128 MiB, plus row-linear
+scratch. Device storage limits apply. Nonempty inputs require at least 256 invocations per
+workgroup and an X workgroup size limit of at least 256, including with a zero round budget.
+The operation uses the published luma.gl weak-component solver through the scheduler shared with
+raster connected components. IDs are local to the supplied page and row order. Cross-page
+component merging remains open.
+
+Computation lens coverage is pending (GN-SPL-02).
+
+{/* lens:GPUSplatSemanticComponents */}
+
+{/* parameters: GPUSplatSemanticComponents generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUSplatSemanticComponents` parameters
+
+Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatSemanticComponents`.
+
+- Packer: `getGPUSplatSemanticComponentsParameterValues(settings?, id?)`, writes `GPU_SPLAT_SEMANTIC_COMPONENTS_PARAMETER_LENGTH` (1) `float32` values.
+  - `id` (`unknown`)
+
+Parameter-buffer settings packed by `getGPUSplatSemanticComponentsParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `minimumSimilarity` (optional) | `number` | Inclusive normal float32 cutoff in [-1, 1], or either signed zero. Defaults to 0.5. |
+
+{/* /parameters */}
+
 ### `GPUSplatTrainingStep`
 
 `GPUSplatTrainingStep` renders a single image from projected 2D Gaussians. Each encoding
@@ -1282,6 +1502,18 @@ bounded by 31 nodes.
 
 {/* lens:GPUSplatTrainingStep */}
 
+Inspect two projected Gaussians over one supervised pixel. The nearer red layer attenuates
+the farther blue layer. The pre-update pixel is (0.5, 0, 0.25) and its mean RGB L1 error is
+0.25. The lens exposes the starting weights beside the weights after one Adam update. The
+one-slot variant resumes with one completed update, nonzero moments and a prior loss of
+0.375. Tile overflow withholds loss and gradients and raises the optimizer invalid flag.
+The completed count stays at one and the weights, moments and prior loss are retained.
+
+::lens{scenario=splat-analysis.splat-training-step rung=result caption="One pre-update loss and one Adam update."}
+::lens{scenario=splat-analysis.splat-training-step rung=graph caption="Depth order, compositing, adjoint and gated Adam update."}
+::lens{scenario=splat-analysis.splat-training-step.candidate-overflow rung=result caption="Tile overflow prevents an Adam update."}
+::lens{scenario=splat-analysis.splat-training-step.candidate-overflow rung=table caption="Read the partial pixel, missing loss and gradients, and optimizer state before and after refusal."}
+
 {/* parameters: GPUSplatTrainingStep generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
 #### `GPUSplatTrainingStep` parameters
@@ -1304,6 +1536,131 @@ Parameter-buffer settings packed by `getGPUAdamStepParameterValues`:
 | `skipZeroGradient` (optional) | `boolean` | True to skip weight and moment updates for exactly zero gradients, defaulting to false. |
 
 {/* /parameters */}
+
+### `GPUSplatTrainingProjection`
+
+Projects Gaussian means and first-order screen covariances from native Cartesian scene coordinates.
+For camera-space mean `q = R m + t`, the pixel center is `[fx qx/qz + cx, fy qy/qz + cy]`
+with x right and y down. The covariance is `J R C Rᵀ Jᵀ`, where `J` is the pinhole Jacobian at
+`q`. The calculation uses zero low-pass variance. It checks the leading principal minors of the
+original packed covariance and contracts it against the screen axes before rounding. A row is
+rejected if the bounded dyadic arithmetic cannot certify the sign of a minor or resolve a required
+screen contraction.
+
+| Input | Contract |
+| --- | --- |
+| `positions` | One packed `float32x3` scene position per splat. Accepts 1–256 splats. |
+| `covariances` | Six packed `float32` words per splat, `[xx, xy, xz, yy, yz, zz]`, in scene units squared. Each covariance must be symmetric positive definite. |
+| `appearance` | One `float32x4` row per splat, `[linearRed, linearGreen, linearBlue, opacityLogit]`. |
+| `camera` | One 24-word `float32` view packed by `getGPUSplatCameraParameterValues` for a perspective camera. |
+| `spatialContext` | Optional native Cartesian scene context. Supply the camera in the same frame. |
+
+Position and translation components must have magnitude at most 65536, and covariance words
+at most 1048576. Each focal length is in (0, 4096] pixels, principal point components are within
+±16384 pixels, and camera depth must exceed 1/256 scene units and fall strictly between `near`
+and `far`. Use a rigid, proper world-to-camera rotation. Projected centers and the encoded
+Cholesky factor must fit the [projected trainer's bounds](#gpusplattrainingstep), including
+magnitude limits of 16384 for centers, 3 for log diagonals and 16 for skew. The appearance
+component limits are 16 for RGB and 32 for the opacity logit.
+
+| Output | Contract |
+| --- | --- |
+| `weights` | Nine `float32` words per source row in the projected trainer's weight layout. Bind as `GPUSplatTrainingStep.output.optimizer.weights`. |
+| `depths` | One `float32` camera z per source row. Bind as `GPUSplatTrainingStep.depths`. |
+| `validity` | One `uint32` per source row, set to 1 for a usable encoding and 0 for a rejected row. |
+| `status` | One `uint32` per field. `complete` certifies all rows, `invalidCount` counts rejected rows, and `approximation` is 1 for the first-order covariance. |
+
+Rejected rows preserve source order and publish NaN for every weight and for depth. Passing
+these rows through produces an incomplete training result. The four-command producer writes
+caller-owned output views. Keep their identities, formats and lengths fixed on replay.
+
+{/* lens:GPUSplatTrainingProjection */}
+
+{/* parameters: GPUSplatTrainingProjection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUSplatTrainingProjection` parameters
+
+Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatTrainingProjection`.
+
+- Packer: `getGPUSplatCameraParameterValues(camera, id?)`, writes `GPU_SPLAT_CAMERA_PARAMETER_LENGTH` (24) `float32` values.
+  - Input port: `camera`.
+  - This consumer reads only `viewMatrix`, `principalPoint`, `focalLength`, `near`, `far`; other settings in the shared layout are ignored.
+  - `id` (`string`): Contributor ID for validation messages.
+
+Parameter-buffer settings packed by `getGPUSplatCameraParameterValues(camera, id?)` for `GPUSplatPerspectiveCamera`:
+
+| Field | Type | Description |
+|---|---|---|
+| `viewMatrix` | `readonly number[]` | Column-major 4x4 rigid transform from the scene frame to camera space (x right, y down, z forward). Sixteen numbers. The upper 3x3 block must be a proper rotation within the validation tolerance. Packing corrects excess Gram error before float32 encoding. |
+| `principalPoint` | `readonly [number, number]` | Pixel coordinates `[cx, cy]` of the camera-space origin. |
+| `focalLength` | `readonly [number, number]` | Focal lengths `[fx, fy]` in pixels. |
+| `near` | `number` | Positive near clip plane. Accepted depths are strictly greater. |
+| `far` | `number` | Far clip plane greater than `near`. Accepted depths are strictly smaller. |
+
+{/* /parameters */}
+
+### `GPUSplatTrainingProjectionAdjoint`
+
+Applies the transpose of the projection differential to physical screen-space adjoints. Declare
+it after the projection and the loss producer. Use the same `positions`, `covariances` and `camera`
+views and keep their contents fixed throughout each submission. Bind the forward pass's
+`output.validity` to `projectionValidity`, including when supplying adjoints from another loss.
+Bind `GPUSplatTrainingStep.output.gradients` to `projectedGradients`. The adjoint reads words 4–8
+of each nine-word row in the order `[meanX, meanY, covarianceXX, covarianceXY, covarianceYY]`.
+Optional `depthAdjoints` supplies one `float32` cotangent for camera z per source row and defaults
+to zero. The image loss has zero direct depth derivative where order is fixed.
+
+| Output | Contract |
+| --- | --- |
+| `gradients` | Nine `float32` words per splat. World mean xyz followed by covariance `[xx, xy, xz, yy, yz, zz]`. Each cross term differentiates both symmetric entries together. |
+| `cameraGradients` | Ten `float32` scalars summed over splats in the order `[rotationX, rotationY, rotationZ, translationX, translationY, translationZ, fx, fy, cx, cy]`. |
+| `status` | One `uint32` per field. `complete` certifies all rows, `invalidCount` counts rejected rows, and `approximation` is 1 for the first-order covariance. |
+
+For camera increments use `Rnew = exp([rotationIncrement]×) R` and `tnew = t + translationIncrement`.
+The rotation increment is in camera axes with translation held fixed. Intrinsics change additively
+in pixels. The camera reduction sums the binary32 row contributions exactly in integer accumulators
+before rounding each total to float32. It preserves residuals after cancellation across source orders.
+
+The forward scene and camera bounds apply. A zero forward validity word, invalid geometry, a
+nonfinite required adjoint or an out-of-bounds pullback rejects the row. The pullback rejects
+before differentiation if its conservative estimate of intermediate magnitude exceeds `2^126`,
+even if the final derivative could fit. Each camera term must also be within `±2^118`. A rejected
+row writes NaN to its scene gradient and clears `complete`. Other accepted scene gradients are
+published, and all ten camera gradients become NaN. An incomplete training step already supplies
+nonfinite physical gradients. The adjoint uses two commands and at most 11 KiB in its largest
+scratch view at 256 splats.
+
+The derivative is conditional on fixed clipping, validity, depth order and support membership.
+Choose perturbations within these branches for gradient checks. Clip planes, sorting-boundary
+derivatives, densification, production indexing and orchestration of a 3D optimizer are outside
+this interface. Replay projects from the current scene and overwrites the trainer's projected
+weights each time. A caller may use the returned derivatives to update its 3D parameters separately.
+
+{/* lens:GPUSplatTrainingProjectionAdjoint */}
+
+{/* parameters: GPUSplatTrainingProjectionAdjoint generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUSplatTrainingProjectionAdjoint` parameters
+
+Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatTrainingProjectionAdjoint`.
+
+- Packer: `getGPUSplatCameraParameterValues(camera, id?)`, writes `GPU_SPLAT_CAMERA_PARAMETER_LENGTH` (24) `float32` values.
+  - Input port: `camera`.
+  - This consumer reads only `viewMatrix`, `principalPoint`, `focalLength`, `near`, `far`; other settings in the shared layout are ignored.
+  - `id` (`string`): Contributor ID for validation messages.
+
+Parameter-buffer settings packed by `getGPUSplatCameraParameterValues(camera, id?)` for `GPUSplatPerspectiveCamera`:
+
+| Field | Type | Description |
+|---|---|---|
+| `viewMatrix` | `readonly number[]` | Column-major 4x4 rigid transform from the scene frame to camera space (x right, y down, z forward). Sixteen numbers. The upper 3x3 block must be a proper rotation within the validation tolerance. Packing corrects excess Gram error before float32 encoding. |
+| `principalPoint` | `readonly [number, number]` | Pixel coordinates `[cx, cy]` of the camera-space origin. |
+| `focalLength` | `readonly [number, number]` | Focal lengths `[fx, fy]` in pixels. |
+| `near` | `number` | Positive near clip plane. Accepted depths are strictly greater. |
+| `far` | `number` | Far clip plane greater than `near`. Accepted depths are strictly smaller. |
+
+{/* /parameters */}
+
 ## Geometry extraction
 
 The 3D field producers and mesh share a `GPUSplatVoxelGrid` with minimum-corner origin,
@@ -1657,6 +2014,14 @@ must pack to a normal float32. Device binding limits still apply. The layer accu
 
 {/* lens:GPUSplatWalkableSurface */}
 
+Inspect a strip of three one-metre floor columns with four occupancy layers and at most one
+sampled floor per column. The east column has only 0.5 m of clearance under an obstruction,
+below the required 1 m. The two walkable columns have slowness 2 s/m and share component
+label zero.
+
+::lens{scenario=splat-analysis.splat-walkable-surface rung=result caption="The overhead splat blocks the east column despite an occupied floor below it."}
+::lens{scenario=splat-analysis.splat-walkable-surface rung=graph caption="Voxel slicing, floor choice, cost and four-connected regions."}
+
 {/* parameters: GPUSplatWalkableSurface generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
 #### `GPUSplatWalkableSurface` parameters
@@ -1682,6 +2047,88 @@ Parameter-buffer settings packed by `getGPUSplatWalkableSurfaceParameterValues`:
 | `flatSlowness` (optional) | `number` | Seconds per meter on a level floor. Defaults to 1. |
 | `minimumFloorElevation` (optional) | `number` | Optional lowest eligible floor elevation, in meters. Defaults to -65536. |
 | `maximumFloorElevation` (optional) | `number` | Optional highest eligible floor elevation, in meters. Defaults to 65536. |
+
+{/* /parameters */}
+
+### `GPUSplatClearanceCorridor`
+
+Pass 2 to 4,097 ordered `float32x3` waypoints as `path` and set `search: 'exhaustive'`.
+The path and packed `GPUSplatScene` use a shared local Cartesian frame in meters with +Z up.
+Waypoint coordinates must be finite and within ±65,536 m on every axis. The default
+`spatialContext` uses planar coordinates and native metric distances in meters.
+
+Each consecutive pair of waypoints defines one section. For each tested clearance the
+contributor constructs a sphere with radius at least the farther endpoint distance from its
+rounded center plus the clearance. The sphere encloses the clearance neighborhood along the
+whole segment. Consecutive certified spheres share the clearance neighborhood at their common
+waypoint. A contact concerns the enclosing sphere. Subdividing long sections can give tighter
+bounds.
+
+The contributor tests five evenly spaced levels from `minimumClearance` through
+`maximumClearance`, including both endpoints, and keeps the last consecutive certified level.
+The limit is 262,144 sphere–splat pairs, counted as five times the section count times the full
+scene row count, including masked rows. Use `scene.mask` to exclude geometry outside the intended
+obstacle population. Valid opacity, including zero, does not change contact eligibility.
+Unmasked malformed rows prevent certification. An empty scene accepts zero-row views at the
+end of a buffer and certifies valid sections up to the maximum clearance with valid settings.
+
+The sphere tests use the shared [sigma-level contact predicate](#gpusplatcollisionquery).
+A pair can remain unresolved if the smallest effective radius is below `2^-16` of the largest,
+the score would exceed finite float32 range, or the numerical bounds cannot separate the
+score from the contact threshold. This uses the tested sphere radius including the outward
+rounding guard. A distant splat can exceed the score range even with an in-range path.
+
+| Output | Format | Meaning |
+| --- | --- | --- |
+| `positions` | `float32x3` | Center of the certified section sphere. |
+| `radii` | `float32` | Tested sphere radius in meters, including the section extent and outward rounding guard. |
+| `clearance` | `float32` | Certified lower bound on Euclidean clearance throughout the section, in meters. |
+| `validity` | `uint32` | One for sections in the connected prefix. Centers, radii and clearance are NaN outside the prefix. |
+| `obstacleIds` | `uint32` | Lowest contacting source row at the first rejected level, otherwise the lowest unresolved source row or `0xffffffff` if there is no row witness. |
+| `rowStatus` | `uint32` | Local result per section, even after a gap in the corridor. |
+| `firstBlockedOrUnresolvedSection` | `uint32`, one row | Zero-based index of the first section without a minimum-clearance certificate, or `0xffffffff` if all qualify. |
+
+Allocate exactly `path.length - 1` rows for each section column. Read the witness with its
+section code from `GPU_SPLAT_CLEARANCE_CORRIDOR_ROW_STATUS`. A resolved contact takes priority
+over unresolved evidence at the same level.
+
+| Code | Meaning |
+| --- | --- |
+| `clear` (1) | Maximum clearance certified. |
+| `blocked` (2) | Minimum-clearance envelope has resolved contact. |
+| `unresolved` (3) | Minimum-clearance envelope could not be classified. |
+| `clearLimitedByContact` (4) | A lower level was certified and the first rejected higher level had resolved contact. |
+| `clearLimitedByUnresolved` (5) | A lower level was certified and the first rejected higher level had unresolved evidence. |
+
+Allocate a one-row `uint32` view for each field in `output.status`. `count` is the connected
+prefix length. `complete` is one if every section meets minimum clearance. `invalidCount`
+counts unusable waypoints and unmasked malformed splats once each. `unresolvedCount` counts
+sections whose minimum clearance remained unresolved. Each scalar is rewritten on replay.
+Construction rejects unsupported status fields, including destinations installed by a getter
+during capture.
+
+Path and scene contents can change on replay. Supply a packed `parameters` view to change
+`sigmaLevel`, `minimumClearance` and `maximumClearance` in that order between submissions.
+The view identities and shapes, `search` and `spatialContext` are fixed at construction.
+
+{/* lens:GPUSplatClearanceCorridor */}
+
+{/* parameters: GPUSplatClearanceCorridor generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUSplatClearanceCorridor` parameters
+
+Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatClearanceCorridor`.
+
+- Packer: `getGPUSplatClearanceCorridorParameterValues(settings?, id?)`, writes `GPU_SPLAT_CLEARANCE_CORRIDOR_PARAMETER_LENGTH` (3) `float32` values.
+  - `id` (`unknown`)
+
+Parameter-buffer settings packed by `getGPUSplatClearanceCorridorParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `sigmaLevel` (optional) | `number` | Gaussian semi-axis multiplier in [1/256, 16]. Defaults to 3. |
+| `minimumClearance` (optional) | `number` | Smallest tested clearance in meters, in [2^-14, 65536]. Defaults to 0.25. |
+| `maximumClearance` (optional) | `number` | Largest tested clearance in meters, in [minimumClearance, 65536]. Defaults to max(1, minimumClearance). |
 
 {/* /parameters */}
 
@@ -1794,6 +2241,98 @@ Parameter-buffer settings packed by `getGPUVolumeSplatFitParameterValues`:
 | `seed` (optional) | `number` | Unsigned 32-bit seed for initialization and minibatches, default 0. |
 
 {/* /parameters */}
+
+### `GPUVolumeSplatFitSequence`
+
+Fit an ordered sequence of scalar volumes on one local Cartesian grid. Each frame supplies
+its own density and optional validity views and its own caller-owned outputs. Dimensions,
+spatial context, splat count, optimizer budget and the live `parameters` view are shared.
+Frame order and view identities are fixed at construction. Each encoding starts a fresh
+sequence and reads the current contents of those views.
+
+The first usable frame uses the seeded initialization described for
+[`GPUVolumeSplatFit`](#gpuvolumesplatfit). Subsequent frames start with the last usable
+frame's centres, log scales and peak-relative amplitudes in the same Gaussian slots, with
+fresh Adam moments and the current frame's peak density. A frame with `status.validity = 1`
+can seed the next fit even when it reaches the iteration limit. A usable all-zero frame
+keeps the inherited geometry and publishes zero amplitudes. An unusable frame writes neutral
+splats, a zero peak and empty diagnostics while preserving the last usable fit for the next
+frame. Gaussian identity is the fixed slot index.
+
+Supply 1 to 32 frames within the shared 32,768-command-node budget. Each frame accepts up to
+8,192 cells per axis, 1,048,576 voxels, 64 splats, 256 samples per update and 128 updates.
+The [single-frame density, parameter and device limits](#gpuvolumesplatfit) also apply.
+The contributor evaluates axis-aligned Gaussians using `search: 'exhaustive'`. Multiply
+published opacities by the frame's `densityScale` to recover amplitudes in density units.
+
+Allocate all `GPUVolumeSplatFitOutput` fields for each frame, including the clipped
+4×4×4 tile diagnostics in `error`, plus one row per field in `frameError`.
+
+| `frameError` field | Format | Meaning |
+| --- | --- | --- |
+| `maximumAbsoluteError` | float32 | Largest voxel error in input density units. |
+| `rootMeanSquaredError` | float32 | RMSE in input density units, with equal weight for every usable voxel, including voxels in clipped tiles. |
+| `peakSignalToNoiseRatio` | float32 | PSNR in dB using the whole-frame peak, with `+Infinity` for an exact fit. |
+| `validCount` | uint32 | Number of usable voxels, or zero for an empty result. |
+| `precisionLimited` | uint32 | One if any tile is flagged or if nonzero whole-frame RMSE may fall below the normal float32 range. |
+
+The three metrics are NaN for empty or precision-limited results. `validCount` still counts
+usable voxels when precision is limited. Keep writable ranges disjoint across frames and
+keep output buffers separate from input buffers. The frame-error scalars must be writable
+in one dispatch, with buffers separate from that frame's `densityScale` buffer. Allocate
+`status.validity` separately from the splat columns.
+
+```ts
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUVolumeSplatFitSequence,
+  type GPUVolumeSplatFitSequenceProps
+} from '@luma-contributors/analysis/splat-analysis';
+
+export function addVolumeFitSequence(
+  graph: GPUCommandGraph,
+  frames: GPUVolumeSplatFitSequenceProps['frames'],
+  parameters: GPUVolumeSplatFitSequenceProps['parameters']
+): void {
+  // For each frame, allocate 2,048 density values, 8 splats, 32 tile rows and one frame row.
+  graph.add(new GPUVolumeSplatFitSequence({
+    search: 'exhaustive',
+    dimensions: [16, 16, 8],
+    splatCount: 8,
+    batchSize: 128,
+    maximumIterations: 24,
+    frames,
+    parameters
+  }));
+}
+```
+
+{/* lens:GPUVolumeSplatFitSequence */}
+
+Computation lens coverage is pending (GN-SPL-06).
+
+{/* parameters: GPUVolumeSplatFitSequence generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUVolumeSplatFitSequence` parameters
+
+Import from `@luma-contributors/analysis/splat-analysis`: `GPUVolumeSplatFitSequence`.
+
+- Packer: `getGPUVolumeSplatFitParameterValues(settings?)`, writes `GPU_VOLUME_SPLAT_FIT_PARAMETER_LENGTH` (9) `float32` values.
+  - Input port: `parameters`.
+
+Parameter-buffer settings packed by `getGPUVolumeSplatFitParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `origin` (optional) | `readonly [number, number, number]` | Local Cartesian corner of voxel (0, 0, 0), default [0, 0, 0]. |
+| `cellSize` (optional) | `number` | Cubic voxel edge in scene units, default 1. |
+| `initialSigma` (optional) | `number` | Initial one-sigma length in voxel units, default 1. |
+| `learningRate` (optional) | `number` | Adam learning rate in the normalized parameterization, default 0.03. |
+| `tolerance` (optional) | `number` | Relative full-batch loss-plateau tolerance in [0, 1], default 0 (disabled). |
+| `seed` (optional) | `number` | Unsigned 32-bit seed for initialization and minibatches, default 0. |
+
+{/* /parameters */}
+
 ### `GPUSplatTSDFFusion`
 
 Fuse camera-z rasters into a shared voxel field and extract the zero crossing with
@@ -2011,9 +2550,9 @@ scale and a reconstruction that represents a surface.
 
 | Prop | Timing | Meaning |
 | --- | --- | --- |
-| `scene` | Compile-time views, per-frame contents | Packed decoded Gaussian columns, as in `GPUSplatToVoxelGrid`. |
+| `scene` | Compile-time views, per-frame contents | Packed decoded Gaussian columns as in `GPUSplatToVoxelGrid`, or [resident prepared pages](#paged-scene-inputs). |
 | `grid` | Compile-time dimensions, affine may be live | Minimum corner, cubic cell edge length and dimensions in x, y, z order. |
-| `comparisonScene` | Compile-time views, per-frame contents | Optional second scene on the same grid, affine, support cutoff and level. Supply with `output.comparison`. |
+| `comparisonScene` | Compile-time views, per-frame contents | Optional packed or paged second scene on the same grid, affine, support cutoff and level. Supply with `output.comparison`. |
 | `queries` | Compile-time kind and views, per-frame contents | Optional homogeneous query batch. Supply with `output.queries`. |
 | `parameters` | Per-frame | Optional six-word float32 view from `getGPUSplatMeasurementParameterValues(settings, grid)`, in origin xyz, cell size, support sigma and isovalue order. |
 | `maximumTriangles` | Compile-time | Per-scene cap. The effective capacity is at most five triangles per cube and at most 65,536. |
@@ -2027,11 +2566,12 @@ and a query batch up to 262,144 rows, subject to device binding and allocation l
 corners and query positions must lie within ±1,048,576. Cell size must be at least 2^-24 and
 resolve adjacent centres in float32.
 
-The effective `minimumIsovalue` is `n * 2^(b - 94)`, where `n` is the larger packed scene
-row count with a minimum of one and `b` is its binary bit length. The bound leaves one
-accumulator unit per possible term. Worst-case fixed-point rounding per cell is half that
-bound. The standalone packer checks the one-row floor of 2^-93. Construction and the live
-parameter pass check the effective scene-specific floor.
+The effective `minimumIsovalue` is `n * 2^(b - 94)`, where `n` is the larger declared scene
+row count with a minimum of one and `b` is its binary bit length. A paged scene counts all
+rows across its pages, including masked rows. The bound leaves one accumulator unit per
+possible term. Worst-case fixed-point rounding per cell is half that bound. The standalone
+packer checks the one-row floor of 2^-93. Construction and the live parameter pass check
+the effective scene-specific floor.
 
 Request at least one caller-owned product plus `output.status`. Each distance product writes
 both `distance` and `validity`.
@@ -2092,6 +2632,70 @@ graph.add(new GPUSplatMeasurement({
 
 {/* lens:GPUSplatMeasurement */}
 
+#### Paged scene inputs
+
+Pass `{pages}` as `scene`, `comparisonScene`, or both. `GPUSplatMeasurementPagedProps`
+describes the constructor input. `GPUSplatMeasurementProps` describes the packed form.
+Each `GPUSplatMeasurementPage` contains a decoded `GPUSplatScene` and an `ownershipMask`
+with one packed `uint32` word per row. Use the same native local Cartesian frame and length
+unit for all pages and both scenes.
+
+Set exactly one finest-level occurrence of each Gaussian to nonzero across a scene's pages.
+Typically that is the row in the page containing its centre. Set coarser hierarchy rows
+and redundant halo copies to zero. If a page supplies `scene.mask`, a row contributes only
+when both mask words are nonzero. Use `scene.mask` for caller-prepared selections by source
+or class. The caller keeps the original colours and semantic IDs and is responsible for
+complete, unique ownership. Invalid Gaussian counts apply to eligible rows.
+
+```ts
+import {
+  GPUSplatMeasurement,
+  type GPUSplatMeasurementOutput,
+  type GPUSplatMeasurementPagedScene,
+  type GPUSplatScene,
+  type GPUSplatVoxelGrid
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUCommandGraph;
+declare const west: GPUSplatScene;
+declare const east: GPUSplatScene;
+declare const westOwnership: GraphDataView<'uint32'>;
+declare const eastOwnership: GraphDataView<'uint32'>;
+declare const grid: GPUSplatVoxelGrid;
+declare const output: GPUSplatMeasurementOutput;
+
+const scene: GPUSplatMeasurementPagedScene = {
+  pages: [
+    {scene: west, ownershipMask: westOwnership},
+    {scene: east, ownershipMask: eastOwnership}
+  ]
+};
+graph.add(new GPUSplatMeasurement({scene, grid, output}));
+```
+
+An eligible splat contributes wherever its support reaches on the shared grid, including
+across page boundaries. Each global centre has one density sample and each cube owns the
+triangles it emits. The signed field keeps x-fastest order. `complete` applies to the
+eligible supplied rows under the existing grid, triangle, scatter-reach, visit and
+precision limits.
+
+Each scene accepts 1–256 pages, including empty pages, and up to 8,388,608 total rows,
+including masked rows, subject to device binding and allocation limits. Page count, order,
+layouts and view identities are fixed at construction. Rewrite page geometry, ownership
+and scene mask contents between submissions. With one populated page, the contributor
+borrows the geometry and ownership mask and allocates a four-byte mask word per row if
+it needs to intersect the two masks. With multiple populated pages, it gathers geometry
+and the combined mask into graph-owned staging at 48 bytes per supplied row. Each nonempty
+page uses two staging passes with packed, row-bounded destination views. The page limit
+bounds staging to 512 command nodes per surface.
+
+For packed parity, use the same declared row capacity and equivalent eligible rows for
+each surface. The accumulator's fixed-point density unit uses that surface's capacity,
+and the minimum isovalue uses the larger capacity when comparing two scenes. Adding even
+a masked row can change the minimum accepted isovalue or move a density sample across the
+chosen threshold through rounding.
+
 {/* parameters: GPUSplatMeasurement generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
 #### `GPUSplatMeasurement` parameters
@@ -2119,13 +2723,22 @@ Use `getGPUSplatCrossSectionPosition(camera, column, row)` to map a sampled pixe
 scene coordinates. The helper inverts the packed camera in float64, including its encoded
 translation, principal point and reciprocal pixel scales.
 
+
 For a listed Gaussian, the slice frame supplies conic quadratic `Q` and amplitude `A`, corrected
 for the Gaussian's distance from the plane. A row contributes when `min(0.99, a) >= minimumAlpha`,
-where `a = A * exp(-Q / 2)`. The walk visits the full bounded tile prefix. The deterministic frame
-order makes the float32 accumulation reproducible for a fixed frame. The density and colour sums
-collect rounding errors recovered from the float32 encodings. Very large colour components are
-scaled before applying the Gaussian weight. The kernel divides the scaled numerator by density
-before restoring the scale.
+where `a = A * exp(-Q / 2)`. The walk visits the full bounded tile prefix. Density and RGB use
+compensated float32 sums in tile visit order, with separate accumulators for the RGB components.
+The colour alpha channel stores capped occupancy.
+
+An RGB component with a source magnitude above `2^111` enters the extreme path while retaining its
+ordinary prefix. The extreme path rounds the weighted product before each addition and uses a second
+correction word to retain rounding lost by the primary correction. On imminent overflow during the
+walk, it scales the sum and subsequent terms by `2^-17`. It returns to the original scale when the
+leading pair cancels exactly and the second correction is zero. The kernel divides by field density
+before restoring scale. Ordinary components retain the existing product expression and native
+division. Extreme mixed-sign components use integer nearest-even rounding when the quotient
+operands and result are normal float32 values. Rounded products and finite correction precision can
+still lose residuals.
 
 | Prop | Timing | Meaning |
 | --- | --- | --- |
@@ -2990,6 +3603,95 @@ Parameter-buffer settings packed by `getGPUSplatTransformParameterValues`:
 
 {/* /parameters */}
 
+### Gaussian triplet conversion
+
+Encode each flat Gaussian as three points, deform those points in a caller stage, then
+reconstruct its centre and in-plane covariance. Both operators accept local Cartesian data
+with the same linear unit on all axes. Each writable destination uses a separate buffer on
+the same command graph, disjoint from the input buffers. View identities, lengths,
+`spatialContext` and mask presence are fixed at construction. Buffer contents may change
+between submissions. Each status destination has one packed `uint32` row, written on every
+submission.
+
+Both operators accept up to `GPU_SPLAT_TRIPLET_MAXIMUM_ROWS` (3,728,270) Gaussian rows. Three
+`float32x3` positions per Gaussian fit in one default 128 MiB binding at that cap. Actual
+aligned binding ranges must fit the device. Keep the local origin close enough that float32
+coordinate spacing is much smaller than the retained scales.
+
+The two nonzero edges use float32 differences of the stored points. The largest absolute
+component of each edge must be in [2⁻⁶³, 2⁶³], inclusive. A usable triangle has an angle sine
+greater than 2⁻¹². An exact difference of 2⁶³ + 2³⁰ between packed coordinates rounds to 2⁶³
+and passes the upper bound. [GASP, section 3](https://arxiv.org/html/2409.05819v3#S3)
+
+### `GPUSplatToTriplet`
+
+The encoder uses the same linear one-sigma convention as
+[`GPUSplatTransform`](#gpusplattransform). All three input scales must be finite and
+nonnegative. The shortest scale may be zero and is omitted. The first axis in X/Y/Z order
+wins a tie. The two retained axes follow cyclic order, so a usable undeformed triplet winds
+toward the omitted local rotation column. Only the two in-plane variances are represented.
+
+#### `GPUSplatToTriplet` parameters
+
+Import `GPUSplatToTriplet` from `@luma-contributors/analysis/splat-analysis`.
+
+| Port | Format and layout |
+| --- | --- |
+| `scene.positions`, `scene.scales` | `float32x3`, N Gaussian centres and linear scales. |
+| `scene.rotations` | `float32x4`, N normalized-on-use local-to-scene quaternions in `[w, x, y, z]` order. |
+| `scene.materialIds`, `scene.sourceIds` | `uint32`, N caller-defined IDs each. |
+| `scene.mask` | Optional `uint32`, N rows. A nonzero word includes the row. |
+| `output.positions` | `float32x3`, 3N rows. Gaussian i owns centre row 3i and endpoint rows 3i + 1 and 3i + 2. |
+| `output.validity` | `uint32`, N rows. One for a usable triangle at stored precision. |
+| `output.materialIds`, `output.sourceIds` | `uint32`, N rows each. Every ID word is copied verbatim, including masked or rejected rows. |
+| `output.status.invalidCount` | Counts unmasked rows with unusable source geometry or unusable stored triplets. |
+
+The encoder zeros geometry for masked and rejected rows. At centre `(8192, 8192, 0)`,
+requested XY scales of `3/2048` round to accepted edges of length `1/512`. An undeformed
+round trip then gives `16/9` of each original in-plane variance. Inspect the encoder
+`invalidCount` even when its validity mask is passed downstream.
+
+{/* lens:GPUSplatToTriplet */}
+
+### `GPUSplatFromTriplet`
+
+Supply the deformed points in their original order. Reuse the encoded IDs and validity mask.
+Maintain the referenced material data in the caller's material table.
+
+The first point is the centre. With edges `a = p1 − p0` and `b = p2 − p0`, the decoder projects
+`b` perpendicular to `a` to get `b⊥`. The covariance is `a aᵀ + b⊥ b⊥ᵀ`, with zero
+mathematical variance along the oriented normal. The unit normal follows `a × b`.
+With well-resolved endpoints, a rigid motion with linear part R produces `R Σ Rᵀ` for the
+flat covariance. Reflection transforms the covariance and flips the winding relative to a
+reflected normal. Shear parallel to the first edge is dropped from the second edge. For
+edges `(1, 0, 0)` and `(1, 1, 0)`, the packed covariance is `[1, 0, 0, 1, 0, 0]`.
+
+#### `GPUSplatFromTriplet` parameters
+
+Import `GPUSplatFromTriplet` from `@luma-contributors/analysis/splat-analysis`.
+
+| Port | Format and layout |
+| --- | --- |
+| `triplets.positions` | `float32x3`, 3N rows in centre, first endpoint, second endpoint order. |
+| `triplets.materialIds`, `triplets.sourceIds` | `uint32`, N rows each. |
+| `triplets.mask` | Optional `uint32`, N rows. A nonzero word includes the row. |
+| `output.positions`, `output.normals` | `float32x3`, N centres and N oriented unit normals. |
+| `output.covariance` | `float32x3`, 2N rows. Row 2i is `[xx, xy, xz]` and row 2i + 1 is `[yy, yz, zz]`. |
+| `output.validity`, `output.degenerate` | `uint32`, N rows each. One marks usable moments or degenerate geometry, respectively. |
+| `output.materialIds`, `output.sourceIds` | `uint32`, N rows each. Every ID word is copied verbatim. |
+| `output.status.invalidCount` | Counts unmasked nonfinite rows, unsupported edge ranges and rejected packed covariances. |
+| `output.status.unresolvedCount` | Counts unmasked degenerate triplets. |
+
+A zero edge or an angle sine at most 2⁻¹² marks degeneracy for supported finite input. A finite
+zero edge takes precedence over the other edge's magnitude check. Degenerate rows preserve the
+centre and zero the normal and covariance. The packed covariance must have nonnegative
+principal minors and at least one positive 2×2 minor. Rounding can make a usable tilted
+triangle's covariance indefinite, erase its second variance or prevent certification of the
+determinant sign. All three are invalid. Invalid and masked rows have zero geometry. Physics
+simulation and material evaluation remain caller stages.
+
+{/* lens:GPUSplatFromTriplet */}
+
 ### `GPUSplatSelection`
 
 Use this contributor to isolate regions or classes or remove splats outside opacity and size
@@ -3358,6 +4060,113 @@ Parameter-buffer settings packed by `getGPUSplatTransportMorphParameterValues`:
 | `tolerance` (optional) | `number` | Maximum absolute probability error in either marginal. Default 1e-5. |
 
 {/* /parameters */}
+
+### `GPUSplatBlockedTransportMorph`
+
+Use this contributor when you can determine which groups of Gaussians may exchange mass. Both
+scenes supply packed decoded rows with RGBA colours in `float32x4` with components in [0, 1] or
+`unorm8x4`, and may supply masks. Supply both scenes in one common local Cartesian frame using
+the same native units. Supply one `{sourceCount, destinationCount}` for each compatible block,
+with the rows of each scene contiguous in that order. Counts include masked rows and must cover
+each scene exactly. Set `search` to `'exhaustive'` to evaluate all eligible pairs within each block.
+Block layout, search, view identities, spatial contexts and the sweep budget are fixed at
+construction. Scene values, masks and `[t, epsilon, tolerance]` can change on replay.
+
+The contributor accepts 1–64 blocks with 0–128 rows per side of each block. Each block needs at
+least one row on either side and has at most 16,384 pair slots. Pair evaluation uses 8×8 tiles.
+A sole two-sided block with at most 64 rows per side uses the dense solve and publication path of
+[`GPUSplatTransportMorph`](#gpusplattransportmorph). The sweep budget is 0–256 per block and defaults
+to 64. The total contributor graph is capped at 32,768 commands, so some combinations of blocks and
+sweeps exceed the budget. Device storage and dispatch limits also apply.
+
+Give each pair column `sum(sourceCount * destinationCount)` rows. A block starts after the pair
+slots of all preceding blocks. Its local pair index is
+`localSourceRow * destinationCount + localDestinationRow`. Columns may be zero-length end-of-buffer
+views if there are no pair slots. For positive published mass, `sourceRows` and `destinationRows`
+name scene-relative input rows. Each published pair interpolates its centre and covariance along
+the Gaussian Wasserstein geodesic and interpolates RGBA in the input encoding. Pass `validity` as
+the mask of a downstream splat stage.
+`barycentricPositions` holds one conditional destination centre per source row, with NaN components
+where the row has no published transport.
+
+Each eligible row has equal weight within its scene. The source and destination shares of a block
+are their fractions of the eligible scene totals. A side with no eligible rows has share zero.
+The contributor fits uniform local marginals and scales the block's plan by the smaller of the
+two scene shares. Each side's unmatched mass is its share minus the published coupling budget.
+Malformed live settings or unresolved pair geometry suppress a block's plan and leave its full
+shares unmatched. Pair opacity contributions scale with the matched portion of the endpoint
+row's mass, and rendered alpha depends on compositing. Float32 rounding and subnormal mass
+suppression can shift published marginals. Subnormal weighted coordinate terms can flush to zero.
+
+Positions must be finite and within ±1e6. Scales must be in [1e-6, 1e6] with a within-splat scale
+ratio at most 64. Squared Bures–Wasserstein cost divided by `epsilon` must be at most 1024 for each
+eligible pair. Valid live settings use `t` in [0, 1], `epsilon` in [1e-20, float32 maximum] in squared
+scene units and `tolerance` in [1e-6, 1].
+
+Allocate one row per block in every column of `output.blockDiagnostics`. The float32 columns
+hold `sourceMass`, `destinationMass`, `matchedMass`, `sourceUnmatchedMass`,
+`destinationUnmatchedMass` and `maximumMarginalError`. Marginal error is measured in normalized
+block probabilities before scene weighting. The uint32 columns hold `iterationCount`, `converged`,
+`iterationLimitReached`, `invalidCount`, `unresolvedCount`, `complete` and `approximation`. With a
+zero sweep budget a solvable block publishes the independent coupling and sets
+`iterationLimitReached`. A block that exhausts its budget keeps its last plan. A known empty
+coupling with valid parameters converges in zero sweeps with zero marginal error under the tiled
+path. The dense single-block path retains its empty-population behavior and reports NaN error
+without a plan. `complete` requires convergence and zero invalid rows and unresolved pairs, and
+permits known unmatched mass. `approximation` marks publication of a positive-budget entropic plan.
+
+```ts
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSplatBlockedTransportMorph,
+  getGPUSplatTransportMorphParameterValues,
+  type GPUSplatBlockedTransportMorphOutput,
+  type GPUSplatScene
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUCommandGraph;
+declare const source: GPUSplatScene;
+declare const destination: GPUSplatScene;
+declare const output: GPUSplatBlockedTransportMorphOutput;
+
+// The scenes have 12 and 15 rows. Allocate 96 pair slots and four diagnostic rows.
+const blocks = [
+  {sourceCount: 9, destinationCount: 10},
+  {sourceCount: 2, destinationCount: 3},
+  {sourceCount: 1, destinationCount: 0},
+  {sourceCount: 0, destinationCount: 2}
+];
+const values = getGPUSplatTransportMorphParameterValues({t: 0.5, epsilon: 2.5});
+const settings = new GPUParameterBuffer(graph.device, {
+  id: 'blocked-morph-settings', format: 'float32', length: values.length, values
+});
+graph.add(new GPUSplatBlockedTransportMorph({
+  source, destination, blocks, search: 'exhaustive', parameters: settings.importToGraph(graph), output
+}));
+```
+
+{/* lens:GPUSplatBlockedTransportMorph */}
+
+{/* parameters: GPUSplatBlockedTransportMorph generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUSplatBlockedTransportMorph` parameters
+
+Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatBlockedTransportMorph`.
+
+- Packer: `getGPUSplatTransportMorphParameterValues(settings?)`, writes `GPU_SPLAT_TRANSPORT_MORPH_PARAMETER_LENGTH` (3) `float32` values.
+  - Input port: `parameters`.
+
+Parameter-buffer settings packed by `getGPUSplatTransportMorphParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `t` (optional) | `number` | Interpolation fraction in [0, 1]. Default 0.5. |
+| `epsilon` (optional) | `number` | Positive entropy strength in squared scene units. Default 1. |
+| `tolerance` (optional) | `number` | Maximum absolute probability error in either marginal. Default 1e-5. |
+
+{/* /parameters */}
+
 ## Gaussian analysis
 
 ### Population of downstream statistics
@@ -3702,6 +4511,53 @@ based on the sum of their radii.
 
 The contact criterion follows [Gilitschenski and Hanebeck](https://tisl.utm.utoronto.ca/publication/201207-fusion-kalman_filter_fault_detection/fusion12-kalman_filter_fault_detection.pdf)
 and is used by [Splat-Nav](https://arxiv.org/abs/2403.02751).
+
+#### Indexed search and nearest source IDs
+
+Choose `search: 'indexed'` when constructing the query to refit a scene BVH on replay
+using the current centres, scales, mask and `sigmaLevel`. The traversal uses the same
+ellipsoid contact test as `search: 'exhaustive'`. It skips a subtree only when its bounds
+certify that every eligible pair is a resolved miss and its scores are strictly above a
+resolved score already found for the pose. The minimum margin is still available when
+all eligible splats are separated. Scene rows retain their input order. Spatially coherent
+row order improves pruning.
+
+Both routes allow up to 262,144 rows per geometry table. The exhaustive route allows up
+to 1,048,576 pairs. The indexed route allows up to 1,048,576 pose/subtree walks
+(`GPU_SPLAT_COLLISION_QUERY_MAXIMUM_INDEX_TASKS`). The tree pads the scene to the next power
+of two and each walk visits at most 63 nodes with up to 32 leaf tests. A nonempty indexed
+batch requires eight storage buffer bindings per shader stage. That check runs before
+scratch is declared, allowing an exhaustive fallback with the same contributor ID when
+the batch fits the exhaustive limits.
+
+Pruning is certified for centre component magnitudes through `2^30` and effective radii
+from `2^-20` through `2^30`, with a largest-to-smallest radius ratio of at most four across
+the pose and subtree, including the scene radius rounding allowance. Dense scenes and
+scenes outside the pruning range can still require the narrow phase for every eligible
+splat. The narrow-phase numerical limits and unresolved diagnostics apply to both routes.
+
+Either route accepts `output.nearestSourceIds`, a caller-owned packed uint32 view with one
+row per pose. The splat with the smallest computed contact score wins before one is
+subtracted to form the margin. Scores below the positive normal float32 range compare as
+zero, and ties choose the lowest scene row. Supply an aligned packed uint32 `sourceIds`
+view with one ID per scene row, or omit it to publish scene row indices. The output is
+`0xffffffff` for zero pose validity or no eligible splat. A matching row can also carry
+that missing ID. For an empty scene, `sourceIds` can be a zero-length view at the end of
+a buffer in the same graph. Use separate buffers for `nearestSourceIds` and `validity`
+when both the scene and the pose batch are nonempty.
+
+{/* lens:GPUSplatCollisionQuery */}
+
+The exhaustive lens tests five poses against two scene spheres at two sigma. The usable
+poses have nearest margins of −1, 0, about 0.0000305 and 1.25. Zero is geometric tangency.
+The slightly separated third pose also counts as contact because its certified margin is
+within the dimensionless tolerance of 0.0001. The fourth pose is closest to scene row one.
+The first pose has two contacts, publishes a count of one and sets overflow. The final pose
+has a zero radius on one axis, so its margin is missing and its validity is zero.
+
+::lens{scenario=splat-analysis.splat-collision-query rung=result caption="Overlap, geometric tangency, tolerance contact, separation and an invalid pose."}
+::lens{scenario=splat-analysis.splat-collision-query rung=formula caption="Nearest signed margin from the ellipsoid contact condition."}
+::lens{scenario=splat-analysis.splat-collision-query rung=graph caption="Pair contact evaluation, per-pose reduction and named status."}
 
 {/* parameters: GPUSplatCollisionQuery generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -4246,6 +5102,109 @@ Parameter-buffer settings packed by `getGPUSplatRaycastParameterValues`:
 
 {/* /parameters */}
 
+### `GPUSplatDepthCamera`
+
+Measure one radial range and acute incidence angle per caller-defined ray in a local Cartesian
+scene. Use the same directions and pixel order as an origin-direction `GPUSplatRaycast`. Its
+`first-surface` mode selects a hit when accumulated opacity reaches the configured threshold.
+Other selected-hit modes also work when their distance and normal describe the same hit. Set the
+raycast segment to the interval that should participate in hit selection. Camera clipping only
+checks the selected hit and the measured range.
+
+```ts
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSplatDepthCamera, GPUSplatRaycast, getGPUSplatDepthCameraParameterValues,
+  type GPUSplatDepthCameraOutput, type GPUSplatDepthCameraRaycast, type GPUSplatRaycastProps
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUCommandGraph;
+declare const rayInputs: Pick<GPUSplatRaycastProps, 'scene' | 'rayGrid' | 'origins'>;
+declare const directions: GraphDataView<'float32x3'>;
+declare const raycast: GPUSplatDepthCameraRaycast;
+declare const output: GPUSplatDepthCameraOutput;
+
+const values = getGPUSplatDepthCameraParameterValues({maximumRange: 50, seed: 42});
+const settings = new GPUParameterBuffer(graph.device, {
+  id: 'camera-settings', format: 'uint32', length: values.length, values
+});
+graph.add(new GPUSplatRaycast({
+  ...rayInputs, directions, hitMode: 'first-surface', tMax: 50, output: raycast
+}));
+graph.add(new GPUSplatDepthCamera({
+  directions, raycast, parameters: settings.importToGraph(graph), output
+}));
+```
+
+| Prop | Contract |
+| --- | --- |
+| `cameraForward` | Optional one-row `float32x3` scene-space direction along camera +Z. Supply with `output.axialDepth`. Ray origins must share the camera origin’s axial coordinate. |
+| `directions`, `raycast` | One packed `float32x3` direction per ray, with the same batch's `hitDistances`, `hitNormals`, `rowStatus` and one-row `status.candidateOverflow`. The adapter reads these buffers without modifying them. |
+| `parameters` | Exactly seven packed `uint32` words. The seed uses its full 32 bits and the other words carry float32 encodings. Rewrite the settings to change clipping or noise between submissions. |
+| `output` | Packed `float32` range and incidence in radians, plus one `uint32` validity word per ray. The two status destinations each contain one `uint32`. Use writable views that do not overlap each other or the inputs. |
+| `spatialContext`, `id` | Optional local planar Cartesian context in native linear units and graph node ID prefix. |
+
+Incidence uses the selected Gaussian's shortest axis. The splat normalizer supports finite, nonzero
+directions and normals, including vectors with both normal and subnormal float32 components. The
+closed range interval lies within approximately `[0.0001, 10,000,000]` in scene units. The far bound
+must exceed the near bound after float32 encoding.
+
+The Gaussian error has standard deviation `rangeSigmaIntercept + rangeSigmaSlope * cleanRange`.
+Dropout probability is `incidenceDropout * (1 - cos(incidenceAngle))`. A positive `rangeResolution`
+rounds to the nearest bin with half ties up. Positive resolution ranges from the float32
+representation of `0.000001` to `10,000,000` scene units. `rangeSigmaIntercept` ranges from zero to
+`10,000,000`. The same device, seed, pixel order and hit data reproduce the measurement. Noise,
+dropout and quantization default to disabled, so accepted clean ranges pass through bit-for-bit.
+
+The optional `output.axialDepth` stores camera-axis Z, computed by multiplying measured radial
+range by the cosine between each ray and camera +Z. For a world-to-camera extrinsic, the forward
+direction is the third row's rotation vector. Axial depth uses its own buffer and writes NaN for
+nonforward or unavailable returns. With camera-consistent rays, this band can feed calibrated
+raster contributors. Use `getGPUSplatPerspectiveCameraCalibration` to pack a splat pinhole as
+integer-centered row-major intrinsics and world-to-camera extrinsics. Use
+`getGPUSplatPerspectiveCameraFromCalibration` for the reverse conversion with zero skew.
+
+Validity is zero and range and incidence are NaN for misses, clipped ranges, rejected vectors,
+truncated rays or simulated dropouts. `status.candidateOverflow` is one when the raycast reports
+any candidate loss. `status.complete` is one when the settings are usable and candidate loss is
+zero. Resolved rays can still yield valid measurements in a batch with candidate loss.
+
+Each batch supports 0 through 2,097,152 rays in single packed views. The measurement and status
+passes use eight and four storage bindings, respectively. The optional axial projection adds a
+four-binding pass. Empty batches run the status pass only.
+The adapter performs no traversal, scratch allocation or readback. `GPUSplatDepthCameraOperation`
+accepts the same inputs by name in a mixed graph and uses `rayCount` to size the measurement columns.
+The terrain camera supplies the single-return measurement equations. Real scanner calibration
+remains open. `GPULidarNoiseModel` supports footprints, grouped returns and intensity when supplied
+with the corresponding clean query inputs.
+
+{/* lens:GPUSplatDepthCamera */}
+
+Computation lens coverage is pending (GN-SENS-01).
+
+{/* parameters: GPUSplatDepthCamera generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUSplatDepthCamera` parameters
+
+Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatDepthCamera`.
+
+- Packer: `getGPUSplatDepthCameraParameterValues(settings?)`, writes `GPU_SPLAT_DEPTH_CAMERA_PARAMETER_LENGTH` (7) `uint32` values.
+
+Parameter-buffer settings packed by `getGPUSplatDepthCameraParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `minimumRange` (optional) | `number` | Inclusive near range. Defaults to approximately 0.0001. |
+| `maximumRange` (optional) | `number` | Inclusive far range. Defaults to 10,000,000 and must exceed minimumRange. |
+| `rangeSigmaIntercept` (optional) | `number` | Gaussian range standard deviation at range zero. Defaults to zero. |
+| `rangeSigmaSlope` (optional) | `number` | Standard deviation added per unit of clean range, in [0, 1]. Defaults to zero. |
+| `rangeResolution` (optional) | `number` | Round to the nearest multiple with half ties up. Zero disables rounding and is the default. |
+| `incidenceDropout` (optional) | `number` | Dropout probability at grazing incidence, in [0, 1]. Defaults to zero. |
+| `seed` (optional) | `number` | Full uint32 Philox seed. Defaults to zero. |
+
+{/* /parameters */}
+
 ### `GPUSplatSimulateLiDAR`
 
 Sample a Gaussian scene from a synthetic LiDAR pose. Each beam walks the scene's support grid and
@@ -4623,6 +5582,71 @@ node node_modules/vite/bin/vite.js examples/splat/analysis-lab \
 
 Use `?scene=worked&lens=difference&split=0.46&size=161` to compare the three-splat
 calculation with the GPU readback. The lab README lists every lens and its contributors.
+
+### Resident scene-to-scenario
+
+Start the Lab as shown above and open `/resident-scene-scenario/` relative to the Lab server
+root. The report compares stored water and optical-axis camera depth from the same initial
+wet state, with and without rain. Expand **Packed GPU readback** to see the transfer layout
+and per-stage diagnostics.
+
+The graph uses caller-owned views to hand off one splat frame to two digital surface models
+(DSMs), two runoff branches, one virtual depth ray per branch, and an ensemble fold of the
+valid observations. See [`GPUSplatFrame`](#gpusplatframe), [`GPUSplatToDSM`](#gpusplattodsm),
+[`GPUTerrainSurfaceRunoff`](./gpu-terrain/terrain-processing.md#gputerrainsurfacerunoff),
+[`GPUVirtualDepthCamera`](./gpu-terrain/operators.md#gpuvirtualdepthcamera), and
+[`GPUScenarioEnsemble`](./analysis-core/fitting-kernels.md#gpuscenarioensemble).
+
+The scene contains seven synthetic Gaussians in a local metric east/north/up frame. A single
+tile covers a 3 × 2 terrain grid on 1 m centres. One opaque ground splat sits at each grid
+centre. Both DSMs use the same nadir frame. A 0.75-opacity roof crosses the first-surface
+threshold and leaves transmittance 0.25. The compositor caps the ground splat's alpha at
+0.99, so its blending weight is 0.2475 and clears the last-surface selection threshold of
+1/255. Last-surface selection estimates ground where the visible samples provide ground
+support.
+
+The two runoff branches share the ground band and use separate wet-state buffers. Each takes
+one fixed 0.125 s step with closed outer boundaries and no infiltration. The rain branch uses
+an illustrative rate of 0.5 m/s. The observation surface is the ground plus the greater of
+roof rise and water depth. The 2.5D roof affects camera visibility only. Each scenario casts
+one noiseless camera ray with a budget of up to four patches. The fold summarizes valid
+depths using a 2⁻¹² m moment unit, rounding exact half units to even. The two scenarios are
+deterministic. A captured scene and out-of-core tiling remain future work.
+
+The example-local `runResidentSceneScenario(device, options?)` borrows a WebGPU device,
+allocates the buffers, submits the graph once, maps the report, and releases the graph and its
+buffers. Set `pairCapacity` to an integer from 1 through 7 (default 7) to restrict the frame's
+splat–tile pairs. Set `maximumIterations` to an integer from 0 through 4 (default 4) to limit
+traversal per camera ray. Frame candidate loss propagates to the DSM status. The terrain
+handoff mask is cleared on the GPU if either DSM reports candidate loss or lacks a cell, or
+if the frame reports invalid splats. An incomplete or invalid runoff cell produces no
+observation surface. Unresolved camera samples are masked before the fold. A camera can
+complete with a resolved miss, and a fold can complete with zero accepted observations.
+`report.complete` is the host verdict based on the frame and DSM diagnostics, both runoff
+completion flags, both camera completion and acceptance flags, and a completed fold with
+two accepted observations.
+
+#### Host transfer inventory
+
+The terminal graph node copies 62 little-endian 32-bit words into one mappable `COPY_DST`
+buffer. The single `readAsync` maps the 248-byte span after the analysis submission.
+`report.transfer.words` lists the name, byte offset, and format of each word in copy order.
+Browser error scopes provide separate validation diagnostics.
+
+| Source | Words | Float32 fields | Uint32 fields |
+| --- | ---: | --- | --- |
+| Splat frame | 5 | — | `count`, `requiredCount`, `overflow`, `invalidCount`, `precisionCullCount` |
+| Last- and first-surface DSM | 4 total | — | `validCount`, `candidateOverflow` for each surface |
+| Runoff | 13 per scenario | `simulatedTime`, `lastTimeStep`, `massBalance.initialStorage`, `massBalance.rainIn`, `massBalance.infiltrationLoss`, `massBalance.outflow`, `massBalance.stored`, `massBalance.residual` | `complete`, `approximation`, `iterationCount`, `validity`, `cflExceeded` |
+| Virtual camera | 8 per scenario | `depth`, `incidenceAngle` | `validity`, `complete`, `iterationCount`, `converged`, `iterationLimitReached`, `acceptedValidity` |
+| Ensemble comparison | 11 | `minimum`, `maximum`, `mean`, `variance`, `standardDeviation` | `validCount`, `validity`, `iterationCount`, `iterationLimitReached`, `complete`, `approximation` |
+
+Compact counts and convergence indicators reach the host only in the terminal report.
+The graph uses bounded resident views, a fixed runoff step budget, bounded in-kernel camera
+traversal, and a fixed scenario count. This path makes zero intermediate payload reads,
+CPU-dependent compaction reads, or `GPUIterationBatch` convergence reads. The headless specs
+instrument the native submission and map, and use separate test-only transfers to compare
+intermediate buffer words against isolated stages with identical inputs.
 
 ### Depth, normals and dispersion from one frame
 
@@ -5501,7 +6525,8 @@ to camera, grid and query coordinates before packing their float32 views.
   [profiles](#gpusplatelevationprofile) read a status map once per input, so a map shared
   between two inputs is read twice.
 
-This release uses base colour and one resident packed scene. View-dependent colour from
-spherical harmonics, chunked or paged analysis, and lens scenarios are outside the family.
+Measurement accepts resident prepared pages. The individual product sections describe their
+supported scene layouts and colour inputs. Compressed-format decoding and out-of-core
+rendering remain open.
 The website catalog includes 33 splat entries. Recorded graph coverage is a separate deliverable.
 Rendering uses the prepared batches in `@luma.gl/engine/splats`.

@@ -179,7 +179,12 @@ function planSAM2HieraBlock(
   };
 }
 
-export function planSAM2Encoder(model: SAM2ModelShape, grid: SAM2Grid, masks: readonly boolean[]) {
+export function planSAM2Encoder(
+  model: SAM2ModelShape,
+  grid: SAM2Grid,
+  masks: readonly boolean[],
+  embeddingMode: 'image' | 'video' = 'image'
+) {
   const program = new SAM2Program();
   const {image, invalid} = planSAM2ImagePreparation(program, grid, model.imageSize, masks);
   let features = convolveSAM2Image(
@@ -227,7 +232,11 @@ export function planSAM2Encoder(model: SAM2ModelShape, grid: SAM2Grid, masks: re
   const noMemory = program.weight('no_mem_embed', [1, 1, model.channels]);
   program.kernel(
     embedding.name,
-    {coarse: coarse.data, lateral: lateral.data, weights: program.weightTensor(noMemory)},
+    {
+      coarse: coarse.data,
+      lateral: lateral.data,
+      ...(embeddingMode === 'image' && {weights: program.weightTensor(noMemory)})
+    },
     {embedding},
     embedding.length,
     /* wgsl */ `
@@ -235,8 +244,11 @@ export function planSAM2Encoder(model: SAM2ModelShape, grid: SAM2Grid, masks: re
       let channel = index % ${model.channels}u;
       let parent = pixel / ${lateral.side}u / 2u * ${coarse.side}u + pixel % ${lateral.side}u / 2u;
       embedding[embeddingOffset + index] = lateral[lateralOffset + index] +
-        coarse[coarseOffset + parent * ${model.channels}u + channel] +
-        weights[weightsOffset + ${noMemory.offset}u + channel];
+        coarse[coarseOffset + parent * ${model.channels}u + channel]${
+          embeddingMode === 'image'
+            ? ` + weights[weightsOffset + ${noMemory.offset}u + channel]`
+            : ''
+        };
     `
   );
   // Levels zero and one use only their lateral features, then the decoder's trained 1x1 projections.

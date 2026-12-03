@@ -8,9 +8,7 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {GPURasterGaussianBlur} from '@luma.gl/graph/gpu-raster';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
-import {captureGraphCommandNodes} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {
   createFillNode,
@@ -20,15 +18,18 @@ import {
   type WGSLKernelProps
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  createRasterIterationGateNode,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  getRasterIterationCondition,
-  type RasterIterationState
-} from '../cost-distance/raster-relaxation';
+  createIterationGateNode,
+  createIterationResetNode,
+  createIterationState,
+  getIterationCondition,
+  type IterationState
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {getRasterBufferBandNodes} from '../raster-band-utils';
 import {
-  DENSE_BILINEAR_WGSL,
+  createRegistrationPyramidLevel,
+  type RegistrationPyramidLevel
+} from '../similarity-registration/registration-pyramid-nodes';
+import {
   DENSE_CONFIDENCE_WGSL,
   DENSE_FINITE_WGSL,
   DENSE_GRID_WGSL,
@@ -54,8 +55,6 @@ import {
   DENSE_DISPLACEMENT_MAXIMUM_TOLERANCE,
   DENSE_DISPLACEMENT_MOMENT_WORD_COUNT,
   DENSE_DISPLACEMENT_OPERATION,
-  DENSE_DISPLACEMENT_PYRAMID_RADIUS,
-  DENSE_DISPLACEMENT_PYRAMID_SIGMA,
   DENSE_DISPLACEMENT_WORKGROUP_SIZE,
   getDenseDisplacementWindow,
   getGPURasterDenseDisplacementParameterValues,
@@ -63,11 +62,6 @@ import {
   type DenseDisplacementLevel
 } from './dense-displacement-parameters';
 import type {DenseDisplacementConfiguration} from './gpu-raster-dense-displacement';
-
-type RasterLevel = DenseDisplacementLevel & {
-  reference: GPURasterBufferBand<'float32'>;
-  moving: GPURasterBufferBand<'float32'>;
-};
 
 export function createDenseDisplacementNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -114,11 +108,12 @@ export function createDenseDisplacementNodes<Parameters>(
       })
     );
   }
-  const pyramid: RasterLevel[] = [{...finest, reference, moving}];
+  const pyramid: RegistrationPyramidLevel[] = [{...finest, reference, moving}];
   for (const [index, level] of levels.slice(1).entries()) {
-    const result = createCoarseRasterLevel(
+    const result = createRegistrationPyramidLevel(
       graph,
       `${id}-level-${index + 1}`,
+      operation,
       pyramid[index],
       level
     );
@@ -148,7 +143,7 @@ export function createDenseDisplacementNodes<Parameters>(
       : undefined;
   const window = getDenseDisplacementWindow(configuration.radius, configuration.gaussian);
 
-  let previousLevel: {flow: GraphDataView<'float32x2'>; level: RasterLevel} | undefined;
+  let previousLevel: {flow: GraphDataView<'float32x2'>; level: RegistrationPyramidLevel} | undefined;
   for (const [levelIndex, level] of [...pyramid].reverse().entries()) {
     const levelId = `${id}-solve-${levelIndex}`;
     const flow = createTransientView(graph, `${levelId}-flow`, 'float32x2', level.cellCount);
@@ -177,8 +172,8 @@ export function createDenseDisplacementNodes<Parameters>(
       );
     }
 
-    const state = createRasterIterationState(graph, levelId, operation, level.cellCount, id);
-    nodes.push(createRasterIterationResetNode(graph, {id: `${levelId}-reset`, operation, state}));
+    const state = createIterationState(graph, levelId, operation, level.cellCount, id);
+    nodes.push(createIterationResetNode(graph, {id: `${levelId}-reset`, operation, state}));
     for (let iteration = 0; iteration < maximumIterations; iteration++) {
       const iterationId = `${levelId}-warp-${iteration}`;
       if (filtered) {
@@ -226,7 +221,7 @@ export function createDenseDisplacementNodes<Parameters>(
         )
       );
       nodes.push(
-        createRasterIterationGateNode(graph, {
+        createIterationGateNode(graph, {
           id: `${iterationId}-advance`,
           operation,
           state,
@@ -311,7 +306,7 @@ export function createDenseDisplacementNodes<Parameters>(
   function makeKernel(
     resolution: DenseDisplacementLevel,
     props: Omit<WGSLKernelProps<Parameters>, 'operation' | 'invocationCount' | 'workgroupSize'>,
-    state?: RasterIterationState<Parameters>
+    state?: IterationState<Parameters>
   ): GPUCommandNode<Parameters> {
     return createWGSLKernelNode(graph, {
       ...props,
@@ -324,15 +319,15 @@ export function createDenseDisplacementNodes<Parameters>(
         HEIGHT: resolution.height,
         ...props.constants
       },
-      ...(state && getRasterIterationCondition(state, props.id))
+      ...(state && getIterationCondition(state, props.id))
     });
   }
 
   function createMomentNodes(
-    resolution: RasterLevel,
+    resolution: RegistrationPyramidLevel,
     prefix: string,
     flow: GraphDataView<'float32x2'>,
-    state?: RasterIterationState<Parameters>
+    state?: IterationState<Parameters>
   ): GPUCommandNode<Parameters>[] {
     return [
       makeKernel(
@@ -384,86 +379,6 @@ export function createDenseDisplacementNodes<Parameters>(
         state
       )
     ];
-  }
-}
-
-function createCoarseRasterLevel<Parameters>(
-  graph: GPUCommandGraph<Parameters>,
-  id: string,
-  finer: RasterLevel,
-  coarse: DenseDisplacementLevel
-): {level: RasterLevel; nodes: GPUCommandNode<Parameters>[]} {
-  const nodes: GPUCommandNode<Parameters>[] = [];
-  const reference = blurAndAllocateBand('reference');
-  const moving = blurAndAllocateBand('moving');
-  nodes.push(
-    createWGSLKernelNode(graph, {
-      id: `${id}-decimate`,
-      operation: DENSE_DISPLACEMENT_OPERATION,
-      invocationCount: coarse.cellCount,
-      bindings: [
-        binding('reference', reference.blurred),
-        binding('moving', moving.blurred),
-        binding('coarseReference', reference.band.storage.values, 'read_write'),
-        binding('coarseMoving', moving.band.storage.values, 'read_write')
-      ],
-      declarations:
-        DENSE_FINITE_WGSL +
-        DENSE_BILINEAR_WGSL +
-        `
-override WIDTH: u32;
-override HEIGHT: u32;
-override FINER_WIDTH: u32;
-override FINER_HEIGHT: u32;
-
-fn denseImageValue(index: u32, movingBand: bool) -> f32 {
-  if (movingBand) { return moving[movingOffset + index]; }
-  return reference[referenceOffset + index];
-}
-`,
-      constants: {
-        WIDTH: coarse.width,
-        HEIGHT: coarse.height,
-        FINER_WIDTH: finer.width,
-        FINER_HEIGHT: finer.height
-      },
-      body: `let fineSize = vec2<u32>(FINER_WIDTH, FINER_HEIGHT);
-      let coarsePosition = vec2<f32>(f32(index % WIDTH), f32(index / WIDTH));
-      let ratio = vec2<f32>(fineSize) / vec2<f32>(f32(WIDTH), f32(HEIGHT));
-      let finePosition = (coarsePosition + vec2<f32>(0.5)) * ratio - vec2<f32>(0.5);
-      coarseReference[coarseReferenceOffset + index] = sampleDenseImage(finePosition, fineSize, false);
-      coarseMoving[coarseMovingOffset + index] = sampleDenseImage(finePosition, fineSize, true);`
-    })
-  );
-  return {level: {...coarse, reference: reference.band, moving: moving.band}, nodes};
-
-  function blurAndAllocateBand(name: 'reference' | 'moving'): {
-    band: GPURasterBufferBand<'float32'>;
-    blurred: GraphDataView<'float32'>;
-  } {
-    const bandId = `${id}-${name}`;
-    const blurred = createTransientView(graph, `${bandId}-blurred`, 'float32', finer.cellCount);
-    const validity = createTransientView(
-      graph,
-      `${bandId}-blurred-validity`,
-      'uint32',
-      finer.cellCount
-    );
-    const smoothing = new GPURasterGaussianBlur({
-      id: `${bandId}-gaussian`,
-      width: finer.width,
-      height: finer.height,
-      input: finer[name],
-      output: blurred,
-      outputValidity: validity,
-      radius: DENSE_DISPLACEMENT_PYRAMID_RADIUS,
-      sigma: DENSE_DISPLACEMENT_PYRAMID_SIGMA,
-      borderMode: 'reflect',
-      noDataPolicy: 'ignore-renormalize'
-    });
-    nodes.push(...captureGraphCommandNodes(graph, () => smoothing.addToGraph(graph)));
-    const values = createTransientView(graph, `${bandId}-values`, 'float32', coarse.cellCount);
-    return {band: {id: bandId, format: 'float32', storage: {kind: 'buffer', values}}, blurred};
   }
 }
 

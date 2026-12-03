@@ -369,6 +369,17 @@ rejected before returning a decoded record. Writer and reader share the same met
 a valid scenario ID, a parseable `recordedAt` timestamp, a
 nonblank `adapterLabel`, and a string `variant` when supplied. `buildLensTwin` accepts either form.
 
+The `luma.lens-record/1` envelope can store each per-node metrics map as
+`["rows:1", shapes, rows]`. Each shape lists the field names in order. Each row stores its node
+ID, a zero-based shape index, and the field values in that order. `toRecordedLensFile` uses the
+tagged form when it produces shorter JSON. Empty timing maps stay as plain objects.
+`fromRecordedLensFile` restores the node map and also reads older plain maps. Both forms require
+finite, nonnegative `cpuEncodeMs` values for each node measurement.
+
+The codec preserves graph and node IDs, sidecar array order, and the exact words of typed captures.
+The migrated `gpu-terrain.terrain-stream-order` archive is 503,136 bytes including its trailing
+newline, below the 524,288-byte per-record budget.
+
 A twin also prints a verdict chip for each guard that applies to the element: a domain pack returns
 them from `guardsFor({record, element})`, and the same guards run in the live lens. A chip says
 *pass*, *fail* with the reason, or *unknown* with the missing metadata.

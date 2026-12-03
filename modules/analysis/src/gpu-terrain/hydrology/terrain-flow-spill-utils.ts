@@ -2,18 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  getBoundedDispatchLayout,
-  type GPUCommandGraph,
-  type GPUCommandGraphNodeCondition,
-  type GPUCommandNode,
-  type GraphBufferUse
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNodeCondition,
+  GPUCommandNode,
+  GraphBufferUse
 } from '@luma.gl/graph/gpu-core';
 import {
-  createRasterIterationState,
-  RASTER_GATE_INTERVAL,
-  type RasterIterationState
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  ITERATION_GATE_INTERVAL,
+  type IterationState
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {createContributorTransientView} from '../../raster-analysis/cost-distance/raster-grid-utils';
 import {
   createWGSLDispatchGate,
@@ -41,7 +39,7 @@ export function getSpillBitLength(value: number): number {
  */
 export function getSpillRoundCount(length: number): number {
   const doublings = getSpillBitLength(Math.max(length, 2) - 1);
-  return Math.ceil((doublings + 1) / RASTER_GATE_INTERVAL) * RASTER_GATE_INTERVAL;
+  return Math.ceil((doublings + 1) / ITERATION_GATE_INTERVAL) * ITERATION_GATE_INTERVAL;
 }
 
 /** Condition and resource uses that gate one kernel on one slot of a dispatch gate. @internal */
@@ -63,7 +61,7 @@ export function getSpillGateUse<Parameters>(
 /**
  * Creates the state of a gated loop whose rounds contain kernels of several shapes. Slot `i` of the
  * dispatch gate holds `shapes[i]`; `status` has `statusLength` words (at least four, see
- * {@link RasterIterationState}). The loop helpers of `raster-relaxation` gate their rounds on slot 0.
+ * {@link IterationState}). The core loop helpers gate their rounds on slot 0.
  *
  * @internal
  */
@@ -76,16 +74,7 @@ export function createSpillLoopState<Parameters>(
     shapes: readonly SpillGateShape[];
     statusLength?: number;
   }
-): RasterIterationState<Parameters> {
-  if (props.shapes.length === 1 && (props.statusLength ?? 4) === 4) {
-    return createRasterIterationState(
-      graph,
-      props.id,
-      props.operation,
-      props.shapes[0][0],
-      props.contributorId
-    );
-  }
+): IterationState<Parameters> {
   const gate = createWGSLDispatchGate(graph, {
     id: `${props.id}-dispatch`,
     operation: props.operation,
@@ -102,12 +91,6 @@ export function createSpillLoopState<Parameters>(
     ),
     dispatch: gate.view,
     gate,
-    layout: getBoundedDispatchLayout(
-      props.operation,
-      Math.max(props.shapes[0][0], 1),
-      props.shapes[0][1],
-      graph.device.limits.maxComputeWorkgroupsPerDimension
-    ),
     invocationCount: props.shapes[0][0]
   };
 }
@@ -126,7 +109,7 @@ export function createSpillResetNode<Parameters>(
   props: {
     id: string;
     operation: string;
-    state: RasterIterationState<Parameters>;
+    state: IterationState<Parameters>;
     statusLength?: number;
     enabledBindings: readonly WGSLKernelBinding[];
     enabledExpression: string;

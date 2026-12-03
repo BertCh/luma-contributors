@@ -38,6 +38,7 @@ import {createProbabilisticGeometryNodes} from './probabilistic-geometry-nodes';
 import {
   DEFAULT_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT,
   MAXIMUM_PROBABILISTIC_GEOMETRY_COPIED_ROWS,
+  MAXIMUM_PROBABILISTIC_GEOMETRY_COVARIANCE_FACTORS,
   MAXIMUM_PROBABILISTIC_GEOMETRY_DRAW_COUNT,
   MAXIMUM_PROBABILISTIC_GEOMETRY_PAIR_COUNT,
   MAXIMUM_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT,
@@ -56,6 +57,8 @@ const UPSTREAM_POINT_ALIGNMENT = 2 * Float32Array.BYTES_PER_ELEMENT;
 const STATUS_REDUCTION_COMMAND_ALLOWANCE = 4;
 // One validation pass, up to four reduction passes, mask, two expansions and classification.
 const POLYGON_OPERAND_COMMAND_ALLOWANCE = 9;
+// Covariance normals, pair metadata, boundary certification and one additional reduction.
+const VERTEX_UNCERTAINTY_COMMAND_ALLOWANCE = 4;
 
 /** Polygon or multipolygon per point row, in the upstream pairwise point-in-polygon layout. */
 export type GPUProbabilisticGeometryPolygon = {
@@ -68,6 +71,27 @@ export type GPUProbabilisticGeometryPolygon = {
   /** Packed polygon vertices in the same planar coordinates as points. */
   positions: GraphDataView<'float32x2'>;
 };
+
+/** Gaussian errors for the flattened polygon vertex coordinates. */
+export type GPUProbabilisticGeometryVertexUncertainty =
+  | {
+      /** Each vertex coordinate uses an independent normal variate. */
+      kind: 'independent';
+      /** Packed [sigmaX, sigmaY] per position. Zero fixes that coordinate. */
+      standardDeviation: GraphDataView<'float32x2'>;
+    }
+  | {
+      /** Supplies a square root of the joint covariance, including cross-vertex terms. */
+      kind: 'covariance-factor';
+      /** Number of columns of the square root, from 1 to 16. */
+      factorCount: number;
+      /**
+       * Packed [x loading, y loading] at row vertex * factorCount + factor.
+       * A draw multiplies this factor by one normal vector shared across the flattened positions.
+       * Thus the joint covariance is L Lᵀ for L with rows [vertex0.x, vertex0.y, ...].
+       */
+      covarianceFactor: GraphDataView<'float32x2'>;
+    };
 
 type ProbabilisticGeometryLine = {
   lineStarts: GraphDataView<'float32x2'>;
@@ -93,6 +117,8 @@ export type GPUProbabilisticGeometryPredicate =
       polygon: GPUProbabilisticGeometryPolygon;
       /** Tests containment in both operands using the same point draw. */
       intersection?: GPUProbabilisticGeometryPolygon;
+      /** Opts into vertex sampling for a single polygon operand and requires output.drawCounts. */
+      vertexUncertainty?: GPUProbabilisticGeometryVertexUncertainty;
       /** Draws per pair. Defaults to 1024, with an accepted range of 1 to 4096. */
       sampleCount?: number;
       /** Mutable packed uint32 [seed, scenario], typically from a GPUParameterBuffer. */
@@ -105,12 +131,22 @@ export type GPUProbabilisticGeometryOutput = {
   /**
    * Per-pair [lower, upper]. Distance and half-plane repeat the point estimate.
    * Segment buffers report analytic enclosure bounds up to CDF evaluation and f32 rounding. Polygon estimates
-   * report a two-sided 95% Hoeffding sampling interval, or a point interval at zero sigma.
+   * report a two-sided 95% Hoeffding sampling interval, or a point interval when all
+   * contributing uncertainties are zero.
    * Invalid rows hold [NaN, NaN].
    */
   probabilityInterval: GraphDataView<'float32x2'>;
   /** One exactly when the pair has a usable result. */
   validity: GraphDataView<'uint32'>;
+  /**
+   * Required with predicate.vertexUncertainty. Per pair [invalidCount, unresolvedCount,
+   * boundaryCount]. Invalid draws fail input checks. Unresolved draws fail a precision
+   * guard or receive an uncertified classification. `boundaryCount` counts draws with
+   * a certified component-ring contact, including contacts interior to the polygon union.
+   * These contacts count as contained. The categories are disjoint. Any invalid or
+   * unresolved draw withholds the estimate and interval for the pair.
+   */
+  drawCounts?: GraphDataView<'uint32x3'>;
   /** One uint32 row in each destination. */
   status: Required<Pick<GPUBoundedResultStatusPort, 'approximation' | 'unresolvedCount'>>;
 };
@@ -145,9 +181,17 @@ export type GPUProbabilisticGeometryProps = {
  * zero validity and count once in unresolvedCount. approximation marks a nonempty segment or
  * polygon submission, including submissions with exact special-case rows.
  *
- * Compile-time: id, spatial context, predicate kind, presence of a second polygon, sampleCount
- * and view layouts. Per-frame: all view contents, including every point, sigma, radius, geometry
- * offset, polygon vertex and RNG parameter. Outputs beyond the input pair count are untouched.
+ * Optional vertex errors use a Philox stream independent of the point errors. For vertex
+ * sampling, mean coordinates use the same 2^60 limit as points. Nonzero deviations
+ * and absolute covariance loadings must lie in [2^-60, 2^60]. Each moving vertex
+ * component uses the spacing guard with its marginal standard deviation.
+ * Certifying a sampled boundary hit requires a fixed query and an exact vertex or
+ * axis-aligned ring edge whose contact survives the vertex draw's rounding bound.
+ *
+ * Compile-time: id, spatial context, predicate kind, presence of a second polygon,
+ * uncertainty kind and factorCount, sampleCount and view layouts. Per-frame: all view
+ * contents, including the means, uncertainties, geometry offsets and RNG parameters.
+ * Outputs beyond the input pair count are untouched.
  */
 export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
   readonly id: string;
@@ -184,6 +228,7 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
       'probability',
       'probabilityInterval',
       'validity',
+      'drawCounts',
       'status'
     ]);
     validateRequirement(
@@ -298,6 +343,24 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
         readPolygon('polygon', predicate.polygon, sampleCount);
         if (predicate.intersection)
           readPolygon('intersection', predicate.intersection, sampleCount);
+        if (predicate.vertexUncertainty?.kind === 'independent') {
+          const name = 'predicate.vertexUncertainty.standardDeviation';
+          const view = predicate.vertexUncertainty.standardDeviation;
+          validateSinglePackedView(view, ['float32x2'], identity, name);
+          validateViewLength(id, name, view, predicate.polygon.positions.length);
+          inputs[name] = view;
+        } else if (predicate.vertexUncertainty?.kind === 'covariance-factor') {
+          const name = 'predicate.vertexUncertainty.covarianceFactor';
+          const {covarianceFactor, factorCount} = predicate.vertexUncertainty;
+          validateSinglePackedView(covarianceFactor, ['float32x2'], identity, name);
+          validateViewLength(
+            id,
+            name,
+            covarianceFactor,
+            predicate.polygon.positions.length * factorCount
+          );
+          inputs[name] = covarianceFactor;
+        }
         break;
       }
     }
@@ -315,6 +378,27 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
         `${name} must have at least ${pairCount} rows`
       );
       outputs[name] = view;
+    }
+    if (predicate.kind === 'polygon' && predicate.vertexUncertainty) {
+      const name = 'output.drawCounts';
+      validateRequirement(
+        id,
+        output.drawCounts != null,
+        `${name} is required with predicate.vertexUncertainty`
+      );
+      validateSinglePackedView(output.drawCounts, ['uint32x3'], identity, name);
+      validateRequirement(
+        id,
+        output.drawCounts.length >= pairCount,
+        `${name} must have at least ${pairCount} rows`
+      );
+      outputs[name] = output.drawCounts;
+    } else {
+      validateRequirement(
+        id,
+        output.drawCounts === undefined,
+        'output.drawCounts requires predicate.vertexUncertainty'
+      );
     }
     for (const key of STATUS_FIELDS) {
       const name = `output.status.${key}`;
@@ -338,7 +422,9 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
     // Four shared polygon commands create draws, encode votes, reduce them and publish rows.
     const predicateCommands =
       predicate.kind === 'polygon'
-        ? 4 + POLYGON_OPERAND_COMMAND_ALLOWANCE * (predicate.intersection ? 2 : 1)
+        ? 4 +
+          POLYGON_OPERAND_COMMAND_ALLOWANCE * (predicate.intersection ? 2 : 1) +
+          (predicate.vertexUncertainty ? VERTEX_UNCERTAINTY_COMMAND_ALLOWANCE : 0)
         : predicate.kind === 'distance'
           ? 3
           : 1;
@@ -367,11 +453,23 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
       ...Object.values(this.inputs),
       ...Object.values(this.outputs)
     ]);
-    validateGraphChunkBindingRanges(
-      graph,
-      id,
-      pairCount === 0 ? statusViews : {...this.inputs, ...this.outputs}
-    );
+    const boundViews: Record<string, GraphDataView> =
+      pairCount === 0 ? statusViews : {...this.inputs, ...this.outputs};
+    if (
+      pairCount > 0 &&
+      props.predicate.kind === 'polygon' &&
+      props.predicate.vertexUncertainty &&
+      props.predicate.polygon.positions.length === 0
+    ) {
+      // The classifier binds its own placeholder. There is no caller vertex sampling pass.
+      delete boundViews['predicate.polygon.positions'];
+      const uncertaintyView =
+        props.predicate.vertexUncertainty.kind === 'independent'
+          ? 'standardDeviation'
+          : 'covarianceFactor';
+      delete boundViews[`predicate.vertexUncertainty.${uncertaintyView}`];
+    }
+    validateGraphChunkBindingRanges(graph, id, boundViews);
     if (pairCount > 0 && props.predicate.kind === 'polygon') {
       const sampleCount =
         props.predicate.sampleCount ?? DEFAULT_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT;
@@ -387,7 +485,12 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
         drawCount * 8,
         (drawCount + 1) * 4,
         scratchBytes(polygon),
-        intersection ? scratchBytes(intersection) : 0
+        intersection ? scratchBytes(intersection) : 0,
+        props.predicate.vertexUncertainty ? pairCount * 12 : 0,
+        polygon.positions.length > 0 &&
+        props.predicate.vertexUncertainty?.kind === 'covariance-factor'
+          ? sampleCount * props.predicate.vertexUncertainty.factorCount * 4
+          : 0
       );
       validateGPUStorageBindingByteLength(
         graph.device,
@@ -463,12 +566,23 @@ function snapshotPredicate(
       const fields = captureConstructionFields(predicate, [
         'polygon',
         'intersection',
+        'vertexUncertainty',
         'sampleCount',
         'parameters'
       ]);
+      const vertexUncertainty =
+        fields.vertexUncertainty === undefined
+          ? undefined
+          : snapshotVertexUncertainty(id, fields.vertexUncertainty);
+      validateRequirement(
+        id,
+        !vertexUncertainty || fields.intersection === undefined,
+        'predicate.intersection must be omitted with predicate.vertexUncertainty'
+      );
       return Object.freeze({
         ...fields,
         kind,
+        vertexUncertainty,
         polygon: snapshotPolygon(id, 'polygon', fields.polygon),
         intersection:
           fields.intersection === undefined
@@ -477,4 +591,33 @@ function snapshotPredicate(
       });
     }
   }
+}
+
+function snapshotVertexUncertainty(
+  id: string,
+  uncertainty: GPUProbabilisticGeometryVertexUncertainty
+): Readonly<GPUProbabilisticGeometryVertexUncertainty> {
+  validateRequirement(
+    id,
+    uncertainty != null && typeof uncertainty === 'object',
+    'predicate.vertexUncertainty must be an independent or covariance-factor object'
+  );
+  const kind = uncertainty.kind;
+  validateRequirement(
+    id,
+    kind === 'independent' || kind === 'covariance-factor',
+    'predicate.vertexUncertainty.kind must be independent or covariance-factor'
+  );
+  if (kind === 'independent') {
+    return Object.freeze({...captureConstructionFields(uncertainty, ['standardDeviation']), kind});
+  }
+  const fields = captureConstructionFields(uncertainty, ['factorCount', 'covarianceFactor']);
+  validateCapacity(
+    id,
+    'predicate.vertexUncertainty.factorCount',
+    fields.factorCount,
+    1,
+    MAXIMUM_PROBABILISTIC_GEOMETRY_COVARIANCE_FACTORS
+  );
+  return Object.freeze({...fields, kind});
 }

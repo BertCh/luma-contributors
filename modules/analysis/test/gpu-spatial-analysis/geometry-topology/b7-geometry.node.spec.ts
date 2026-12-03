@@ -58,7 +58,11 @@ function runRingFixture(createFixture: CreateGeometryFixture) {
     // These outputs are independent of area and winding. The CPU executor
     // cannot synchronize the cooperative area kernel.
     const nodes = fixture.nodes.filter(
-      node => !node.id.endsWith('-ring-stats') && !node.id.endsWith('-ring-orientation')
+      node =>
+        !node.id.endsWith('-ring-stats') &&
+        !node.id.endsWith('-arm-wide-area') &&
+        !node.id.endsWith('-ring-wide-area') &&
+        !node.id.endsWith('-ring-orientation')
     );
     return {...fixture, nodes};
   });
@@ -215,7 +219,7 @@ it.each([
   runFixture((graph, allocate) => createRingBucketCase(graph, allocate, distant));
 });
 
-it('ring assembly reports overflow on the rectangle spanning opposite float32 extremes', () => {
+it('ring assembly closes the rectangle spanning opposite float32 extremes', () => {
   expect(round(2 ** 127 - -(2 ** 127))).toBe(Infinity);
   runRingFixture(createRingExtentCase);
 });

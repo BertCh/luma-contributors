@@ -25,3 +25,32 @@ export type {
 } from './optical-flow-parameters';
 export {GPURasterOpticalFlowOperation} from './gpu-raster-optical-flow-operation';
 export type {RasterOpticalFlowOperationProps} from './gpu-raster-optical-flow-operation';
+
+export {
+  getGPURasterSceneFlowParameterValues,
+  GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH,
+  GPURasterSceneFlow,
+  GPURasterSceneFlowOperation,
+  MAXIMUM_RASTER_SCENE_FLOW_AXIS,
+  MAXIMUM_RASTER_SCENE_FLOW_PIXELS
+} from './scene-flow/index';
+export type {
+  GPURasterSceneFlowOutput,
+  GPURasterSceneFlowParameters,
+  GPURasterSceneFlowProps,
+  RasterSceneFlowOperationProps
+} from './scene-flow/index';
+export {
+  GPURasterMaskWarp,
+  GPURasterMaskWarpOperation,
+  MAXIMUM_RASTER_MASK_WARP_AXIS,
+  MAXIMUM_RASTER_MASK_WARP_PIXELS,
+  RASTER_MASK_WARP_COVERAGE
+} from './mask-warp/index';
+export type {
+  GPURasterMaskWarpOutput,
+  GPURasterMaskWarpProps,
+  RasterMaskWarpFormat,
+  RasterMaskWarpOperationProps,
+  RasterMaskWarpSampling
+} from './mask-warp/index';

@@ -16,12 +16,12 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GET_QUIET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
-  createRasterIterationState,
-  createRasterIterationResetNode,
-  createRasterIterationGateNode,
-  createRasterIterationFinalizeNode,
-  getRasterIterationCondition
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  createIterationState,
+  createIterationResetNode,
+  createIterationGateNode,
+  createIterationFinalizeNode,
+  getIterationCondition
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {getTerrainFlowTracingWGSL} from './terrain-flow-tracing';
 import {
   GPU_TERRAIN_DRAINAGE_UNRESOLVED,
@@ -76,7 +76,7 @@ export function createTerrainFractionalHANDNodes<Parameters>(
     'uint32',
     cellCount * TERRAIN_HAND_STATE_WORDS
   );
-  const iteration = createRasterIterationState(graph, `${id}-average`, OPERATION, cellCount);
+  const iteration = createIterationState(graph, `${id}-average`, OPERATION, cellCount);
   const declarations = `${getTerrainFlowTracingWGSL(grid.width, grid.height)}
 ${GET_QUIET_NAN_WGSL}
 ${IS_FINITE_VALUE_WGSL}
@@ -153,7 +153,7 @@ current[base] = state;
 current[base + 1u] = bitcast<u32>(value);
 current[base + 2u] = drainage;`
     }),
-    createRasterIterationResetNode(graph, {
+    createIterationResetNode(graph, {
       id: `${id}-average-reset`,
       operation: OPERATION,
       state: iteration
@@ -161,7 +161,7 @@ current[base + 2u] = drainage;`
   ];
   for (let round = 0; round < maximumIterations; round++) {
     const nodeId = `${id}-average-round-${round}`;
-    const gated = getRasterIterationCondition(iteration, nodeId);
+    const gated = getIterationCondition(iteration, nodeId);
     nodes.push(
       createWGSLKernelNode(graph, {
         id: nodeId,
@@ -227,7 +227,7 @@ next[nextBase + 2u] = drainage;`
         operation: OPERATION,
         variant: 'fractional-hand-copy',
         invocationCount: cellCount,
-        ...getRasterIterationCondition(iteration, `${nodeId}-copy`),
+        ...getIterationCondition(iteration, `${nodeId}-copy`),
         bindings: [
           {...nextBinding, access: 'read'},
           {...currentBinding, access: 'read_write'}
@@ -236,7 +236,7 @@ next[nextBase + 2u] = drainage;`
   current[currentOffset + index * ${TERRAIN_HAND_STATE_WORDS}u + word] = next[nextOffset + index * ${TERRAIN_HAND_STATE_WORDS}u + word];
 }`
       }),
-      createRasterIterationGateNode(graph, {
+      createIterationGateNode(graph, {
         id: `${id}-average-gate-${round}`,
         operation: OPERATION,
         state: iteration,
@@ -282,7 +282,7 @@ ${output.drainageCells ? 'drainage[drainageOffset + index] = current[base + 2u];
     output.status?.iterationCount
   ) {
     nodes.push(
-      createRasterIterationFinalizeNode(graph, {
+      createIterationFinalizeNode(graph, {
         id: `${id}-average-finalize`,
         operation: OPERATION,
         state: iteration,

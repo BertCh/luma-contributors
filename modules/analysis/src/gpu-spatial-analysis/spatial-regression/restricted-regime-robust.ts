@@ -55,8 +55,12 @@ type RestrictedRegimeKernel = Omit<GPUSpatialWeights, 'status'> & {
   status?: RestrictedRegimeKernelStatus<GraphDataView<'uint32'>>;
 };
 
-/** @internal Reject unknown status fields before snapshotting the supported values. */
-export function validateRestrictedRegimeKernelStatusKeys(id: string, status: object): void {
+/** @internal Check declared keys before and after capture. Probe the retired name only once. */
+export function validateRestrictedRegimeKernelStatusKeys(
+  id: string,
+  status: object,
+  probeRetiredName = false
+): void {
   const acceptedKeys: readonly string[] = RESTRICTED_REGIME_KERNEL_STATUS_KEYS;
   const validateKey = (key: string) =>
     validateRequirement(
@@ -65,7 +69,7 @@ export function validateRestrictedRegimeKernelStatusKeys(id: string, status: obj
       `robust.kernelWeights.status.${key} is unrecognized; accepted keys are ${acceptedKeys.join(', ')}`
     );
   // A proxy can return the retired field without reporting it during enumeration.
-  if ((status as {iterationLimit?: unknown}).iterationLimit !== undefined)
+  if (probeRetiredName && (status as {iterationLimit?: unknown}).iterationLimit !== undefined)
     validateKey('iterationLimit');
   for (
     let record: object | null = status;

@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-const panelSpectrumRepetitions = new WeakMap<object, number>();
+import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 
-/** Private composition metadata; never a public contributor prop. */
-export function withPanelErrorSpectrum<Props extends object>(
+const panelErrorContexts = new WeakMap<
+  object,
+  {repetitions: number; profileResiduals?: GraphDataView<'float32'>}
+>();
+
+/** Private composition metadata for the nested spatial-error fit. */
+export function withPanelErrorContext<Props extends object>(
   props: Props,
-  repetitions: number
+  repetitions: number,
+  profileResiduals?: GraphDataView<'float32'>
 ): Props {
-  panelSpectrumRepetitions.set(props, repetitions);
+  panelErrorContexts.set(props, {repetitions, profileResiduals});
   return props;
 }
 
 /** Read composition metadata before the constructor snapshots its public props. */
-export function getPanelErrorSpectrumRepetitions(props: object): number {
-  return panelSpectrumRepetitions.get(props) ?? 1;
+export function getPanelErrorContext(props: object) {
+  return panelErrorContexts.get(props);
 }

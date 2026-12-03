@@ -193,7 +193,7 @@ export function Page({topic, models}: TopicPageProps) {
           Most operators combine several blocks. Rows of uneven length, such as neighbour lists, are
           split evenly over invocations with a merge-path loop built on a scan.
         </Prose>
-        <Figure caption="Records counts the recorded runs whose graph contains the block's kernels, recognised by the node ids luma.gl gives them. Source files counts library files that construct the class or import the loop.">
+        <Figure caption="Primitive counts use recorded operation names. Merge-path counts use retained WGSL. One primitive can produce several compute nodes, and each classified node counts once. Missing evidence leaves totals open. The source column counts files that construct the class or import the loop.">
           <BlocksTable />
         </Figure>
       </Section>

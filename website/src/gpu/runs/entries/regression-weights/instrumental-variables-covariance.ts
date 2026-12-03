@@ -15,7 +15,7 @@ import {
 import {defineOperationRun} from '../../define-run';
 import type {RunGlyph} from '../../interaction';
 import {createKnnWeights} from '../../inputs';
-import {createChartAxes, getChartRectangle} from '../../text';
+import {createChartAxes, getChartRectangle, mergeText} from '../../text/index';
 import {parameters} from './instrumental-variables-covariance.parameters';
 import {
   createRegressionInputs,
@@ -160,14 +160,16 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({inputs, outputs, world}) => {
+  draw: ({inputs, outputs, world, theme}) => {
+    const barColor = theme.categories[0];
+    const rectangle = getChartRectangle(world, CHART_RECTANGLE);
     const axes = createChartAxes({
-      rectangle: getChartRectangle(world, CHART_RECTANGLE),
+      rectangle,
       x: {categories: ['int', 'x1', 'x2']},
       y: {
         range: [0, STANDARD_ERROR_LIMIT],
         ticks: [0.4, 0.8],
-        title: 'standard error (dot: OLS)'
+        title: 'Std. error'
       }
     });
     return [
@@ -177,7 +179,7 @@ export default defineOperationRun({
         layer: 'chart',
         kind: 'bars',
         values: outputs.robustStandardErrors,
-        color: [0.55, 0.65, 0.95, 0.9],
+        color: [...barColor, 0.9],
         // Fixed range: the methods differ in scale, which an automatic range would hide.
         range: [0, STANDARD_ERROR_LIMIT],
         rectangle: CHART_RECTANGLE
@@ -189,11 +191,24 @@ export default defineOperationRun({
         xValues: outputs.slots,
         xRange: [0, 1],
         range: [0, STANDARD_ERROR_LIMIT],
-        color: [1, 1, 1, 0.95],
+        color: [...theme.ink, 0.95],
         radius: 5,
         rectangle: CHART_RECTANGLE
       },
-      {layer: 'text', ...axes}
+      {
+        layer: 'text',
+        ...mergeText(axes, {
+          labels: [
+            {
+              text: 'IV bar / OLS dot',
+              at: [rectangle[0], rectangle[3]],
+              anchor: 'top-left',
+              offset: [1, -3],
+              glyphColors: [barColor, barColor]
+            }
+          ]
+        })
+      }
     ];
   }
 });

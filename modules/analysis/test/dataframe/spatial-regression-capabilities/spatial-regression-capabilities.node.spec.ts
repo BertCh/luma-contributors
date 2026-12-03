@@ -120,7 +120,7 @@ it('checks prediction formats, shapes, work caps, model-specific options and sta
         'spatialContext.sphereRadius'
       );
     }
-    reject({model: {...model, kind: 'gtwr' as 'gwr'}}, 'model.kind must be gwr or mgwr');
+    reject({model: {...model, kind: 'unknown' as 'gwr'}}, 'model.kind must be gwr, mgwr or gtwr');
     reject({predictors: view('float32', 3)}, 'predictors must have 4 rows');
     reject(
       {positions: view('float32', 4) as unknown as GraphDataView<'float32x2'>},

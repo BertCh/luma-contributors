@@ -10,6 +10,7 @@ export {
 } from './gpu-segregation-change';
 export type {
   GPUSegregationChangeOutput,
+  GPUSegregationChangePersonAllocationOutput,
   GPUSegregationChangeProps,
   GPUSegregationChangeRandomization,
   GPUSegregationChangeRandomizationOutput

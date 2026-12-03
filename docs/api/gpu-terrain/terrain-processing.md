@@ -16,6 +16,8 @@ A path of at most `S = maximumSteps` D8 steps cannot leave its Chebyshev radius-
 
 ## Branching consumers
 
+For pre-routed transport supplied as caller-owned pages, use [`TerrainPagedBranchingFlow`](#terrainpagedbranchingflow).
+
 `GPUTerrainFlowFractions` materializes the existing D-infinity, Freeman MFD and Quinn MFD routing code from the same surface, parameters and D8 fallback directions as `GPUTerrainFlow`. A valid cell whose direction is unresolved keeps NaN fractions: its receiver is unknown, so everything downstream of it stays unresolved. A cell without data (NaN elevation) has a zero row: it donates nothing, as in the accumulation of `GPUTerrainFlow`, so a coastline or a mask does not block the cells around it. The zero row does not by itself make the no-data cell invalid in a consumer: give `GPUTerrainBranchingFlow` the same `validity` view (or NaN `values`), and give `GPUTerrainTiledFlow` the `flowDirections` of `GPUTerrainFlow`. It also supplies row-dependent ground edge lengths, in the units of the `parameters` cell size (ground meters under `cellSizeMode`). An optional `validity` view (uint32, nonzero valid) marks `elevation` NaN where zero.
 
 `GPUTerrainBranchingFlow` consumes materialized eight-neighbor fractions, east first clockwise, matching D8 direction order. Its inputs can represent existing D-infinity/MFD routing. Fractions are not silently renormalized: each positive row must sum to one within `1e-5`; a zero row is a terminal. Positive fractions leaving the supplied domain are invalid.
@@ -193,6 +195,8 @@ The three aggregate destinations are caller-owned packed one-row `uint32` views,
 
 With `execution: 'resident'` or branching routing, exchange and solver scratch use approximately 60 bytes per global cell plus small loop-control buffers, independent of halo size, in addition to caller-owned tile inputs and outputs. The largest mandatory single binding is the eight-fraction array at 32 bytes per cell, including resident D8 mode. Graph construction rejects bindings exceeding device limits. This is an explicit resident full-domain strategy; it is not out-of-core hydrology. The default/explicit sweep budget is the same as `GPUTerrainBranchingFlow`.
 
+Use [`TerrainPagedBranchingFlow`](#terrainpagedbranchingflow) for bounded branching transport over host pages.
+
 For preprocessing, compose `GPUTerrainFlow` once over the complete resident elevation domain with explicit `fillDepressions` and/or `resolveFlats`. Pass its directions and streams to tiled consumers; for branching, materialize `GPUTerrainFlowFractions` from its **filled** surface and matching parameters. Tile input views can borrow those whole-domain buffers with `column: 0`, `row: 0`, whole-domain width/height and disjoint owned rectangles. This performs no CPU readback, rerouting, or tile-edge filling. The integration test exercises a depression and flat spanning the ownership seam for D8 and Freeman MFD, and compares every owned accumulation with the existing whole-domain operator. Independently preprocessing each tile is not equivalent and is not the provided strategy.
 
 ## `TerrainPagedDepressionFill`
@@ -233,6 +237,116 @@ GPU publication failures reject the run. A sink that needs atomic publication ca
 commit them after `complete` is one.
 
 {/* lens:TerrainPagedDepressionFill */}
+
+## `TerrainPagedD8Accumulation`
+
+Import `TerrainPagedD8Accumulation` from `@luma-contributors/analysis/gpu-terrain`. Call
+`await new TerrainPagedD8Accumulation({grid, tileSize, readTile, output: {writeTile}}).run()`
+to count contributing cells on a pre-routed D8 raster through host callbacks.
+
+The pager visits clipped owned tiles in raster row order. Each callback receives a
+`TerrainDepressionTile` with `{column, row, width, height}` in full-grid pixel coordinates.
+Pack rows with the clipped tile `width` as the stride, in the row order of `grid.affine`.
+Serve the same source snapshot on both passes of a run. `readTile` supplies a `Uint32Array` of
+ESRI D8 direction words, with `0` for a terminal and `0xffffffff` for no-data. A terminal can be
+a physical outlet or an interior pit.
+Use the resident flow cell classifications if you need to distinguish them. Every nonterminal
+must point to a valid D8 neighbor within the grid, and the routes must be acyclic. Invalid codes,
+invalid receivers and cycles reject the run.
+
+The first pass tallies each tile's contributions and records how each incoming edge connects to
+a later exit. The host resolves the resulting boundary dependencies in topological order. The
+second pass applies the resolved incoming counts along local edges and sends each owned page to
+the sink. This counts each valid cell once along its downstream path, even when the path returns
+to a tile. The pager retains tile-local cell arrays and perimeter-sized host state. The grid
+supports up to 4,294,967,295 cells and 1,048,576 summed tile perimeter positions. Each perimeter
+cell has at most one transfer.
+
+`writeTile` receives independently owned arrays. Each valid cell has `validity = 1` and an exact
+`Uint32Array` `cellCount` that includes itself. `Float32Array` `accumulation` rounds that count
+once. No-data cells have zero `cellCount`, zero `validity`, and the float32 NaN word `0xffffffff`.
+The words match the resident `GPUTerrainFlow` D8 Euler tour in unweighted `'cells'` mode, which
+requires `8 * grid.width * grid.height <= maxStorageBufferBindingSize` on the resident device.
+If the tour arrays exceed that limit, the resident float32 pull path rounds each addition and
+can produce different words above 16,777,216 contributing cells. In the two-seam case with two
+single-donor cells after a basin of that size, the second downstream cell has an exact count of
+16,777,218. The pager publishes `0x4b800001` and the float32 pull arithmetic yields `0x4b800000`.
+
+Each pager accepts one active run. `run()` returns `{complete: 1, invalidCount}` after every
+sink write finishes, counting each no-data cell once. A source, routing or sink failure rejects
+the run. Earlier pages may have reached the sink. For atomic publication, stage writes and
+commit after a successful run.
+
+{/* lens:TerrainPagedD8Accumulation */}
+
+### `TerrainPagedD8Accumulation` parameters
+
+| Field | Type | Description |
+|---|---|---|
+| `id` (optional) | `string` | Identifier for diagnostics. Defaults to `terrain-paged-d8-accumulation`. |
+| `grid` | `GPURasterMetadata` | Full routed raster grid and affine. |
+| `tileSize` (optional) | `number` | Tile side from 1 to 1,024 cells. Defaults to 256. Right and bottom edges are clipped. |
+| `readTile` | `TerrainPagedD8AccumulationProps['readTile']` | Returns packed `flowDirections` synchronously or through a promise. |
+| `output` | `TerrainPagedD8AccumulationOutput` | Supplies `writeTile` for packed `cellCount`, `accumulation` and `validity`. The sink may return a promise. |
+
+## `TerrainPagedBranchingFlow`
+
+Import `TerrainPagedBranchingFlow` from `@luma-contributors/analysis/gpu-terrain` and call
+`await pager.run()` to accumulate pre-routed branching transport over caller-owned pages.
+A donor can split its flow across several tiles. Its branches can rejoin or re-enter a tile.
+
+Supply the full affine raster `grid`, a WebGPU `device`, `readTile` and `output.writeTile`.
+Both callbacks receive a `TerrainDepressionTile` with `{column, row, width, height}` in global
+pixel coordinates. Pages are visited in raster row order, clipped on the right and bottom edges,
+and packed at the clipped width. Serve one stable source snapshot throughout each run. A page
+contains eight `Float32Array` routing fractions per cell, east first clockwise, and one finite,
+nonnegative local injection in `values`. An optional `Uint32Array` validity mask uses zero for invalid
+cells. Each routing row must contain only `+0` or `-0` for an outlet or sum to one within
+`1e-5` with finite, nonnegative entries. The empty-row check uses the stored fraction bits,
+so a subnormal-only row is invalid. Positive fractions cannot leave the full raster. Values
+retain the units of the supplied injections.
+
+The pager checks device limits and compiles one reusable padded page graph before reading
+the source. After a preparation read to capture seam routing, each sweep passes the previous
+sweep's finalized donor values and original fractions to the resident pull solver. A sweep
+stops the run when no new cross-tile donor resolves, no valid cell remains unresolved, or
+the budget runs out. Early stops replay the final sweep to publish pages. The budgeted last
+sweep can write directly. Each tile therefore has one preparation read, at most
+`maximumIterations` solve reads, and at most one publication replay. The host retains one
+page and 41 scratch bytes per tile perimeter position. GPU memory is bounded by one padded
+page and the resident solver's command and storage limits.
+
+`tileSize` is 1 to 32 cells per side and defaults to 32. `maximumIterations` is 1 to 1,024
+seam sweeps and defaults to 128. The grid is limited to 4,294,967,295 cells and the sum of
+the tile perimeter counts to 1,048,576 positions.
+
+Each sink call receives `{values, status}` with one accumulated value and one status per owned
+cell. Status 0 marks invalid local input, 1 marks resolved transport, and 2 marks unresolved
+dependencies. Codes 0 and 2 carry NaN values. A positive or malformed facing fraction from
+an invalid donor can leave a valid receiver unresolved.
+
+The return value reports `invalidCount` for code 0 and `unresolvedCount` for code 2.
+`converged` means no cell has code 2. `complete` requires every cell to resolve and every
+write to be acknowledged. `iterationCount` excludes publication replay.
+`iterationLimitReached` means the final budgeted sweep found new seam donors and still left
+unresolved cells. A stalled cycle can leave both `converged` and `iterationLimitReached` at
+zero.
+
+`injectedMass` sums local injection for codes 1 and 2. `outletMass` sums resolved zero-row
+outlets. `boundaryFlux` sums positive cross-page edges from resolved donors to resolved
+receivers. `pendingBoundaryFlux` covers the corresponding edges into invalid or unresolved
+receivers. The two flux totals use float64 products of the original float32 fractions and
+finalized float32 donor values. Runoff contributes at every seam it crosses, so flux totals
+can exceed injection. Float32 arithmetic, subnormal handling and the accepted fraction
+tolerance can affect mass balance. `computeTerrainBranchingFlowOnCPU` with
+`mode: 'transport'` is the monolithic reference.
+
+Grid, device, size, budget and callbacks are captured at construction. The device stays
+caller-owned. Each pager accepts one active run. Source errors, sink errors and missing GPU
+publication evidence reject the run. Earlier writes may already have reached the sink.
+For atomic publication, stage the pages and commit them after `complete` is one.
+
+{/* lens:TerrainPagedBranchingFlow */}
 
 ## Hydrology path classes
 
@@ -317,6 +431,220 @@ uses 16 bytes per cell. Discharge storage uses four bytes per face.
 Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainSurfaceRunoff`.
 
 - Packer: `getGPUTerrainSurfaceRunoffParameterValues(settings, grid, cellSizeMode?)`, writes `GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH` (10) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+  - `cellSizeMode` (`GPURasterCellSizeMode`)
+
+Parameter-buffer settings packed by `getGPUTerrainSurfaceRunoffParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `timeStep` (optional) | `number` | Fixed step or upper bound on an adaptive step, in seconds. Defaults to 1. |
+| `courantFactor` (optional) | `number` | Safety factor for the two-axis CFL bound, in (0, 1]. Defaults to 0.5. |
+| `rainfallRate` (optional) | `number` | Scalar precipitation rate in m/s. Defaults to 0. |
+| `manningRoughness` (optional) | `number` | Scalar Manning coefficient in s/m^(1/3). Defaults to 0.03. Zero disables drag. |
+| `infiltrationRate` (optional) | `number` | Scalar infiltration capacity in m/s. Defaults to 0. |
+| `dryDepth` (optional) | `number` | Depth at or below which a face does not carry flow, in meters. Defaults to 1e-5. |
+
+{/* /parameters */}
+
+## Runoff scenario workspace
+
+Both adapters use a `GPUTerrainRunoffScenarioLevel` for each resolution. Supply an orthogonal
+pixel-area DEM with at most 65,536 cells and a fixed float32 time step in seconds. Declared CRS
+metadata must establish metre units on both Cartesian axes, with one metre per coordinate unit.
+A grid without CRS metadata is treated as a caller-declared local metre grid. Supply one to four
+observations with strictly increasing absolute step counts from 1 to 256. Device storage and
+dispatch limits can reduce the usable grid size. The sum of all declared work must fit the
+shared 32,768 command node budget.
+
+Pack each `parameterTemplate` with `getGPUTerrainSurfaceRunoffParameterValues` for its grid and
+provide a separate writable `parameters` view. The adapter sets the fixed step and scalar rain
+and uses the native grid geometry, friction, infiltration and CFL controls. Pack the common
+rainfall into two float32 words with `getGPUTerrainRunoffForcingParameterValues`. Each path uses a
+single spatially and temporally constant rate in m/s, equal to `rainfallRate + rainfallRateRange × U`
+for the path's counter-based uniform draw `U`. A zero range gives deterministic rainfall. The
+caller supplies the DEM resampling, appropriate active footprints, masks and boundary.
+
+Each observation restarts from dry at time zero. Supply separate caller-owned buffers for
+depth, depth remainder, face discharge, maximum depth, velocity, validity and the native time,
+status and mass balance views at each observation. The adapter resets the four state fields and
+writes the solver result directly into those views. If a late step fails the CFL check, the
+last accepted state and cumulative ledger stay in place. The native local-inertial solver
+targets shallow, subcritical flow and omits advective momentum.
+
+## `createGPUTerrainRunoffCMAESModel`
+
+Import from `@luma-contributors/analysis/gpu-terrain`. Pass
+`createGPUTerrainRunoffCMAESModel(bindScenario, forcingSeed, id)` as `addModelNodes` to
+`GPUEnsembleCMAES` or `GPUEnsembleCMAESBatch`. The binder supplies the scenario level, packed forcing,
+and one observed stored volume in m³ per observation on the graph it receives. The optional uint32
+`forcingSeed` defaults to zero. The optional `id` names the model's nodes and scratch. Score buffer
+IDs and slice byte offsets distinguish disjoint score slices, including batches that use the
+default model namespace. Give batches on a shared graph distinct batch IDs and independent workspaces.
+
+Each candidate's one parameter multiplies the same rainfall draw. Every candidate and generation
+uses the same forcing key. Keep workspace inputs, forcing and observations fixed throughout
+the search so incumbent and target scores use the same scenario. Scores are mean squared volume
+errors in m⁶. A negative or nonfinite multiplier, an unusable observation or a failed forward run
+publishes a nonfinite score. The workspace retains the native state and ledger of the final candidate
+at each observation. Set `maximumModelCommandNodes` to cover one parameter pass per candidate plus
+each observation's reset, forward solve and score update. The hosted optimizer uses one population
+score readback per generation.
+
+Computation lens coverage is pending (GN-DIFF-02).
+
+## `GPUTerrainRunoffMultilevelMonteCarlo`
+
+Import from `@luma-contributors/analysis/gpu-terrain` and add the producer with `graph.add`.
+Supply two levels on a common CRS and outer footprint, with the same boundary and an integer
+refinement factor of at least two in both axes. Affine origins must match exactly. Scaled affine
+coefficients may differ by twice binary64 epsilon times their larger magnitude. At both levels
+each observation's absolute step count times the float32 time step must give exactly the same
+physical time. The adapter checks band ownership and device limits for both levels before
+declaring runoff paths.
+
+The scalar response is the native stored volume in m³ at the last observation. Both levels of a
+pair share the Philox key `(seed, scenarioOffset + 2 × term + phase, path, 0, 0)`. The multilevel
+route estimates the coarse mean plus the mean fine-minus-coarse correction. The two-fidelity
+control variate needs the caller-supplied exact coarse mean. Set `pilotSampleCount` and
+`maximumSampleCount` independently from 2 to 8 paths per term.
+
+Supply a float32 `output.responses` table of `8 × stride` rows, where
+`stride = max(pilotSampleCount, maximumSampleCount)`. A response is written at
+`((scenario & 3) × 2 + level) × stride + path`, with coarse level 0, fine level 1,
+pilot phase 0 and production phase 1. Unused rows are unspecified. Failed paths give nonfinite
+responses and pass through the estimator's validity and invalid-count logic. Each level retains
+the native state and ledger for its last path at every observation.
+
+The estimator uses a prefix of the eager production responses and reports its consumed cost
+in `estimatedCost`. The one-row float32 `eagerForwardCost` counts all attempted forward
+evaluations, including failures and unused paths. With `N = pilotSampleCount + maximumSampleCount`,
+the eager cost is `N × (2 × coarseCost + fineCost)` for multilevel or
+`N × (coarseCost + fineCost)` for control variates. Both use caller-supplied costs per full level
+evaluation, excluding submission overhead. Unusable cost words produce NaN in the eager cost.
+Estimated MSE describes sampling error about the finest supplied model. Pilot noise, path caps
+and float32 moments limit the usable precision and response range.
+
+Use separate buffers for the response table, eager cost and runoff workspaces. Estimator
+publications may share a buffer when the estimator accepts the disjoint aligned ranges.
+
+Computation lens coverage is pending (GN-MF-01).
+
+{/* lens:GPUTerrainRunoffMultilevelMonteCarlo */}
+
+{/* parameters: GPUTerrainRunoffMultilevelMonteCarlo generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTerrainRunoffMultilevelMonteCarlo` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainRunoffMultilevelMonteCarlo`.
+
+- Packer: `getGPUMultilevelMonteCarloParameterValues(options)`, writes the `uint32` parameter view.
+  - Import `getGPUMultilevelMonteCarloParameterValues` from `@luma-contributors/analysis/analysis-core`.
+  - Input port: `parameters`.
+- Packer: `getGPUTerrainRunoffForcingParameterValues(options)`, writes the `float32` parameter view.
+  - Input port: `forcing`.
+
+Parameter-buffer settings packed by `getGPUMultilevelMonteCarloParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `seed` | `number` | - |
+| `scenarioOffset` (optional) | `number` | First scenario address in the shared counter stream. Defaults to zero. |
+| `targetMSE` | `number` | Requested sampling MSE relative to the expectation of the finest supplied model. |
+| `costs` | `readonly number[]` | Positive costs of one forward evaluation, ordered from coarsest to finest. |
+| `coarseMean` (optional) | `number` | Exact expectation of the coarse model. Required for the control-variate method. |
+
+Parameter-buffer settings packed by `getGPUTerrainRunoffForcingParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `rainfallRate` | `number` | Lower endpoint of the spatially uniform rainfall draw, in m/s. |
+| `rainfallRateRange` (optional) | `number` | Width of the uniform rainfall draw, in m/s. Zero makes rainfall deterministic. |
+
+{/* /parameters */}
+
+## GPUTerrainShallowWaterRunoff
+
+Import `GPUTerrainShallowWaterRunoff` from `@luma-contributors/analysis/gpu-terrain` and add it with
+`graph.add(new GPUTerrainShallowWaterRunoff(props))`. Tier B advances the depth-averaged
+shallow-water equations with a bounded MUSCL–Hancock predictor, hydrostatic reconstruction and an
+HLLC flux with a tangential contact. Rainfall, infiltration and Manning drag are applied after
+transport. Infiltration removes at most the locally available water.
+
+Supply an orthogonal raster grid, aligned elevation and the shared runoff parameter buffer.
+Optional aligned `rainfall`, `roughness` and `infiltration` bands use the same validity and scalar
+fallback rules as [Tier A runoff](#gputerrainsurfacerunoff). Grid geometry, bands and graph view
+bindings are fixed at construction. The contents of the parameter buffer and bands can change on
+replay.
+
+Initialize and retain the four persistent Tier A state views and the new packed `float32x2`
+`state.momentum` view. Momentum stores depth times velocity in m²/s, along increasing columns and
+rows. Initialize still water with zero momentum and zero face discharge. Preserve the depth
+remainder and maximum depth across encodings. Supply distinct physical buffers for all writable
+state and output views, disjoint from read-only inputs.
+
+`state.faceDischarge` stores the last accepted volumetric flux in m³/s in the Tier A column-face
+then row-face layout. Momentum is initialized from `state.momentum`. An accepted step overwrites
+all face words. If no step is accepted, the incoming face words are retained and checked for
+finiteness before the checkpoint is certified. A tracer handoff uses the last accepted discharge,
+the matching pre-step depth and the accepted duration for one physical step. A multi-step
+encoding exposes only the final accepted flux.
+
+Closed walls are the default. Masked and nonfinite DEM cells are impermeable. An open outer face
+solves against dry exterior at the local bed and allows only outward water flux. The solver uses
+a piecewise constant float32 bed and omits a common DEM offset. Supply elevations relative to a
+local datum when small relief matters. Geographic and Web Mercator modes use local ground measures
+and omit curvature forces. A face conducts only when at least one hydrostatically cut depth
+exceeds `dryDepth`. Positive cut depths on conducting faces retain their uncut wet-edge velocity.
+A dry cell, active dry cardinal neighbor or inadmissible predictor triggers first-order states
+on all four edges, including the transverse predictor.
+
+Adaptive timing is the default. Each physical step starts from the lesser of the requested
+duration and an accepted-state CFL estimate. The trial CFL check uses the maximum face signal
+speeds on each axis weighted by face width over cell area. A trial also checks nonnegative finite
+depth, usable momentum, finite elapsed time and a finite water ledger. A refused trial is discarded
+before publication and can be retried at half the duration. Fixed timing uses the requested
+duration and stops at the first refusal.
+
+`stepCount` requests 0 to 256 accepted physical steps. `maximumIterations` caps total trials at
+264 and defaults to `stepCount + maximumRetries` when the requested count is positive. A zero-step
+encoding publishes diagnostics and preserves the persistent state. `maximumRetries` permits up to
+eight halvings per physical step in adaptive mode and defaults to eight. Fixed mode allows zero
+retries.
+
+The cell outputs are packed `float32` velocity magnitude in m/s and `uint32` validity. Status
+views are one-row outputs. Each encoding starts a new time and volume ledger and accumulates
+only accepted steps.
+
+| Status | Meaning |
+| --- | --- |
+| `complete`, `converged` | All requested steps were accepted and the checkpoint is usable. |
+| `approximation` | Numerical shallow-water solution. |
+| `iterationCount`, `rejectionCount` | Accepted steps and refused trials. Their sum counts attempts. |
+| `iterationLimitReached`, `retryLimitReached` | Attempt budget reached with a usable state, or adaptive retries exhausted for the final attempted physical step, respectively. |
+| `minimumDurationReached` | Adaptive time selection or an otherwise permitted retry needs a duration below the smallest positive normal float32. The accepted checkpoint is preserved. |
+| `cflExceeded`, `validity` | Terminal CFL refusal and independent accepted-checkpoint validity, respectively. |
+| `simulatedTime`, `lastTimeStep` | Accepted elapsed time and final accepted duration in seconds, both zero if no step was accepted. |
+| `massBalance` | Initial storage, rain, infiltration loss, outflow, final storage and residual in m³. The residual sums cell imbalances before rounding independent domain totals. |
+
+The nominal cell limit is 16,777,216. Device storage and dispatch limits can lower it. Predictor
+scratch uses 64 bytes per cell, trial face scratch uses 20 bytes per face and retained-face
+validation uses 4 bytes per face before reduction scratch.
+
+References include [hydrostatic reconstruction](https://doi.org/10.1137/S1064827503431090),
+[shallow-water HLLC fluxes and balancing](https://gmd.copernicus.org/articles/15/6085/2022/#appendix-a)
+and [analytical shallow-water cases](https://arxiv.org/abs/1110.0288).
+
+{/* lens:GPUTerrainShallowWaterRunoff */}
+
+{/* parameters: GPUTerrainShallowWaterRunoff generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTerrainShallowWaterRunoff` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainShallowWaterRunoff`.
+
+- Packer: `getGPUTerrainSurfaceRunoffParameterValues(settings, grid, cellSizeMode?)`, writes `GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH` (10) `float32` values.
+  - Input port: `parameters`.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
   - `cellSizeMode` (`GPURasterCellSizeMode`)
 
@@ -669,13 +997,13 @@ and one forcing field, either cell-centered `float32x2` velocity in m/s or signe
 The staggered buffer uses the `GPUTerrainSurfaceRunoff` face order and length. The optional
 one-row `flowSteps[].timeStep` view overrides the packed default duration in seconds.
 
-A direct runoff handoff supports one accepted, closed, source-free step with zero starting
-`depthRemainder`. Set rainfall and infiltration to zero and omit their forcing bands. Keep the
-start depth in a separate view because runoff mutates its depth in place. Pass that start depth,
-the matching `state.faceDischarge` and `status.lastTimeStep` to sediment transport. Rain and
-infiltration change donor water volumes before runoff budgets export. Sediment treatment of those
-sources and sinks requires a separate model. The sediment contributor prescribes flow, so a caller
-can schedule a later runoff solve using the new bed.
+For a source-free direct runoff handoff, use one accepted, closed step with zero starting
+`depthRemainder`. Set rain and infiltration to zero and omit their forcing bands. Preserve the
+starting depth in a separate view because runoff updates its state in place. Pass the preserved
+depth, the matching `state.faceDischarge` and `status.lastTimeStep` to sediment transport. The
+caller can schedule a later runoff solve using the resulting bed.
+
+For a handoff with rain or infiltration, use `faceDischarge` and the options below.
 
 For cell area `A`, start depth `h`, suspended thickness `s`, timestep `Δt` and signed face
 discharge `Q`, each face transfers the signed material volume `Δt Q (s/h)_donor`. The two
@@ -713,7 +1041,7 @@ no-data sentinels and band validity are supported on unscaled float32 bands.
 | `complete` | One when all requested steps were accepted with a usable ledger within tolerance. |
 | `cflExceeded` | One when a step exceeded a donor's available water column. |
 | `massBalanceExceeded` | One when the usable material residual exceeds `massTolerance`. |
-| `massBalance` | Initial and stored material, zero outflow, and stored minus initial residual in m³ relative to the bed datum. |
+| `massBalance` | Initial and stored material, boundary outflow (zero), and the closure residual in m³. When any step supplies `waterSources`, also reports rain input, infiltration loss and net bed exchange. |
 
 The float32 ledger outputs are derived from an integer ledger that forms the residual before
 output rounding. A mass-balance excess still publishes the accepted state. Invalid active
@@ -728,6 +1056,55 @@ depth and suspended thickness are bounded to 10⁸ m, velocity components to 10�
 or negative face discharge magnitude to 10¹⁶ m³/s, and usable ground spacing and internal face
 widths to 10⁻⁶–10⁸ m. The package supplies a single-material model with illustrative coefficients
 and no quantitative field calibration.
+
+### Runoff handoff with rainfall or infiltration
+
+Set `flowSteps[].waterSources` on a staggered `faceDischarge` step. Use the same grid, ground
+spacing mode and active cells for runoff and sediment transport. Keep the start `depth` and, if
+supplied, `waterSources.depthRemainder` in views separate from the in-place runoff state. Use
+`state.faceDischarge` and `status.lastTimeStep` from that same closed runoff step as the sediment
+step's `faceDischarge` and `timeStep`. Pass its `status.complete` and `status.iterationCount`
+views in `waterSources.status`. Both words must equal one.
+
+Supply at least one of `waterSources.rainfall` and `waterSources.infiltration` as packed,
+row-major `float32` rates in m/s. Resolve band scales, masks and scalar fallbacks to the
+effective runoff rates before supplying the views. An omitted rate or depth correction means
+zero. With `rainfall`, `rainfallConcentration` optionally supplies equivalent bed volume per
+unit volume of rainwater. Omit the concentration for clean rain.
+
+Use the default `sourceOrder: 'before-advection'` with `GPUTerrainSurfaceRunoff` (Tier A).
+The step mixes in rain, removes a well-mixed share with infiltrated water, then advects the
+remaining suspension using the accepted discharge. Use `sourceOrder: 'after-advection'` with
+`GPUTerrainShallowWaterRunoff` (Tier B). The step advects at the starting donor concentration,
+gathers water and sediment transfers, then applies rain and infiltration to the transported
+mixture. In both orders, infiltration removes at most the available water and local bed
+exchange follows both transport and sources.
+
+For sourced advection, a positive donor depth can export sediment below `dryDepth`, where bed
+exchange capacity is zero. The sum of outgoing face fluxes must fit the donor water column.
+Within the runoff roundoff allowance, a small excess shares donor material proportionally
+among outgoing faces. Near full export, retained suspension follows the remaining donor water,
+including the depth correction. Nonzero discharge across an outer or masked face refuses the
+step. A refused runoff status or sediment trial leaves the last accepted state published.
+
+If any step supplies `waterSources`, provide three additional, distinct one-row `float32`
+destinations under `output.status.massBalance`. All volumes are in m³ of equivalent bed material.
+
+| View | Meaning |
+| --- | --- |
+| `rainIn` | Nonnegative material added by rain over accepted steps. |
+| `infiltrationLoss` | Nonnegative material removed with infiltrated water over accepted steps. For complete drawdown the ledger sums suspension at the start of the source phase and rain material separately. |
+| `bedExchange` | Net bed volume moved to suspension across the encoding. Positive values indicate net erosion and negative values indicate net deposition. |
+
+The residual is `storedMaterial - initialMaterial - rainIn + infiltrationLoss`, formed in the
+integer ledger before rounding to `float32`. It measures closure of the stored float32 bed and
+suspension. Net bed exchange moves material between those stores. Boundary `outflow` is zero.
+
+The sourced route uses up to eight storage bindings per shader stage and a six-word scratch
+record per cell. Supplied depth and mixed suspension thickness are limited to 10⁸ m. With
+positive rain depth and rain concentration, computed rain material thickness below `2^-126 m`
+refuses the step. Positive sediment face transfers below `2^-126 m³` also refuse it. An evaluated
+material-bearing water fraction below `2^-126` refuses the step with `validity = 0`.
 
 {/* lens:GPUTerrainSedimentTransport */}
 
@@ -750,8 +1127,8 @@ Parameter-buffer settings packed by `getGPUTerrainSedimentTransportParameterValu
 | `erosionRate` (optional) | `number` | First-order erosion relaxation rate in s⁻¹. Defaults to 1. |
 | `depositionRate` (optional) | `number` | First-order deposition relaxation rate in s⁻¹. Defaults to 1. |
 | `maximumBedChange` (optional) | `number` | Absolute bed elevation change cap in meters per cell per step. Defaults to 0.01. |
-| `dryDepth` (optional) | `number` | Depth in meters must exceed this threshold to donate sediment. Defaults to 1e-5. |
-| `massTolerance` (optional) | `number` | Absolute tolerance in cubic meters for stored minus initial material. Defaults to 1e-4. |
+| `dryDepth` (optional) | `number` | Depth in meters must exceed this threshold for nonzero capacity or source-free export. Sourced advection uses any positive donor depth with accepted discharge. Defaults to 1e-5. |
+| `massTolerance` (optional) | `number` | Absolute tolerance in cubic meters for the material residual. Defaults to 1e-4. |
 
 {/* /parameters */}
 ## GPUTerrainStreamPowerErosion
@@ -973,9 +1350,9 @@ follow the input affine and row order.
 | `passageCounts` | `uint32` | Launches and cell entries, including re-entries. Dwelling adds no further entries. |
 | `stoppingCounts` | `uint32` | Spheres that stopped in a valid cell after the configured supported quiet interval. |
 | `validity` | `uint32` | One for each usable DEM sample. Missing samples carry NaN floats and zero counts. |
-| `status` | One-row `uint32` views | `complete` and `converged` require valid terminal states for every sphere. `iterationCount` counts analytical step attempts. `iterationLimitReached` flags spheres still active at the budget. `unresolvedCount` includes active and terminal unresolved spheres. `invalidCount` counts detected numeric failures. `approximation` is one. |
+| `status` | One-row `uint32` views | `complete` and `converged` require valid terminal states for every sphere. `iterationCount` counts analytical step attempts. `iterationLimitReached` flags spheres still active at the simulation budget or exhaustion of the optional sweep budget. `unresolvedCount` includes active and terminal unresolved spheres. `invalidCount` counts detected numeric failures. `approximation` is one. |
 
-Straight segments between computed centre poses visit crossed cell interiors in order. An outer
+In the default discrete mode, centre segments visit crossed cell interiors in order. An outer
 collider exit ends the in-domain runout. Losing an interior surface leaves the trajectory
 unresolved. A detected centre crossing below terrain, walk exhaustion or a detected float32
 stall discards the suspect step and retains previously accepted coverage. Grazing contacts,
@@ -1000,6 +1377,42 @@ encodes the fixed budget. Call `reset()` between submissions for a whole-run rep
 checkpoint to recover a shared fault. Each encoding rasterizes from the current state. A new DEM
 or physical configuration requires a new ensemble. Destroy the compiled graph before destroying
 the ensemble.
+
+### Optional swept terrain contact
+
+Set `sweptContact: {}` to observe first sphere contact along straight segments between distinct
+published poses. Set `sweptContact.maximumIterations` to an integer from 1 through 256 to bound
+the number of half-grid intervals checked per segment. The default is 256. Omit `sweptContact`
+and `output.contact` for the discrete observer.
+
+With the sweep enabled, supply both packed `output.contact` views in distinct caller-owned
+storage buffers. Each view has exactly `ensemble.realizationCount` rows in launch order.
+Every encoding writes those rows and leaves buffer capacity outside the views untouched.
+
+| Field | Format | Meaning |
+| --- | --- | --- |
+| `positionAndTime` | `float32x4` | Terrain witness `[x, y, z, attemptedSlotSeconds]`. Coordinates are local metres, with XY relative to the first DEM sample centre and Z relative to the first usable sample height. |
+| `kineticEnergy` | `float32` | Total kinetic energy in joules, including rotation, linearly interpolated between the sampled endpoint energies. |
+
+The time is `(completed attempt slots + contact fraction) × timeStep`, measured from the
+first sample of each encoding. Rolled-back attempts occupy a slot. Use `readSolverStatus()`
+after submission for the native accepted and rejected step counts. Both views contain NaNs
+for each realization without a reported hit.
+
+The float32 sweep checks faces, edges and vertices of valid 00–11 terrain triangles, including
+grazing contact. Each half-grid interval has at most two pieces, with up to a 5 × 5 neighbourhood
+of quads checked per piece. Coverage includes the boundary point where a centre exits the grid
+or enters a terrain gap. A moving segment that starts in contact can report a hit at its start.
+The initial sample and repeated poses use the stationary observer. The sweep adds four bytes
+plus 24 bytes per realization to scratch and one publication command.
+
+At first contact, reach, passages and peak energy retain the observed centre path through the
+contact. The realization contributes to `unresolvedCount`, and `stoppingCounts` still counts
+supported rest only. When the sweep budget runs out, the observer retains prior coverage and
+publishes the checked prefix of the current segment. It increments `unresolvedCount` and sets
+`iterationLimitReached`. The published upstream solver still advances discrete fixed steps.
+Solver-side impact response at the swept hit and later runout remain unresolved. `approximation`
+remains one. Call `reset()` for a seeded replay from the releases.
 
 {/* lens:GPUTerrainRockfallEnsemble */}
 ## GPUTerrainAdaptiveMesh
@@ -1127,6 +1540,8 @@ to a finite float32 value.
 ### GPUTerrainBranchingFlow
 
 Branching flow remains resident and is bounded by 32,768 command nodes and actual device bindings.
+Give each instance in a shared graph a distinct `id`. A conflict with a scratch resource such as
+`<id>-state` or `<id>-internal-status` fails graph construction and identifies the occupied ID.
 
 The public contributor exposes `getCommandNodes(graph)`. Resident tiled composition obtains the
 four-word iteration gate status through an internal module factory; the former internal

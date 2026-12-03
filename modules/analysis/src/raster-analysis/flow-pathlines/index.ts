@@ -18,3 +18,18 @@ export {
   GPU_FLOW_PATHLINES_MAXIMUM_VERTEX_COUNT
 } from './flow-pathlines-parameters';
 export type {GPUFlowPathlinesSettings} from './flow-pathlines-parameters';
+
+export {
+  getGPUFlowRibbonFramesParameterValues,
+  GPUFlowRibbonFrames,
+  GPU_FLOW_RIBBON_FRAMES_MAXIMUM_VERTEX_COUNT,
+  GPU_FLOW_RIBBON_FRAMES_MINIMUM_WIDTH,
+  GPU_FLOW_RIBBON_FRAMES_PARAMETER_COUNT,
+  GPU_FLOW_RIBBON_FRAMES_REVERSAL_TOLERANCE
+} from './ribbon-frames/index';
+export type {
+  GPUFlowRibbonFramesInputLayout,
+  GPUFlowRibbonFramesOutput,
+  GPUFlowRibbonFramesProps,
+  GPUFlowRibbonFramesSettings
+} from './ribbon-frames/index';

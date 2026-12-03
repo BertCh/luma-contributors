@@ -765,6 +765,9 @@ it('SSR-109 GPU step verdict: a shortened step never certifies a large full dire
     // Review S2: likelihood accepted only at 2^-17 with full direction 1 near a zero estimate.
     // Step 2^-17 = 7.63e-6 <= 1e-5 (1 + 7.63e-6), direction 1 > it: verdict 1 (not converged).
     [2 ** -17, 1, 2 ** -17, 1e-5, 1],
+    // The accepted step is about 2.44e-10. Only the looser threshold also accepts the full direction.
+    [2 ** -12, 1e-6, 0, 1e-8, 1],
+    [2 ** -12, 1e-6, 0, 1e-5, 2],
     // Unshortened small step: 5e-6 <= 1e-5: verdict 2.
     [1, 5e-6, 0, 1e-5, 2],
     // Accepted step above the threshold: verdict 0.

@@ -73,6 +73,37 @@ yarn start
 
 Open `http://localhost:5318/` in a browser with WebGPU. The app opens Kepler's California Earthquakes sample, including its layers, time filter and camera. `?sample=<id>` chooses another public Kepler map. `?sample=synthetic` opens the deterministic squares fixture (100,000 rows); `?rows=10000` also selects that fixture and changes its size (maximum 10,000,000). An explicit `rows` parameter takes precedence over `sample`. A failed catalog, config or data request keeps the synthetic fixture and shows a visible fallback notice. The background map is local and requires no token or network tiles.
 
+### Resident chart and tooltip ownership
+
+`ResidentChartProvider.read(chart, readerId)` associates chart resources and named selection masks
+with one reader. The ID defaults to the native chart ID. Hosts mounting the same chart in multiple
+views supply a distinct ID for each card and call `remove(readerId)` when the card leaves its source
+or view. Retire readers before retiring their explorer. Retirement waits for submitted work.
+Adding or removing one chart's named mask preserves the population revision used by sibling
+readers. Current chart reads return a ready result or an unsupported reason. Stale or superseded
+reads return `null`. The panel retries a current `null` read with bounded backoff. The existing row,
+group and memory limits apply.
+
+Each mounted map view owns its requests, including Dual and Swipe views that share the primary
+compute device. The committed chart and hover chart display results for their current dataset and
+selection revisions, request and view. Closing a view or losing its device invalidates that view's
+requests.
+
+A native tooltip comparison captures the clicked dataset, layer, row and owning view. A cluster
+pick must match the rendering binding that produced it. Reusing a cluster index after a rebuild
+can invalidate the comparison. The delta clears when the pick can no longer be verified. Pins
+hold weak references to the native pick, source owner and cluster generation. When the source or
+view retires, the host clears the matching native click and preserves a newer sibling click.
+Computed fields refresh when the provider or its results change.
+
+### Terrain panel ownership
+
+Terrain results follow the latest request and raster input revision. The loaded tile signature
+identifies a tile source revision, and the active analysis result identifies a derived grid
+revision. A change in panel inputs clears the displayed result. Publication checks that the
+request still owns the current input. `exportTerrainGeoTIFF(result)` checks the result's ownership
+before and after encoding, including when a resident result requires a readback for export.
+
 ## Public Kepler sample maps
 
 **Add Data → Sample maps** lists the runtime [Kepler sample catalog](https://raw.githubusercontent.com/keplergl/kepler.gl-data/master/samples.json), with source attribution, source licence statements and the repository licence. Hidden and config-only entries are included. Loading applies the config through Kepler's public `addDataToMap`: layer IDs, visual channels, filters, camera and split views are preserved. The basemap style changes to the host's token-free background; the two named partial-support adaptations below also retain an original layer hidden and add a location layer. Existing datasets remain available; the sample's config replaces the current presentation. The synthetic bootstrap table leaves the native dataset list after a successful default sample load; its runtime remains available for lifecycle/recovery infrastructure.
@@ -134,6 +165,14 @@ Group By publishes a separate table-only result, adopts its dedicated GPU output
 The Resident datasets panel opens Arrow IPC files or prepares datasets loaded through native Kepler Add Data. It previews selected fields, nullability, dictionary encoding and measured Float64 conversion error before upload. Longitude/latitude roles are explicit; leaving them empty creates a table-only dataset. A separately selected GeoJSON/GeoArrow column retains geometry independently of scalar normalization. Source names, row identities and Arrow batch boundaries are preserved, and native Arrow compaction is disabled for this host. Native row ingestion is explicitly bounded.
 
 For local Arrow IPC files, select **Preserve original Arrow types** before opening the file to retain Int64/Uint64 numeric source columns for original-value statistics and exact sorting. The precision preview still requires an explicit Float32 conversion policy for their GPU copies and rejects integers that cannot be represented exactly as JavaScript numbers. The default import keeps wide integers as exact decimal category labels. Other unsupported types in a preserved source must be excluded from scalar upload.
+
+Open **Assemble polygons from vertex rows** in Resident datasets to preview and publish polygons from a vertex table. Assign Feature ID, Ring order, Vertex order, Vertex longitude and Vertex latitude. Assign Polygon part order for multipart features and Vertex altitude (metres) for per-vertex elevation. The defaults are one part per feature and zero altitude. Longitude and latitude are in degrees. Supply valid shell and hole topology and coordinates in the viewer's geographic frame.
+
+The CPU helper `assembleKeplerGroupedPolygons(source, columns)` groups rows across Arrow batches in order of first feature appearance. Parts, rings and vertices sort by their respective ascending orders, and the lowest ordered ring in each part is the shell. Gaps in order values are allowed. The helper closes open rings by repeating the first XYZ coordinate. It returns one Arrow row per feature with a UTF-8 `featureId` and an XYZ `geoarrow.multipolygon` `geometry` column. Its `Uint32Array` of `sourceFeatureRows` maps each output row to the feature's first input vertex row. The preview reports empty input and rejects malformed rows before publication.
+
+Feature IDs accept nonempty text or exact integers, including Int64 and Uint64. The CSV loader preserves text in the selected ID field, including leading zeros, and Arrow reads preserve leading U+FEFF. Dictionary keys resolve against their own chunk's dictionary. The resident binding exposes the retained ID in picked-row inspection, and the standalone viewer carries the same ID on the picked object. All parts share one feature row. Drawn polygon filters in both viewers use the horizontal vertex mean rounded to Float32, counting the matching endpoints of a closed ring once. Sequential ID reads walk Arrow chunks once. Random text ID lookups use cached chunk boundaries and binary search.
+
+Coordinate and order columns must use integer or floating-point Arrow types, optionally dictionary encoded. Coordinates must be finite in Float32 range. Orders must be nonnegative safe integers, with unique vertex order within each ring and at least three distinct XY positions per ring. The Arrow layout caps input at 536,870,911 vertex rows, and resident RGB picking caps output at 16,777,215 feature rows. Runtime memory and device limits also apply.
 
 Published table sorting has a ceiling of 8 MiB plus 128 bytes per source row, covering the exact single-query GPU sort for 64-bit and Float64 values and its compiled scratch. Compilation reserves the available portion of that ceiling, rejects programs that exceed it, and retains only the accounted bytes. Wide-column GPU statistics above the 262,144-row CPU bound refuse finite ranges that overflow their relative Float32 representation; narrow the population for CPU statistics or use SQL.
 
@@ -200,7 +239,20 @@ The workbench composes the catalog operations into saved, re-runnable workflows.
 - **Import and export**: JSON, a TypeScript module that rebuilds the workflow with `@luma-contributors/kepler`, a Markdown run report (steps, engines, timings, parameters, diagnostics), the graph in Graphviz DOT, and promotion of runs made in the Contributor catalog panel to a draft workflow.
 - **Assistant**: the Assistant panel accepts seven more tool calls. `listAnalysisOperations`, `describeAnalysisOperation`, `listWorkflows` and `describeWorkflow` read. `defineWorkflow` shows a draft; nothing is added or run until the user accepts it in the workbench. `setWorkflowInputs` and `runWorkflow` act on a saved workflow and are refused unless that exact call was approved.
 
-Limits: steps exchange tables on the CPU within each operation's declared capacity (the runner refuses a hand-off over capacity and names the limit); eleven operations need a GPU device; there is no GPU-resident hand-off between steps, no share-link or standalone-viewer support, and the resident analysis panels (hot spots, kriging, OLS on resident columns) are not step kinds: display a step output and use them on the published dataset.
+Adjacent **Surface preparation** steps can reuse a GPU raster when `prepared-surface` feeds
+`surface` on a single-consumer edge and both steps need to run on the GPU in automatic mode.
+Each step retains its own decoded result and lineage. In **Preflight and materialisation**,
+the result panel shows a cold-run GPU-resident candidate with its bytes per cell. For a
+matching run that computed the consumer, the panel reports the recorded GPU or CPU raster
+handoff. A cache hit shows the candidate without a recorded handoff. The computation view
+and Markdown run report also show recorded residency. For a comparison through the runner
+API, the [workflow README](../../../modules/kepler/src/workflows/README.md#resident-raster-handoff)
+describes `residentHandoff: false` and the raster limits.
+
+CPU handoffs carry tables or decoded raster bands within each operation’s declared capacity.
+The runner names the limit when it refuses an oversized input. Eleven operations require a
+GPU device. Share links and a standalone viewer remain open. To use hot spots, kriging or OLS
+on resident columns, display a step output and open the analysis panel on the published dataset.
 
 ## Compatibility boundary
 

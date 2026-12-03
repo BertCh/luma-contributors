@@ -15,7 +15,7 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {createRasterGateSlotTable} from '../cost-distance/raster-relaxation';
+import {createIterationGateSlotTable} from '../../analysis-core/kernels/iteration-gate/index';
 import {createRasterFractionalTileNode} from '../fractional-coverage/raster-fractional-tile-kernel';
 import {GPU_DISTANCE_FIELD_NONE} from './distance-field-parameters';
 
@@ -592,7 +592,7 @@ const ROW_BAND_COUNT: u32 = ${rowBandCount}u;`;
     })
   ];
   if (mergeRoundCount > 0) {
-    const roundSlots = createRasterGateSlotTable<Parameters>(graph, {
+    const roundSlots = createIterationGateSlotTable<Parameters>(graph, {
       id: `${props.id}-row-merge-rounds`,
       operation: DISTANCE_FIELD_OPERATION,
       groupSize: mergeRoundCount

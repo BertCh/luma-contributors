@@ -32,6 +32,8 @@ import {
 
 /** Bounded private neighbour list, including the focal observation and zero-distance ties. */
 export const GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT = 128;
+/** Inflation that keeps the kth distance inside mgtwr's bisquare support. @internal */
+export const GTWR_ADAPTIVE_BANDWIDTH_FACTOR = 1.0000001;
 /** Nested searches unroll quadratically into command nodes; the shared node budget also applies. */
 export const GPU_GTWR_MAXIMUM_SEARCH_ITERATIONS = 32;
 /** Search bounds and stopping tolerances occupy six float32 words. */
@@ -246,6 +248,37 @@ export function getGTWRBandwidthSearchNodeCount(iterations: number, fitNodes: nu
   );
 }
 
+/** Initialize the shared private distance list after validating `count`. @internal */
+export const GTWR_INITIALIZE_ADAPTIVE_DISTANCES_WGSL = /* wgsl */ `
+  var distances: array<GTWRDistance, ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}>;
+  for (var neighbor = 0u; neighbor < count; neighbor++) {
+    distances[neighbor] = GTWRDistance(3.402823466e+38, GTWR_EXTENDED_DISTANCE_EXPONENT);
+  }
+`;
+
+/** Insert a locally loaded `distance` into the sorted prefix of `count` candidates. @internal */
+export const GTWR_INSERT_ADAPTIVE_DISTANCE_WGSL = /* wgsl */ `
+    if (gtwrDistanceLess(distance, distances[count - 1u])) {
+      var position = count - 1u;
+      loop {
+        if (position == 0u) { break; }
+        if (!gtwrDistanceLess(distance, distances[position - 1u])) { break; }
+        distances[position] = GTWRDistance(distances[position - 1u].value,
+          distances[position - 1u].exponent);
+        position--;
+      }
+      distances[position] = distance;
+    }
+`;
+
+/** Return the inflated kth bandwidth after accounting for candidate availability. @internal */
+export const GTWR_FINISH_ADAPTIVE_BANDWIDTH_WGSL = /* wgsl */ `
+  // The inflation includes the kth distance in bisquare support. A zero kth distance
+  // still gives zero bandwidth and a singular local fit.
+  let kth = distances[count - 1u];
+  return GTWRDistance(kth.value * ${GTWR_ADAPTIVE_BANDWIDTH_FACTOR}, kth.exponent);
+`;
+
 /** Adaptive bandwidth selection on usable space-time points, including the focal row. @internal */
 export function getGTWRAdaptiveBandwidthWGSL(rows: number): string {
   return `
@@ -253,10 +286,7 @@ fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> GTWRDista
   if (!isFiniteBits(requested) || requested < 1.0 || requested != round(requested)
       || requested > ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}.0 || !isFiniteBits(timeScale) || timeScale < 0.0) { return GTWRDistance(getNaN(), 0i); }
   let count = u32(requested);
-  var distances: array<GTWRDistance, ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}>;
-  for (var neighbor = 0u; neighbor < count; neighbor++) {
-    distances[neighbor] = GTWRDistance(3.402823466e+38, GTWR_EXTENDED_DISTANCE_EXPONENT);
-  }
+  ${GTWR_INITIALIZE_ADAPTIVE_DISTANCES_WGSL}
   let origin = pointsOffset + focal * 3u;
   if (!isFiniteBits(points[origin])) { return GTWRDistance(getNaN(), 0i); }
   var included = 0u;
@@ -267,22 +297,10 @@ fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> GTWRDista
     let distance = getGTWRDistance(
       vec3f(points[base], points[base + 1u], points[base + 2u]),
       vec3f(points[origin], points[origin + 1u], points[origin + 2u]), timeScale);
-    var position = count;
-    for (var neighbor = 0u; neighbor < count; neighbor++) {
-      if (gtwrDistanceLess(distance, distances[neighbor])) { position = neighbor; break; }
-    }
-    if (position < count) {
-      for (var neighbor = count - 1u; neighbor > position; neighbor--) {
-        distances[neighbor] = GTWRDistance(distances[neighbor - 1u].value, distances[neighbor - 1u].exponent);
-      }
-      distances[position] = distance;
-    }
+    ${GTWR_INSERT_ADAPTIVE_DISTANCE_WGSL}
   }
   if (included < count) { return GTWRDistance(getNaN(), 0i); }
-  // The mgtwr/mgwr inflation keeps the kth distance inside the bisquare support. All-coincident
-  // neighbourhoods have zero bandwidth and are singular, consistently with fixed bandwidth zero.
-  let kth = distances[count - 1u];
-  return GTWRDistance(kth.value * 1.0000001, kth.exponent);
+  ${GTWR_FINISH_ADAPTIVE_BANDWIDTH_WGSL}
 }`;
 }
 

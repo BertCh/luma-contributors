@@ -18,6 +18,10 @@ import {
   type GPUParticleFootprintRelease
 } from '../../../src/raster-analysis/particle-footprint/index';
 import {
+  getGPUParticleFootprintCompositionParameterValues,
+  GPU_PARTICLE_FOOTPRINT_COMPOSITION_PARAMETER_LENGTH
+} from '../../../src/raster-analysis/particle-footprint/particle-footprint-parameters';
+import {
   createInputBuffer,
   createOutputBuffer,
   readFloat32,
@@ -25,6 +29,13 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {
+  computeFootprintOriginReference,
+  constantFlowOriginScene,
+  MISSING_ORIGIN_REGION,
+  rotatingOriginScene,
+  type OriginRegionLabels
+} from './particle-footprint-origin-reference';
 import {
   computeFootprintReference,
   crossingScene,
@@ -46,7 +57,7 @@ import {
   uniformSlice
 } from './particle-footprint-reference';
 
-type GPUResult = {
+type FootprintReadback = {
   dwellTime: number[];
   visitDensity: number[];
   sensitivity: number[];
@@ -54,21 +65,46 @@ type GPUResult = {
   status: Record<string, number>;
 };
 
+type GPUResult = FootprintReadback & {
+  legacyWords?: FootprintReadback;
+  composition?: {validity: number[]; uncertainCount: number};
+  originAttribution?: {
+    transitionCounts: number[];
+    originRegionId?: number[];
+    status: {unknownCount: number; outOfDomainCount: number; complete: number};
+  };
+};
+
 async function withFootprint(
   scene: FootprintScene,
   hasFirstArrival: boolean,
   check: (
-    run: (parameters?: Float32Array, mask?: Uint32Array) => Promise<GPUResult>
-  ) => Promise<void>
+    run: (
+      parameters?: Float32Array,
+      mask?: Uint32Array,
+      labels?: Uint32Array
+    ) => Promise<GPUResult>
+  ) => Promise<void>,
+  origins?: OriginRegionLabels & {countsOnly?: boolean},
+  options: {composition?: boolean; readLegacyWords?: boolean} = {}
 ): Promise<void> {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const graph = new GPUCommandGraph(device);
   const buffers: Buffer[] = [];
+  const packParameters = () =>
+    options.composition
+      ? getGPUParticleFootprintCompositionParameterValues({
+          ...footprintSettings(scene),
+          maximumError: 0
+        })
+      : getGPUParticleFootprintParameterValues(footprintSettings(scene));
   const parameters = new GPUParameterBuffer(device, {
     id: 'footprint-parameters',
     format: 'float32',
-    length: GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH
+    length: options.composition
+      ? GPU_PARTICLE_FOOTPRINT_COMPOSITION_PARAMETER_LENGTH
+      : GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH
   });
   let compiled: CompiledGPUCommandGraph<unknown> | undefined;
   const addBand = (
@@ -89,12 +125,13 @@ async function withFootprint(
       ...calibration
     };
   };
-  const makeOutput = <Format extends 'float32' | 'uint32'>(
+  const makeOutput = <Format extends 'float32' | 'float32x2' | 'float32x4' | 'uint32'>(
     name: string,
     format: Format,
     length: number
   ) => {
-    const buffer = createOutputBuffer(device, length);
+    const componentCount = format === 'float32x4' ? 4 : format === 'float32x2' ? 2 : 1;
+    const buffer = createOutputBuffer(device, length * componentCount);
     buffers.push(buffer);
     return {buffer, view: importGraphBuffer(graph, name, buffer, format, length)};
   };
@@ -130,6 +167,25 @@ async function withFootprint(
       complete: makeOutput('complete', 'uint32', 1),
       approximation: makeOutput('approximation', 'uint32', 1)
     };
+    const regionLabelsBuffer = origins && createInputBuffer(device, origins.values);
+    if (regionLabelsBuffer) buffers.push(regionLabelsBuffer);
+    const labelValidityBuffer = origins?.validity && createInputBuffer(device, origins.validity);
+    if (labelValidityBuffer) buffers.push(labelValidityBuffer);
+    const particleCount = release.kind === 'cells' ? release.receptorCells.length : release.particleCount;
+    const attributionOutputs = origins && {
+      transitionCounts: makeOutput('transitions', 'uint32', origins.regionCount ** 2),
+      originRegionId: origins.countsOnly ? undefined : makeOutput('origins', 'uint32', particleCount),
+      unknownCount: makeOutput('unknown-origins', 'uint32', 1),
+      outOfDomainCount: makeOutput('out-of-domain', 'uint32', 1),
+      complete: makeOutput('attribution-complete', 'uint32', 1)
+    };
+    const compositionOutputs = options.composition && {
+      positions: makeOutput('composition-positions', 'float32x2', particleCount),
+      jacobian: makeOutput('composition-jacobian', 'float32x4', particleCount),
+      errorEstimate: makeOutput('composition-error', 'float32', particleCount),
+      validity: makeOutput('composition-validity', 'uint32', particleCount),
+      uncertainCount: makeOutput('composition-fallbacks', 'uint32', 1)
+    };
     graph.add(
       new GPUParticleFootprint({
         grid: {width, height, pixelInterpretation: 'area', affine: scene.affine ?? IDENTITY_AFFINE},
@@ -143,11 +199,37 @@ async function withFootprint(
         release: gpuRelease,
         maximumSteps: scene.maximumSteps,
         parameters: parameters.importToGraph(graph),
+        originAttribution: origins && regionLabelsBuffer
+          ? {
+              regionCount: origins.regionCount,
+              regionLabels: {
+                id: 'labels',
+                format: 'uint32',
+                storage: {
+                  kind: 'buffer',
+                  values: importGraphBuffer(graph, 'labels', regionLabelsBuffer, 'uint32')
+                },
+                validity: labelValidityBuffer
+                  ? importGraphBuffer(graph, 'label-validity', labelValidityBuffer, 'uint32')
+                  : undefined,
+                noDataValue: origins.noDataValue
+              }
+            }
+          : undefined,
         output: {
           dwellTime: dwellTime.view,
           visitDensity: visitDensity.view,
           sensitivity: sensitivity.view,
           firstArrivalTime: firstArrivalTime?.view,
+          composition: compositionOutputs
+            ? {
+                positions: compositionOutputs.positions.view,
+                jacobian: compositionOutputs.jacobian.view,
+                errorEstimate: compositionOutputs.errorEstimate.view,
+                validity: compositionOutputs.validity.view,
+                status: {uncertainCount: compositionOutputs.uncertainCount.view}
+              }
+            : undefined,
           status: {
             particleCount: status.particleCount.view,
             escapedCount: status.escapedCount.view,
@@ -156,6 +238,15 @@ async function withFootprint(
             unresolvedCount: status.unresolvedCount.view,
             complete: status.complete.view,
             approximation: status.approximation.view
+          },
+          originAttribution: attributionOutputs && {
+            transitionCounts: attributionOutputs.transitionCounts.view,
+            originRegionId: attributionOutputs.originRegionId?.view,
+            status: {
+              unknownCount: attributionOutputs.unknownCount.view,
+              outOfDomainCount: attributionOutputs.outOfDomainCount.view,
+              complete: attributionOutputs.complete.view
+            }
           }
         }
       })
@@ -163,9 +254,10 @@ async function withFootprint(
     const compiledFootprint = graph.compile();
     compiled = compiledFootprint;
     await check(
-      async (words = getGPUParticleFootprintParameterValues(footprintSettings(scene)), mask) => {
+      async (words = packParameters(), mask, labels) => {
         parameters.write(words);
         if (mask) releaseBuffer.write(mask);
+        if (labels) regionLabelsBuffer?.write(labels);
         submitGraph(device, compiledFootprint, undefined);
         const [dwellValues, visitValues, sensitivityValues, arrivalValues, statusEntries] =
           await Promise.all([
@@ -179,12 +271,57 @@ async function withFootprint(
               )
             )
           ]);
+        let originAttribution: GPUResult['originAttribution'];
+        if (attributionOutputs) {
+          const {transitionCounts, originRegionId, unknownCount, outOfDomainCount, complete} =
+            attributionOutputs;
+          const [transitions, originIds, unknownCounts, exitCounts, completeValues] = await Promise.all([
+            readUint32(transitionCounts.buffer),
+            originRegionId && readUint32(originRegionId.buffer),
+            readUint32(unknownCount.buffer),
+            readUint32(outOfDomainCount.buffer),
+            readUint32(complete.buffer)
+          ]);
+          originAttribution = {
+            transitionCounts: transitions,
+            originRegionId: originIds,
+            status: {unknownCount: unknownCounts[0], outOfDomainCount: exitCounts[0], complete: completeValues[0]}
+          };
+        }
+        const footprintStatus = Object.fromEntries(statusEntries);
+        let legacyWords: FootprintReadback | undefined;
+        if (options.readLegacyWords) {
+          const [dwellWords, visitWords, sensitivityWords, arrivalWords] = await Promise.all([
+            readUint32(dwellTime.buffer),
+            readUint32(visitDensity.buffer),
+            readUint32(sensitivity.buffer),
+            firstArrivalTime && readUint32(firstArrivalTime.buffer)
+          ]);
+          legacyWords = {
+            dwellTime: dwellWords,
+            visitDensity: visitWords,
+            sensitivity: sensitivityWords,
+            firstArrivalTime: arrivalWords,
+            status: footprintStatus
+          };
+        }
+        let composition: GPUResult['composition'];
+        if (compositionOutputs) {
+          const [validity, fallbacks] = await Promise.all([
+            readUint32(compositionOutputs.validity.buffer),
+            readUint32(compositionOutputs.uncertainCount.buffer)
+          ]);
+          composition = {validity, uncertainCount: fallbacks[0]};
+        }
         return {
           dwellTime: dwellValues,
           visitDensity: visitValues,
           sensitivity: sensitivityValues,
           firstArrivalTime: arrivalValues,
-          status: Object.fromEntries(statusEntries)
+          status: footprintStatus,
+          ...(originAttribution && {originAttribution}),
+          ...(legacyWords && {legacyWords}),
+          ...(composition && {composition})
         };
       }
     );
@@ -452,4 +589,203 @@ it('propagates a fixed-point carry under contention and flags exhausted cell tra
     expectFootprint(result, bounded, true);
     expect(result.status).toMatchObject({unresolvedCount: 1, complete: 0});
   });
+});
+
+it.each([
+  ['constant flow', constantFlowOriginScene],
+  ['solid-body rotation', rotatingOriginScene]
+] as const)('matches backward endpoint attribution for %s', async (_name, makeScene) => {
+  const {scene, labels} = makeScene();
+  const expected = computeFootprintOriginReference(scene, labels);
+  const options = {readLegacyWords: true};
+  let baseline: FootprintReadback | undefined;
+  await withFootprint(scene, true, async run => {
+    baseline = (await run()).legacyWords;
+  }, undefined, options);
+  expect(baseline).toBeDefined();
+  await withFootprint(scene, true, async run => {
+    const result = await run();
+    expect(result.originAttribution).toEqual(expected);
+    expect(result.legacyWords).toEqual(baseline);
+    expectFootprint(result, scene, true);
+    const known = expected.transitionCounts.reduce((sum, count) => sum + count, 0);
+    const {unknownCount, outOfDomainCount} = expected.status;
+    expect(known + unknownCount + outOfDomainCount).toBe(result.status.particleCount);
+    expect(await run()).toEqual(result);
+  }, labels, options);
+});
+
+it('rewrites zero-step mask attribution after label, mask and parameter updates', async () => {
+  const mask = Uint32Array.of(0, 9, 2);
+  const scene: FootprintScene = {
+    width: 3,
+    height: 1,
+    velocitySlices: [uniformSlice(3, 1, 0)],
+    maximumSteps: 0,
+    timeStep: 1,
+    release: {kind: 'mask', mask, particleCount: 3}
+  };
+  const labels = {regionCount: 2, values: Uint32Array.of(1, 0, 1)};
+  const emptyMask = new Uint32Array(3);
+  const empty: FootprintScene = {
+    ...scene,
+    release: {kind: 'mask', mask: emptyMask, particleCount: 3}
+  };
+  await withFootprint(scene, false, async run => {
+    const baseline = await run();
+    expect(baseline.originAttribution).toEqual(computeFootprintOriginReference(scene, labels));
+    expect(baseline.originAttribution?.transitionCounts).toEqual([2, 0, 0, 1]);
+    const changed = {...labels, values: Uint32Array.of(1, MISSING_ORIGIN_REGION, 0)};
+    const relabelled = await run(undefined, undefined, changed.values);
+    expect(relabelled.originAttribution).toEqual(computeFootprintOriginReference(scene, changed));
+    expect(relabelled.status).toEqual(baseline.status);
+    const invalidParameters = await run(new Float32Array(GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH));
+    const zeroResult = computeFootprintOriginReference(empty, labels);
+    expect(invalidParameters.originAttribution).toEqual(zeroResult);
+    expect(await run(undefined, mask, labels.values)).toEqual(baseline);
+    const noReceptors = await run(undefined, emptyMask, labels.values);
+    expect(noReceptors.originAttribution).toEqual(zeroResult);
+    expect(await run(undefined, mask)).toEqual(baseline);
+  }, labels);
+});
+
+it('samples the half-open endpoint cell at an interior, lower and upper raster face', async () => {
+  const velocity = uniformSlice(3, 2, 0.5);
+  velocity.horizontal.values.fill(-0.5, 3);
+  const scene: FootprintScene = {
+    width: 3,
+    height: 2,
+    velocitySlices: [velocity],
+    maximumSteps: 1,
+    timeStep: 1,
+    release: {kind: 'cells', receptorCells: Uint32Array.of(1, 0, 4, 5)}
+  };
+  const labels = {regionCount: 3, values: Uint32Array.of(0, 1, 2, 0, 2, 1)};
+  const expected = computeFootprintOriginReference(scene, labels);
+  expect(expected).toEqual({
+    transitionCounts: [1, 0, 0, 0, 1, 0, 0, 1, 0],
+    originRegionId: [1, 0, 1, MISSING_ORIGIN_REGION],
+    status: {unknownCount: 0, outOfDomainCount: 1, complete: 1}
+  });
+  await withFootprint(scene, true, async run => {
+    const result = await run();
+    expect(result.originAttribution).toEqual(expected);
+    expectFootprint(result, scene, true);
+  }, labels);
+});
+
+it('attributes an accepted float32 endpoint rounded onto the inclusive lower face', async () => {
+  const scene: FootprintScene = {
+    width: 1,
+    height: 1,
+    velocitySlices: [uniformSlice(1, 1, 5)],
+    maximumSteps: 1,
+    timeStep: 0.1,
+    release: {kind: 'cells', receptorCells: Uint32Array.of(0)}
+  };
+  const labels = {regionCount: 1, values: Uint32Array.of(0)};
+  // Binary64 carries the small excess after multiplying the packed duration by 5. The float32
+  // kernel rounds that displacement to -0.5, so a seed at 0.5 lands exactly on the lower face.
+  expect(0.5 - Math.fround(scene.timeStep) * 5).toBeLessThan(0);
+  expect(0.5 - Math.fround(Math.fround(scene.timeStep) * 5)).toBe(0);
+  expect(computeFootprintOriginReference(scene, labels).status.outOfDomainCount).toBe(1);
+  await withFootprint(scene, true, async run => {
+    const result = await run();
+    expect(result.originAttribution).toEqual({
+      transitionCounts: [1],
+      originRegionId: [0],
+      status: {unknownCount: 0, outOfDomainCount: 0, complete: 1}
+    });
+    expect(result.status).toMatchObject({escapedCount: 0, invalidCount: 0, complete: 1});
+  }, labels);
+});
+
+it('attributes both a composed endpoint and a direct fallback in a mask release', async () => {
+  const scene: FootprintScene = {
+    width: 5,
+    height: 1,
+    velocitySlices: [uniformSlice(5, 1, -1)],
+    maximumSteps: 1,
+    timeStep: 1,
+    release: {kind: 'mask', mask: Uint32Array.of(0, 2, 0, 1, 0), particleCount: 2}
+  };
+  const labels = {regionCount: 3, values: Uint32Array.of(0, 1, 0, 2, 1)};
+  // Backward translation lands at columns 2 and 4. The second release's composition stencil
+  // includes the short-map sample at column 4, whose own trajectory leaves the grid.
+  const expected = {
+    transitionCounts: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+    originRegionId: [0, 1],
+    status: {unknownCount: 0, outOfDomainCount: 0, complete: 1}
+  };
+  expect(computeFootprintOriginReference(scene, labels)).toEqual(expected);
+  await withFootprint(scene, true, async run => {
+    const mixed = await run();
+    expect(mixed.composition).toEqual({validity: [1, 0], uncertainCount: 1});
+    expect(mixed.originAttribution).toEqual(expected);
+    const malformedBudget = Float32Array.of(
+      ...getGPUParticleFootprintParameterValues(footprintSettings(scene)),
+      NaN
+    );
+    const fallback = await run(malformedBudget);
+    expect(fallback.composition).toEqual({validity: [0, 0], uncertainCount: 2});
+    expect(fallback.originAttribution).toEqual(expected);
+    expect(await run()).toEqual(mixed);
+  }, labels, {composition: true});
+});
+
+it('keeps stopped and traversal-limited particles out of the transition matrix', async () => {
+  const unsupported = missingChordSupportScene();
+  const limited: FootprintScene = {
+    width: 400,
+    height: 1,
+    velocitySlices: [uniformSlice(400, 1, 400)],
+    maximumSteps: 1,
+    timeStep: 1,
+    release: {kind: 'cells', receptorCells: Uint32Array.of(350)}
+  };
+  const invalidStart = {
+    ...crossingScene(),
+    maximumSteps: 0,
+    velocitySlices: [uniformSlice(3, 1, NaN)]
+  };
+  for (const scene of [unsupported, limited, invalidStart]) {
+    const labels = {regionCount: 1, values: new Uint32Array(scene.width), countsOnly: true};
+    await withFootprint(scene, true, async run => {
+      const result = await run();
+      const expected = computeFootprintOriginReference(scene, labels);
+      expect(result.originAttribution).toEqual({...expected, originRegionId: undefined});
+      expect(result.originAttribution?.status).toEqual({unknownCount: 1, outOfDomainCount: 0, complete: 0});
+      expectFootprint(result, scene, true);
+      if (scene === limited) {
+        // The legacy geometric escape count includes this unresolved exterior landing.
+        expect(result.status).toMatchObject({escapedCount: 1, unresolvedCount: 1});
+      }
+    }, labels);
+  }
+});
+
+it('withholds the previous step label when a later midpoint has missing velocity', async () => {
+  const scene: FootprintScene = {
+    width: 1,
+    height: 1,
+    velocitySlices: [NaN, 0, 0].map(speed => uniformSlice(1, 1, speed)),
+    maximumSteps: 2,
+    timeStep: 1,
+    releaseTime: 2,
+    release: {kind: 'cells', receptorCells: Uint32Array.of(0)}
+  };
+  const labels = {regionCount: 1, values: Uint32Array.of(0)};
+  const expected = {
+    transitionCounts: [0],
+    originRegionId: [MISSING_ORIGIN_REGION],
+    status: {unknownCount: 1, outOfDomainCount: 0, complete: 0}
+  };
+  expect(computeFootprintOriginReference(scene, labels)).toEqual(expected);
+  await withFootprint(scene, true, async run => {
+    const result = await run();
+    expect(result.originAttribution).toEqual(expected);
+    expect(result.visitDensity).toEqual([2]);
+    expect(result.status).toMatchObject({particleCount: 1, stepCount: 2, invalidCount: 1});
+    expectFootprint(result, scene, true);
+  }, labels);
 });

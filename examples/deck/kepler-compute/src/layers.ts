@@ -7,6 +7,7 @@ import {WebMercatorViewport, Layer, type LayersList} from '@deck.gl/core';
 import {appState} from './app-state';
 import {withResidentResultEvents} from './resident-result-events';
 import {wrapTo, onLayerHover, layerSetIsValid} from '@kepler.gl/actions';
+import type {LayerClassesType} from '@kepler.gl/layers';
 import {flowFieldBindings} from './flow-field-bindings';
 import {FlowH3Bindings} from './flow-h3-source';
 import {TripMarkerModelCache} from './trip-marker-model';
@@ -448,7 +449,8 @@ export const residentLayerClasses = createPreparedLayerClasses(
         });
       }
     }),
-    ...createResidentAggregationLayerClasses({
+    // Kepler supplies the full render options. Its registry names the native Deck return types.
+    ...(createResidentAggregationLayerClasses({
       isResidentDataset,
       resolveAggregation(datasetId, layer) {
         if (
@@ -642,7 +644,7 @@ export const residentLayerClasses = createPreparedLayerClasses(
         else layerDiagnostics.delete(layerId);
         queueMicrotask(notify);
       }
-    })
+    }) as unknown as Pick<LayerClassesType, 'grid' | 'hexagon' | 'cluster'>)
   },
   {
     isPrepared: isResidentDataset,

@@ -7,6 +7,10 @@ import {
   getTiledKeyUnionNodes,
   validateTiledKeyUnionRowCount
 } from '../../src/analysis-core/kernels/tiled-key-union';
+import {
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUCellAggregation} from '../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-aggregation';
 import {GPUGroupStatistics} from '../../src/dataframe-analysis/group-statistics/gpu-group-statistics';
 import {
@@ -88,6 +92,76 @@ it('prechecks aliases, padded widths and uniform limits before any declaration',
     } finally {
       device.destroy();
     }
+  }
+});
+
+it('rejects an inherited status count that aliases the output counts', () => {
+  const {device, graph, tiles, output, status} = createFixture(1);
+  try {
+    const aliasedCount = graph.createDataView(output.counts.buffer, {format: 'uint32', length: 1});
+    class AliasedStatus {
+      readonly overflow = status.overflow;
+
+      get count() {
+        return aliasedCount;
+      }
+    }
+    const allocate = vi.spyOn(graph, 'createTransientBuffer');
+    expect(() => getTiledKeyUnionNodes(graph, 'union', tiles, output, new AliasedStatus())).toThrow(
+      /^union counts chunk 0 and status\.count chunk 0 logical byte ranges must not overlap$/
+    );
+    expect(allocate).not.toHaveBeenCalled();
+  } finally {
+    device.destroy();
+  }
+});
+
+it('publishes to the validated status snapshot and accepts an explicitly undefined optional count', () => {
+  const {device, graph, tiles, output, status} = createFixture(1);
+  try {
+    const readCount = vi
+      .fn<() => typeof status.count>()
+      .mockReturnValueOnce(status.count)
+      .mockReturnValue(output.counts);
+    const readOverflow = vi.fn(() => status.overflow);
+    const readRequiredCount = vi.fn(() => undefined);
+    recordWGSLKernelNodes(graph);
+    getTiledKeyUnionNodes(graph, 'union', tiles, output, {
+      get count() {
+        return readCount();
+      },
+      get overflow() {
+        return readOverflow();
+      },
+      get requiredCount() {
+        return readRequiredCount();
+      }
+    });
+    expect(readCount).toHaveBeenCalledTimes(1);
+    expect(readOverflow).toHaveBeenCalledTimes(1);
+    expect(readRequiredCount).toHaveBeenCalledTimes(1);
+    const record = getWGSLKernelNodeRecord(graph, 'union-publish-status');
+    expect(record?.bindings.map(({name}) => name)).toEqual(['total', 'count', 'overflow']);
+    expect(record?.bindings[1]?.view).toBe(status.count);
+    expect(record?.bindings[2]?.view).toBe(status.overflow);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('requires one row for each supplied status scalar', () => {
+  const {device, graph, tiles, output, status} = createFixture(1);
+  try {
+    for (const length of [0, 2]) {
+      const destination = createTransientView(graph, `status-length-${length}`, 'uint32', length);
+      for (const name of ['count', 'overflow', 'requiredCount'] as const) {
+        expect(() =>
+          getTiledKeyUnionNodes(graph, 'union', tiles, output, {...status, [name]: destination})
+        ).toThrow(`union status.${name} must have 1 rows`);
+      }
+    }
+  } finally {
+    device.destroy();
   }
 });
 

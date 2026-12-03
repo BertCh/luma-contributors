@@ -12,9 +12,8 @@ import {CsvChunkParser} from './csv-resume-stream';
 import {
   REMOTE_SOURCE_MAXIMUM_BYTES,
   getLabelFromUrl,
-  makeArrowTableFromCsvRows,
+  makeCsvSourceCandidate,
   makeSourceCandidateFromBytes,
-  makeSourceCandidateFromTable,
   sniffRemoteSourceFormat,
   type RemoteLoadOptions
 } from './remote-source-loader';
@@ -118,11 +117,7 @@ export async function loadResumableRemoteSource(
 
   if (format === 'csv') {
     if (!header) throw new Error('CSV has no header row');
-    return makeSourceCandidateFromTable(
-      makeArrowTableFromCsvRows([header, ...csvRows]),
-      label,
-      'csv'
-    );
+    return makeCsvSourceCandidate([header, ...csvRows], label);
   }
   const bytes = new Uint8Array(byteChunks.reduce((sum, chunk) => sum + chunk.byteLength, 0));
   let offset = 0;
@@ -130,5 +125,5 @@ export async function loadResumableRemoteSource(
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return makeSourceCandidateFromBytes(bytes, label, null);
+  return makeSourceCandidateFromBytes(bytes, label, null, {signal});
 }

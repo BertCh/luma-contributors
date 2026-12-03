@@ -3,22 +3,24 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  GPUSplatAttributeRaster,
   GPUSplatCoverage,
   GPUSplatCrossSection,
   GPUSplatFrame,
-  getGPUSplatAttributeRasterParameterValues,
   getGPUSplatCameraParameterValues,
   getSplatTileLayout,
-  GPU_SPLAT_ATTRIBUTE_RASTER_NONFINITE_RESULT,
-  GPU_SPLAT_ATTRIBUTE_RASTER_NO_USABLE_ATTRIBUTE,
-  GPU_SPLAT_ATTRIBUTE_RASTER_SKIPPED_ATTRIBUTE,
   GPU_SPLAT_FRAME_RECORD_STRIDE,
-  type GPUSplatAttributeRasterProps,
   type GPUSplatCamera
 } from '@luma-contributors/analysis/splat-analysis';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it, vi} from 'vitest';
+import {
+  GPUSplatAttributeRaster,
+  getGPUSplatAttributeRasterParameterValues,
+  GPU_SPLAT_ATTRIBUTE_RASTER_NONFINITE_RESULT,
+  GPU_SPLAT_ATTRIBUTE_RASTER_NO_USABLE_ATTRIBUTE,
+  GPU_SPLAT_ATTRIBUTE_RASTER_SKIPPED_ATTRIBUTE,
+  type GPUSplatAttributeRasterProps
+} from '../../src/splat-analysis/operations/gpu-splat-attribute-raster';
 import {requireTestDevice} from '../../src/testing/require-test-device';
 import {makeSpatialFixture, readFloats, readIntegers} from '../spatial-test-utils';
 import {compositeSplatImageOnCPU, computeSplatFrameOnCPU} from './reference/splat-reference';
@@ -29,6 +31,10 @@ import {
   SPLAT_TEST_TWO_SHEETS_SCENE,
   type PackedSplatTestScene
 } from './reference/splat-test-scenes';
+import {
+  ATTRIBUTE_RASTER_CANCELLATION,
+  ATTRIBUTE_RASTER_CORRECTION_RESIDUAL
+} from './reference/splat-weighted-sum-oracle';
 
 type Fixture = ReturnType<typeof makeSpatialFixture>;
 type ImageShape = {width: number; height: number; tileSize: number};
@@ -549,6 +555,98 @@ it('preserves a signed sub-ULP slice residual in both normalization modes', asyn
     ).toBeLessThanOrEqual(2e-10);
     expect(meanResult.validity).toEqual([1]);
     expect(sumResult.validity).toEqual([1]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('accumulates signed attributes in front-to-back order before final normalization', async () => {
+  const fixture = await makeAttributeFixture();
+  try {
+    const {attributes, mean, premultiplied, opacity} = ATTRIBUTE_RASTER_CANCELLATION;
+    const source = addFrame(
+      fixture,
+      makeCenteredScene(
+        attributes.map(() => 0.5),
+        attributes.map((_, row) => row + 1)
+      ),
+      CENTERED_ORTHOGRAPHIC,
+      ONE_PIXEL
+    );
+    const coverage = addCoverage(fixture, source.frame, 0);
+    const ordinary = [5, 2, 4, 4, 4];
+    const input = Float32Array.from(
+      attributes.flatMap((attribute, row) => [attribute, -attribute, ordinary[row], 0])
+    );
+    const normalized = addRaster(fixture, source, input, {
+      id: 'ordered-normalized',
+      components: 4
+    });
+    const sum = addRaster(fixture, source, input, {
+      id: 'ordered-premultiplied',
+      components: 4,
+      normalization: 'none'
+    });
+    const status = {
+      rows: [0],
+      semantic: [9],
+      confidence: [1],
+      validity: [1],
+      valueValidity: [1],
+      overflow: [0]
+    };
+    await fixture.run();
+
+    // The first two weighted attributes are +2^110 and -2^110. The next three
+    // give 1 + 2^25 - 2^25. The third component has an ordinary exact mean of four.
+    expect(await normalized.read()).toEqual({...status, values: [mean, -mean, 4, 0]});
+    expect(await sum.read()).toEqual({...status, values: [premultiplied, -premultiplied, 31 / 8, 0]});
+
+    // Replay with ordinary signed data. Compare exact float32 values and all status words.
+    const ordinaryInput = Float32Array.from(ordinary.flatMap(value => [value, -value, 0, 8]));
+    normalized.attribute.write(ordinaryInput, OFFSET);
+    sum.attribute.write(ordinaryInput, OFFSET);
+    await fixture.run();
+    expect(await normalized.read()).toEqual({...status, values: [4, -4, 0, 8]});
+    expect(await sum.read()).toEqual({...status, values: [31 / 8, -31 / 8, 0, 31 / 4]});
+    expect(await readFloats(coverage.opacity.buffer, OFFSET)).toEqual([opacity]);
+    expect(await readFloats(coverage.alphaSum.buffer, OFFSET)).toEqual([2.5]);
+    expect(await readIntegers(coverage.validity.buffer, OFFSET)).toEqual([1]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('keeps the residual when an extreme blend rounds its primary correction', async () => {
+  const fixture = await makeAttributeFixture();
+  try {
+    const {attributes, mean, premultiplied} = ATTRIBUTE_RASTER_CORRECTION_RESIDUAL;
+    const source = addFrame(
+      fixture,
+      makeCenteredScene(
+        attributes.map(() => 0.5),
+        attributes.map((_, row) => row + 1)
+      ),
+      CENTERED_ORTHOGRAPHIC,
+      ONE_PIXEL
+    );
+    const data = Float32Array.from(attributes);
+    const normalized = addRaster(fixture, source, data, {id: 'correction-limit-normalized'});
+    const sum = addRaster(fixture, source, data, {
+      id: 'correction-limit-premultiplied',
+      normalization: 'none'
+    });
+    await fixture.run();
+
+    // While the high word holds 2^111, the primary correction rounds 1 + 2^25 to
+    // 2^25. The second correction retains 1 after the two larger terms cancel.
+    for (const [raster, expected] of [[normalized, mean], [sum, premultiplied]] as const) {
+      const result = await raster.read();
+      expect(result.values).toEqual([expected]);
+      expect(result.validity).toEqual([1]);
+      expect(result.valueValidity).toEqual([1]);
+      expect(result.overflow).toEqual([0]);
+    }
   } finally {
     fixture.destroy();
   }

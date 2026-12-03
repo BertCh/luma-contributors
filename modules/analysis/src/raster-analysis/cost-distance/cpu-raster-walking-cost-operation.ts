@@ -28,6 +28,7 @@ import {
   type CPURasterOperationBand
 } from '../raster-grid/raster-operation-band';
 import type {RasterWalkingCostOperationProps} from './gpu-raster-walking-cost-operation';
+import {isPackedWalkingCostAffineValid, validateRasterWalkingCostAffine} from './walking-cost-affine';
 
 export type CPURasterWalkingCostInput = {
   elevation: CPURasterOperationBand;
@@ -52,9 +53,10 @@ export type CPURasterWalkingCostResult = {
  * Computes the directed least-cost fixed point, with the contributor's Tobler/GRASS transition,
  * midpoint-latitude ground lengths, impassable transitions and model-mismatch status. Sources
  * are a per-cell nonzero mask, not a list of cell indices. Nonfinite parameters follow the same
- * tests as the kernel: invalid model words move nothing; other nonfinite transition costs are
+ * tests as the kernel: invalid model or affine words move nothing; nonfinite transition costs are
  * discarded. Band calibration is the shared raster operation calibration. Only the first
  * grid.width * grid.height sources rows are read; surplus source rows are ignored.
+ * Pixel axes must be perpendicular. Geographic and Web Mercator modes require axis alignment.
  *
  * What differs from the GPU contributor:
  * - Explicit maximumIterations permits at most maximumIterations + 1 synchronous rounds, just
@@ -64,7 +66,7 @@ export type CPURasterWalkingCostResult = {
  *   rounding. Compare costs with relative tolerance 3e-5; near-equal path choices and the number
  *   of rounds can differ. A float64-finite transition that overflows float32 remains usable.
  * - iterationCount counts synchronous float64 rounds including the first unchanged round, when
- *   reached. invalidCount keeps the GPU's model-layout mismatch meaning.
+ *   reached. invalidCount reports invalid model or affine words, as on the GPU.
  * - Subnormal samples and costs are retained; GPU implementations may flush them to zero.
  *
  * @throws Error naming an input whose array length is inconsistent, or an invalid option.
@@ -79,6 +81,14 @@ export function computeRasterWalkingCostOnCPU(
   validateRasterOperationBand(id, input.elevation, options.grid, 'elevation');
   validateRasterOperationBand(id, input.friction, options.grid, 'friction');
   validateWalkingOptions(id, options);
+  return solveRasterWalkingCost(input, options);
+}
+
+function solveRasterWalkingCost(
+  input: CPURasterWalkingCostInput,
+  options: CPURasterWalkingCostOptions
+): CPURasterWalkingCostResult {
+  const id = 'computeRasterWalkingCostOnCPU';
   const {width, height} = options.grid;
   const length = width * height;
   if (input.sources.length < length)
@@ -112,6 +122,10 @@ export function computeRasterWalkingCostOnCPU(
   const parametersMatchModel = grass
     ? downhillSlopeThreshold < 0 && modelWords.every(Number.isFinite)
     : modelWords.every(value => value === 0);
+  const cellSizeMode = options.cellSizeMode ?? 'uniform';
+  const parametersAreValid =
+    parametersMatchModel &&
+    isPackedWalkingCostAffineValid(input.parameters, cellSizeMode !== 'uniform');
   const elevation = calibrateRasterOperationBand(input.elevation, length);
   const friction = calibrateRasterOperationBand(input.friction, length);
   const validity = Uint32Array.from(elevation, (value, cell) =>
@@ -123,7 +137,7 @@ export function computeRasterWalkingCostOnCPU(
   let next = new Float64Array(length);
   // Cache the fixed directed graph once: each row has at most eight incoming transitions.
   const incoming: {neighbor: number; cost: number}[][] = Array.from({length}, () => []);
-  if (parametersMatchModel) {
+  if (parametersAreValid) {
     for (let cell = 0; cell < length; cell++) {
       if (validity[cell] === 0) continue;
       const row = Math.floor(cell / width);
@@ -144,7 +158,7 @@ export function computeRasterWalkingCostOnCPU(
           if (validity[neighbor] === 0) continue;
           const rowFraction = (row + 0.5 + 0.5 * rowStep) / height;
           const [scaleX, scaleY] = getRasterGroundScale(
-            options.cellSizeMode ?? 'uniform',
+            cellSizeMode,
             northEdge + (southEdge - northEdge) * rowFraction
           );
           const distance = Math.hypot(
@@ -197,7 +211,7 @@ export function computeRasterWalkingCostOnCPU(
     converged: Uint32Array.of(Number(converged)),
     iterationLimitReached: Uint32Array.of(Number(!converged)),
     iterationCount: Uint32Array.of(iterationCount),
-    invalidCount: Uint32Array.of(parametersMatchModel ? 0 : 1)
+    invalidCount: Uint32Array.of(parametersAreValid ? 0 : 1)
   };
 }
 
@@ -213,6 +227,7 @@ function validateWalkingOptions(id: string, options: CPURasterWalkingCostOptions
     mode === 'uniform' || (options.grid.affine[1] === 0 && options.grid.affine[3] === 0),
     'cellSizeMode requires an axis-aligned grid'
   );
+  validateRasterWalkingCostAffine(id, options.grid);
   validateRequirement(
     id,
     options.model === undefined ||
@@ -323,7 +338,7 @@ export class CPURasterWalkingCostOperation extends GPUCPUOperation {
         )
       },
       execute({inputs}) {
-        const result = computeRasterWalkingCostOnCPU(
+        const result = solveRasterWalkingCost(
           {
             elevation: readRasterOperationBand(
               id,

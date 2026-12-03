@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// Chart insets for the embedding runs: a backing panel (theme background at 0.88, the shared
-// helper of `space-time-models`) under bars colored one per class or component.
+// Chart insets for the embedding runs: a backing panel under one bar per class or component.
 
 import type {RunBuffer, RunBuilder, RunLayer} from '../../../define-run';
 import type {DemoTheme} from '../../../../demos/kit';
@@ -10,7 +9,7 @@ import {
   createInsetBacking,
   getInsetBackingLayer,
   type InsetBacking
-} from '../../space-time-models/_lib/inset';
+} from '../../_shared/run-helpers/inset';
 
 /** Fractions of the view: x0, y0, x1, y1 with y up. */
 export type InsetFractions = readonly [number, number, number, number];

@@ -47,6 +47,10 @@ import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from '../analysis-core/kernels/wgsl-common';
 import {TOBLER_TRANSITION_ENERGY_WGSL} from './cost-distance/walking-model-wgsl';
 import {
+  getWalkingCostAffineCheckWGSL,
+  validateRasterWalkingCostAffine
+} from './cost-distance/walking-cost-affine';
+import {
   RASTER_BAND_CANONICALIZATION_NODE_COUNT,
   createRasterJacobiLoopNodes,
   getRasterJacobiLoopNodeCount,
@@ -89,8 +93,8 @@ export type GPURasterWalkingCostSettings = {
  * downhillSlopeThreshold, 0, 0, 0]`, where `a, b, d, e` are `grid.affine[0, 1, 3, 4]` and the edges
  * are the world y of the top of row 0 and the bottom of the last row. Slots 8 to 12 also identify
  * the model: all zero for Tobler, a negative threshold for GRASS. The values must be packed for the
- * same `model.kind` the contributor was compiled with; the kernel checks that on the GPU and
- * reports a mismatch in `status.invalidCount` (see {@link GPURasterWalkingCost}). Write the result into a
+ * same `model.kind` and satisfy the affine constraints of the compiled `cellSizeMode`. The GPU
+ * checks both and reports invalid parameters in `status.invalidCount`. Write the result into a
  * `GPUParameterBuffer` between encodings to change the georeference, friction weight or GRASS
  * coefficients without recompiling. Only differences of the affine are used, so the origin needs
  * no float64 subtraction; the edges are used only by the `'web-mercator'` and `'geographic'`
@@ -100,7 +104,8 @@ export type GPURasterWalkingCostSettings = {
  * @param settings Per-frame settings. A Tobler model packs zero coefficients.
  * @param grid Grid whose georeference is packed. Its width and height must match the compiled one.
  * @param target Optional destination of at least 16 values. A new array is returned when omitted.
- * @throws If a setting is out of range or `target` is too short.
+ * @throws If the pixel axes fail validation before or after component-wise float32 packing, a
+ * setting is out of range, or `target` is too short.
  */
 export function getGPURasterWalkingCostParameterValues(
   settings: GPURasterWalkingCostSettings,
@@ -109,6 +114,14 @@ export function getGPURasterWalkingCostParameterValues(
 ): Float32Array {
   const id = 'getGPURasterWalkingCostParameterValues';
   validateParameterTarget(id, target, GPU_RASTER_WALKING_COST_PARAMETER_LENGTH);
+  const capturedGrid = captureConstructionFields(grid, [
+    'width',
+    'height',
+    'affine',
+    'pixelInterpretation'
+  ]);
+  const gridSnapshot: GPURasterMetadata = {...capturedGrid, affine: [...capturedGrid.affine]};
+  validateRasterWalkingCostAffine(id, gridSnapshot);
   const frictionWeight = settings.frictionWeight ?? 1;
   const model = snapshotRasterWalkingModel(settings.model, id);
   validateFiniteNumber(id, 'frictionWeight', frictionWeight, 0);
@@ -125,10 +138,10 @@ export function getGPURasterWalkingCostParameterValues(
     );
     grassParameters = [...model.coefficients, threshold];
   }
-  const [a, b, , d, e] = grid.affine;
-  const {northEdge, southEdge} = getRasterGridGeoreference(grid);
+  const [columnX, rowX, , columnY, rowY] = gridSnapshot.affine;
+  const {northEdge, southEdge} = getRasterGridGeoreference(gridSnapshot);
   target.fill(0, 0, GPU_RASTER_WALKING_COST_PARAMETER_LENGTH);
-  target.set([a, b, d, e, northEdge, southEdge, frictionWeight], 0);
+  target.set([columnX, rowX, columnY, rowY, northEdge, southEdge, frictionWeight], 0);
   if (grassParameters) target.set(grassParameters, 8);
   return target;
 }
@@ -161,6 +174,7 @@ function validateWalkingCostSettings(id: string, settings: GPURasterWalkingCostS
 
 export type GPURasterWalkingCostProps = {
   id?: string;
+  /** Grid with perpendicular pixel axes. Rotated axes are supported in uniform mode. */
   grid: GPURasterMetadata;
   /** Buffer or sampled-texture elevation band; calibration follows raw nodata and validity checks. */
   elevation: GPURasterBand;
@@ -171,9 +185,9 @@ export type GPURasterWalkingCostProps = {
    * Per-frame parameters with at least {@link GPU_RASTER_WALKING_COST_PARAMETER_LENGTH} float32
    * values, written with {@link getGPURasterWalkingCostParameterValues}. The affine, friction
    * weight and GRASS coefficients are read from it (the numbers in `model` are ignored; `model.kind`
-   * still selects the kernel), so a changed georeference does not recompile. Pack it for the same
-   * `model.kind`: values packed for the other model are detected on the GPU, reported in
-   * `output.status.invalidCount` and move nothing.
+   * still selects the kernel), so a changed georeference does not recompile. The GPU accepts
+   * perpendicular packed axes with finite lengths and at least one normal float32 component per
+   * axis. Latitude-dependent modes also require axis alignment and finite row edges.
    */
   parameters: GraphDataView<'float32'>;
   /**
@@ -194,10 +208,12 @@ export type GPURasterWalkingCostProps = {
      * `converged` is 1 when a round changed nothing before the iteration limit. The optional
      * `iterationLimitReached` (1 when the limit stopped an unconverged run) and `iterationCount`
      * (rounds that ran, including the final verifying round) are published when present. The
-     * optional `invalidCount` is 1 when `parameters` were not packed for the compiled `model.kind`
+     * optional `invalidCount` is 1 when the live affine is incompatible with the compiled
+     * `cellSizeMode` or `parameters` were not packed for the compiled `model.kind`
      * (slots 8 to 12 not all zero for Tobler; a threshold that is not negative, or a non-finite
      * coefficient, for GRASS), else 0. Such a run moves nothing: sources cost 0 and every other
-     * cell stays `+Infinity`, whether or not this view is given.
+     * passable cell stays `+Infinity`, whether or not this view is given. The initial costs form
+     * a fixed point in this case, so the first round reports convergence.
      */
     status: RasterIterationStatusOutputs & GPUInvalidStatusPort;
   };
@@ -255,8 +271,8 @@ function snapshotRasterWalkingCostProps(inputProps: GPURasterWalkingCostProps) {
  * Per-frame (no recompile): the contents of `parameters` (affine linear terms and row edges,
  * `frictionWeight`, GRASS coefficients and threshold), the band values and `sources`.
  * Compile-time: `grid.width`, `grid.height`, `cellSizeMode`, `model.kind` and `maximumIterations`.
- * Because `model.kind` is compiled in while the numbers arrive per frame, parameters packed for the
- * other model are detected on the GPU: nothing moves and `status.invalidCount` is 1.
+ * The GPU checks the live model and affine words before relaxation. Invalid parameters block
+ * relaxation and set `status.invalidCount` to 1 when supplied.
  */
 export class GPURasterWalkingCost implements GPUCommandNodeProducer {
   readonly id: string;
@@ -324,6 +340,7 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
     validateGPUStatusPort(id, props.output.status);
     validateRasterCellSizeMode(id, props.cellSizeMode);
     validateRasterGridAxisAligned(id, props.grid, props.cellSizeMode);
+    validateRasterWalkingCostAffine(id, props.grid);
     validateRasterParameters(id, props.parameters, GPU_RASTER_WALKING_COST_PARAMETER_LENGTH);
     const maximumIterations = props.maximumIterations ?? DEFAULT_MAXIMUM_ITERATIONS;
     validateRequirement(
@@ -331,10 +348,10 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
       Number.isInteger(maximumIterations) && maximumIterations > 0,
       'maximumIterations must be a positive integer'
     );
+    // Prepare, validate parameters, and publish. Validation also writes the optional diagnostic.
     this.estimatedCommandNodeCount =
       2 * RASTER_BAND_CANONICALIZATION_NODE_COUNT +
-      2 +
-      (props.output.status.invalidCount ? 1 : 0) +
+      3 +
       getRasterJacobiLoopNodeCount(maximumIterations + 1);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
@@ -356,7 +373,7 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
         ...getRasterPreflightOutputViews(storageProps.output)
       ],
       {
-        'walking surface': storageCellCount * 8,
+        'walking surface': (storageCellCount + 1) * 8,
         'canonical band and cost planes': storageCellCount * 4,
         'iteration state': 16,
         'iteration gates': getRasterIterationSlotByteLength(
@@ -383,10 +400,26 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
       true
     );
     const friction = getRasterBufferBandNodes(graph, `${id}-friction`, props.friction, grid, true);
-    const surface = createTransientView(graph, `${id}-surface`, 'float32x2', count);
+    // The first word of the extra row caches the parameter check for relaxation and status.
+    const surface = createTransientView(graph, `${id}-surface`, 'float32x2', count + 1);
+    const invalidParametersWord = `surface[surfaceOffset + ${count}u * 2u]`;
     const first = createTransientView(graph, `${id}-first`, 'float32', count);
     const second = createTransientView(graph, `${id}-second`, 'float32', count);
     const settings = props.parameters;
+    const cellSizeMode = props.cellSizeMode ?? 'uniform';
+    const setting = (slot: number): string => `settings[settingsOffset + ${slot}u]`;
+    // Slots 8 to 12 identify the compiled model. The Tobler layout uses zeros and the GRASS
+    // layout uses a negative threshold and finite coefficients.
+    const parametersMatchModelWGSL =
+      props.model?.kind === 'grass'
+        ? `fn parametersMatchModel() -> bool {
+  return ${setting(12)} < 0.0 && isFiniteValue(${setting(8)}) && isFiniteValue(${setting(9)}) &&
+    isFiniteValue(${setting(10)}) && isFiniteValue(${setting(11)}) && isFiniteValue(${setting(12)});
+}`
+        : `fn parametersMatchModel() -> bool {
+  return ${setting(8)} == 0.0 && ${setting(9)} == 0.0 && ${setting(10)} == 0.0 &&
+    ${setting(11)} == 0.0 && ${setting(12)} == 0.0;
+}`;
     const nodes: GPUCommandNode<Parameters>[] = [
       ...elevation.nodes,
       ...friction.nodes,
@@ -418,13 +451,37 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
     0.0,
     valid && sources[sourcesOffset + index] != 0u
   );`
+      }),
+      createWGSLKernelNode(graph, {
+        id: `${id}-check-parameters`,
+        operation: 'GPURasterWalkingCost',
+        variant: 'check-parameters',
+        invocationCount: 1,
+        bindings: [
+          {name: 'settings', view: settings, type: 'f32', access: 'read'},
+          {name: 'surface', view: surface, type: 'f32', access: 'read_write'},
+          ...(output.status.invalidCount
+            ? [
+                {
+                  name: 'invalidCount',
+                  view: output.status.invalidCount,
+                  type: 'u32' as const,
+                  access: 'read_write' as const
+                }
+              ]
+            : [])
+        ],
+        declarations: `${IS_FINITE_VALUE_WGSL}
+${parametersMatchModelWGSL}
+${getWalkingCostAffineCheckWGSL(setting, cellSizeMode !== 'uniform')}`,
+        body: `let invalidParameters = select(1u, 0u, parametersMatchModel() && packedAffineIsValid());
+  ${invalidParametersWord} = f32(invalidParameters);
+  ${output.status.invalidCount ? 'invalidCount[invalidCountOffset] = invalidParameters;' : ''}`
       })
     ];
-    const cellSizeMode = props.cellSizeMode ?? 'uniform';
     // Against the retained 35-cell old-kernel fixture on the measured Metal adapter, live
     // parameters gave bit-identical Tobler costs and a one-ULP difference in eight GRASS cells.
     // The portable comparison allows four ULPs.
-    const setting = (slot: number): string => `settings[settingsOffset + ${slot}u]`;
     const energyWGSL =
       props.model?.kind === 'grass'
         ? `let energy = ${setting(8)} * groundDistance
@@ -434,41 +491,6 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
       rise > 0.0
     );`
         : 'let energy = getToblerTransitionEnergy(groundDistance, slope);';
-    // Slots 8 to 12 identify the model the parameters were packed for: Tobler packs zeros, GRASS
-    // a negative threshold (validated by the packer). The CPU cannot see the buffer, so the kernel
-    // checks it; a mismatch relaxes nothing and is reported in status.invalidCount.
-    const parametersMatchModelWGSL =
-      props.model?.kind === 'grass'
-        ? `fn parametersMatchModel() -> bool {
-  return ${setting(12)} < 0.0 && isFiniteValue(${setting(8)}) && isFiniteValue(${setting(9)}) &&
-    isFiniteValue(${setting(10)}) && isFiniteValue(${setting(11)}) && isFiniteValue(${setting(12)});
-}`
-        : `fn parametersMatchModel() -> bool {
-  return ${setting(8)} == 0.0 && ${setting(9)} == 0.0 && ${setting(10)} == 0.0 &&
-    ${setting(11)} == 0.0 && ${setting(12)} == 0.0;
-}`;
-    if (output.status.invalidCount) {
-      nodes.push(
-        createWGSLKernelNode(graph, {
-          id: `${id}-check-parameters`,
-          operation: 'GPURasterWalkingCost',
-          variant: 'check-parameters',
-          invocationCount: 1,
-          bindings: [
-            {name: 'settings', view: settings, type: 'f32', access: 'read'},
-            {
-              name: 'invalidCount',
-              view: output.status.invalidCount,
-              type: 'u32',
-              access: 'read_write'
-            }
-          ],
-          declarations: `${IS_FINITE_VALUE_WGSL}
-${parametersMatchModelWGSL}`,
-          body: 'invalidCount[invalidCountOffset] = select(1u, 0u, parametersMatchModel());'
-        })
-      );
-    }
     // Ground meters per world unit at the latitude between the two cell centres.
     const groundScaleWGSL =
       cellSizeMode === 'uniform'
@@ -481,7 +503,6 @@ ${parametersMatchModelWGSL}`,
 ${props.model?.kind === 'grass' ? '' : TOBLER_TRANSITION_ENERGY_WGSL}
 const WIDTH: u32 = ${grid.width}u;
 const HEIGHT: u32 = ${grid.height}u;
-${parametersMatchModelWGSL}
 
 // Ground length of the step from a cell in this row to the neighbor at (columnOffset, rowOffset).
 fn getStepDistance(row: i32, columnOffset: i32, rowOffset: i32) -> f32 {
@@ -540,7 +561,7 @@ fn getTransitionCost(
   let friction = surface[surfaceOffset + index * 2u + 1u];
   let original = previous[previousOffset + index];
   var best = original;
-  if (isFiniteValue(elevation) && parametersMatchModel()) {
+  if (isFiniteValue(elevation) && ${invalidParametersWord} == 0.0) {
     let column = i32(index % WIDTH);
     let row = i32(index / WIDTH);
     for (var rowOffset = -1; rowOffset <= 1; rowOffset++) {

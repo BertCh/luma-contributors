@@ -372,6 +372,7 @@ describe('kernel audit coverage', () => {
     const coreHelpers: Record<string, string> = {
       GPUParameterBuffer: 'owns parameter storage; does not produce command nodes',
       GPUContributorOperation: 'operation lowering adapter; not a command-node contributor',
+      GPUPoseLeastSquaresOperation: 'named graph adapter for the audited GPUPoseLeastSquares',
       GPUEnsembleCMAESBatchOperation: 'named graph adapter for the audited GPUEnsembleCMAESBatch'
     };
     const unclassified = Object.entries(ANALYSIS_BARRELS['analysis-core'])
@@ -412,6 +413,8 @@ describe('kernel audit coverage', () => {
       'GPUNeuralMatMul',
       'GPUNeuralResidualLayerNorm',
       'GPUNeuralRotaryEmbedding',
+      'GPUPoseLeastSquares',
+      'GPUParticleFilterLocalization',
       'GPUScenarioEnsemble'
     ]);
   });

@@ -35,6 +35,20 @@ export const NETWORK_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: street-statistics segmentEndpointDistances must have 10 rows$/
   },
   {
+    exportName: 'GPUStreetSimplification',
+    name: 'chain offsets missing terminal row',
+    kind: 'binding',
+    limit: 4,
+    rejects: /^Error: street-simplification output\.chainOffsets must have 4 rows$/
+  },
+  {
+    exportName: 'GPUStreetTurnAngles',
+    name: 'signed angles shorter than turn pairs',
+    kind: 'binding',
+    limit: 4,
+    rejects: /^Error: street-turn-angles output\.signedAngles must have 4 rows$/
+  },
+  {
     exportName: 'GPUFlowAggregation',
     name: 'maximum pairCapacity 2^23 with weights and sorted sums, rows at the binding limit',
     kind: 'dispatch',
@@ -84,6 +98,28 @@ export const NETWORK_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'binding',
     limit: 16777216,
     rejects: /^Error: network-reachability output.costs rows must be at most 16777216$/
+  },
+  {
+    exportName: 'GPUNetworkDeltaSteppingRouting',
+    name: 'bucket count above the maximum',
+    kind: 'dispatch',
+    limit: 16777216,
+    rejects: /^Error: network-delta-stepping-routing bucketCount must be an integer in \[1, 16777216\]$/
+  },
+  {
+    exportName: 'GPUNetworkDeltaSteppingRouting',
+    name: 'iteration budget above the maximum',
+    kind: 'dispatch',
+    limit: 1024,
+    rejects: /^Error: network-delta-stepping-routing maximumIterations must be an integer in \[0, 1024\]$/
+  },
+  {
+    exportName: 'GPUNetworkDeltaSteppingRouting',
+    name: 'label scratch above the core storage binding limit',
+    kind: 'binding',
+    limit: 134217728,
+    rejects:
+      /^Error: network-delta-stepping-routing labels needs 134217744 bytes in one binding \(limit 134217728\); reduce topology size or source batch size$/
   },
   {
     exportName: 'GPUNetworkTraversalAdapter',

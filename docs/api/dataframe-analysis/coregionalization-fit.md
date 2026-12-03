@@ -126,8 +126,12 @@ invalid status. Check `output.status.validity`, `converged` and `iterationLimitR
 a fit. Duplicate or nearly collinear shapes can require many sweeps and yield poorly identified
 individual structure coefficients.
 
-`GPULocalKriging` and `fitLinearModelOfCoregionalization` accept up to four variables and four
-structures. The larger fit outputs are available for consumers that support their dimensions.
+`GPULocalKriging` can consume a GPU fit in `mode: 'co-kriging'` with `layout: 'extended'`,
+supporting 2–8 variables and 1–8 structures. Use `coregionalizationFit: fit.props` in the same
+command graph, or pass the fit's named props to `GPULocalKrigingOperation`. The resident path
+reads `matrices`, the model parameters and the fit validity and convergence flags. The
+`fitLinearModelOfCoregionalization` convenience helper accepts up to four variables and four
+structures. See [Extended co-kriging and resident fits](../gpu-spatial-analysis/interpolation-expansion.md#extended-co-kriging-and-resident-fits).
 
 ## CPUCoregionalizationFitOperation and supplied kriging model
 
@@ -181,10 +185,10 @@ const suppliedModel: Pick<
 };
 ```
 
-`GPULocalKriging` also requires its `covariance` prop when no parameter buffer is supplied;
-use the first fitted structure as above. The co-kriging model uses every fitted structure.
-Invalid fits return an empty `coregionalizationModels` list. The GPU operation returns
-factors in the same layout: read back each `p * p` slice to supply `loadings`.
+The supplied model above uses every structure in `coregionalizationModels`. Invalid fits return
+an empty `coregionalizationModels` list. For a host-supplied model, the GPU operation's square
+factors can be read back one `p * p` slice at a time as `loadings`. For a resident GPU
+handoff, pass the fit's `matrices` through `coregionalizationFit` as described above.
 
 ## GPUCoregionalizationFitOperation
 

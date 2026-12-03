@@ -90,7 +90,7 @@ export type RunPeek = (buffer: {
   readonly format: string;
 }) => Float32Array | Uint32Array | Int32Array | null;
 
-export type RunInteractionState<Inputs, Outputs> = {
+export type RunInteractionState<Inputs, Outputs, Extra = undefined> = {
   inputs: Inputs;
   /** The build's buffers. `resolve` may `write` render-only buffers here (masks, link segments). */
   outputs: Outputs;
@@ -102,11 +102,13 @@ export type RunInteractionState<Inputs, Outputs> = {
   /** World position to a position across the canvas (0 to 1, y down), for `rest`. */
   toUnit(point: Point): Point;
   /**
-   * The latest CPU copy of a buffer the operation wrote, or null until the first readback arrives.
+   * The CPU copy for the current execution, or null until its readback arrives.
    * Asking for a buffer subscribes it: it is read back after every run and `resolve` is called
    * again when the copy changes.
    */
   peek: RunPeek;
+  /** The latest committed `afterRun` data, from the same result that draw uses. */
+  extra?: Extra;
   /**
    * Counts the run's builds. After a rebuild the buffers in `outputs` are new and empty, so a
    * `resolve` that skips rewriting a render-only buffer when its focus is unchanged must also
@@ -115,7 +117,7 @@ export type RunInteractionState<Inputs, Outputs> = {
   build: number;
 };
 
-export type RunInteraction<Inputs = unknown, Outputs = unknown> = {
+export type RunInteraction<Inputs = unknown, Outputs = unknown, Extra = undefined> = {
   kind: InteractionKind;
   /** Two or three words for the chip and the accessible description: 'move the observer'. */
   hint: string;
@@ -123,9 +125,11 @@ export type RunInteraction<Inputs = unknown, Outputs = unknown> = {
    * Pointer position (0 to 1 across the canvas, y down) that reproduces the default parameters.
    * The poster is captured there. Default: the canvas center.
    */
-  rest?: Point | ((state: RunInteractionState<Inputs, Outputs>) => Point);
+  rest?: Point | ((state: RunInteractionState<Inputs, Outputs, Extra>) => Point);
+  /** Resolve again when new `extra` is committed, without driving parameter changes. */
+  resolveAfterRun?: boolean;
   /** Pure and cheap: called at most once per frame. */
-  resolve(pointer: RunPointer, state: RunInteractionState<Inputs, Outputs>): RunInteractionResult;
+  resolve(pointer: RunPointer, state: RunInteractionState<Inputs, Outputs, Extra>): RunInteractionResult;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -217,7 +221,7 @@ function readAxis(binding: AxisBinding): {parameter: string; scale: AxisScale; f
  * bottom to top (so "up" increases the value). Use for `pad`, `time` and for `place` when the run
  * already exposes a position as two percentage parameters.
  */
-export function bindAxes<Inputs = unknown, Outputs = unknown>(
+export function bindAxes<Inputs = unknown, Outputs = unknown, Extra = unknown>(
   parameters: readonly GpuSceneParameter[],
   options: {
     kind: InteractionKind;
@@ -228,10 +232,10 @@ export function bindAxes<Inputs = unknown, Outputs = unknown>(
     decorate?: (
       values: Record<string, number>,
       pointer: RunPointer,
-      state: RunInteractionState<Inputs, Outputs>
+      state: RunInteractionState<Inputs, Outputs, Extra>
     ) => Pick<RunInteractionResult, 'glyphs' | 'readout' | 'focus' | 'curtain'>;
   }
-): RunInteraction<Inputs, Outputs> {
+): RunInteraction<Inputs, Outputs, Extra> {
   const xAxis = options.x ? readAxis(options.x) : null;
   const yAxis = options.y ? readAxis(options.y) : null;
   const xParameter = xAxis ? findParameter(parameters, xAxis.parameter) : null;
@@ -283,12 +287,12 @@ function flipIf(fraction: number, flip: boolean): number {
  * Aim: the pointer's compass angle around an anchor sets one parameter (degrees, clockwise from
  * north by default) and its distance from the anchor optionally sets another.
  */
-export function aimAround<Inputs = unknown, Outputs = unknown>(
+export function aimAround<Inputs = unknown, Outputs = unknown, Extra = unknown>(
   parameters: readonly GpuSceneParameter[],
   options: {
     hint: string;
     /** World position of the anchor. Default: the picture center. */
-    anchor?: (state: RunInteractionState<Inputs, Outputs>) => Point;
+    anchor?: (state: RunInteractionState<Inputs, Outputs, Extra>) => Point;
     /** Parameter that takes the angle in degrees. */
     angle: string;
     /** 'compass': 0 is up (north), clockwise. 'math': 0 is right (east), counterclockwise. */
@@ -301,15 +305,15 @@ export function aimAround<Inputs = unknown, Outputs = unknown>(
     };
     readout?: (values: Record<string, number>) => string;
   }
-): RunInteraction<Inputs, Outputs> {
+): RunInteraction<Inputs, Outputs, Extra> {
   const angleParameter = findParameter(parameters, options.angle);
   const distanceParameter = options.distance
     ? findParameter(parameters, options.distance.parameter)
     : null;
   const convention = options.convention ?? 'compass';
-  const getAnchor = (state: RunInteractionState<Inputs, Outputs>): Point =>
+  const getAnchor = (state: RunInteractionState<Inputs, Outputs, Extra>): Point =>
     options.anchor?.(state) ?? [state.world.width / 2, state.world.height / 2];
-  const getReach = (state: RunInteractionState<Inputs, Outputs>) =>
+  const getReach = (state: RunInteractionState<Inputs, Outputs, Extra>) =>
     options.distance?.reach ?? state.world.height * 0.45;
   const toRadians = (degrees: number) =>
     convention === 'compass' ? ((90 - degrees) * Math.PI) / 180 : (degrees * Math.PI) / 180;

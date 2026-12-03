@@ -37,6 +37,22 @@ fn isCollisionParametersValid(sigmaWord: u32, capWord: u32) -> bool {
 
 `;
 
+/** Reads the packed preparation output without converting the original centre and radius words. @internal */
+export function getShapeReaders(name: 'Query' | 'Splat', binding: 'preparedQueries' | 'preparedScene') {
+  return /* wgsl */ `
+    fn read${name}Group(base: u32) -> vec4u {
+      return vec4u(${binding}[base], ${binding}[base + 1u], ${binding}[base + 2u], ${binding}[base + 3u]);
+    }
+    fn read${name}Shape(base: u32) -> CollisionShape {
+      let first = read${name}Group(base + 4u);
+      let second = read${name}Group(base + 8u);
+      let third = read${name}Group(base + 12u);
+      let axes = mat3x3f(bitcast<vec3f>(first.xyz), bitcast<vec3f>(second.xyz), bitcast<vec3f>(third.xyz));
+      return CollisionShape(axes, vec3u(first.w, second.w, third.w));
+    }
+  `;
+}
+
 /**
  * Centre and radius exponent arithmetic on original storage words. Calculations stay in a
  * scaled normal range even when the raw displacement exceeds float32 or a centre is subnormal.

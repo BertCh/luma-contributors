@@ -6,6 +6,7 @@ import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/grap
 import {
   createWGSLKernelNode,
   getAutomaticWGSLKernelWorkgroupSize,
+  preflightWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPURasterWaveletLevel} from './wavelet-transform-parameters';
@@ -17,11 +18,38 @@ function getWaveletWorkgroupSize<Parameters>(
   invocationCount: number
 ): number {
   const {maxComputeInvocationsPerWorkgroup, maxComputeWorkgroupSizeX} = graph.device.limits;
-  return Math.min(
+  const maximumWorkgroupSize = Math.min(
     getAutomaticWGSLKernelWorkgroupSize(invocationCount),
     maxComputeInvocationsPerWorkgroup,
     maxComputeWorkgroupSizeX
   );
+  // The bounded dispatch helper requires a power of two even when the device cap is not one.
+  return 2 ** Math.floor(Math.log2(maximumWorkgroupSize));
+}
+
+/** Checks dispatch geometry before the contributor creates graph-owned scratch views. */
+export function preflightRasterWaveletDispatch<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  invocationCount: number
+): void {
+  preflightWGSLKernelNode(graph, {
+    id,
+    operation: id,
+    bindings: [],
+    invocationCount,
+    workgroupSize: getWaveletWorkgroupSize(graph, invocationCount)
+  });
+}
+
+/** Grid of lifting pairs, with a final singleton where the transformed axis is odd. */
+export function getRasterWaveletPairGrid(
+  shape: Pick<GPURasterWaveletLevel, 'width' | 'height'>,
+  axis: 'row' | 'column'
+): {width: number; height: number} {
+  return axis === 'column'
+    ? {width: shape.width, height: Math.ceil(shape.height / 2)}
+    : {width: Math.ceil(shape.width / 2), height: shape.height};
 }
 
 // Arithmetic right shifts give floor division even when the numerator is negative. Splitting
@@ -115,7 +143,8 @@ export function createRasterWaveletAxisNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: {
     id: string;
-    shape: GPURasterWaveletLevel;
+    operation?: string;
+    shape: Pick<GPURasterWaveletLevel, 'width' | 'height'>;
     rowStride: number;
     axis: 'row' | 'column';
     direction: 'forward' | 'inverse';
@@ -124,14 +153,23 @@ export function createRasterWaveletAxisNode<Parameters>(
     overflow: GraphDataView<'uint32'>;
   }
 ): GPUCommandNode<Parameters> {
-  const {id, shape, rowStride, axis, direction, source, destination, overflow} = props;
+  const {
+    id,
+    operation = OPERATION,
+    shape,
+    rowStride,
+    axis,
+    direction,
+    source,
+    destination,
+    overflow
+  } = props;
   const vertical = axis === 'column';
-  const pairGridWidth = vertical ? shape.width : Math.ceil(shape.width / 2);
-  const pairGridHeight = vertical ? Math.ceil(shape.height / 2) : shape.height;
+  const {width: pairGridWidth, height: pairGridHeight} = getRasterWaveletPairGrid(shape, axis);
   const invocationCount = pairGridWidth * pairGridHeight;
   return createWGSLKernelNode(graph, {
     id,
-    operation: OPERATION,
+    operation,
     variant: `${direction}-${axis}`,
     bindings: [
       {name: 'sourceValues', view: source, type: 'i32', access: 'read'},
@@ -201,7 +239,8 @@ export function createRasterWaveletStatusNode<Parameters>(
   id: string,
   overflow: GraphDataView<'uint32'>,
   outputStatus: WaveletStatusViews,
-  inputStatus: WaveletStatusViews | undefined
+  inputStatus: WaveletStatusViews | undefined,
+  operation = OPERATION
 ): GPUCommandNode<Parameters> {
   const bindings: WGSLKernelBinding[] = [
     {name: 'arithmeticOverflow', view: overflow, type: 'u32', access: 'read'},
@@ -216,7 +255,7 @@ export function createRasterWaveletStatusNode<Parameters>(
   }
   return createWGSLKernelNode(graph, {
     id,
-    operation: OPERATION,
+    operation,
     variant: 'publish-status',
     bindings,
     invocationCount: 1,

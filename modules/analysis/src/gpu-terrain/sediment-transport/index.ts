@@ -8,7 +8,8 @@ export type {
   GPUTerrainSedimentTransportMassBalance,
   GPUTerrainSedimentTransportOutput,
   GPUTerrainSedimentTransportProps,
-  GPUTerrainSedimentTransportStatus
+  GPUTerrainSedimentTransportStatus,
+  GPUTerrainSedimentTransportWaterSources
 } from './gpu-terrain-sediment-transport';
 export {
   getGPUTerrainSedimentTransportParameterValues,

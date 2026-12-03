@@ -4,10 +4,14 @@
 
 import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {
+  FRACTIONAL_DISTRIBUTION_ZONE_STATUS_MASKS,
+  getRasterFractionalDistributionZoneStatusEntries,
   snapshotRasterFractionalDistributionOutput,
-  snapshotRasterFractionalDistributionCoverage
+  snapshotRasterFractionalDistributionCoverage,
+  type RasterFractionalZonalDistributionZoneStatus
 } from './raster-zonal-statistics/raster-fractional-distribution-options';
 import {RASTER_WEIGHT_PAIRS_WGSL} from './raster-zonal-statistics/raster-zonal-weight-denominators';
+import {RASTER_FRACTIONAL_FIRST_MOMENT_WGSL} from './raster-zonal-statistics/raster-fractional-first-moment-wgsl';
 import {snapshotRasterGrid} from './raster-grid/raster-construction-snapshot';
 import {
   createTransientView,
@@ -20,9 +24,11 @@ import {
 import {
   getGraphOutputViews,
   validateCapacity,
+  validateCommandNodeBudget,
   validateFiniteNumber,
   validateSinglePackedView,
-  validateRequirement
+  validateRequirement,
+  validateViewLength
 } from '../analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from '../analysis-core/kernels/wgsl-common';
@@ -70,11 +76,12 @@ export const GPU_RASTER_FRACTIONAL_ZONAL_DISTRIBUTION_MAXIMUM_QUANTILES = 32;
 /** Per-zone status bits; singleton zones can have valid population results and bit 8 set. */
 export const GPU_RASTER_FRACTIONAL_ZONAL_DISTRIBUTION_STATUS = {
   /** Missing coverage evidence or an unsupported effective ground-area frame. */
-  INCOMPLETE_COVERAGE: 1,
-  INVALID_TUPLE: 2,
-  NO_VALID_SUPPORT: 4,
-  INSUFFICIENT_SAMPLE_SUPPORT: 8,
-  NON_FINITE_RESULT: 16
+  INCOMPLETE_COVERAGE: FRACTIONAL_DISTRIBUTION_ZONE_STATUS_MASKS.incompleteCoverage,
+  INVALID_TUPLE: FRACTIONAL_DISTRIBUTION_ZONE_STATUS_MASKS.invalidInput,
+  NO_VALID_SUPPORT: FRACTIONAL_DISTRIBUTION_ZONE_STATUS_MASKS.noValidSupport,
+  INSUFFICIENT_SAMPLE_SUPPORT: FRACTIONAL_DISTRIBUTION_ZONE_STATUS_MASKS.insufficientSampleSupport,
+  /** Nonfinite arithmetic or a variance residual lost at the float32 precision limit. */
+  NON_FINITE_RESULT: FRACTIONAL_DISTRIBUTION_ZONE_STATUS_MASKS.nonFiniteResult
 } as const;
 
 export type GPURasterFractionalZonalDistributionOutput = {
@@ -97,6 +104,8 @@ export type GPURasterFractionalZonalDistributionOutput = {
   validity: GraphDataView<'uint32'>;
   /** Per-zone bit mask, rewritten on every encoding. */
   status: GraphDataView<'uint32'>;
+  /** Optional unpacked diagnostics, each with exactly zoneCount rows, rewritten on every encoding. */
+  zoneStatus?: RasterFractionalZonalDistributionZoneStatus;
 };
 
 export type GPURasterFractionalZonalDistributionProps = {
@@ -145,6 +154,13 @@ const MAXIMUM_ZONES = 65536;
 const OPERATION = 'GPURasterFractionalZonalDistribution';
 const RECORD_WORDS = 7;
 const SUMMARY_WORDS = 12;
+const MOMENT_STRIPE_COUNT = 256;
+/** Ten base kernels, including the segment offsets and three legacy publication kernels. */
+const BASE_COMMAND_NODE_COUNT = 10;
+/** Published texture gather or radius-zero buffer canonicalization. */
+const BAND_COMMAND_NODE_ALLOWANCE = 1;
+/** Each of the three full-width keys uses a gather and a published packed sort, including its scans. */
+const SORT_COMMAND_NODE_ALLOWANCE = 3 * (1 + 128);
 /** The published automatic sort uses local bitonic sorting through 256 rows, radix above it. */
 const LOCAL_SORT_MAXIMUM_TUPLES = 256;
 const NUMBER_SOURCE = `${IS_FINITE_VALUE_WGSL}
@@ -160,6 +176,8 @@ fn missingValue(seed: u32) -> f32 { return bitcast<f32>(0x7fc00000u | (seed & 0u
 export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPURasterFractionalZonalDistributionProps;
+  /** Upper bound including the published primitives and each requested diagnostic. */
+  readonly estimatedCommandNodeCount: number;
 
   constructor(inputProps: GPURasterFractionalZonalDistributionProps) {
     const captured = captureConstructionFields(inputProps, [
@@ -176,14 +194,14 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
       'probabilities',
       'output'
     ]);
+    this.id = captured.id ?? 'raster-fractional-zonal-distribution';
     const props = Object.freeze({
       ...captured,
       grid: snapshotRasterGrid(captured.grid),
       input: snapshotRasterBand(captured.input),
-      output: snapshotRasterFractionalDistributionOutput(captured.output),
+      output: snapshotRasterFractionalDistributionOutput(this.id, captured.output),
       coverage: snapshotRasterFractionalDistributionCoverage(captured.coverage)
     });
-    this.id = props.id ?? 'raster-fractional-zonal-distribution';
     this.props = props;
     validateRasterTextureBand(this.id, props.input, props.grid);
     validateFiniteNumber(this.id, 'input.scale', props.input.scale ?? 1);
@@ -205,7 +223,25 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
     })) {
       if (view) validateSinglePackedView(view, ['float32'], `${this.id} ${name}`);
     }
-    validateRasterFractionalWritableViews(this.id, props.output, getInputViews(props), [
+    const {zoneStatus, ...packedOutput} = props.output;
+    const statusEntries = getRasterFractionalDistributionZoneStatusEntries(zoneStatus);
+    this.estimatedCommandNodeCount =
+      BASE_COMMAND_NODE_COUNT +
+      BAND_COMMAND_NODE_ALLOWANCE +
+      SORT_COMMAND_NODE_ALLOWANCE +
+      Number(Boolean(props.observationWeights || props.cellAreas)) +
+      statusEntries.length;
+    validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
+    for (const [field, view] of statusEntries) {
+      const path = `output.zoneStatus.${field}`;
+      validateSinglePackedView(view, ['uint32'], `${this.id} ${path}`);
+      validateViewLength(this.id, path, view, props.zoneCount);
+    }
+    const writable = {
+      ...packedOutput,
+      ...Object.fromEntries(statusEntries.map(([field, view]) => [`zoneStatus.${field}`, view]))
+    };
+    validateRasterFractionalWritableViews(this.id, writable, getInputViews(props), [
       [props.output.quantiles, props.output.quantileValidity, props.probabilities],
       [
         props.output.mean,
@@ -221,7 +257,7 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
       ],
       [props.output.validity, props.output.status]
     ]);
-    for (const [name, view] of Object.entries(props.output)) {
+    for (const [name, view] of Object.entries(packedOutput)) {
       validateSinglePackedView(
         view,
         name === 'status' || name === 'validity' || name === 'quantileValidity'
@@ -295,7 +331,7 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
         `coverage.status.${name} must hold at least one entry`
       );
     }
-    for (const [name, view] of Object.entries(props.output)) {
+    for (const [name, view] of Object.entries(packedOutput)) {
       const expectedLength =
         name === 'quantiles' || name === 'quantileValidity'
           ? props.zoneCount * props.probabilities.length
@@ -333,16 +369,20 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
     const {id, props} = this;
     validateRasterBandBelongsToGraph(id, graph, props.input, []);
     const {coverage, output, zoneCount, probabilities} = props;
+    const {zoneStatus, ...packedOutput} = output;
+    const statusEntries = getRasterFractionalDistributionZoneStatusEntries(zoneStatus);
+    const boundViews = [
+      ...getInputViews(props),
+      ...Object.values(packedOutput),
+      ...statusEntries.map(([, view]) => view)
+    ];
     const capacity = coverage.zoneIds.length;
     const cellCount = props.grid.width * props.grid.height;
     validateGraphChunkBindingRanges(
       graph,
       id,
       Object.fromEntries(
-        [...getInputViews(props), ...Object.values(output)].map((view, index) => [
-          `view.${index}`,
-          view
-        ])
+        boundViews.map((view, index) => [`view.${index}`, view])
       )
     );
     // Slot 6 of the coverage georeference is the affine determinant; read per frame when supplied.
@@ -367,10 +407,10 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
       cellSizeMode === 'uniform'
         ? `f32(${cellArea})`
         : `f32(${cellArea}) * select(1.0, getRowAreaScale(cell / ${props.grid.width}u), cell < ${cellCount}u)`;
-    validateRasterExpansionGraph(id, graph, [...getInputViews(props), ...Object.values(output)]);
+    validateRasterExpansionGraph(id, graph, boundViews);
     // Include the alignment prefix of caller subviews and every derived allocation before
     // canonicalizing the band or declaring sort scratch, so failure leaves the graph unchanged.
-    for (const view of [...getInputViews(props), ...Object.values(output)]) {
+    for (const view of boundViews) {
       validateRasterFractionalBindingByteLength(
         graph.device,
         id,
@@ -602,7 +642,7 @@ records[base + 5u] = bitcast<u32>(weight); records[base + 6u] = bitcast<u32>(are
           {name: 'centeredValues', view: centeredValues, type: 'f32', access: 'read'},
           {name: 'summary', view: summary, type: 'u32', access: 'read_write'}
         ],
-        declarations: `${NUMBER_SOURCE}${RASTER_WEIGHT_PAIRS_WGSL}
+        declarations: `${NUMBER_SOURCE}${RASTER_WEIGHT_PAIRS_WGSL}${RASTER_FRACTIONAL_FIRST_MOMENT_WGSL}
 struct MomentScale {
   fraction: f32,
   exponent: i32,
@@ -619,19 +659,62 @@ fn getMomentScale(value: f32) -> MomentScale {
   let normalized = (significand << shift) & 0x007fffffu;
   return MomentScale(bitcast<f32>(normalized | 0x3f800000u), -126i - i32(shift));
 }
-fn getWeightedMoment(weight: f32, difference: f32, squared: bool) -> MomentScale {
+fn getWeightedSquare(weight: f32, difference: f32) -> MomentScale {
   if (!isFiniteValue(difference)) { return MomentScale(abs(difference), 0i); }
   let differenceParts = getMomentScale(difference);
   if (differenceParts.fraction == 0.0) { return differenceParts; }
   let weightParts = getMomentScale(weight);
-  let fraction = weightParts.fraction * differenceParts.fraction * select(1.0, differenceParts.fraction, squared);
-  let exponent = weightParts.exponent + differenceParts.exponent + select(0i, differenceParts.exponent, squared);
-  let signBits = select(0u, bitcast<u32>(difference) & 0x80000000u, !squared);
-  return MomentScale(bitcast<f32>(bitcast<u32>(fraction) | signBits), exponent);
+  let fraction = weightParts.fraction * differenceParts.fraction * differenceParts.fraction;
+  let exponent = weightParts.exponent + differenceParts.exponent + differenceParts.exponent;
+  return MomentScale(fraction, exponent);
 }
-fn reduceScaledMoment(start: u32, end: u32, centeredMean: f32, squared: bool) -> MomentScale {
+struct FractionalFirstMoment {
+  meanWord: u32,
+  centeredMean: f32,
+}
+fn reduceExactFirstMoment(start: u32, end: u32, anchor: f32) -> FractionalFirstMoment {
+  var positive: FractionalMomentWords;
+  var negative: FractionalMomentWords;
+  var denominator: FractionalMomentWords;
+  // Same sorted zone segment and accepted records as the ordinary moments walk, bounded
+  // by GPU_RASTER_FRACTIONAL_ZONAL_DISTRIBUTION_MAXIMUM_TUPLES.
+  for (var cursor = start; cursor < end; cursor++) {
+    let originalIndex = indices[indicesOffset + cursor];
+    let record = recordsOffset + originalIndex * ${RECORD_WORDS}u;
+    let weightBits = records[record + 5u];
+    if (records[record + 4u] != 1u || bitcast<f32>(weightBits) <= 0.0) { continue; }
+    let weightExponent = weightBits >> 23u;
+    let weightSignificand = fractionalMomentSignificand(weightBits, weightExponent);
+    let weightShift = max(1u, weightExponent) - 1u;
+    addFractionalMomentWords(&denominator, vec2<u32>(0u, weightSignificand), weightShift);
+    let valueBits = records[record + 2u];
+    let valueExponent = (valueBits & 0x7fffffffu) >> 23u;
+    let valueSignificand = fractionalMomentSignificand(valueBits, valueExponent);
+    if (valueSignificand == 0u) { continue; }
+    let product = multiplyUint32Wide(valueSignificand, weightSignificand);
+    let shift = (max(1u, valueExponent) - 1u) + weightShift;
+    if ((valueBits & 0x80000000u) == 0u) {
+      addFractionalMomentWords(&positive, product, shift);
+    } else {
+      addFractionalMomentWords(&negative, product, shift);
+    }
+  }
+  let meanWord = roundSignedFractionalFirstMoment(&positive, &negative, &denominator);
+  let anchorBits = bitcast<u32>(anchor);
+  if ((anchorBits & 0x7fffffffu) == 0u) { return FractionalFirstMoment(meanWord, bitcast<f32>(meanWord)); }
+  // Recover mean - anchor before rounding. In a common-baseline zone this keeps a
+  // fractional mean offset even when the mean itself rounds to one observed value.
+  if ((anchorBits & 0x80000000u) == 0u) {
+    addFractionalMomentAnchor(&negative, &denominator, anchorBits);
+  } else {
+    addFractionalMomentAnchor(&positive, &denominator, anchorBits);
+  }
+  let centeredMeanWord = roundSignedFractionalFirstMoment(&positive, &negative, &denominator);
+  return FractionalFirstMoment(meanWord, bitcast<f32>(centeredMeanWord));
+}
+fn reduceScaledMoment(start: u32, end: u32, centeredMean: f32, mean: f32, useRecoveredMean: bool) -> MomentScale {
   var exponent = -512i; // Below the exponent of any three nonzero float32 factors.
-  var partials: array<f32, 256>;
+  var partials: array<f32, ${MOMENT_STRIPE_COUNT}>;
   // Find a shared scale, then sum in the same stripes and tree as the ordinary reduction.
   for (var reductionPass = 0u; reductionPass < 2u; reductionPass++) {
     for (var cursor = start; cursor < end; cursor++) {
@@ -639,9 +722,9 @@ fn reduceScaledMoment(start: u32, end: u32, centeredMean: f32, squared: bool) ->
       let record = recordsOffset + originalIndex * ${RECORD_WORDS}u;
       let observationWeight = bitcast<f32>(records[record + 5u]);
       if (records[record + 4u] != 1u || observationWeight <= 0.0) { continue; }
-      var difference = centeredValues[centeredValuesOffset + originalIndex];
-      if (squared) { difference -= centeredMean; }
-      let term = getWeightedMoment(observationWeight, difference, squared);
+      var difference = centeredValues[centeredValuesOffset + originalIndex] - centeredMean;
+      if (useRecoveredMean) { difference = bitcast<f32>(records[record + 2u]) - mean; }
+      let term = getWeightedSquare(observationWeight, difference);
       if (!isFiniteValue(term.fraction)) { return term; }
       if (term.fraction == 0.0) { continue; }
       if (reductionPass == 0u) {
@@ -651,11 +734,11 @@ fn reduceScaledMoment(start: u32, end: u32, centeredMean: f32, squared: bool) ->
         // Even combined, terms this far below the largest cannot affect the reduced float32.
         if (exponentGap < -126i) { continue; }
         let scale = bitcast<f32>(u32(exponentGap + 127i) << 23u);
-        partials[(cursor - start) % 256u] += term.fraction * scale;
+        partials[(cursor - start) % ${MOMENT_STRIPE_COUNT}u] += term.fraction * scale;
       }
     }
   }
-  for (var stride = 128u; stride > 0u; stride /= 2u) {
+  for (var stride = ${MOMENT_STRIPE_COUNT / 2}u; stride > 0u; stride /= 2u) {
     for (var partial = 0u; partial < stride; partial++) {
       partials[partial] += partials[partial + stride];
     }
@@ -702,7 +785,9 @@ fn divideScaledMoment(moment: MomentScale, divisor: f32) -> f32 {
         body: `let start = offsets[offsetsOffset + index]; let end = offsets[offsetsOffset + index + 1u];
   var status = select(1u, 0u, control[controlOffset + 1u] != 0u && zoneValidity[zoneValidityOffset + index] != 0u);
   if (control[controlOffset + 2u] != 0u) { status |= 2u; }
-  var covered = 0.0; var validArea = 0.0; var weight = 0.0; var squaredWeight = 0.0; var centeredSum = 0.0; var centeredPartials: array<f32, 256>; var supportPartials: array<vec4<f32>, 256>; var anchor = 0.0;
+  var covered = 0.0; var validArea = 0.0; var weight = 0.0; var squaredWeight = 0.0; var centeredSum = 0.0; var centeredPartials: array<f32, ${MOMENT_STRIPE_COUNT}>; var supportPartials: array<vec4<f32>, ${MOMENT_STRIPE_COUNT}>; var anchor = 0.0;
+  var firstMomentUnderflow = false;
+  var centeringLostPrecision = false;
   var validCellCount = 0u; var uniqueCount = 0u; var previousValue = 0.0; var previousCell = 0xffffffffu;
   for (var cursor = start; cursor < end; cursor++) {
     let base = recordsOffset + indices[indicesOffset + cursor] * ${RECORD_WORDS}u;
@@ -710,39 +795,72 @@ fn divideScaledMoment(moment: MomentScale, divisor: f32) -> f32 {
     if (flags == 2u || (cursor > start && cell == previousCell)) { status |= 2u; }
     previousCell = cell;
     if (flags == 2u) { continue; }
-    let fraction = bitcast<f32>(records[base + 3u]); let area = bitcast<f32>(records[base + 6u]); supportPartials[(cursor - start) % 256u].x += fraction * area;
+    let partial = (cursor - start) % ${MOMENT_STRIPE_COUNT}u;
+    let fraction = bitcast<f32>(records[base + 3u]); let area = bitcast<f32>(records[base + 6u]); supportPartials[partial].x += fraction * area;
     if (flags != 1u) { continue; }
-    supportPartials[(cursor - start) % 256u].y += fraction * area;
+    supportPartials[partial].y += fraction * area;
     let observationWeight = bitcast<f32>(records[base + 5u]);
     if (observationWeight <= 0.0) { continue; }
     let value = bitcast<f32>(records[base + 2u]);
     if (uniqueCount == 0u) { anchor = value; }
     if (uniqueCount == 0u || value != previousValue) { uniqueCount++; }
-    previousValue = value; validCellCount++; supportPartials[(cursor - start) % 256u].z += observationWeight; supportPartials[(cursor - start) % 256u].w += observationWeight * observationWeight;
-    centeredPartials[(cursor - start) % 256u] += observationWeight * centeredValues[centeredValuesOffset + indices[indicesOffset + cursor]];
+    previousValue = value; validCellCount++; supportPartials[partial].z += observationWeight; supportPartials[partial].w += observationWeight * observationWeight;
+    let centered = centeredValues[centeredValuesOffset + indices[indicesOffset + cursor]];
+    centeredPartials[partial] += observationWeight * centered;
+    if (centered + anchor != value) { centeringLostPrecision = true; }
+    if ((bitcast<u32>(centered) & 0x7fffffffu) != 0u &&
+        (bitcast<u32>(observationWeight * centered) & 0x7fffffffu) < 0x00800000u) {
+      firstMomentUnderflow = true;
+    }
   }
-  for (var stride = 128u; stride > 0u; stride /= 2u) { for (var partial = 0u; partial < stride; partial++) { centeredPartials[partial] += centeredPartials[partial + stride]; supportPartials[partial] += supportPartials[partial + stride]; } }
+  for (var stride = ${MOMENT_STRIPE_COUNT / 2}u; stride > 0u; stride /= 2u) { for (var partial = 0u; partial < stride; partial++) { centeredPartials[partial] += centeredPartials[partial + stride]; supportPartials[partial] += supportPartials[partial + stride]; } }
   centeredSum = centeredPartials[0]; covered = supportPartials[0].x; validArea = supportPartials[0].y; weight = supportPartials[0].z; squaredWeight = supportPartials[0].w;
   var centeredMean = 0.0; var mean = missingValue(index); var populationVariance = missingValue(index); var sampleVariance = missingValue(index); var effectiveSupport = 0.0;
   if (weight > 0.0) { centeredMean = centeredSum / weight; mean = anchor + centeredMean; }
+  var meanWord = bitcast<u32>(mean);
+  var useRecoveredMean = false;
+  var recoveredCenteredMean = false;
+  // Nonnegative sums avoid cancellation within each stripe. Bound their rounding by the
+  // longest stripe plus the tree depth, with four extra steps for centering, the product
+  // and division. Four unit roundoffs per step cover both sums and their ratio near zero.
+  let stripeLength = (end - start + ${MOMENT_STRIPE_COUNT - 1}u) / ${MOMENT_STRIPE_COUNT}u;
+  let cancellationBound = f32(stripeLength + ${Math.log2(MOMENT_STRIPE_COUNT) + 4}u) * ${2 ** -22};
+  let anchorCancellation = anchor != 0.0 && abs(mean) <= abs(anchor) * cancellationBound;
+  if ((status & 3u) == 0u && isFiniteValue(weight) && weight > 0.0 && isFiniteValue(mean) &&
+      (firstMomentUnderflow || anchorCancellation)) {
+    recoveredCenteredMean = firstMomentUnderflow && !anchorCancellation && anchor != 0.0;
+    let recovered = reduceExactFirstMoment(start, end, select(0.0, anchor, recoveredCenteredMean));
+    if (recoveredCenteredMean) {
+      centeredMean = recovered.centeredMean;
+    } else {
+      useRecoveredMean = firstMomentUnderflow || centeringLostPrecision || recovered.meanWord != meanWord;
+    }
+    meanWord = recovered.meanWord;
+    mean = bitcast<f32>(meanWord);
+  }
   var denominator = 0.0;
   if (weight > 0.0) { denominator = weight - squaredWeight / weight; }
   let usePairs = validCellCount >= 2u && needsWeightPairs(weight, squaredWeight, denominator);
   let weightSquare = weight * weight;
   let scaleEffectiveSupport = weight > 0.0 && isFiniteValue(weight) &&
     (!isFiniteValue(weightSquare) || bitcast<u32>(squaredWeight) < 0x00800000u);
-  var momentPartials: array<f32, 256>;
+  var momentPartials: array<f32, ${MOMENT_STRIPE_COUNT}>;
   var momentUnderflow = false;
   // Reuse the support scratch for pair weight/denominator and normalized squared weights.
   if (usePairs || scaleEffectiveSupport) {
-    for (var partial = 0u; partial < 256u; partial++) { supportPartials[partial] = vec4<f32>(0.0); }
+    for (var partial = 0u; partial < ${MOMENT_STRIPE_COUNT}u; partial++) { supportPartials[partial] = vec4<f32>(0.0); }
   }
   for (var cursor = start; cursor < end; cursor++) {
     let base = recordsOffset + indices[indicesOffset + cursor] * ${RECORD_WORDS}u;
     let observationWeight = bitcast<f32>(records[base + 5u]);
     if (records[base + 4u] != 1u || observationWeight <= 0.0) { continue; }
-    let difference = centeredValues[centeredValuesOffset + indices[indicesOffset + cursor]] - centeredMean;
-    let partial = (cursor - start) % 256u;
+    let value = bitcast<f32>(records[base + 2u]);
+    var difference = centeredValues[centeredValuesOffset + indices[indicesOffset + cursor]] - centeredMean;
+    if (useRecoveredMean) { difference = value - mean; }
+    // An observation distinct from the rounded mean cannot have a zero exact residual.
+    // Refuse this precision-limit case when the underflow path had to use anchored offsets.
+    if (recoveredCenteredMean && difference == 0.0 && value != mean) { status |= 16u; }
+    let partial = (cursor - start) % ${MOMENT_STRIPE_COUNT}u;
     momentPartials[partial] += observationWeight * difference * difference;
     let weightedDifference = observationWeight * difference;
     let moment = weightedDifference * difference;
@@ -761,7 +879,7 @@ fn divideScaledMoment(moment: MomentScale, divisor: f32) -> f32 {
       supportPartials[partial].z += relativeWeight * relativeWeight;
     }
   }
-  for (var stride = 128u; stride > 0u; stride /= 2u) {
+  for (var stride = ${MOMENT_STRIPE_COUNT / 2}u; stride > 0u; stride /= 2u) {
     for (var partial = 0u; partial < stride; partial++) {
       momentPartials[partial] += momentPartials[partial + stride];
       if (usePairs) {
@@ -785,7 +903,7 @@ fn divideScaledMoment(moment: MomentScale, divisor: f32) -> f32 {
     let hasSampleSupport = validCellCount >= 2u && denominator > 0.0;
     if (hasSampleSupport) { sampleVariance = secondMoment / denominator; }
     if (momentUnderflow && isFiniteValue(weight)) {
-      let scaledMoment = reduceScaledMoment(start, end, centeredMean, true);
+      let scaledMoment = reduceScaledMoment(start, end, centeredMean, mean, useRecoveredMean);
       populationVariance = divideScaledMoment(scaledMoment, weight);
       if (hasSampleSupport && isFiniteValue(denominator)) {
         sampleVariance = divideScaledMoment(scaledMoment, denominator);
@@ -800,7 +918,7 @@ fn divideScaledMoment(moment: MomentScale, divisor: f32) -> f32 {
   let base = summaryOffset + index * ${SUMMARY_WORDS}u;
   let missing = bitcast<u32>(missingValue(index));
   // Publish the float32 words verbatim, including any subnormal variances.
-  summary[base] = select(missing, bitcast<u32>(mean), valid);
+  summary[base] = select(missing, meanWord, valid);
   summary[base + 1u] = select(missing, bitcast<u32>(populationVariance), valid);
   summary[base + 2u] = select(missing, bitcast<u32>(sampleVariance), valid);
   summary[base + 3u] = select(missing, bitcast<u32>(effectiveSupport), complete && (status & 16u) == 0u);
@@ -829,7 +947,7 @@ fn divideScaledMoment(moment: MomentScale, divisor: f32) -> f32 {
   let base = summaryOffset + zone * ${SUMMARY_WORDS}u;
   let valid = summary[base + 8u] != 0.0 && isFiniteValue(probability) && probability >= 0.0 && probability <= 1.0;
   var result = missingValue(index);
-  ${props.quantileMethod === 'inverse-cdf' ? 'if (valid && probability == 1.0) { result = summary[base + 11u]; } else' : ''} if (valid) {
+  if (valid && probability == 1.0) { result = summary[base + 11u]; } else if (valid) {
     let distinctCount = summary[base + 10u]; let totalWeight = summary[base + 4u];
     let quantilePosition = probability * (distinctCount - 1.0) * totalWeight;
     var cursor = offsets[offsetsOffset + zone]; let end = offsets[offsetsOffset + zone + 1u];
@@ -905,6 +1023,23 @@ fn divideScaledMoment(moment: MomentScale, divisor: f32) -> f32 {
   status[statusOffset + index] = u32(summary[summaryOffset + index * ${SUMMARY_WORDS}u + 9u]);`
       })
     );
+    // Separate dispatches allow adjacent caller subviews with the same storage alignment prefix.
+    for (const [field, view] of statusEntries) {
+      const mask = FRACTIONAL_DISTRIBUTION_ZONE_STATUS_MASKS[field];
+      nodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-publish-${field}`,
+          operation: OPERATION,
+          invocationCount: zoneCount,
+          bindings: [
+            {name: 'summary', view: summary, type: 'f32', access: 'read'},
+            {name: 'zoneFlag', view, type: 'u32', access: 'read_write'}
+          ],
+          body: `let packedStatus = u32(summary[summaryOffset + index * ${SUMMARY_WORDS}u + 9u]);
+  zoneFlag[zoneFlagOffset + index] = u32((packedStatus & ${mask}u) != 0u);`
+        })
+      );
+    }
     return nodes;
   }
 }

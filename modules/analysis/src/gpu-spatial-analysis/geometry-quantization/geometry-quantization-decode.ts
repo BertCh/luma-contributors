@@ -27,7 +27,7 @@ import {
   createWGSLKernelNode,
   getWGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {DECODE_STREAM_WGSL} from './geometry-quantization-kernels';
+import {DECODE_VERSIONED_STREAM_WGSL} from './geometry-quantization-kernels';
 import {
   GEOMETRY_QUANTIZATION_EXTENT_WORDS,
   getGeometryQuantizationVarintByteLimit,
@@ -67,6 +67,7 @@ export type GPUGeometryQuantizationDecodeProps = {
   partOffsets: GraphDataView<'uint32'>;
   wordOffsets: GraphDataView<'uint32'>;
   byteCounts: GraphDataView<'uint32'>;
+  /** Untagged legacy or version 2 coverage streams. The decoder reads the version from the payload. */
   words: GraphDataView<'uint32'>;
   /** First four words are the saved float32 extent. Any saved tolerances are ignored. */
   parameters: GraphDataView<'float32'>;
@@ -282,7 +283,7 @@ override POSITION_CAPACITY: u32;`,
       ],
       declarations: /* wgsl */ `
 override GRID_MAXIMUM: u32;
-${DECODE_STREAM_WGSL}
+${DECODE_VERSIONED_STREAM_WGSL}
 const MAXIMUM_FEATURE_VERTICES: u32 = ${GPU_GEOMETRY_QUANTIZATION_MAXIMUM_FEATURE_VERTICES}u;
 fn decodeFeature(index: u32) -> bool {
   let minimum = readExtentMinimum();
@@ -298,10 +299,21 @@ fn decodeFeature(index: u32) -> bool {
   let vertexCount = end - first;
   if (vertexCount == 0u || vertexCount > MAXIMUM_FEATURE_VERTICES ||
       endPart - firstPart > vertexCount ||
-      byteCount < 2u * vertexCount || byteCount > 2u * VARINT_BYTE_LIMIT * vertexCount ||
+      byteCount < 2u * vertexCount ||
+      byteCount > 2u * VARINT_BYTE_LIMIT * vertexCount + COVERAGE_STREAM_HEADER_BYTES ||
       (byteCount + 3u) / 4u != wordCount) {
     return false;
   }
+  let firstWord = codecWords[codecWordsOffset + base];
+  var payloadStart = 0u;
+  if ((firstWord & 0xffffu) == COVERAGE_STREAM_ESCAPE) {
+    if (byteCount < COVERAGE_STREAM_HEADER_BYTES ||
+        (firstWord & 0xffffffu) != COVERAGE_STREAM_TAG) { return false; }
+    payloadStart = COVERAGE_STREAM_HEADER_BYTES;
+  }
+  let coordinateBytes = byteCount - payloadStart;
+  if (coordinateBytes < 2u * vertexCount ||
+      coordinateBytes > 2u * VARINT_BYTE_LIMIT * vertexCount) { return false; }
   for (var part = firstPart; part < endPart; part++) {
     if (partOffsets[partOffsetsOffset + part] == partOffsets[partOffsetsOffset + part + 1u]) {
       return false;
@@ -314,7 +326,7 @@ fn decodeFeature(index: u32) -> bool {
   }
   var coordinates: array<vec2i, MAXIMUM_FEATURE_VERTICES>;
   var point = vec2i(0);
-  var cursor = 0u;
+  var cursor = payloadStart;
   for (var row = 0u; row < vertexCount; row++) {
     let deltaX = readVarint(base, byteCount, &cursor);
     let deltaY = readVarint(base, byteCount, &cursor);
@@ -327,8 +339,13 @@ fn decodeFeature(index: u32) -> bool {
   for (var row = 0u; row < vertexCount; row++) {
     let vertex = coordinates[row];
     let word = decodedPositionsOffset + 2u * (first + row);
-    decodedPositions[word] = dequantizeAxis(vertex.x, minimum.x, maximum.x);
-    decodedPositions[word + 1u] = dequantizeAxis(vertex.y, minimum.y, maximum.y);
+    if (payloadStart == 0u) {
+      decodedPositions[word] = dequantizeAxis(vertex.x, minimum.x, maximum.x);
+      decodedPositions[word + 1u] = dequantizeAxis(vertex.y, minimum.y, maximum.y);
+    } else {
+      decodedPositions[word] = dequantizeCoverageAxis(vertex.x, minimum.x, maximum.x);
+      decodedPositions[word + 1u] = dequantizeCoverageAxis(vertex.y, minimum.y, maximum.y);
+    }
   }
   return true;
 }`,

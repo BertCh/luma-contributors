@@ -10,7 +10,9 @@ export {
   createOGCHealpixDGGSJSON,
   getWGS84AuthalicLatitude,
   GPUA5CellAggregation,
-  GPUA5CellAggregationOperation
+  GPUA5CellAggregationOperation,
+  GPUA5PointToCell,
+  GPUA5PointToCellOperation
 } from './a5-cells/index';
 export type {
   A5DGGSJSONProps,
@@ -23,17 +25,26 @@ export type {
   GPUA5CellAggregationOperationProps,
   GPUA5CellAggregationOutput,
   GPUA5CellAggregationProps,
+  GPUA5PointToCellOperationProps,
+  GPUA5PointToCellOutput,
+  GPUA5PointToCellProps,
   OGCHealpixDGGSJSONProps
 } from './a5-cells/index';
 
 export * from './datum-grid-transform/index';
 export {
   createGeoParquetPointGeometryView,
+  frameGeoParquetFile,
   GPUGeoParquetTable,
-  readGeoParquetGeometryMetadata
+  readGeoParquetGeometryMetadata,
+  routeGeoParquetFileUpload
 } from './geoparquet-table/index';
 export type {
+  GeoParquetFileFrame,
+  GeoParquetFileOptions,
+  GeoParquetFileRowGroup,
   GeoParquetGeometryMetadata,
+  GeoParquetPageSource,
   GPUGeoParquetBoundedPointGeometry,
   GPUGeoParquetScalarAttributeOutput,
   GPUGeoParquetTableOutput,
@@ -45,6 +56,9 @@ export {
   CPUAdaptiveS2PredicateOperation,
   CPUS2CoveringMinimizationOperation,
   GPUAdaptiveS2PredicateFilter,
+  GPUS2CoveringMinimization,
+  GPUS2CoveringMinimizationOperation,
+  MAXIMUM_GPU_S2_COVERING_MINIMIZATION_INPUT_CAPACITY,
   MAXIMUM_S2_COVERING_MINIMIZATION_CELLS,
   MAXIMUM_S2_PREDICATE_ROWS,
   computeAdaptiveS2PredicatesOnCPU,
@@ -56,9 +70,14 @@ export type {
   AdaptiveS2PredicateKind,
   AdaptiveS2PredicateOperationProps,
   AdaptiveS2PredicateResult,
+  AdaptiveS2SignConvention,
   CPUAdaptiveS2PredicateOperationProps,
   CPUS2CoveringMinimizationOperationProps,
   GPUAdaptiveS2PredicateFilterProps,
+  GPUS2CoveringMinimizationOperationProps,
+  GPUS2CoveringMinimizationOutput,
+  GPUS2CoveringMinimizationProps,
+  GPUS2CoveringMinimizationStatus,
   S2CoveringMinimizationInput,
   S2CoveringMinimizationOptions,
   S2CoveringMinimizationResult

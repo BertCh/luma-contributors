@@ -4,7 +4,7 @@
 
 import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {RASTER_GATE_INTERVAL} from '../../raster-analysis/cost-distance/raster-relaxation';
+import {ITERATION_GATE_INTERVAL} from '../../analysis-core/kernels/iteration-gate/index';
 
 // Each shared raster gate slot starts on the WebGPU 256-byte storage-binding alignment.
 const TERRAIN_BRANCHING_GATE_SLOT_BYTE_LENGTH = 256;
@@ -15,7 +15,7 @@ export function getTerrainBranchingFlowCommandNodeCount(
   validity = false
 ): number {
   return (
-    6 + Number(validity) + maximumIterations + Math.ceil(maximumIterations / RASTER_GATE_INTERVAL)
+    6 + Number(validity) + maximumIterations + Math.ceil(maximumIterations / ITERATION_GATE_INTERVAL)
   );
 }
 
@@ -31,7 +31,7 @@ export function validateTerrainBranchingFlowScratch<Parameters>(
     ['iteration status scratch', 4 * 4],
     [
       'gate slot scratch',
-      (Math.min(maximumIterations, RASTER_GATE_INTERVAL) + 1) *
+      (Math.min(maximumIterations, ITERATION_GATE_INTERVAL) + 1) *
         TERRAIN_BRANCHING_GATE_SLOT_BYTE_LENGTH
     ]
   ] as const) {

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GEOMETRY_QUANTIZATION_COORDINATE_LIMIT} from './geometry-quantization-parameters';
+
 /**
  * Continuous directed distance from each source edge to a set of target segments.
  *
@@ -12,6 +14,7 @@
  * opposing boundary at each candidate. Singleton parts are degenerate segments.
  */
 export const CONTINUOUS_BOUNDARY_HAUSDORFF_WGSL = /* wgsl */ `
+const DISTANCE_SENTINEL: f32 = ${4 * GEOMETRY_QUANTIZATION_COORDINATE_LIMIT}.0;
 struct BoundarySegments {
   count: u32,
   segments: array<vec4f, MAXIMUM_FEATURE_VERTICES>
@@ -21,25 +24,6 @@ struct EdgeProfile {
   tangent: vec2f,
   edgeLength: f32,
   splits: vec2f
-}
-fn readBoundary(startPart: u32, endPart: u32, decoded: bool,
-    boundary: ptr<function, BoundarySegments>) {
-  (*boundary).count = 0u;
-  for (var part = startPart; part < endPart; part++) {
-    let start = readPartOffset(part, decoded);
-    let end = readPartOffset(part + 1u, decoded);
-    var previous = readVertex(start, decoded);
-    if (end == start + 1u) {
-      (*boundary).segments[(*boundary).count] = vec4f(previous, previous);
-      (*boundary).count++;
-    }
-    for (var row = start + 1u; row < end; row++) {
-      let next = readVertex(row, decoded);
-      (*boundary).segments[(*boundary).count] = vec4f(previous, next);
-      (*boundary).count++;
-      previous = next;
-    }
-  }
 }
 fn nearestBoundaryDistanceAbove(point: vec2f, boundary: ptr<function, BoundarySegments>,
     threshold: f32) -> f32 {
@@ -195,5 +179,27 @@ fn measureDirectedError(source: ptr<function, BoundarySegments>,
     maximum = max(maximum, edgeDirectedMaximum((*source).segments[segment], opposing));
   }
   return maximum;
+}
+`;
+
+export const GEOMETRY_READ_BOUNDARY_WGSL = /* wgsl */ `
+fn readBoundary(startPart: u32, endPart: u32, decoded: bool,
+    boundary: ptr<function, BoundarySegments>) {
+  (*boundary).count = 0u;
+  for (var part = startPart; part < endPart; part++) {
+    let start = readPartOffset(part, decoded);
+    let end = readPartOffset(part + 1u, decoded);
+    var previous = readVertex(start, decoded);
+    if (end == start + 1u) {
+      (*boundary).segments[(*boundary).count] = vec4f(previous, previous);
+      (*boundary).count++;
+    }
+    for (var row = start + 1u; row < end; row++) {
+      let next = readVertex(row, decoded);
+      (*boundary).segments[(*boundary).count] = vec4f(previous, next);
+      (*boundary).count++;
+      previous = next;
+    }
+  }
 }
 `;

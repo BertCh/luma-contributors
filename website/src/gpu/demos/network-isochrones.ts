@@ -111,6 +111,7 @@ const scene: GpuScene = async context => {
     kind: 'place',
     hint: 'move the origin',
     rest: pointerContext => pointerContext.toUnit([nodes[startNode * 2], nodes[startNode * 2 + 1]]),
+    pointerState: context.pointerState,
     reportReadout: context.reportReadout,
     requestDraw: () => scheduler.request(),
     resolve(pointer) {

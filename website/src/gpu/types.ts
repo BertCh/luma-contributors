@@ -6,6 +6,7 @@
 // lazily imported and drawn with luma.gl, and paused while offscreen.
 
 import type {Device} from '@luma.gl/core';
+import type {StickyPick} from './runs/pick';
 
 export type GpuTheme = 'light' | 'dark';
 
@@ -16,6 +17,15 @@ export type RunStartupStage =
   | 'peek readback'
   | 'font atlas'
   | 'range readback';
+
+/** The last resolved hero position, in fractions of the picture, with y increasing downward. */
+export type GpuScenePointerSnapshot = {
+  position: readonly [number, number] | null;
+  isProbing: boolean;
+  /** A control cleared the marks. The optional position still anchors the next key. */
+  isReleased?: boolean;
+  stickyPicks?: readonly StickyPick[];
+};
 
 export type GpuSceneContext = {
   device: Device;
@@ -35,6 +45,15 @@ export type GpuSceneContext = {
   seed: number;
   /** Initial values of the scene's declared parameters, keyed by parameter id. */
   parameters: Record<string, number>;
+  /** The reader used the controls, even if their values now equal the defaults. */
+  controlsEdited?: boolean;
+  /**
+   * A hero carries this state across GPU canvas replacements. Undefined starts at the poster.
+   */
+  pointerState?: {
+    initial: GpuScenePointerSnapshot | undefined;
+    save(snapshot: GpuScenePointerSnapshot | undefined): void;
+  };
   /** The scene calls this when its pointer readout line changes (null clears it). */
   reportReadout?(text: string | null): void;
   /** The scene calls this with parameter values its pointer gesture wrote, so sliders can follow. */

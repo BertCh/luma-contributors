@@ -11,7 +11,7 @@ export const MAXIMUM_PROBIT_TOLERANCE = 1e-2;
 export const MAXIMUM_PROBIT_CONVERGENCE_TOLERANCE = 1e-5;
 
 /** Smallest positive normal float32 (2^-126): the floor of the threshold the GPU kernel receives. */
-const SMALLEST_NORMAL_FLOAT32 = 2 ** -126;
+export const MINIMUM_GPU_PROBIT_CONVERGENCE_THRESHOLD = 2 ** -126;
 
 /**
  * Validate the requested tolerance before float32 rounding and cap the success certificate.
@@ -35,7 +35,7 @@ export function resolveProbitConvergenceTolerance(id: string, tolerance?: number
 export function getGPUProbitConvergenceThreshold(id: string, tolerance?: number): number {
   return Math.max(
     Math.fround(resolveProbitConvergenceTolerance(id, tolerance)),
-    SMALLEST_NORMAL_FLOAT32
+    MINIMUM_GPU_PROBIT_CONVERGENCE_THRESHOLD
   );
 }
 

@@ -64,6 +64,7 @@ import {
   GPUTerrainNoisePropagation,
   GPUTerrainRadioCoverage,
   GPUTerrainSedimentTransport,
+  GPUTerrainShallowWaterRunoff,
   GPUTerrainStreamPowerErosion,
   GPUTerrainSurfaceRunoff,
   GPUTerrainTiledFlow,
@@ -75,6 +76,17 @@ import {
   GPU_VEGETATION_STAND_SPECIES_PARAMETER_LENGTH,
   GPUViewshedCoveragePlacement
 } from '../../../src/gpu-terrain/index';
+import {GPUEnsembleCMAESBatch} from '../../../src/analysis-core/cma-es/index';
+import {
+  createGPUTerrainRunoffCMAESModel,
+  GPUTerrainRunoffMultilevelMonteCarlo
+} from '../../../src/gpu-terrain/surface-runoff/index';
+import {
+  makeForcingFixture,
+  makeMonteCarloFixture,
+  makeRunoffLevelFixture,
+  type RunoffTestAllocate
+} from '../../gpu-terrain/runoff-scenario-evaluator/runoff-scenario-fixture';
 import {getRockfallCommandNodes} from '../../../src/gpu-terrain/rockfall-ensemble/terrain-rockfall-ensemble-nodes';
 import {ROCKFALL_PARAMETER_PREFIX} from '../../../src/gpu-terrain/rockfall-ensemble/terrain-rockfall-ensemble-parameters';
 import {makeGPURasterBand, makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
@@ -83,6 +95,142 @@ import type {GPUMeanRadiantTemperatureRecipeProps} from '../../../src/gpu-terrai
 
 /** Documented correlated-grid cap: the next cell exceeds a core covariance-plane binding. */
 const MAXIMUM_COREGISTRATION_CORRELATED_CELL_COUNT = 92672;
+
+function getRunoffAuditAllocator({graph}: KernelAuditContext): RunoffTestAllocate {
+  return (name, format, length) =>
+    graph.createDataView(
+      graph.importBuffer({id: name, usage: Buffer.STORAGE, byteLength: 4 * length}),
+      {format, length}
+    );
+}
+
+function makeRunoffMonteCarloAuditProps(
+  context: KernelAuditContext,
+  method: 'multilevel' | 'control-variate',
+  pilotSampleCount: number,
+  maximumSampleCount: number,
+  coarseSteps: readonly number[]
+) {
+  const allocate = getRunoffAuditAllocator(context);
+  const props = makeMonteCarloFixture(allocate);
+  const stride = Math.max(pilotSampleCount, maximumSampleCount);
+  const termCount = method === 'multilevel' ? 2 : 1;
+  const coarse = makeRunoffLevelFixture(allocate, 'audit-coarse', false, coarseSteps);
+  const fine = makeRunoffLevelFixture(
+    allocate,
+    'audit-fine',
+    true,
+    coarseSteps.map(stepCount => 2 * stepCount)
+  );
+  return {
+    ...props,
+    method,
+    pilotSampleCount,
+    maximumSampleCount,
+    coarse,
+    fine,
+    output: {
+      ...props.output,
+      responses: allocate('audit-responses', 'float32', 8 * stride),
+      mean: allocate('audit-mean', 'float32', termCount),
+      variance: allocate('audit-variance', 'float32', termCount),
+      pilotVariance: allocate('audit-pilot-variance', 'float32', termCount),
+      sampleCount: allocate('audit-sample-count', 'uint32', termCount)
+    }
+  };
+}
+
+function buildShallowWaterRunoff(
+  {graph, view, construct}: KernelAuditContext,
+  {
+    boundary,
+    timeStepping,
+    stepCount
+  }: {
+    boundary: 'open' | 'closed';
+    timeStepping: 'fixed' | 'adaptive';
+    stepCount: number;
+  }
+): void {
+  const width = 257;
+  const height = 2;
+  const cellCount = width * height;
+  const grid = makeGPURasterMetadata({width, height});
+  const withForcingBands = timeStepping === 'fixed';
+  const cellBand = (id: string) => makeGPURasterBand(view('float32', cellCount), grid, {id});
+  const persistent = <Format extends 'float32' | 'float32x2'>(
+    id: string,
+    format: Format,
+    length: number
+  ) =>
+    graph.createDataView(
+      graph.importBuffer({
+        id,
+        byteLength: length * (format === 'float32x2' ? 8 : 4),
+        usage: Buffer.STORAGE
+      }),
+      {format, length}
+    );
+  const scalar = () => view('float32', 1);
+  const flag = () => view('uint32', 1);
+  const maximumRetries = timeStepping === 'adaptive' && stepCount > 0 ? 1 : 0;
+  graph.add(
+    construct(GPUTerrainShallowWaterRunoff, {
+      grid,
+      cellSizeMode: withForcingBands ? 'geographic' : 'uniform',
+      elevation: makeGPURasterBand(view('float32', cellCount), grid, {
+        id: 'bed',
+        validity: withForcingBands ? view('uint32', cellCount) : undefined
+      }),
+      rainfall: withForcingBands ? cellBand('rainfall') : undefined,
+      roughness: withForcingBands ? cellBand('roughness') : undefined,
+      infiltration: withForcingBands ? cellBand('infiltration') : undefined,
+      parameters: view('float32', GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH),
+      boundary,
+      timeStepping,
+      stepCount,
+      maximumIterations: stepCount + maximumRetries,
+      maximumRetries,
+      state: {
+        depth: persistent('depth', 'float32', cellCount),
+        depthRemainder: persistent('depth-remainder', 'float32', cellCount),
+        momentum: persistent('momentum', 'float32x2', cellCount),
+        maximumDepth: persistent('maximum-depth', 'float32', cellCount),
+        faceDischarge: persistent(
+          'face-discharge',
+          'float32',
+          getGPUTerrainSurfaceRunoffFaceCount(width, height)
+        )
+      },
+      output: {
+        velocityMagnitude: view('float32', cellCount),
+        validity: view('uint32', cellCount),
+        status: {
+          complete: flag(),
+          approximation: flag(),
+          converged: flag(),
+          iterationCount: flag(),
+          iterationLimitReached: flag(),
+          validity: flag(),
+          cflExceeded: flag(),
+          rejectionCount: flag(),
+          retryLimitReached: flag(),
+          minimumDurationReached: flag(),
+          simulatedTime: scalar(),
+          lastTimeStep: scalar(),
+          massBalance: {
+            initialStorage: scalar(),
+            rainIn: scalar(),
+            infiltrationLoss: scalar(),
+            outflow: scalar(),
+            stored: scalar(),
+            residual: scalar()
+          }
+        }
+      }
+    })
+  );
+}
 
 const makeGrid = (width: number) => ({
   width,
@@ -228,6 +376,33 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
       }
     })
   ),
+  {
+    exportName: 'GPUMeanRadiantTemperature',
+    name: 'binding-limit directional panels with mask validity and reconstructed irradiance',
+    build: ({graph, maximumRows, view}) => {
+      const cellCount = maximumRows(96);
+      graph.add(
+        new GPUMeanRadiantTemperature({
+          grid: makeGPURasterMetadata({width: 1, height: cellCount, cellSize: 1}),
+          buildingMask: {
+            id: 'buildings',
+            format: 'uint32',
+            storage: {kind: 'buffer', values: view('uint32', cellCount)},
+            validity: view('uint32', cellCount)
+          },
+          directionalSurfaces: view('float32x4', 6 * cellCount),
+          irradianceSkyViewFactor: view('float32', cellCount),
+          sunVisibility: view('float32', cellCount),
+          parameters: view('float32', GPU_MEAN_RADIANT_TEMPERATURE_PARAMETER_LENGTH),
+          output: {
+            temperature: view('float32', cellCount),
+            validity: view('uint32', cellCount),
+            status: {approximation: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
   ...[
     {
       name: 'maximum candidates and mask words',
@@ -424,6 +599,10 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
           }),
           groundFactor: makeGPURasterBand(view('float32', cellCount), grid, {
             scale: 0.01,
+            validity: view('uint32', cellCount)
+          }),
+          barrierHeight: makeGPURasterBand(view('float32', cellCount), grid, {
+            scale: 0.5,
             validity: view('uint32', cellCount)
           }),
           sourcePositions: view('float32x3', sourceCount),
@@ -741,10 +920,12 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
   ...[
     {name: 'maximum thin grid and masked velocity steps', route: 'velocity'},
     {name: 'maximum thin grid and masked discharge steps', route: 'faceDischarge'},
+    {name: 'maximum thin grid with sources before advection', sourceOrder: 'before-advection' as const},
+    {name: 'maximum thin grid with sources after advection', sourceOrder: 'after-advection' as const},
     {name: 'grid above the maximum cell count', extraCells: 1},
     {name: 'step count above the maximum', extraSteps: 1}
   ].map(
-    ({name, route, extraCells = 0, extraSteps = 0}): KernelAuditCase => ({
+    ({name, route, sourceOrder, extraCells = 0, extraSteps = 0}): KernelAuditCase => ({
       exportName: 'GPUTerrainSedimentTransport',
       name,
       build: ({construct, graph, view}) => {
@@ -758,19 +939,31 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
           });
         const depth = band('depth');
         const timeStep = view('float32', 1);
+        const flag = () => view('uint32', 1);
         const forcing =
-          route === 'faceDischarge'
+          route === 'faceDischarge' || sourceOrder
             ? {
                 depth,
                 timeStep,
                 faceDischarge: view(
                   'float32',
                   getGPUTerrainSurfaceRunoffFaceCount(grid.width, grid.height)
-                )
+                ),
+                ...(sourceOrder
+                  ? {
+                      waterSources: {
+                        sourceOrder,
+                        rainfall: view('float32', cellCount),
+                        infiltration: view('float32', cellCount),
+                        rainfallConcentration: view('float32', cellCount),
+                        depthRemainder: view('float32', cellCount),
+                        status: {complete: flag(), iterationCount: flag()}
+                      }
+                    }
+                  : {})
               }
             : {depth, timeStep, velocity: view('float32x2', cellCount)};
         const stepCount = GPU_TERRAIN_SEDIMENT_TRANSPORT_MAXIMUM_STEP_COUNT + extraSteps;
-        const flag = () => view('uint32', 1);
         const scalar = () => view('float32', 1);
         graph.add(
           construct(GPUTerrainSedimentTransport, {
@@ -794,7 +987,10 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
                   initialMaterial: scalar(),
                   storedMaterial: scalar(),
                   outflow: scalar(),
-                  residual: scalar()
+                  residual: scalar(),
+                  ...(sourceOrder
+                    ? {rainIn: scalar(), infiltrationLoss: scalar(), bedExchange: scalar()}
+                    : {})
                 }
               }
             }
@@ -838,53 +1034,68 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
       );
     }
   },
-  {
-    exportName: 'GPUTerrainRockfallEnsemble',
-    name: 'full visitation binding with initial and gated motion samples and all outputs',
-    build: ({graph, view}) => {
-      const width = 1024;
-      const height = 512;
-      const cellCount = width * height;
-      const realizationCount = 512;
-      const scalar = () => view('uint32', 1);
-      const motion = () => view('float32x4', 2 * realizationCount);
-      // Exercise the analysis declarations without allocating the native DEM and solver.
-      graph.add(
-        getRockfallCommandNodes(graph, {
-          id: 'audit-rockfall',
-          width,
-          height,
-          realizationCount,
-          maximumIterations: 1,
-          visitationWordsPerCell: Math.ceil(realizationCount / 32),
-          parameters: view('float32', ROCKFALL_PARAMETER_PREFIX + 2 * cellCount),
-          motion: {
-            positions: motion(),
-            velocities: motion(),
-            angularVelocities: motion(),
-            sleepStates: motion()
-          },
-          physicsStep: {workload: {commandCount: 1}, encode: () => {}},
-          output: {
-            reachProbability: view('float32', cellCount),
-            maximumKineticEnergy: view('float32', cellCount),
-            passageCounts: view('uint32', cellCount),
-            stoppingCounts: view('uint32', cellCount),
-            validity: view('uint32', cellCount),
-            status: {
-              complete: scalar(),
-              converged: scalar(),
-              iterationCount: scalar(),
-              iterationLimitReached: scalar(),
-              unresolvedCount: scalar(),
-              invalidCount: scalar(),
-              approximation: scalar()
+  ...[false, true].map(
+    (sweptContact): KernelAuditCase => ({
+      exportName: 'GPUTerrainRockfallEnsemble',
+      name: sweptContact
+        ? 'full visitation binding with maximum swept-contact intervals and contact outputs'
+        : 'full visitation binding with initial and gated motion samples and all outputs',
+      build: ({graph, view}) => {
+        const width = 1024;
+        const height = 512;
+        const cellCount = width * height;
+        const realizationCount = 512;
+        const scalar = () => view('uint32', 1);
+        const motion = () => view('float32x4', 2 * realizationCount);
+        // Exercise the analysis declarations without allocating the native DEM and solver.
+        graph.add(
+          getRockfallCommandNodes(graph, {
+            id: 'audit-rockfall',
+            width,
+            height,
+            realizationCount,
+            maximumIterations: 1,
+            visitationWordsPerCell: Math.ceil(realizationCount / 32),
+            parameters: view('float32', ROCKFALL_PARAMETER_PREFIX + 2 * cellCount),
+            motion: {
+              positions: motion(),
+              velocities: motion(),
+              angularVelocities: motion(),
+              sleepStates: motion()
+            },
+            physicsStep: {workload: {commandCount: 1}, encode: () => {}},
+            ...(sweptContact
+              ? {
+                  sweptContact: {
+                    maximumIterations: 256,
+                    output: {
+                      positionAndTime: view('float32x4', realizationCount),
+                      kineticEnergy: view('float32', realizationCount)
+                    }
+                  }
+                }
+              : {}),
+            output: {
+              reachProbability: view('float32', cellCount),
+              maximumKineticEnergy: view('float32', cellCount),
+              passageCounts: view('uint32', cellCount),
+              stoppingCounts: view('uint32', cellCount),
+              validity: view('uint32', cellCount),
+              status: {
+                complete: scalar(),
+                converged: scalar(),
+                iterationCount: scalar(),
+                iterationLimitReached: scalar(),
+                unresolvedCount: scalar(),
+                invalidCount: scalar(),
+                approximation: scalar()
+              }
             }
-          }
-        })
-      );
-    }
-  },
+          })
+        );
+      }
+    })
+  ),
   ...([false, true] as const).map(
     (textureMoisture): KernelAuditCase => ({
       exportName: 'GPUVegetationStandModel',
@@ -997,6 +1208,129 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
       }
     })
   ),
+  {
+    exportName: 'GPUEnsembleCMAESBatch',
+    name: 'terrain runoff with four observation objectives',
+    build: context => {
+      const allocate = getRunoffAuditAllocator(context);
+      const level = makeRunoffLevelFixture(allocate, 'calibration', false, [1, 2, 3, 4]);
+      const forcing = makeForcingFixture(allocate);
+      const observedVolume = allocate('observed-volume', 'float32', 4);
+      context.graph.add(
+        context.construct(GPUEnsembleCMAESBatch, {
+          parameterCount: 1,
+          populationSize: 2,
+          maximumModelCommandNodes: 1024,
+          parameters: allocate('population', 'float32', 2),
+          seed: allocate('batch-seed', 'uint32', 1),
+          scores: allocate('scores', 'float32', 2),
+          addModelNodes: createGPUTerrainRunoffCMAESModel(() => ({level, forcing, observedVolume}))
+        })
+      );
+    }
+  },
+  ...([
+    {
+      name: 'multilevel runoff with maximum pilot and production paths',
+      method: 'multilevel',
+      pilotCount: 8,
+      productionCount: 8,
+      steps: [1]
+    },
+    {
+      name: 'control-variate runoff with maximum observations',
+      method: 'control-variate',
+      pilotCount: 4,
+      productionCount: 2,
+      steps: [1, 2, 3, 4]
+    },
+    {
+      name: 'runoff observations above the maximum',
+      method: 'multilevel',
+      pilotCount: 2,
+      productionCount: 2,
+      steps: [1, 2, 3, 4, 5]
+    },
+    {
+      name: 'runoff production capacity above the maximum',
+      method: 'multilevel',
+      pilotCount: 8,
+      productionCount: 9,
+      steps: [1]
+    }
+  ] as const).map(
+    ({name, method, pilotCount, productionCount, steps}): KernelAuditCase => ({
+      exportName: 'GPUTerrainRunoffMultilevelMonteCarlo',
+      name,
+      build: context => {
+        const props = makeRunoffMonteCarloAuditProps(
+          context,
+          method,
+          pilotCount,
+          productionCount,
+          steps
+        );
+        context.graph.add(context.construct(GPUTerrainRunoffMultilevelMonteCarlo, props));
+      }
+    })
+  ),
+  {
+    exportName: 'GPUTerrainRunoffMultilevelMonteCarlo',
+    name: 'runoff paths above the shared command limit',
+    build: context => {
+      const allocate = getRunoffAuditAllocator(context);
+      const props = makeMonteCarloFixture(allocate);
+      // A 17 × 17 fine level needs one more reduction node than the one-cell coarse level.
+      const coarse = makeRunoffLevelFixture(allocate, 'budget-coarse', false, [16, 32], {
+        cellSize: 17,
+        timeStep: 0.375
+      });
+      const fine = makeRunoffLevelFixture(allocate, 'budget-fine', true, [48, 96], {
+        width: 17,
+        height: 17
+      });
+      const atLimit = context.construct(GPUTerrainRunoffMultilevelMonteCarlo, {
+        ...props,
+        coarse,
+        fine
+      });
+      if (atLimit.estimatedCommandNodeCount !== 32_768) {
+        throw new Error(`Expected the shared command limit, got ${atLimit.estimatedCommandNodeCount}`);
+      }
+      context.construct(GPUTerrainRunoffMultilevelMonteCarlo, {
+        ...props,
+        coarse: {
+          ...coarse,
+          observations: [coarse.observations[0], {...coarse.observations[1], stepCount: 33}]
+        },
+        fine: {
+          ...fine,
+          observations: [fine.observations[0], {...fine.observations[1], stepCount: 99}]
+        }
+      });
+    }
+  },
+  ...(
+    [
+      {boundary: 'open', timeStepping: 'adaptive', stepCount: 2},
+      {boundary: 'closed', timeStepping: 'fixed', stepCount: 2},
+      {boundary: 'closed', timeStepping: 'adaptive', stepCount: 0}
+    ] as const
+  ).map(
+    (options): KernelAuditCase => ({
+      exportName: 'GPUTerrainShallowWaterRunoff',
+      name: `${options.boundary}-${options.timeStepping}-${options.stepCount}-steps`,
+      build: context => buildShallowWaterRunoff(context, options)
+    })
+  ),
+  {
+    exportName: 'GPUTerrainShallowWaterRunoff',
+    name: 'predicted cell edges above the device binding limit',
+    build: context => {
+      Object.assign(context.device.limits, {maxStorageBufferBindingSize: 32768});
+      buildShallowWaterRunoff(context, {boundary: 'open', timeStepping: 'adaptive', stepCount: 2});
+    }
+  },
   {
     exportName: 'GPUTerrainBreach',
     name: 'burn-and-breach-binding-limit',

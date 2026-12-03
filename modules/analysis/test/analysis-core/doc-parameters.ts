@@ -65,7 +65,9 @@ type SharedParameterPacker =
   | string
   | {
       name: string;
-      fields: readonly string[];
+      fields?: readonly string[];
+      /** Selects a settings union branch by a field unique to that layout. */
+      variantField?: string;
       /** Recommended call for this producer when the shared signature is less specific. */
       call?: string;
       /** Descriptions for fields whose behavior differs by producer. */
@@ -73,6 +75,8 @@ type SharedParameterPacker =
     };
 
 const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParameterPacker[]>> = {
+  GPUDFineObjectDetectionHead: {parameters: ['getGPUImageObjectDetectionParameterValues']},
+  GPUSplatBlockedTransportMorph: {parameters: ['getGPUSplatTransportMorphParameterValues']},
   GPURipleyEnvelope: {parameters: ['getGPURipleyParameterValues']},
   GPUSpatialPanelErrorRandomEffectsMaximumLikelihood: {
     parameters: ['getGPUSpatialPanelErrorRandomEffectsParameterValues']
@@ -84,6 +88,10 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
     ]
   },
   GPURasterJoin: {parameters: ['getGPUPolygonRasterizationParameterValues']},
+  GPUTiledSegmentationTopologyCleanup: {
+    parameters: ['getGPUSegmentationTopologyCleanupParameterValues']
+  },
+  GPURasterFireSpreadEnsemble: {worlds: ['getGPURasterFireSpreadParameterValues']},
   GPURasterEndmemberDiscovery: {parameters: ['getGPUSpectralUnmixingParameterValues']},
   GPURasterSpectralISRA: {
     parameters: [{name: 'getGPUSpectralUnmixingParameterValues', fields: ['tolerance']}]
@@ -95,11 +103,15 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
     accumulatorParameters: ['getGPURasterStreamingAccumulatorParameterValues']
   },
   GPURasterTileReprojection: {parameters: ['getGPURasterReprojectionParameterValues']},
+  GPURoadEndpointStitching: {parameters: ['getGPURasterSkeletonNetworkParameterValues']},
+  GPUTinyCLIPEncoder: {parameters: ['getGPUNeuralLayerNormParameterValues']},
+  GPUTinyCLIPDetectionSelection: {parameters: ['getGPUTinyCLIPSelectionParameterValues']},
   GPURandomPointsOnLine: {
     parameters: [{name: 'getGPUDotDensityParameterValues', fields: ['seed']}]
   },
   GPUSpaceTimeRelativeRisk: {parameters: ['getGPUSpaceTimeKernelDensityParameterValues']},
   GPURedcapSSDRegions: {parameters: ['getGPURedcapSSDParameterValues']},
+  GPUFacilityScenarioEvaluation: {parameters: ['getGPURobustFacilityChoiceParameterValues']},
   GPUColocationQuotientInference: {parameters: ['getGPUCategoricalInferenceParameterValues']},
   GPULocalCategoryConfiguration: {parameters: ['getGPUCategoricalInferenceParameterValues']},
   GPUQuantileLISA: {parameters: ['getGPUPermutationParameterValues']},
@@ -110,9 +122,16 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
   GPUPointCloudNeighborhoods: {gridParameters: ['getGPUPointCloudGridParameterValues']},
   GPUPointCloudNormalScale: {gridParameters: ['getGPUPointCloudGridParameterValues']},
   GPUPointCloudGround: {gridParameters: ['getGPUPointCloudGridParameterValues']},
+  GPUPointCloudClothGround: {
+    parameters: ['getGPUPointCloudClothGroundParameterValues'],
+    gridParameters: ['getGPUPointCloudGridParameterValues']
+  },
   GPULISAMarkov: {parameters: ['getGPUSpatialAutocorrelationParameterValues']},
   GPUKnoxTest: {parameters: ['getGPUSpaceTimeParameterValues']},
   GPUSpatialSyntheticControl: {
+    parameters: ['getGPUSpatialDifferenceInDifferencesParameterValues']
+  },
+  GPUSpatialInterferenceSensitivity: {
     parameters: ['getGPUSpatialDifferenceInDifferencesParameterValues']
   },
   GPUMantelTest: {parameters: ['getGPUSpaceTimeParameterValues']},
@@ -120,7 +139,20 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
   GPULocalKnox: {parameters: ['getGPUSpaceTimeParameterValues']},
   GPUNearRepeatKnox: {parameters: ['getGPUSpaceTimeParameterValues']},
   GPUBufferSurface: {parameters: ['getGPUOffsetCurveParameterValues']},
+  GPUBufferSurfaceWithMembership: {parameters: ['getGPUOffsetCurveParameterValues']},
   GPUCoverageSimplification: {parameters: ['getGPULineSimplificationParameterValues']},
+  GPURasterMaskPolygonSimplification: {
+    parameters: [
+      {
+        name: 'getGPULineSimplificationParameterValues',
+        fields: ['tolerance'],
+        fieldDescriptions: {
+          tolerance:
+            'Finite, non-negative Douglas–Peucker distance in the units of the packed planar positions. Zero preserves the original live rings subject to output capacity.'
+        }
+      }
+    ]
+  },
   GPUTrajectoryResample: {
     clock: ['getGPUTrajectoryClockParameterValues', 'getGPUTrajectoryClockWordParameterValues']
   },
@@ -151,8 +183,46 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
     randomParameters: ['getGPUSpaceTimeDiggleRandomParameterValues']
   },
   GPUConformalPredictionIntervals: {parameters: ['getGPUConformalPredictionParameterValues']},
+  GPUTerrainRunoffMultilevelMonteCarlo: {
+    parameters: ['getGPUMultilevelMonteCarloParameterValues'],
+    forcing: [
+      {
+        name: 'getGPUTerrainRunoffForcingParameterValues',
+        call: 'getGPUTerrainRunoffForcingParameterValues(options)'
+      }
+    ]
+  },
   GPUSegregationChange: {parameters: ['getGPUSegregationParameterValues']},
+  GPUTwoGroupSegregationChangeOperation: {parameters: ['getGPUSegregationParameterValues']},
   GPUSplatTrainingStep: {optimizerParameters: ['getGPUAdamStepParameterValues']},
+  GPUVolumeSplatFitSequence: {parameters: ['getGPUVolumeSplatFitParameterValues']},
+  GPUSplatTrainingProjection: {
+    camera: [
+      {
+        name: 'getGPUSplatCameraParameterValues',
+        variantField: 'focalLength',
+        fields: ['viewMatrix', 'principalPoint', 'focalLength', 'near', 'far'],
+        fieldDescriptions: {
+          near: 'Positive near clip plane. Accepted depths are strictly greater.',
+          far: 'Far clip plane greater than `near`. Accepted depths are strictly smaller.'
+        }
+      }
+    ]
+  },
+  GPUSplatTrainingProjectionAdjoint: {
+    camera: [
+      {
+        name: 'getGPUSplatCameraParameterValues',
+        variantField: 'focalLength',
+        fields: ['viewMatrix', 'principalPoint', 'focalLength', 'near', 'far'],
+        fieldDescriptions: {
+          near: 'Positive near clip plane. Accepted depths are strictly greater.',
+          far: 'Far clip plane greater than `near`. Accepted depths are strictly smaller.'
+        }
+      }
+    ]
+  },
+  GPUTerrainShallowWaterRunoff: {parameters: ['getGPUTerrainSurfaceRunoffParameterValues']},
   GPUVegetationStandModel: {
     speciesParameters: ['getGPUVegetationStandSpeciesParameterValues']
   },
@@ -176,6 +246,25 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
     ]
   },
   GPUDatumGridTransform: {epochParameters: ['getGPUDatumGridEpochParameterValues']},
+  GPUIncrementalTerrainCastShadow: {
+    parameters: [
+      {
+        name: 'getGPUTerrainCastShadowParameterValues',
+        fields: [
+          'azimuthDegrees',
+          'altitudeDegrees',
+          'angularRadiusDegrees',
+          'zFactor',
+          'curvatureCoefficient',
+          'maximumDistance'
+        ],
+        fieldDescriptions: {angularRadiusDegrees: 'Set explicitly to 0 for this consumer.'}
+      }
+    ]
+  },
+  GPUVariationalHyperbolicLCS: {
+    'ranking.parameters': ['getGPUVariationalLCSRankingParameterValues']
+  },
   GPUTerrainCumulativeViewshed: {parameters: ['getGPUTerrainLineOfSightParameterValues']}
 };
 
@@ -396,6 +485,17 @@ function collectEntryClassParameters(
   }
 
   for (const [name, symbol] of [...exports].sort(([left], [right]) => left.localeCompare(right))) {
+    if (name === 'getSAM2VideoFrameParameterValues' && ownExportNames.has(name)) {
+      const declaration = symbol.declarations?.find(typescript.isFunctionDeclaration);
+      if (declaration && exports.has('GPUVideoSegmentAnything2')) {
+        addPacker('GPUVideoSegmentAnything2', {
+          ...describePacker(checker, declaration, name, '3'),
+          identifiers: [name],
+          port: 'parameters'
+        });
+      }
+      continue;
+    }
     const match = PACKER_NAME.exec(name);
     if (!match || !(symbol.flags & typescript.SymbolFlags.Function)) {
       continue;
@@ -467,6 +567,10 @@ function collectEntryClassParameters(
               const consumer = typeof relationship === 'string' ? undefined : relationship;
               const sharedName = consumer?.name ?? relationship;
               if (sharedName !== name || className === owner) continue;
+              const variantField = consumer?.variantField;
+              if (variantField && !packer.fields.some(field => field.name === variantField)) {
+                continue;
+              }
               const {
                 fields: consumedFields,
                 call = packer.call,

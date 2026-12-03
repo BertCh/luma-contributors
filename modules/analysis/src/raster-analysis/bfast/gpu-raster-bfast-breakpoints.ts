@@ -38,14 +38,18 @@ import {
   type RasterTimeSeriesField,
   type RasterTimeSeriesScalarView
 } from '../raster-time-series/raster-time-series-chunks';
-import {getRasterBFASTBreakpointsWGSL} from './bfast-breakpoints-kernel';
+import {
+  getRasterBFASTBreakpointsWGSL,
+  MAXIMUM_BFAST_BREAKPOINT_COUNT,
+  MAXIMUM_BFAST_BREAKPOINT_HARMONIC_COUNT,
+  MAXIMUM_BFAST_BREAKPOINT_HISTORY_SLICE_COUNT
+} from './bfast-breakpoints-kernel';
 
-/** Bounds serial interval QR and keeps the worst-case declared private state within 8 KiB. */
-export const MAXIMUM_BFAST_BREAKPOINT_HISTORY_SLICE_COUNT = 32;
-/** Caps the number of per-cell dynamic-programming rows. */
-export const MAXIMUM_BFAST_BREAKPOINT_COUNT = 4;
-/** Caps each interval's harmonic design at eight columns with the intercept and trend. */
-export const MAXIMUM_BFAST_BREAKPOINT_HARMONIC_COUNT = 3;
+export {
+  MAXIMUM_BFAST_BREAKPOINT_COUNT,
+  MAXIMUM_BFAST_BREAKPOINT_HARMONIC_COUNT,
+  MAXIMUM_BFAST_BREAKPOINT_HISTORY_SLICE_COUNT
+};
 
 export type GPURasterBFASTBreakpointsOutput<
   Rows extends RasterTimeSeriesScalarView = GraphDataView<'float32'>

@@ -8,7 +8,7 @@
 
 import {GPUSeeminglyUnrelatedRegression} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createChartAxes, getChartRectangle, mergeText} from '../../text';
+import {createChartAxes, getChartRectangle} from '../../text/index';
 import {parameters} from './seemingly-unrelated-regression.parameters';
 import {
   createCoefficientPanel,
@@ -29,7 +29,7 @@ const COEFFICIENTS = [1, 2, -1.5, 0.5, -1, 2] as const;
 export default defineOperationRun({
   parameters,
   caption:
-    'Two-equation SUR: coefficients (bars) against the truth (dots), residual covariance below.',
+    'Two-equation SUR: coefficients against the truth (upper right), residuals of equation 1 (left), and both equations’ residuals at each tract (lower right).',
   createInputs: ({random, world}) => createRegressionInputs(random, world),
   build(builder, inputs) {
     const rowCount = inputs.tracts.count;
@@ -146,18 +146,8 @@ export default defineOperationRun({
   draw: ({inputs, outputs, world, theme}) => {
     const scatterAxes = createChartAxes({
       rectangle: getChartRectangle(world, SCATTER_RECTANGLE),
-      y: {range: RESIDUAL_RANGE, ticks: [-1, 0, 1], title: 'residual of eq 2 (x: eq 1)'}
-    });
-    const mapTitle = mergeText({
-      labels: [
-        {
-          text: 'residuals of equation 1',
-          at: [inputs.mapWidth / 2, world.height],
-          offset: [0, -12],
-          role: 'label',
-          priority: 4
-        }
-      ]
+      x: {range: RESIDUAL_RANGE, ticks: [-1, 0, 1], title: 'Eq. 1'},
+      y: {range: RESIDUAL_RANGE, ticks: [-1, 0, 1], title: 'Eq. 2'}
     });
     return [
       {layer: 'text', ...scatterAxes.grid},
@@ -179,8 +169,20 @@ export default defineOperationRun({
         color: [0.55, 0.65, 0.95, 0.9],
         rectangle: SCATTER_RECTANGLE
       },
-      {layer: 'text', ...scatterAxes},
-      {layer: 'text', ...mapTitle}
+      {
+        layer: 'text',
+        rules: scatterAxes.rules,
+        labels: [
+          {
+            text: 'Eq. 1 residuals',
+            at: [inputs.mapWidth / 2, world.height],
+            offset: [0, -8],
+            role: 'label',
+            priority: 4
+          },
+          ...(scatterAxes.labels ?? [])
+        ]
+      }
     ];
   }
 });

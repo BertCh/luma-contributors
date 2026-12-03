@@ -631,3 +631,81 @@ it('retains paired residual energy when a disjoint region is 170 binary exponent
   expect(regression.oracle.tiles[0]).toMatchObject({displacement: [-2, 0], overlap: 224});
   expect(regression.oracle.tiles[0]?.residualError).toBeCloseTo(1 / 9, 12);
 });
+
+it.each([0, 1.5, 4, Infinity, null])('rejects maximumPyramidLevels %s outside the short side budget', maximumPyramidLevels => {
+  const context = createKernelAuditContext('similarity-pyramid-depth');
+  try {
+    const props = makeProps(context, 128, 256);
+    const before = getAuditResourceCounts(context);
+    expect(
+      () => new GPURasterSimilarityRegistration({...props, maximumPyramidLevels} as Props)
+    ).toThrow(/^similarity-test maximumPyramidLevels must be an integer in \[1, 3\]/);
+    expect(getAuditResourceCounts(context)).toEqual(before);
+  } finally {
+    context.device.destroy();
+  }
+});
+
+it('keeps the selected Gaussian depth and gates the normal refinement through all three levels', () => {
+  const context = createKernelAuditContext('similarity-pyramid-shaders');
+  try {
+    const props = {...makeProps(context, 128, 128), maximumPyramidLevels: 3};
+    props.output.status.converged = context.view('uint32', 1);
+    props.output.status.iterationLimitReached = context.view('uint32', 1);
+    const contributor = new GPURasterSimilarityRegistration(props);
+    props.maximumPyramidLevels = 1;
+    const nodes = [...contributor.getCommandNodes(context.graph)];
+    expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+    expect(nodes.filter(node => node.id.endsWith('-decimate')).map(node => node.id)).toEqual([
+      'similarity-test-pyramid-1-decimate',
+      'similarity-test-pyramid-2-decimate'
+    ]);
+    expect(nodes.some(node => node.id === 'similarity-test-downsample')).toBe(false);
+    const warps = nodes.filter(node => /-pyramid-fit-\d+-round-\d+-warp$/.test(node.id));
+    expect(warps).toHaveLength(18);
+    for (const node of warps) expect(node.condition).toMatchObject({source: 'gpu', mode: 'indirect'});
+
+    const sources = new Map<string, {source: string; constants: Readonly<Record<string, number>>}>();
+    recordShaderModules(nodes, module => {
+      if (!/-pyramid-fit-/.test(module.nodeId)) return;
+      expect(() => new WgslReflect(module.source), module.nodeId).not.toThrow();
+      expect(auditWGSLModule(module.source, module.constants, module.declaredBindings), module.nodeId)
+        .toEqual([]);
+      sources.set(module.nodeId, module);
+    });
+    expect(sources.get('similarity-test-pyramid-fit-2-initialize')?.constants['SEED_MULTIPLIER']).toBe(4);
+    expect(sources.get('similarity-test-pyramid-fit-1-initialize')?.constants['SEED_MULTIPLIER']).toBe(2);
+    expect(sources.get('similarity-test-pyramid-fit-1-initialize')?.source).toContain(
+      'columnShift = priorFit[priorFitOffset + 2u]'
+    );
+    expect(sources.get('similarity-test-pyramid-fit-1-round-0-warp')?.constants['PIXEL_SPACING']).toBe(2);
+    expect(sources.get('similarity-test-pyramid-fit-0-round-0-update')?.source).toContain(
+      'oldScale * exp(damping * update[3])'
+    );
+  } finally {
+    context.device.destroy();
+  }
+});
+
+
+it('requires correctly shaped caller-owned refinement status for the Gaussian route', () => {
+  const context = createKernelAuditContext('similarity-pyramid-status');
+  try {
+    const props = {...makeProps(context, 64, 64), maximumPyramidLevels: 2};
+    expect(() => new GPURasterSimilarityRegistration(props)).toThrow(
+      /^similarity-test output.status.converged must be a one-row uint32/
+    );
+    props.output.status.converged = context.view('uint32', 1);
+    expect(() => new GPURasterSimilarityRegistration(props)).toThrow(
+      /^similarity-test output.status.iterationLimitReached must be a one-row uint32/
+    );
+    props.output.status.iterationLimitReached = context.view('uint32', 2);
+    expect(() => new GPURasterSimilarityRegistration(props)).toThrow(
+      /^similarity-test output.status.iterationLimitReached must have 1 rows/
+    );
+    props.output.status.iterationLimitReached = context.view('uint32', 1);
+    expect(() => new GPURasterSimilarityRegistration(props)).not.toThrow();
+  } finally {
+    context.device.destroy();
+  }
+});

@@ -94,6 +94,7 @@ export const PHILOX_PURPOSES = {
    * LiDAR range errors and dropout. The counter is `(beamIndex, 0, 0, 0)` for
    * `GPUSplatSimulateLiDAR` and `(pulseId, rangeGroup, 1, 0)` for `GPULidarNoiseModel`.
    * The counter is `(pixelIndex, 0, 2, 0)` for `GPUVirtualDepthCamera`.
+   * The counter is `(pixelIndex, 0, 3, 0)` for `GPUSplatDepthCamera`.
    */
   splatSimulateLiDAR: {id: 0x534c4944, word: 'key'},
   /** Spatially balanced sampling, counter defined by the finite-frame sampling design. */

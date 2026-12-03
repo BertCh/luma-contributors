@@ -31,7 +31,7 @@ function createProps(graph: GPUCommandGraph, rows = 129, periods = 3): GPURankMa
   };
 }
 
-it('sorts above 64 states and keeps the named pairwise reference cap and diagnostic cap', () => {
+it('sorts above 64 states and keeps the named pairwise reference cap', () => {
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
@@ -54,7 +54,7 @@ it('sorts above 64 states and keeps the named pairwise reference cap and diagnos
             steadyStates: createTransientView(graph, 'steady', 'float32', 129)
           }
         })
-    ).toThrow(/classCount.*64/);
+    ).not.toThrow();
     expect(() =>
       constructNetworkOperationContributor(
         new GPURankMarkovOperation({

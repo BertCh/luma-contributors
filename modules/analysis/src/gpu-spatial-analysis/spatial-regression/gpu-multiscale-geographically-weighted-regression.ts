@@ -14,6 +14,17 @@ import {
   getMGWRBandwidthEvaluationLength
 } from './mgwr-bandwidth-confidence-intervals/mgwr-bandwidth-confidence-interval-nodes';
 import {validateMGWRBandwidthConfidenceIntervalSelection} from './mgwr-bandwidth-confidence-intervals/mgwr-bandwidth-confidence-interval-parameters';
+import type {GPUMGWRCoefficientConfidenceInterval} from './mgwr-coefficient-confidence-intervals/index';
+import {
+  createMGWRCoefficientConfidenceIntervalNode,
+  createMGWRCoefficientResampleCaptureNode,
+  createMGWRCoefficientResampleInputNodes,
+  type MGWRCoefficientResampleWorkspace
+} from './mgwr-coefficient-confidence-intervals/mgwr-coefficient-confidence-interval-nodes';
+import {
+  captureMGWRCoefficientConfidenceInterval,
+  MGWR_MAXIMUM_RESAMPLE_WORK
+} from './mgwr-coefficient-confidence-intervals/mgwr-coefficient-confidence-interval-parameters';
 
 import {
   createTransientView,
@@ -75,6 +86,8 @@ import {
 // Upper bound for grid sort/scan setup, initialization, output and conditional-inference nodes.
 // The grid's public primitives do not expose estimates; node specs measure this at the row cap.
 const MGWR_FIXED_COMMAND_NODE_ALLOWANCE = 256;
+// Reset the missing-response word, then match the draw to the original sample.
+const MGWR_RESAMPLE_INPUT_COMMAND_NODE_COUNT = 2;
 const CONVERGENCE_WORKGROUP_SIZE = 256;
 const CONVERGENCE_MAXIMUM_GROUP_COUNT = 256;
 const CONVERGENCE_ELEMENTS_PER_GROUP = 1024;
@@ -133,6 +146,8 @@ export type GPUMultiscaleGeographicallyWeightedRegressionProps = Omit<
   };
   /** Akaike-weight intervals from each component's AICc evaluations in the last completed sweep. */
   bandwidthConfidenceInterval?: GPUMGWRBandwidthConfidenceInterval;
+  /** Equal-tailed coefficient intervals from independent, fully reselected response refits. */
+  coefficientConfidenceInterval?: GPUMGWRCoefficientConfidenceInterval;
   /** `[relativeContributionTolerance, interceptBandwidth, predictorBandwidth0, ...]`. */
   parameters: GraphDataView<'float32'>;
   /** Column-major candidates, including intercept. Golden-section uses two positive bounds per column. */
@@ -203,6 +218,14 @@ export type GPUMultiscaleGeographicallyWeightedRegressionProps = Omit<
  * the highest-weight distinct candidates needed to reach the confidence level. The selected
  * bandwidth takes precedence among equal scores. It describes uncertainty within the evaluated
  * candidates and is separate from coefficient inference.
+ * Optional coefficientConfidenceInterval reruns initialization, component bandwidth selection and
+ * all coupled sweeps for each of 2–32 caller-supplied responses on the original complete-case
+ * sample. A draw missing any response on that sample contributes no coefficients. Both grid
+ * and golden-section searches are supported. Only converged refits with no search-limit flag contribute.
+ * The equal-tailed empirical interval (linear interpolation of order statistics) requires every
+ * draw to contribute at that coefficient. The valid draw count and iteration-limit flag are
+ * published even when bounds are unavailable. The additional dense work bound is 268,435,456
+ * focus–neighbor visits, and the combined graph must fit the same command-node budget.
  * Planar finite-support kernels automatically build the shared GWR grid from 1,024 rows.
  * An explicit grid sets its dimensions; `indexGridSize: false` forces dense traversal. Untruncated Gaussian and
  * great-circle fits use the dense fallback. Limits: 65,536 dense rows, 1,048,576 indexed rows,
@@ -212,8 +235,9 @@ export type GPUMultiscaleGeographicallyWeightedRegressionProps = Omit<
  * Output and inference views require exact lengths; parameters permits spare capacity after
  * its predictorCount + 2 values (tolerance plus one bandwidth per design column).
  * Compile-time: shapes, kernel, index, iteration limits, selection and inference modes, and
- * whether the partial responses, bandwidth confidence interval and confidence level view are supplied.
- * Per-frame: data, mask, tolerance, bandwidths/candidates/bounds, confidence level and noise variance.
+ * whether partial responses and interval views are supplied, and the number of response draws.
+ * Per-frame: data, mask, tolerance, bandwidths/candidates/bounds, response draws, confidence levels
+ * and noise variance.
  */
 export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommandNodeProducer {
   readonly id: string;
@@ -240,6 +264,7 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
       'gaussianCutoff',
       'bandwidthSelection',
       'bandwidthConfidenceInterval',
+      'coefficientConfidenceInterval',
       'bandwidthCandidates',
       'bandwidthCandidateCount',
       'noiseVariance',
@@ -303,6 +328,12 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
           ...interval,
           output: captureConstructionFields(interval.output, ['bounds', 'validity'])
         }),
+      coefficientConfidenceInterval: captureMGWRCoefficientConfidenceInterval(
+        this.id,
+        captured.coefficientConfidenceInterval,
+        Boolean(captured.bandwidthCandidates),
+        'views'
+      ),
       output: Object.freeze({
         ...output,
         status: captureConstructionFields(output.status, [
@@ -370,19 +401,55 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
             (props.bandwidthSelection.maximumSearchIterations ??
               GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_DEFAULT_MAXIMUM_SEARCH_ITERATIONS)
         : 6;
+    const refits = props.coefficientConfidenceInterval;
+    const rowCount = props.response.length;
+    const columnCount = props.predictorCount + 1;
+    const maximumIterations = props.maximumIterations ?? 32;
+    if (refits) {
+      for (const [index, response] of refits.responses.entries()) {
+        const path = `coefficientConfidenceInterval.responses[${index}]`;
+        validateSinglePackedView(response, ['float32'], identity, path);
+        validateCapacity(this.id, `${path}.length`, response.length, rowCount, rowCount);
+      }
+      const coefficientCount = rowCount * columnCount;
+      for (const [name, view, format, length] of [
+        ['output.bounds', refits.output.bounds, 'float32x2', coefficientCount],
+        ['output.validity', refits.output.validity, 'uint32', coefficientCount],
+        ['output.validCount', refits.output.validCount, 'uint32', coefficientCount],
+        [
+          'output.status.iterationLimitReached',
+          refits.output.status.iterationLimitReached,
+          'uint32',
+          1
+        ],
+        ['parameters', refits.parameters, 'float32', 1]
+      ] as const) {
+        if (name === 'parameters' && view === undefined) continue;
+        const path = `coefficientConfidenceInterval.${name}`;
+        validateSinglePackedView(view, [format], identity, path);
+        validateCapacity(this.id, `${path}.length`, view!.length, length, length);
+      }
+    }
     // Snapshot/convergence: three per sweep. Each component adds prepare/fit/inference plus
     // selection. The fixed allowance includes optional publication and public index primitives.
     this.estimatedCommandNodeCount =
       MGWR_FIXED_COMMAND_NODE_ALLOWANCE +
       (intervalPorts ? 1 : 0) +
-      (props.maximumIterations ?? 32) *
+      maximumIterations *
         (3 +
-          (props.predictorCount + 1) *
+          columnCount *
             (3 +
               selectionNodeCount +
               (intervalPorts ? 1 : 0) +
               (output.partialResponses ? 1 : 0))) +
-      (output.partialResponses ? 1 : 0);
+      (output.partialResponses ? 1 : 0) +
+      (refits
+        ? 1 +
+          refits.responses.length *
+            (MGWR_FIXED_COMMAND_NODE_ALLOWANCE +
+              MGWR_RESAMPLE_INPUT_COMMAND_NODE_COUNT +
+              maximumIterations * (3 + columnCount * (3 + selectionNodeCount)))
+        : 0);
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
     if (props.bandwidthCandidates) {
       const count = props.bandwidthCandidateCount ?? 0;
@@ -407,6 +474,22 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
         this.id,
         props.bandwidthCandidateCount === undefined,
         'bandwidthCandidateCount requires bandwidthCandidates'
+      );
+    }
+    if (refits) {
+      const evaluationCount = getMultiscaleBandwidthTableRowCount(
+        props.bandwidthCandidateCount!,
+        props.bandwidthSelection
+      );
+      validateMaximumCount(
+        this.id,
+        'coefficientConfidenceInterval work (responses.length * response.length^2 * design columns * maximumIterations * (1 + bandwidth evaluations))',
+        refits.responses.length *
+          rowCount ** 2 *
+          columnCount *
+          maximumIterations *
+          (1 + evaluationCount),
+        MGWR_MAXIMUM_RESAMPLE_WORK
       );
     }
     validateRequirement(
@@ -512,10 +595,12 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
         );
       }
     }
+    const coefficientIntervalOutputs = getCoefficientIntervalOutputColumns(refits);
     const outputs = {
       ...getOutputColumns(props.output),
       'bandwidthConfidenceInterval.output.bounds': intervalPorts?.output.bounds,
       'bandwidthConfidenceInterval.output.validity': intervalPorts?.output.validity,
+      ...coefficientIntervalOutputs,
       ...Object.fromEntries(
         Object.entries(props.inference?.output ?? {}).map(([name, view]) => [
           `inference.output.${name}`,
@@ -527,6 +612,7 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
       ['coefficients', 'fitted', 'status', 'iterations'],
       ['inference.output.summary', 'inference.output.status'],
       ['bandwidthConfidenceInterval.output.bounds', 'bandwidthConfidenceInterval.output.validity'],
+      ...(refits ? [Object.keys(coefficientIntervalOutputs)] : []),
       {
         read: ['fitted', 'status'],
         write: ['inference.output.summary', 'inference.output.status']
@@ -542,7 +628,8 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
       ),
       bandwidthCandidates: props.bandwidthCandidates,
       noiseVariance: props.output.conditionalStandardErrors ? props.noiseVariance : undefined,
-      'bandwidthConfidenceInterval.parameters': intervalPorts?.parameters
+      'bandwidthConfidenceInterval.parameters': intervalPorts?.parameters,
+      ...getCoefficientIntervalInputColumns(refits)
     });
   }
   getCommandNodes<Parameters>(
@@ -551,6 +638,7 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
     const {id, props} = this;
     const inputBindings = getRegressionBindings(props);
     const interval = props.bandwidthConfidenceInterval;
+    const refits = props.coefficientConfidenceInterval;
     validateGraphChunkBindingRanges(graph, id, {
       ...Object.fromEntries(inputBindings.map(binding => [binding.name, binding.view])),
       bandwidthCandidates: props.bandwidthCandidates,
@@ -558,6 +646,8 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
       'bandwidthConfidenceInterval.parameters': interval?.parameters,
       'bandwidthConfidenceInterval.output.bounds': interval?.output.bounds,
       'bandwidthConfidenceInterval.output.validity': interval?.output.validity,
+      ...getCoefficientIntervalInputColumns(refits),
+      ...getCoefficientIntervalOutputColumns(refits),
       ...getOutputColumns(props.output),
       ...Object.fromEntries(
         Object.entries(props.inference?.output ?? {}).map(([name, view]) => [
@@ -566,9 +656,84 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
         ])
       )
     });
+    if (!refits) return this.getFitCommandNodes(graph, id, props).nodes;
+
+    const coefficientCount = props.response.length * (props.predictorCount + 1);
+    const workspaceLength = refits.responses.length * coefficientCount;
+    validateRegressionAllocations(graph.device, id, {
+      'coefficientConfidenceInterval resample coefficients': workspaceLength,
+      'coefficientConfidenceInterval resample iteration limits': refits.responses.length,
+      'coefficientConfidenceInterval matched response': props.response.length,
+      'coefficientConfidenceInterval missing-response flag': 1
+    });
+    const {nodes, rowStatus: originalRowStatus} = this.getFitCommandNodes(graph, id, props);
+    const matchedResponse = createTransientView(
+      graph,
+      `${id}-resample-matched-response`,
+      'float32',
+      props.response.length
+    );
+    const missingResponse = createTransientView(
+      graph,
+      `${id}-resample-missing-response`,
+      'uint32',
+      1
+    );
+    const workspace: MGWRCoefficientResampleWorkspace = {
+      coefficients: createTransientView(
+        graph, `${id}-resample-coefficients`, 'float32', workspaceLength
+      ),
+      iterationLimits: createTransientView(
+        graph, `${id}-resample-iteration-limits`, 'uint32', refits.responses.length
+      )
+    };
+    for (const [resampleIndex, response] of refits.responses.entries()) {
+      const refitId = `${id}-coefficient-resample-${resampleIndex}`;
+      nodes.push(
+        ...createMGWRCoefficientResampleInputNodes(graph, {
+          id: refitId,
+          originalRowStatus,
+          response,
+          matchedResponse,
+          missingResponse,
+          excludedCode: GPU_MULTISCALE_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS.EXCLUDED
+        }),
+        ...this.getFitCommandNodes(
+          graph,
+          refitId,
+          {...props, response: matchedResponse, mask: undefined},
+          {workspace, resampleIndex, missingResponse}
+        ).nodes
+      );
+    }
+    nodes.push(
+      createMGWRCoefficientConfidenceIntervalNode(graph, id, coefficientCount, refits, workspace)
+    );
+    return nodes;
+  }
+
+  private getFitCommandNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>,
+    id: string,
+    props: GPUMultiscaleGeographicallyWeightedRegression['props'],
+    resample?: {
+      workspace: MGWRCoefficientResampleWorkspace;
+      resampleIndex: number;
+      missingResponse: GraphDataView<'uint32'>;
+    }
+  ): {nodes: GPUCommandNode<Parameters>[]; rowStatus: GraphDataView<'uint32'>} {
+    const interval = resample ? undefined : props.bandwidthConfidenceInterval;
+    // Match the ordinary fit's initialization. The smoother and its derivative propagation
+    // are only needed for the caller's original full inference outputs.
+    const useGlobalFit = !props.inference;
+    const publishInference = !resample && props.inference;
     const rowCount = props.response.length;
     const columnCount = props.predictorCount + 1;
-    const partialResponses = props.output.partialResponses;
+    const partialResponses = resample ? undefined : props.output.partialResponses;
+    const convergenceGroupCount = Math.min(
+      CONVERGENCE_MAXIMUM_GROUP_COUNT,
+      Math.max(1, Math.ceil((rowCount * columnCount) / CONVERGENCE_ELEMENTS_PER_GROUP))
+    );
     const intervalTableRowCount = interval
       ? getMultiscaleBandwidthTableRowCount(
           props.bandwidthCandidateCount!,
@@ -584,17 +749,19 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
     if (interval) captureShapes.push([intervalTableRowCount]);
     const partialResponseSlot = captureShapes.length;
     if (partialResponses) captureShapes.push([rowCount]);
+    const sweepShapes: (readonly [number, number?])[] = resample
+      ? [
+          [rowCount * columnCount],
+          [rowCount],
+          [convergenceGroupCount * CONVERGENCE_WORKGROUP_SIZE, CONVERGENCE_WORKGROUP_SIZE]
+        ]
+      : [];
     validateRegressionAllocations(graph.device, id, {
       'coefficient surfaces': rowCount * columnCount,
       'working parameters': columnCount + 1,
       'iteration state': 2,
       'component search flags': columnCount,
-      'convergence partials':
-        3 *
-        Math.min(
-          CONVERGENCE_MAXIMUM_GROUP_COUNT,
-          Math.max(1, Math.ceil((rowCount * columnCount) / CONVERGENCE_ELEMENTS_PER_GROUP))
-        ),
+      'convergence partials': 3 * convergenceGroupCount,
       'row pairs': 2 * rowCount,
       ...Object.fromEntries(
         getGWRGridScratchSizes(rowCount, props.indexGridSize ?? null).map(([name, bytes]) => [
@@ -602,15 +769,18 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
           bytes / 4
         ])
       ),
-      ...(props.inference
+      ...(publishInference
         ? {'response smoother': rowCount * rowCount * columnCount}
-        : {
+        : {}),
+      ...(useGlobalFit
+        ? {
             'global fit': columnCount,
             'global fit partials': getMultiscaleGlobalFitPartialLength(
               rowCount,
               props.predictorCount
             )
-          }),
+          }
+        : {}),
       ...(props.bandwidthCandidates
         ? getMultiscaleBandwidthAllocationLengths(
             rowCount,
@@ -619,7 +789,8 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
           )
         : {}),
       ...(interval ? {'bandwidth confidence interval evaluations': intervalEvaluationLength} : {}),
-      ...(captureShapes.length ? {'capture dispatch gate': 3 * captureShapes.length} : {})
+      ...(captureShapes.length ? {'capture dispatch gate': 3 * captureShapes.length} : {}),
+      ...(sweepShapes.length ? {'resample dispatch gate': 3 * sweepShapes.length} : {})
     });
     const selectionWorkspace = props.bandwidthCandidates
       ? createMultiscaleBandwidthWorkspace(
@@ -645,8 +816,20 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
           shapes: captureShapes
         })
       : undefined;
-    // Initialization and convergence already own the backfit state transitions.
-    const disarmCapture = captureGate?.disarmWGSL ?? '';
+    const sweepGate = resample
+      ? createWGSLDispatchGate<Parameters>(graph, {
+          id: `${id}-sweep-dispatch`,
+          operation: 'GPUMultiscaleGeographicallyWeightedRegression',
+          shapes: sweepShapes
+        })
+      : undefined;
+    // Resamples skip ordinary interval/partial capture, so these gates are mutually exclusive.
+    // The scalar convergence decision remains direct because it writes the indirect buffer.
+    const stopGate = sweepGate ?? captureGate;
+    const disarmGate = stopGate?.disarmWGSL ?? '';
+    const snapshotDispatch = sweepGate?.getGate(0);
+    const componentDispatch = sweepGate?.getGate(1);
+    const convergenceDispatch = sweepGate?.getGate(2);
     const rows = props.response.length;
     const columns = props.predictorCount + 1;
     const maximumIterations = props.maximumIterations ?? 32;
@@ -655,7 +838,7 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
     const previous = createTransientView(graph, `${id}-previous`, 'float32', rows * columns);
     const state = createTransientView(graph, `${id}-state`, 'uint32', 2);
     const componentSearchIterationLimitReached =
-      props.output.status.componentSearchIterationLimitReached ??
+      (resample ? undefined : props.output.status.componentSearchIterationLimitReached) ??
       createTransientView(graph, `${id}-component-search-limit`, 'uint32', columns);
     const workingParameters = createTransientView(
       graph,
@@ -664,10 +847,6 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
       columns + 1
     );
     // Per-workgroup partials (largest change, first non-finite element key, included row count).
-    const convergenceGroupCount = Math.min(
-      CONVERGENCE_MAXIMUM_GROUP_COUNT,
-      Math.max(1, Math.ceil((rows * columns) / CONVERGENCE_ELEMENTS_PER_GROUP))
-    );
     const convergencePartials = createTransientView(
       graph,
       `${id}-convergence-partials`,
@@ -718,9 +897,9 @@ fn isActive(row: u32) -> bool { return isFiniteBits(pairs[pairsOffset + 2u * row
     // point, not a claim about a reference package: a package that starts from a single-bandwidth
     // GWR fit reaches the same fixed point when it is unique, with different iteration counts and
     // a different result when the iteration limit stops the backfitting first.
-    const globalFit = props.inference
-      ? undefined
-      : createTransientView(graph, `${id}-global-fit`, 'float32', columns);
+    const globalFit = useGlobalFit
+      ? createTransientView(graph, `${id}-global-fit`, 'float32', columns)
+      : undefined;
     const nodes: GPUCommandNode<Parameters>[] = [...gridSetup.nodes];
     if (globalFit) {
       nodes.push(
@@ -749,14 +928,24 @@ fn isActive(row: u32) -> bool { return isFiniteBits(pairs[pairsOffset + 2u * row
             type: 'u32',
             access: 'read_write'
           },
-          ...(captureGate ? [captureGate.binding] : []),
+          ...(stopGate ? [stopGate.binding] : []),
+          ...(resample
+            ? [{name: 'missingResponse', view: resample.missingResponse, type: 'u32' as const, access: 'read' as const}]
+            : []),
           ...(globalFit
             ? [{name: 'globalFit', view: globalFit, type: 'f32' as const, access: 'read' as const}]
             : [])
         ],
         body: `coefficients[coefficientsOffset + index] = ${globalFit ? `globalFit[globalFitOffset + index % ${columns}u]` : '0.0'};
 if (index < ${columns}u) { componentSearchIterationLimitReached[componentSearchIterationLimitReachedOffset + index] = 0u; }
-if (index == 0u) { state[stateOffset] = 3u; state[stateOffset + 1u] = 0u; ${captureGate?.armWGSL ?? ''} }`
+if (index == 0u) { state[stateOffset] = 3u; state[stateOffset + 1u] = 0u; ${stopGate?.armWGSL ?? ''}${
+  resample
+    ? `
+  if (missingResponse[missingResponseOffset] != 0u) {
+    state[stateOffset] = ${GPU_MULTISCALE_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS.EXCLUDED}u; ${disarmGate}
+  }`
+    : ''
+} }`
       })
     );
     nodes.push(
@@ -772,7 +961,7 @@ if (index == 0u) { state[stateOffset] = 3u; state[stateOffset + 1u] = 0u; ${capt
         body: 'parameters[parametersOffset + index] = source[sourceOffset + index];'
       })
     );
-    const inference = props.inference
+    const inference = publishInference
       ? createMultiscaleInference(graph, this, workingParameters, state)
       : undefined;
     if (inference) nodes.push(inference.initialize());
@@ -785,6 +974,7 @@ if (index == 0u) { state[stateOffset] = 3u; state[stateOffset + 1u] = 0u; ${capt
           operation: 'GPUMultiscaleGeographicallyWeightedRegression',
           variant: 'snapshot',
           invocationCount: rows * columns,
+          ...snapshotDispatch,
           bindings: [
             {name: 'source', view: current, type: 'f32', access: 'read'},
             {name: 'destination', view: previous, type: 'f32', access: 'read_write'}
@@ -806,6 +996,7 @@ if (index == 0u) { state[stateOffset] = 3u; state[stateOffset + 1u] = 0u; ${capt
               operation: 'GPUMultiscaleGeographicallyWeightedRegression',
               variant: `prepare-${column}`,
               invocationCount: rows,
+              ...componentDispatch,
               bindings: [
                 ...bindings.filter(binding => binding.name !== 'parameters'),
                 {name: 'source', view: current, type: 'f32', access: 'read'},
@@ -908,6 +1099,7 @@ partials[partialsOffset + index * ${columns}u + ${column}u] = partial;`
                 operation: 'GPUMultiscaleGeographicallyWeightedRegression',
                 variant: `column-${column}`,
                 invocationCount: rows,
+                ...componentDispatch,
                 bindings: [
                   {name: 'positions', view: effective.positions, type: 'f32', access: 'read'},
                   {name: 'pairs', view: pairs, type: 'f32', access: 'read'},
@@ -934,6 +1126,7 @@ destination[destinationOffset + index * ${columns}u + ${column}u] = coefficient;
                 operation: 'GPUMultiscaleGeographicallyWeightedRegression',
                 variant: `column-${column}`,
                 invocationCount: rows,
+                ...componentDispatch,
                 bindings: [
                   ...bindings,
                   {name: 'source', view: current, type: 'f32', access: 'read'},
@@ -968,6 +1161,7 @@ destination[destinationOffset + index * ${columns}u + ${column}u] = coefficient;
           invocationCount: convergenceGroupCount * CONVERGENCE_WORKGROUP_SIZE,
           workgroupSize: CONVERGENCE_WORKGROUP_SIZE,
           guardIndex: false,
+          ...convergenceDispatch,
           bindings: [
             ...bindings.filter(binding => binding.name !== 'parameters'),
             {name: 'source', view: current, type: 'f32', access: 'read'},
@@ -1038,21 +1232,21 @@ if (localInvocationIndex == 0u) {
             {name: 'parameters', view: workingParameters, type: 'f32', access: 'read'},
             {name: 'partials', view: convergencePartials, type: 'u32', access: 'read'},
             {name: 'state', view: state, type: 'u32', access: 'read_write'},
-            ...(captureGate ? [captureGate.binding] : [])
+            ...(stopGate ? [stopGate.binding] : [])
           ],
           declarations: IS_FINITE_BITS_WGSL,
           body: `if (state[stateOffset] != 3u) { return; }
 state[stateOffset + 1u] += 1u;
-let tolerance = parameters[parametersOffset]; if (!(tolerance > 0.0) || !isFiniteBits(tolerance)) { state[stateOffset] = 4u; ${disarmCapture} return; }
+let tolerance = parameters[parametersOffset]; if (!(tolerance > 0.0) || !isFiniteBits(tolerance)) { state[stateOffset] = 4u; ${disarmGate} return; }
 var maximumChange = 0.0; var firstKey = 0xffffffffu; var count = 0u;
 for (var group = 0u; group < ${convergenceGroupCount}u; group++) {
   maximumChange = max(maximumChange, bitcast<f32>(partials[partialsOffset + 3u * group]));
   firstKey = min(firstKey, partials[partialsOffset + 3u * group + 1u]);
   count += partials[partialsOffset + 3u * group + 2u];
 }
-if (firstKey != 0xffffffffu) { state[stateOffset] = select(2u, 4u, (firstKey & 1u) == 1u); ${disarmCapture} return; }
-if (count == 0u) { state[stateOffset] = 1u; ${disarmCapture} }
-else if (maximumChange <= tolerance) { state[stateOffset] = 0u; ${disarmCapture} }`
+if (firstKey != 0xffffffffu) { state[stateOffset] = select(2u, 4u, (firstKey & 1u) == 1u); ${disarmGate} return; }
+if (count == 0u) { state[stateOffset] = 1u; ${disarmGate} }
+else if (maximumChange <= tolerance) { state[stateOffset] = 0u; ${disarmGate} }`
         })
       );
     }
@@ -1073,6 +1267,26 @@ else if (maximumChange <= tolerance) { state[stateOffset] = 0u; ${disarmCapture}
         body: 'rowStatus[rowStatusOffset + index] = select(1u, state[stateOffset], included(index));'
       })
     );
+    if (resample) {
+      const fitStatus = GPU_MULTISCALE_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS;
+      nodes.push(
+        createMGWRCoefficientResampleCaptureNode(graph, {
+          id,
+          resampleIndex: resample.resampleIndex,
+          workspace: resample.workspace,
+          coefficientCount: rows * columns,
+          columnCount: columns,
+          initialSurface: first,
+          alternateSurface: second,
+          rowStatus: outputState,
+          state,
+          searchLimits: componentSearchIterationLimitReached,
+          convergedCode: fitStatus.CONVERGED,
+          iterationLimitCode: fitStatus.ITERATION_LIMIT
+        })
+      );
+      return {nodes, rowStatus: outputState};
+    }
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-publish`,
@@ -1247,7 +1461,7 @@ standardErrors[standardErrorsOffset + index] = standardError;`
           interval
         })
       );
-    return nodes;
+    return {nodes, rowStatus: outputState};
   }
 }
 
@@ -1258,5 +1472,32 @@ function getOutputColumns(output: GPUMultiscaleGeographicallyWeightedRegressionP
     status: status.codes,
     iterations: status.iterationCount,
     componentSearchIterationLimitReached: status.componentSearchIterationLimitReached
+  };
+}
+
+function getCoefficientIntervalInputColumns(
+  interval: GPUMGWRCoefficientConfidenceInterval | undefined
+) {
+  if (!interval) return {};
+  return {
+    'coefficientConfidenceInterval.parameters': interval.parameters,
+    ...Object.fromEntries(
+      interval.responses.map((response, index) => [
+        `coefficientConfidenceInterval.responses[${index}]`, response
+      ] as const)
+    )
+  };
+}
+
+function getCoefficientIntervalOutputColumns(
+  interval: GPUMGWRCoefficientConfidenceInterval | undefined
+) {
+  if (!interval) return {};
+  return {
+    'coefficientConfidenceInterval.output.bounds': interval.output.bounds,
+    'coefficientConfidenceInterval.output.validity': interval.output.validity,
+    'coefficientConfidenceInterval.output.validCount': interval.output.validCount,
+    'coefficientConfidenceInterval.output.status.iterationLimitReached':
+      interval.output.status.iterationLimitReached
   };
 }

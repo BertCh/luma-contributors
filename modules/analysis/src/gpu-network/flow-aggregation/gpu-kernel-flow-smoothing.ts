@@ -26,6 +26,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {
   validateCapacity,
+  validateCommandNodeBudget,
   validateFiniteNumber,
   validateMaximumCount,
   validateSinglePackedView,
@@ -34,6 +35,19 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getMovementDistanceWGSL} from '../../gpu-spatial-analysis/trajectory-staypoints/movement-common';
+import {
+  getFlowSmoothingMeanConstantsWGSL,
+  FLOW_SMOOTHING_MEAN_STEP_WGSL,
+  FLOW_SMOOTHING_MEAN_FINISH_WGSL,
+  FLOW_SMOOTHING_TILED_MAXIMUM_ZONES
+} from './kernel-flow-smoothing-tiled-kernels';
+import {
+  createTiledFlowSmoothingMeanNodes,
+  createTiledFlowSmoothingRadiusNodes,
+  getTiledFlowSmoothingPlan,
+  preflightTiledFlowSmoothing,
+  type TiledFlowSmoothingPlan
+} from './kernel-flow-smoothing-tiled-nodes';
 
 const OPERATION = 'GPUKernelFlowSmoothing';
 
@@ -90,12 +104,7 @@ fn meetsExactSize(center: u32, radius: f32, sizeBits: u32, approximateResult: bo
 `;
 
 function getFlowWeightedMeanWGSL(weightRow: string, value: string, output: string) {
-  return /* wgsl */ `
-  const MAXIMUM_FLOAT: f32 = 0x1.fffffep127;
-  // A power of two preserves large significands and leaves room for 1024 terms.
-  const SCALE_DOWN: f32 = 0x1p-11;
-  const SCALE_UP: f32 = 0x1p11;
-  const SCALED_LIMIT: f32 = MAXIMUM_FLOAT * SCALE_DOWN;
+  return /* wgsl */ `${getFlowSmoothingMeanConstantsWGSL(11)}
   let origin = index / ZONE_COUNT;
   let destination = index % ZONE_COUNT;
   var sum = 0.0;
@@ -106,47 +115,21 @@ function getFlowWeightedMeanWGSL(weightRow: string, value: string, output: strin
     total = total + weight;
     if (weight != 0.0) {
       let value = ${value};
-      // Weights are at most one. Overflow requires a large same-sign weighted addition.
-      if (valueScale == 1.0 && max(abs(sum), abs(value)) >= 0x1p127) {
-        let weightedValue = weight * value;
-        let largerMagnitude = max(abs(sum), abs(weightedValue));
-        let sameSign = (sum > 0.0 && weightedValue > 0.0) ||
-          (sum < 0.0 && weightedValue < 0.0);
-        // Subtracting the larger magnitude from the limit is exact in this range.
-        // Include equality to cover rounding if the multiply and add are fused.
-        if (sameSign && largerMagnitude >= 0x1p127 && largerMagnitude <= MAXIMUM_FLOAT &&
-            min(abs(sum), abs(weightedValue)) >= MAXIMUM_FLOAT - largerMagnitude) {
-          valueScale = SCALE_DOWN;
-          sum = sum * valueScale;
-        }
-      }
-      if (valueScale == 1.0) {
-        sum = sum + weight * value;
-      } else {
-        sum = sum + weight * (value * valueScale);
-        // Once the numerator fits again, keep subsequent small terms at full precision.
-        if (abs(sum) <= SCALED_LIMIT) {
-          sum = sum * SCALE_UP;
-          valueScale = 1.0;
-        }
-      }
+${FLOW_SMOOTHING_MEAN_STEP_WGSL}
     }
   }
-  var mean = sum / total;
-  if (valueScale != 1.0 && (bitcast<u32>(mean) & 0x7fffffffu) < 0x7f800000u) {
-    // Rounding in the quotient can overshoot the largest representable finite mean.
-    mean = clamp(mean, -SCALED_LIMIT, SCALED_LIMIT) * SCALE_UP;
-  }
+${FLOW_SMOOTHING_MEAN_FINISH_WGSL}
   ${output} = mean;`;
 }
 
+/** The incumbent reference path bounds its serial radius search and weighted means. */
+const REFERENCE_MAXIMUM_ZONES = 1024;
+
 /**
- * Largest accepted zone count. The contributor is registered with `tier: 'reference'`: the
- * neighbourhood radius of a zone compares every zone with every other (`zoneCount^2` per zone) and
- * the two smoothing passes each sum over all zones for each of the `zoneCount^2` flows, so work
- * grows with `zoneCount^3` (about 1.1e9 operations at this cap).
+ * Largest accepted zone count. The tiled path caps the dense float32 binding at 16 MiB and
+ * the two weighted passes at 2 × 2048³ neighbour terms before excluding zero-weight ranges.
  */
-export const GPU_KERNEL_FLOW_SMOOTHING_MAXIMUM_ZONES = 1024;
+export const GPU_KERNEL_FLOW_SMOOTHING_MAXIMUM_ZONES = FLOW_SMOOTHING_TILED_MAXIMUM_ZONES;
 
 /** Number of float32 elements in a {@link GPUKernelFlowSmoothing} parameter view. */
 export const GPU_KERNEL_FLOW_SMOOTHING_PARAMETER_LENGTH = 4;
@@ -155,8 +138,9 @@ export const GPU_KERNEL_FLOW_SMOOTHING_PARAMETER_LENGTH = 4;
 export type GPUKernelFlowSmoothingSettings = {
   /**
    * Weighted size `p` of a zone's neighbourhood, in the unit of `locationWeights`: the nearest
-   * zones are taken until their weights sum to at least `p`. A value of 0 or less reproduces the
-   * input for distinct centroids. Coincident zones receive equal kernel weight under the tie rule.
+   * zones are taken until a complete shell's weights sum to at least `p`. A value of 0 or less
+   * reproduces the input when no two distinct zones have a computed distance of zero and
+   * location weights are finite and nonnegative. Coincident zones receive equal kernel weight.
    */
   neighborhoodSize: number;
   /**
@@ -190,7 +174,10 @@ export function getGPUKernelFlowSmoothingParameterValues(
   return target;
 }
 
-/** The flows to smooth: a dense zone-by-zone matrix, or the OD pairs of `GPUFlowAggregation`. */
+/**
+ * Dense zone-by-zone flows or compact OD pairs. In-range OD pairs in the live prefix must
+ * be distinct, as in the output of `GPUFlowAggregation`.
+ */
 export type GPUKernelFlowSmoothingFlows =
   | {
       kind: 'matrix';
@@ -206,9 +193,8 @@ export type GPUKernelFlowSmoothingFlows =
       /** Weight of each pair (`flowWeights`). Non-finite weights count as 0. */
       weights: GraphDataView<'float32'>;
       /**
-       * At least one row (word zero is read): the number of valid pairs (`status.count` of `GPUFlowAggregation`). Pairs must be
-       * distinct, as the aggregation's are; a repeated pair keeps one of its weights. Pairs with a
-       * zone at or above `zoneCount` are ignored.
+       * At least one row (word zero is read): the number of live pairs for an imported table.
+       * Pairs with a zone at or above `zoneCount` are ignored.
        */
       count?: GraphDataView<'uint32'>;
       completeness?: 'known-complete';
@@ -234,11 +220,17 @@ export type GPUKernelFlowSmoothingProps = {
   id?: string;
   /** Planar, or longitude and latitude great-circle (haversine). Defaults to planar. */
   spatialContext?: GPUSpatialContext;
-  /** Zone centroids, one row per zone (`zoneCount` is derived from this view). */
+  /**
+   * Zone centroids, one row per zone (`zoneCount` is derived from this view).
+   * The planar distance uses an unscaled float32 squared norm. For overflow-safe planar input,
+   * keep the absolute value of each coordinate at or below 2^62 in the chosen units.
+   * Very small nonzero separations can round to zero in the squared norm.
+   */
   positions: GraphDataView<'float32x2'>;
   /**
    * Weight of each zone in the neighbourhood size, for example its population or its number of
-   * trips. Use ones for a neighbourhood of `p` zones. Per-frame contents.
+   * trips. Use ones for a neighbourhood of `p` zones. Signed weights are allowed and can make
+   * successive shell totals decrease. Per-frame contents.
    */
   locationWeights: GraphDataView<'float32'>;
   flows: GPUKernelFlowSmoothingFlows;
@@ -274,7 +266,8 @@ export type GPUKernelFlowSmoothingProps = {
  * Definition used here:
  * 1. The neighbourhood of zone `i` is every zone within the smallest distance `h_i` at which the
  *    weights of the zones within `h_i` (zone `i` included) sum to at least `p`. Zones at distance
- *    exactly `h_i` belong to it. If all weights sum to less than `p`, `h_i` is the largest distance.
+ *    exactly `h_i` belong to it. If no complete shell qualifies, `h_i` is the largest comparable
+ *    distance.
  * 2. The Gaussian weight is `K_ik = exp(-d_ik^2 / (2 sigma_i^2))` for `d_ik <= h_i * 1.000001`
  *    and zero outside that range. The multiplier admits a small shell beyond the radius to
  *    cover float32 rounding across the separate radius and weight kernels. It applies only
@@ -288,10 +281,20 @@ export type GPUKernelFlowSmoothingProps = {
  * The weighting is separable, so it is computed as two passes (rows, then columns).
  * The neighbourhood size, the kernel and the bandwidth ratio are this contributor's own choices.
  * Tests use a binary64 reference written from the definition above, a three-zone case worked by
- * hand, and closed-form limits (identity for a zero-size neighbourhood with distinct centroids,
- * the global mean for a very wide kernel). Flow selection (removing duplicates) is not provided.
+ * hand, and closed-form limits (identity for a zero-size neighbourhood with nonnegative weights
+ * and no computed zero-distance neighbours other than the zone itself, and the global mean for
+ * a very wide kernel). Compact pairs must be distinct within the live prefix.
  *
- * Tier: reference, see {@link GPU_KERNEL_FLOW_SMOOTHING_MAXIMUM_ZONES}.
+ * Through 1,024 zones, the reference route retains its original accumulation. Above 1,024
+ * zones, sorted distance tiles select radii using exact sums of finite location weights.
+ * The two weighted passes sum rounded float32 products exactly in integer limbs, carry the
+ * float32 denominator across blocks, and divide after normalizing the exact numerator. Product
+ * rounding, denominator rounding and final division can still affect the result. The dense
+ * input, output and kernel matrix each need to fit individual storage bindings. See
+ * {@link GPU_KERNEL_FLOW_SMOOTHING_MAXIMUM_ZONES}.
+ *
+ * Per-frame: positions, location weights, flow columns and evidence, and parameter contents.
+ * Compile-time: layouts, zone count, spatial context, flow representation and optional ports.
  */
 export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
   /** Prefix for graph node IDs. */
@@ -300,8 +303,11 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
   readonly zoneCount: number;
   /** Resolved spatial context. */
   readonly spatialContext: GPUSpatialContext;
+  /** Upper bound on graph command nodes for the validated shape. */
+  readonly estimatedCommandNodeCount: number;
   /** Validated properties. */
   readonly props: Readonly<ReturnType<typeof snapshotKernelFlowSmoothingProps>>;
+  private readonly tiledPlan: TiledFlowSmoothingPlan | undefined;
 
   constructor(originalProps: GPUKernelFlowSmoothingProps) {
     const props = snapshotKernelFlowSmoothingProps(originalProps);
@@ -425,6 +431,18 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
             ])
       ]
     );
+    const tiledPlan =
+      this.zoneCount > REFERENCE_MAXIMUM_ZONES
+        ? getTiledFlowSmoothingPlan(this.zoneCount)
+        : undefined;
+    const estimatedCommandNodeCount =
+      (tiledPlan?.commandNodeCount ?? 3) +
+      1 + // Gaussian weights
+      (flows.kind === 'pairs' ? 2 : 0) +
+      Number(Boolean(output.status) || flows.kind === 'pairs');
+    validateCommandNodeBudget(id, estimatedCommandNodeCount);
+    this.estimatedCommandNodeCount = estimatedCommandNodeCount;
+    this.tiledPlan = tiledPlan;
     this.id = id;
     this.props = Object.freeze({
       ...props,
@@ -435,7 +453,7 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, props, zoneCount} = this;
+    const {id, props, zoneCount, tiledPlan} = this;
     const {flows, output} = props;
     validateNetworkViewBindings(
       id,
@@ -459,14 +477,26 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
       {
         radii: zoneCount * 4,
         kernelWeights: zoneCount * zoneCount * 4,
-        rowSmoothed: zoneCount * zoneCount * 4,
-        denseMatrix: flows.kind === 'pairs' ? zoneCount * zoneCount * 4 : 4
+        denseMatrix: flows.kind === 'pairs' ? zoneCount * zoneCount * 4 : 4,
+        ...(tiledPlan?.scratchByteLengths ?? {rowSmoothed: zoneCount * zoneCount * 4})
       }
     );
     const matrixLength = zoneCount * zoneCount;
+    if (tiledPlan) {
+      const evidenceCount = flows.kind === 'pairs' ? getSmoothingPairEvidence(flows).length : 0;
+      preflightTiledFlowSmoothing(
+        graph,
+        id,
+        tiledPlan,
+        evidenceCount + 1,
+        flows.kind === 'pairs' ? flows.originZoneIds.length : 0
+      );
+    }
     const radii = output.radii ?? createTransientView(graph, `${id}-radii`, 'float32', zoneCount);
     const kernelWeights = createTransientView(graph, `${id}-kernel`, 'float32', matrixLength);
-    const rowSmoothed = createTransientView(graph, `${id}-rows`, 'float32', matrixLength);
+    const rowSmoothed = tiledPlan
+      ? undefined
+      : createTransientView(graph, `${id}-rows`, 'float32', matrixLength);
     const nodes: GPUCommandNode<Parameters>[] = [];
     let matrix: GraphDataView<'float32'>;
     if (flows.kind === 'matrix') {
@@ -515,22 +545,36 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
       );
     }
     const distanceSource = getMovementDistanceWGSL(getGPUGreatCircleRadius(this.spatialContext));
-    nodes.push(
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-radii`,
-        operation: OPERATION,
-        variant: 'radii',
-        invocationCount: zoneCount,
-        bindings: [
-          {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
-          {name: 'locationWeights', view: props.locationWeights, type: 'u32', access: 'read'},
-          {name: 'parameters', view: props.parameters, type: 'u32', access: 'read'},
-          {name: 'radii', view: radii, type: 'f32', access: 'read_write'}
-        ],
-        declarations: `${distanceSource}
+    if (tiledPlan) {
+      nodes.push(
+        ...createTiledFlowSmoothingRadiusNodes(graph, {
+          id,
+          operation: OPERATION,
+          plan: tiledPlan,
+          positions: props.positions,
+          locationWeights: props.locationWeights,
+          parameters: props.parameters,
+          radii,
+          distanceSource
+        })
+      );
+    } else {
+      nodes.push(
+        createWGSLKernelNode<Parameters>(graph, {
+          id: `${id}-radii`,
+          operation: OPERATION,
+          variant: 'radii',
+          invocationCount: zoneCount,
+          bindings: [
+            {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
+            {name: 'locationWeights', view: props.locationWeights, type: 'u32', access: 'read'},
+            {name: 'parameters', view: props.parameters, type: 'u32', access: 'read'},
+            {name: 'radii', view: radii, type: 'f32', access: 'read_write'}
+          ],
+          declarations: `${distanceSource}
 const ZONE_COUNT: u32 = ${zoneCount}u;
 ${EXACT_NEIGHBORHOOD_WEIGHT_WGSL}`,
-        body: /* wgsl */ `
+          body: /* wgsl */ `
   let sizeBits = parameters[parametersOffset];
   let size = bitcast<f32>(sizeBits);
   var best = -1.0;
@@ -567,7 +611,10 @@ ${EXACT_NEIGHBORHOOD_WEIGHT_WGSL}`,
     }
   }
   radii[radiiOffset + index] = select(farthest, best, best >= 0.0);`
-      }),
+        })
+      );
+    }
+    nodes.push(
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-kernel`,
         operation: OPERATION,
@@ -605,42 +652,57 @@ const RADIUS_MEMBERSHIP_MARGIN: f32 = 1.000001;`,
     }
   }
   kernelWeights[kernelWeightsOffset + index] = weight;`
-      }),
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-rows`,
-        operation: OPERATION,
-        variant: 'origins',
-        invocationCount: matrixLength,
-        bindings: [
-          {name: 'kernelWeights', view: kernelWeights, type: 'f32', access: 'read'},
-          {name: 'matrix', view: matrix, type: 'f32', access: 'read'},
-          {name: 'rowSmoothed', view: rowSmoothed, type: 'f32', access: 'read_write'}
-        ],
-        declarations: `const ZONE_COUNT: u32 = ${zoneCount}u;`,
-        body: getFlowWeightedMeanWGSL(
-          'origin',
-          'matrix[matrixOffset + neighbour * ZONE_COUNT + destination]',
-          'rowSmoothed[rowSmoothedOffset + index]'
-        )
-      }),
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-columns`,
-        operation: OPERATION,
-        variant: 'destinations',
-        invocationCount: matrixLength,
-        bindings: [
-          {name: 'kernelWeights', view: kernelWeights, type: 'f32', access: 'read'},
-          {name: 'rowSmoothed', view: rowSmoothed, type: 'f32', access: 'read'},
-          {name: 'smoothed', view: output.smoothed, type: 'f32', access: 'read_write'}
-        ],
-        declarations: `const ZONE_COUNT: u32 = ${zoneCount}u;`,
-        body: getFlowWeightedMeanWGSL(
-          'destination',
-          'rowSmoothed[rowSmoothedOffset + origin * ZONE_COUNT + neighbour]',
-          'smoothed[smoothedOffset + index]'
-        )
       })
     );
+    if (tiledPlan) {
+      nodes.push(
+        ...createTiledFlowSmoothingMeanNodes(graph, {
+          id,
+          operation: OPERATION,
+          plan: tiledPlan,
+          kernelWeights,
+          matrix,
+          smoothed: output.smoothed
+        })
+      );
+    } else if (rowSmoothed) {
+      nodes.push(
+        createWGSLKernelNode<Parameters>(graph, {
+          id: `${id}-rows`,
+          operation: OPERATION,
+          variant: 'origins',
+          invocationCount: matrixLength,
+          bindings: [
+            {name: 'kernelWeights', view: kernelWeights, type: 'f32', access: 'read'},
+            {name: 'matrix', view: matrix, type: 'f32', access: 'read'},
+            {name: 'rowSmoothed', view: rowSmoothed, type: 'f32', access: 'read_write'}
+          ],
+          declarations: `const ZONE_COUNT: u32 = ${zoneCount}u;`,
+          body: getFlowWeightedMeanWGSL(
+            'origin',
+            'matrix[matrixOffset + neighbour * ZONE_COUNT + destination]',
+            'rowSmoothed[rowSmoothedOffset + index]'
+          )
+        }),
+        createWGSLKernelNode<Parameters>(graph, {
+          id: `${id}-columns`,
+          operation: OPERATION,
+          variant: 'destinations',
+          invocationCount: matrixLength,
+          bindings: [
+            {name: 'kernelWeights', view: kernelWeights, type: 'f32', access: 'read'},
+            {name: 'rowSmoothed', view: rowSmoothed, type: 'f32', access: 'read'},
+            {name: 'smoothed', view: output.smoothed, type: 'f32', access: 'read_write'}
+          ],
+          declarations: `const ZONE_COUNT: u32 = ${zoneCount}u;`,
+          body: getFlowWeightedMeanWGSL(
+            'destination',
+            'rowSmoothed[rowSmoothedOffset + origin * ZONE_COUNT + neighbour]',
+            'smoothed[smoothedOffset + index]'
+          )
+        })
+      );
+    }
     const evidence = flows.kind === 'pairs' ? getSmoothingPairEvidence(flows) : [];
     const completeExpression =
       flows.kind === 'matrix'

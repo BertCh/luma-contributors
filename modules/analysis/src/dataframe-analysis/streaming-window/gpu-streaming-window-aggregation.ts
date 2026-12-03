@@ -33,8 +33,10 @@ import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {createFloatingStreamingWindowNodes} from './streaming-window-float-kernels';
 import {createStreamingWindowNodes} from './streaming-window-kernels';
 import {
+  GPU_STREAMING_WINDOW_AGGREGATION_FLOAT_SUMMARY_WORD_COUNT,
   GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH,
   GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT,
   STREAMING_WINDOW_AGGREGATION_ID
@@ -50,17 +52,23 @@ const MAXIMUM_RESIDENT_ROW_CAPACITY = 256;
 const REQUIRED_STORAGE_BINDING_COUNT = 8;
 
 const STATUS_FIELDS = ['complete', 'candidateOverflow', 'validity'] as const;
+const FLOAT_STATUS_FIELDS = [...STATUS_FIELDS, 'sumOverflow', 'invalidCount'] as const;
+
+export type StreamingWindowValueFormat = 'sint32' | 'float32';
 
 /** Caller-owned persistent state. Use the same buffer contents for successive updates. */
 export type GPUStreamingWindowAggregationState = {
   /**
    * groupCount * residentRowCapacity rows. Each occupied slot holds timestamp low/high
-   * and the signed value bit pattern. Unoccupied slots have unspecified contents.
+   * and the observation bit pattern. Unoccupied slots have unspecified contents.
    */
   rows: GraphDataView<'uint32x3'>;
   /**
    * groupCount * GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT words, managed by the
-   * contributor. Per group: count, sum (3), sum of squares (3), minimum, maximum, earliest time (2).
+   * contributor for sint32 values. Per group: count, sum (3), sum of squares (3), minimum,
+   * maximum, earliest time (2). For float32 values, use
+   * GPU_STREAMING_WINDOW_AGGREGATION_FLOAT_SUMMARY_WORD_COUNT words per group instead: count,
+   * float32 sum, sum of squares, minimum and maximum as bits, then earliest time (2).
    */
   summary: GraphDataView<'uint32'>;
   /**
@@ -82,17 +90,27 @@ export type GPUStreamingWindowAggregationStatus = Required<
   validity: GPUStatusScalar;
 };
 
+/** Additional one-word destinations for the float32 route. */
+export type GPUStreamingWindowAggregationFloatStatus = GPUStreamingWindowAggregationStatus & {
+  /** One if an in-capacity group's sum or sum of squares rounds to infinity. Refuses the frame. */
+  sumOverflow: GPUStatusScalar;
+  /** Unmasked nonfinite rows excluded from checked batch prefixes, regardless of timestamp. */
+  invalidCount: GPUStatusScalar;
+};
+
 /** One row per dense group in every statistic column. */
-export type GPUStreamingWindowAggregationOutput = {
+export type GPUStreamingWindowAggregationOutput<
+  ValueFormat extends StreamingWindowValueFormat = 'sint32'
+> = {
   count: GraphDataView<'uint32'>;
-  /** Signed 96-bit two's-complement integer, low word first. */
-  sum: GraphDataView<'uint32x3'>;
-  /** Unsigned 96-bit integer, low word first. */
-  sumOfSquares: GraphDataView<'uint32x3'>;
+  /** Signed 96-bit two's-complement integer, low word first, or a once-rounded float32. */
+  sum: GraphDataView<ValueFormat extends 'float32' ? 'float32' : 'uint32x3'>;
+  /** Unsigned 96-bit integer, low word first, or a once-rounded float32. */
+  sumOfSquares: GraphDataView<ValueFormat extends 'float32' ? 'float32' : 'uint32x3'>;
   /** Zero when validity is zero. */
-  minimum: GraphDataView<'sint32'>;
+  minimum: GraphDataView<ValueFormat>;
   /** Zero when validity is zero. */
-  maximum: GraphDataView<'sint32'>;
+  maximum: GraphDataView<ValueFormat>;
   /** One when the committed group has at least one row. */
   validity: GraphDataView<'uint32'>;
   /**
@@ -101,10 +119,14 @@ export type GPUStreamingWindowAggregationOutput = {
    * When complete is zero, the statistics describe the last committed window, or an empty
    * result when the stream has never committed.
    */
-  status: GPUStreamingWindowAggregationStatus;
+  status: ValueFormat extends 'float32'
+    ? GPUStreamingWindowAggregationFloatStatus
+    : GPUStreamingWindowAggregationStatus;
 };
 
-export type GPUStreamingWindowAggregationProps = {
+export type GPUStreamingWindowAggregationProps<
+  ValueFormat extends StreamingWindowValueFormat = 'sint32'
+> = {
   id?: string;
   groupCount: number;
   batchRowCapacity: number;
@@ -112,8 +134,8 @@ export type GPUStreamingWindowAggregationProps = {
   temporalContext: GPUTemporalContext;
   /** groupCount * batchRowCapacity rows, in dense group-major order with a fixed group stride. */
   timestamps: GraphDataView<'uint32x2'>;
-  /** Full-range signed integer observations with the same layout as timestamps. */
-  values: GraphDataView<'sint32'>;
+  /** Signed int32 or finite float32 observations with the same group layout as timestamps. */
+  values: GraphDataView<ValueFormat>;
   /** One prefix length in [0, batchRowCapacity] per group. Use all zeros for expiration-only. */
   batchRowCounts: GraphDataView<'uint32'>;
   /** Optional uint32 mask aligned with values. Zero skips any row in the active prefix. */
@@ -121,26 +143,36 @@ export type GPUStreamingWindowAggregationProps = {
   /** Five uint32 words from getGPUStreamingWindowAggregationParameterValues. */
   parameters: GraphDataView<'uint32'>;
   state: GPUStreamingWindowAggregationState;
-  output: GPUStreamingWindowAggregationOutput;
+  output: GPUStreamingWindowAggregationOutput<NoInfer<ValueFormat>>;
 };
 
 /**
  * Maintains exact grouped statistics over a forward-moving inclusive Int64 time window. Within a
  * batch, rows may be in any time order. Unmasked rows older than start are ignored; rows after end
  * reject the batch. Every accepted row is a new observation, including equal row timestamps. Both
- * edges must be nondecreasing between commits, except when resetting.
+ * edges must be nondecreasing between commits, except when resetting. With float32 values,
+ * unmasked NaN and infinity are counted in status.invalidCount and skipped before time checks.
+ * Each changed group is rebuilt from its surviving rows and new observations. Sums and squared
+ * sums are formed exactly and rounded to float32 once, ties to even. If either statistic would
+ * round to infinity, status.sumOverflow is set and the entire update is rejected, just as for a
+ * capacity refusal. A successful float32 update certifies the result for finite eligible rows.
+ * For float32 extrema, negative zero precedes positive zero. Empty groups publish positive zero.
  *
  * Per-frame: contents of input, state, and output views. Compile-time: group count, capacities,
  * temporal context, view layouts and optional mask presence. Replay with the same persistent
  * state and update the inputs between submissions. Sequence submissions that share state, and
- * keep all three state buffers together without modifying their contents between updates.
+ * keep all three state buffers together without modifying their contents between updates. Use
+ * separate state for each value format.
  */
-export class GPUStreamingWindowAggregation implements GPUCommandNodeProducer {
+export class GPUStreamingWindowAggregation<
+  ValueFormat extends StreamingWindowValueFormat = 'sint32'
+> implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: Readonly<GPUStreamingWindowAggregationProps>;
+  readonly props: Readonly<GPUStreamingWindowAggregationProps<ValueFormat>>;
   private readonly views: Readonly<Record<string, GraphDataView>>;
+  private readonly floatStatus?: GPUStreamingWindowAggregationFloatStatus;
 
-  constructor(props: GPUStreamingWindowAggregationProps) {
+  constructor(props: GPUStreamingWindowAggregationProps<ValueFormat>) {
     const captured = captureConstructionFields(props, [
       'id',
       'groupCount',
@@ -223,25 +255,46 @@ export class GPUStreamingWindowAggregation implements GPUCommandNodeProducer {
       'validity',
       'status'
     ]);
+    const floating = captured.values?.format === 'float32';
     validateRequirement(
       id,
       typeof output.status === 'object' && output.status !== null,
-      'output.status must supply complete, candidateOverflow and validity'
+      floating
+        ? 'output.status must supply complete, candidateOverflow, validity, sumOverflow and invalidCount'
+        : 'output.status must supply complete, candidateOverflow and validity'
     );
     const identity = {id, contributor: 'GPUStreamingWindowAggregation'};
-    const status = captureWritableStatusFields(identity, output.status, STATUS_FIELDS);
+    const floatStatus = floating
+      ? captureWritableStatusFields(
+          identity,
+          output.status as GPUStreamingWindowAggregationFloatStatus,
+          FLOAT_STATUS_FIELDS
+        )
+      : undefined;
+    const status =
+      floatStatus ?? captureWritableStatusFields(identity, output.status, STATUS_FIELDS);
+    this.floatStatus = floatStatus;
+    // The format selects the status shape, and the selected destinations are validated below.
     this.props = Object.freeze({
       ...captured,
       temporalContext,
       state,
-      output: Object.freeze({...output, status})
+      output: Object.freeze({
+        ...output,
+        status: status as GPUStreamingWindowAggregationOutput<NoInfer<ValueFormat>>['status']
+      })
     });
 
     const {groupCount, batchRowCapacity, residentRowCapacity} = captured;
     const batchLength = groupCount * batchRowCapacity;
+    const observationFormat = floating ? 'float32' : 'sint32';
+    const sumFormat = floating ? 'float32' : 'uint32x3';
+    const summaryWordCount = floating
+      ? GPU_STREAMING_WINDOW_AGGREGATION_FLOAT_SUMMARY_WORD_COUNT
+      : GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT;
     const definition = [
       ['timestamps', captured.timestamps, 'uint32x2', batchLength],
-      ['values', captured.values, 'sint32', batchLength],
+      ['values', captured.values, observationFormat, batchLength],
       ['batchRowCounts', captured.batchRowCounts, 'uint32', groupCount],
       [
         'parameters',
@@ -250,22 +303,23 @@ export class GPUStreamingWindowAggregation implements GPUCommandNodeProducer {
         GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH
       ],
       ['state.rows', state.rows, 'uint32x3', groupCount * residentRowCapacity],
-      [
-        'state.summary',
-        state.summary,
-        'uint32',
-        groupCount * GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT
-      ],
+      ['state.summary', state.summary, 'uint32', groupCount * summaryWordCount],
       ['state.window', state.window, 'uint32', GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH],
       ['output.count', output.count, 'uint32', groupCount],
-      ['output.sum', output.sum, 'uint32x3', groupCount],
-      ['output.sumOfSquares', output.sumOfSquares, 'uint32x3', groupCount],
-      ['output.minimum', output.minimum, 'sint32', groupCount],
-      ['output.maximum', output.maximum, 'sint32', groupCount],
+      ['output.sum', output.sum, sumFormat, groupCount],
+      ['output.sumOfSquares', output.sumOfSquares, sumFormat, groupCount],
+      ['output.minimum', output.minimum, observationFormat, groupCount],
+      ['output.maximum', output.maximum, observationFormat, groupCount],
       ['output.validity', output.validity, 'uint32', groupCount],
       ['output.status.complete', status.complete, 'uint32', 1],
       ['output.status.candidateOverflow', status.candidateOverflow, 'uint32', 1],
-      ['output.status.validity', status.validity, 'uint32', 1]
+      ['output.status.validity', status.validity, 'uint32', 1],
+      ...(floatStatus
+        ? ([
+            ['output.status.sumOverflow', floatStatus.sumOverflow, 'uint32', 1],
+            ['output.status.invalidCount', floatStatus.invalidCount, 'uint32', 1]
+          ] as const)
+        : [])
     ] as const;
     for (const [name, view, format, length] of definition) {
       validateSinglePackedView(view, [format], identity, name);
@@ -312,6 +366,8 @@ export class GPUStreamingWindowAggregation implements GPUCommandNodeProducer {
       'maxStorageBuffersPerShaderStage'
     );
     validateGraphChunkBindingRanges(graph, this.id, this.views);
-    return createStreamingWindowNodes(graph, this.id, this.props);
+    return this.floatStatus
+      ? createFloatingStreamingWindowNodes(graph, this.id, this.props, this.floatStatus)
+      : createStreamingWindowNodes(graph, this.id, this.props);
   }
 }

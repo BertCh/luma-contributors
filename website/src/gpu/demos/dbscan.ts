@@ -110,6 +110,7 @@ const scene: GpuScene = async context => {
     kind: 'probe',
     hint: 'hover an epicenter',
     rest: [0.5, 0.5],
+    pointerState: context.pointerState,
     reportReadout: context.reportReadout,
     requestDraw: () => scheduler.request(),
     resolve(pointer) {

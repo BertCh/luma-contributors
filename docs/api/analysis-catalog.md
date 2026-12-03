@@ -131,6 +131,94 @@ Find an operation: [spatial](#spatial-analysis-chooser), [network](#network-choo
 [point cloud](#point-cloud-analysis-chooser), [Gaussian splat](#gaussian-splat-analysis-chooser),
 or [computation records and views](#computation-records-and-views-chooser).
 
+### Kepler metric sphere selection for Gaussian splats
+
+Kepler's GPU-only `splat-select-sphere` binding uses
+[`GPUSplatSelection`](./splat-analysis.md#gpusplatselection) to retain valid Gaussian centres
+inside a closed sphere in one decoded local Cartesian scene. Both routes accept 1 through 4,096
+input rows (`MAXIMUM_CATALOG_SPLAT_ROWS`), subject to device storage binding limits.
+
+Import `runCatalogResidentSplatSelection` from `@luma-contributors/kepler` and call
+`runCatalogResidentSplatSelection({device, signal}, scene, {center, radiusMeters})` for resident
+columns. Supply `scene.rowCount`, `scene.metersPerUnit` and one live luma.gl `Buffer` per column
+on `device`, with `STORAGE` usage and tightly packed data starting at byte zero.
+
+| Scene column | Packed values per row |
+| --- | --- |
+| `positions` | Three float32 centre coordinates in scene units |
+| `scales` | Three float32 linear one-sigma axis lengths in scene units |
+| `rotations` | Four float32 quaternion components in wxyz order |
+| `opacities` | One float32 linear opacity |
+| `sourceIds` | One uint32 caller ID |
+| `mask` (optional) | One uint32 word. Zero excludes the row before Gaussian validity checks. |
+
+For a geometry-free scalar table use
+`runCatalogOperationAsync(SPLAT_SELECTION_BINDING, {center, radiusMeters, metersPerUnit}, {scene}, {device, signal})`
+with `scene` as a catalog table input (`{type: 'table', table}`). Supply numeric `x`, `y`, `z`,
+`scale_x`, `scale_y`, `scale_z`, `rotation_w`, `rotation_x`, `rotation_y`, `rotation_z`, `opacity`
+and `source_id` columns. The optional numeric `mask` uses the same uint32 convention. Use
+`table.coordinateSystem: 'planar'` or omit the declaration for local Cartesian coordinates.
+Workflow table decoding preserves explicit coordinate declarations, so `EPSG:4326` is rejected
+by the binding before upload on both the direct table and workflow routes.
+
+Supply three scene-coordinate components in `center` that round to finite float32 values. The
+positive `radiusMeters` divided by `metersPerUnit` must round to a positive normal finite float32.
+The boundary is inclusive at float32 precision. `metersPerUnit` must be finite and positive, apply
+to all three axes and keep finite float32 coordinates finite when converted to meters. Meter
+coordinates scale about the scene origin.
+
+| Report table | Contents |
+| --- | --- |
+| `selected-splats` | Retained centres in ascending `source_row` order, exact `source_id` values through `0xfffffffe`, `validity = 1`, local `x`, `y`, `z` and local `x_meters`, `y_meters`, `z_meters`. The missing ID word `0xffffffff` becomes null. |
+| `splat-selection-status` | One row with `row_count`, `count`, `invalid_count` for unmasked invalid Gaussian rows, and `meters_per_unit`. The status row is present for an empty selection. |
+
+Keep caller-owned resident buffers alive with stable contents until the promise settles. The
+session owns its scratch and outputs and reads back counts and retained rows. Pass an abort
+signal to withhold superseded results. A cancelled run drains submitted work before releasing
+its resources and rejecting.
+
+### Kepler network snapping
+
+`network-snap-points` takes Point and MultiPoint features and a LineString or MultiLineString
+network. It accepts up to 5,000 point positions, 20,000 line features and 200,000 line vertices.
+The built network is limited to 50,000 edges. `maximumSnapDistance` defaults to 100 and accepts
+values from 0 to 1,000,000 inclusive. A point exactly at that distance is eligible. Distances use
+planar coordinate units or metres in a local azimuthal equidistant frame for `EPSG:4326`.
+
+The `snapped-points` table has one row per input point position, including the parts of a
+MultiPoint in input order. `source_id` identifies the caller's point feature. `edge_id` identifies
+the built edge, and `edge_source_id` identifies the caller's line feature. `fraction` measures
+position along the whole built edge from its first node. Unsnapped rows retain their input
+position and carry null edge, fraction and distance fields. An empty network emits these rows
+with an empty `dispatchedContributors` list and no `summary.snap_search` field. At the raw GPU
+operator boundary the missing-edge word is `0xffffffff`, and missing fractions and distances are `-1`.
+
+Explicit CPU execution and GPU fallback share the same snap adapter. For eligible queries and
+segment endpoints that pack exactly into float32, it gives `computeMapMatchingOnCPU` one
+disconnected CSR edge per segment and one track per point. The result seeds a host search on the
+original projected coordinates. The host checks every segment's bounding box per query and
+evaluates candidates whose bounds can match or improve the best distance. It resolves ties by
+built-edge order and then segment order. Zero-radius hits require a closed bounding-box hit
+and a certified orientation of zero. Queries with nonfinite projected coordinates remain
+unsnapped. Coordinates that lose precision in float32 packing use host selection directly.
+The `network-flow-aggregation` binding batches both ends of each valid pair through this
+adapter. `network-cost-matrix` batches origins followed by destinations. Each uses its own
+routing and row mapping.
+
+Automatic execution prefers WebGPU when a device is supplied. The GPU search pads the caller's
+radius for float32 roundoff. The host checks zero-radius rows, hits near zero or the caller's
+limit, and hits where a competing segment's bounds overlap the candidate's rounding interval.
+Other interior hits retain their float32 distance and segment fraction. Even on this path the
+host can visit every segment's bounds for a hit. Nonfinite projected topology or magnitudes
+above `2 ** 60` require host checks. Extreme float64 differences and products can underflow
+or overflow in host distance and fraction calculations.
+
+For geographic data, the segment distance and projection are computed in the local search
+frame. The whole-edge fraction places the published point on the source polyline using the
+same interpolation as shortest paths and service-area slices. Latitude and ordinary longitude
+interpolate linearly. Segments that cross the antimeridian interpolate along the wrapped
+longitude delta and preserve the source endpoints.
+
 ## The operator catalog
 
 The interactive catalog links to recorded runs. The operator catalog is a data model that lists
@@ -148,10 +236,16 @@ points: `analysis-core`, `computation-record`, `gpu-spatial-analysis`, `gpu-netw
 [`GPUEnsembleKalmanFilter`](./analysis-core/ensemble-kalman-filter.md#gpuensemblekalmanfilter)
 assimilates point observations into a gridded forecast ensemble.
 
+[`GPUParticleFilterLocalization`](./analysis-core/ensemble-kalman-filter.md#gpuparticlefilterlocalization)
+updates a planar pose ensemble from odometry and one occupancy or landmark-range observation.
+
 [`GPUEnsembleCMAES`](./analysis-core/fitting-kernels.md#gpuensemblecmaes) fits continuous
 parameters when each forward evaluation returns a scalar loss.
 [`GPUEnsembleCMAESBatch`](./analysis-core/fitting-kernels.md#gpuensemblecmaesbatch) evaluates
 one population and provides matched GPU and CPU graph forms.
+
+[`GPUPoseLeastSquares`](./analysis-core/fitting-kernels.md#gpuposeleastsquares) makes one
+robust, damped reprojection attempt per independent calibrated pinhole pose.
 
 [`GPUActiveSet`](./analysis-core/active-sets.md#gpuactiveset) compacts masked rows and prepares
 indirect dispatch. [`GPUActiveSetPropagation`](./analysis-core/active-sets.md#gpuactivesetpropagation)
@@ -384,7 +478,7 @@ Additional status scopes are independent even when their names match:
 | `addDrainageNetworkRecipe`, `result.status.stages` entry `stage: 'downstream-distance'` | `status.unresolvedCount` counts cells whose downstream distance remains unresolved. |
 | `addDrainageNetworkRecipe`, `result.status.stages` entry `stage: 'stream-network'` | `status.unresolvedCount` counts unresolved stream-network cells, separately from the distance population. Do not add the two counts or reinterpret them as successful fallbacks. |
 | `addBuildingAdjacencyRecipe` | `result.status.complete` certifies shared-path coverage for the result, including supplied run vertices and candidates. It is not a count or a generic compact-table flag. |
-| `GPUIslandAttachment` | Optional `output.status.count` counts emitted CSR links; `candidateOverflow` forwards inherited final/candidate loss and is zero for loss-free input. `uncertainCount` counts fallback islands, not unresolved work. |
+| `GPUIslandAttachment` | Optional `output.status.count` counts emitted CSR links. `candidateOverflow` carries input loss flags and is set when input `requiredCount` exceeds the terminal CSR offset, including when supplied alone. `uncertainCount` counts grid queries resolved by fallback. `outputWeights.status.complete` qualifies a supplied input certificate against that certificate and both loss flags. Optional `output.status.inputIncomplete` flags a zero input certificate. |
 | `GPUCellLevelSelection` | Mandatory `count` and optional `requiredCount` count the selected level's occupied rows, not input cells or all pyramid levels. |
 | `GPUTrajectoryLocations` | Optional `iterationCount` is the configured round budget (`maximumIterations`). Final `converged` and `iterationLimitReached` report stability after that budget; the counter is not an early-stop count. |
 
@@ -617,6 +711,13 @@ Producer packages are `@luma-contributors/analysis/<entry>`. These route records
 paths, scopes and accuracy implications; only a validated family planner can certify its own
 complete set of admission conditions.
 
+The tiled route is available through `GPUClassBreaks` and `GPUClassBreaksOperation`. The Kepler
+compute example calls `GPUClassBreaks` directly in an opt-in WebGPU module worker. The worker
+fits choropleth thresholds to up to 16,384 packed finite Float32 values and accepts 1–128
+requested classes. The resident palette supports 1–63 colors. The worker reports interior
+thresholds from the double-single objective, which can yield different cuts under float64
+scoring. See [Tiled exact Jenks in the Kepler compute example](./gpu-dataframe-analysis.md#tiled-exact-jenks-in-the-kepler-compute-example).
+
 Local Moran's executed route reports `pValueConstruction`: the CPU reference counts absolute
 exceedances once (`upper-tail-count`), whereas the GPU uses `doubled-minimum-tail`. With 19 draws
 their attainable floors are 0.05 and 0.10 respectively, including CPU fallback. Point-column
@@ -634,7 +735,7 @@ import {
   queryGPUAnalysisOperators
 } from '@luma-contributors/analysis/catalog';
 
-// Everything that is limited to small inputs.
+// Operators with a reference tier or a reference route.
 queryGPUAnalysisOperators({tier: 'reference'});
 
 // Temporal operators of the raster entry point.
@@ -658,6 +759,10 @@ getGPUAnalysisOperator({
 plus `status`, `readback` and `tier`. Gaussian random fields are discoverable through both point
 and surface inputs and outputs, reflecting their point-sampling and grid modes.
 
+The `tier` filter matches the operator's tier or one of its registered route tiers.
+`GPUSegregationChange` is returned by both `scale` and `reference` queries. Its `reference`
+route is `person-allocation`, capped at 1,024 units and 1,024 people per period.
+
 `coordinateModel` matches the operator's `coordinateModels` record. `GPUPointBuffer` matches
 `planar` and `spherical`, corresponding to native planar and great-circle longitude/latitude
 contexts. The `geospatial-transformation` capability lists the models available across its
@@ -676,6 +781,82 @@ entry-point APIs; the website inventory generator uses `getGPUAnalysisOperatorCa
 Operators added to the catalog after the first families do not repeat the family scale figures
 (`representativeSourceRows`, `transientMemory`, `dispatch`); their `evidence` records tests and
 documentation, with `status: 'partial'` and `contract: 'unaudited'` until a contract is assigned.
+
+### Find a tensor-model contract
+
+Call `getGPUAnalysisModelCapabilityCatalog()` to list the native model contracts. Call
+`getGPUAnalysisModelCapability(identity)` to resolve one frozen `GPUAnalysisModelCapability`
+record. Prefer a qualified `{package, exportName}` identity in stored plans. Bare names follow
+the operator catalog's ambiguity rules and throw when ambiguous. Unknown identities and
+operators without a model record return `undefined`.
+
+```ts
+import {
+  getGPUAnalysisModelCapability,
+  getGPUAnalysisOperator
+} from '@luma-contributors/analysis/catalog';
+
+const identity = {
+  package: '@luma-contributors/analysis/raster-analysis',
+  exportName: 'GPURasterPrithviEncoder'
+} as const;
+const model = getGPUAnalysisModelCapability(identity);
+const operator = getGPUAnalysisOperator(identity);
+```
+
+Read `coordinateFrame`, ordered `bands`, native `input` and `output` ports, and the `weights`
+binding and layout before connecting views. Supply the packed weights, shards or checkpoint
+data required by the selected model route. `shapeLimits` lists inclusive bounds on individual
+quantities. Apply `shapeRequirements` for joint limits and read `memory` for scratch, caller
+budgets and device preflights. For example, RAFT Small limits the input to 65,536 pixels even
+though either axis can reach 512. `defaultWeightShardBytes` describes a packing default.
+
+Combine the base ports with the selected `routes` entry and supply every required destination.
+Both dense backward routes require parameter and input gradients. Supervised loss also requires
+`backward.meanLoss`. Neural-field fit and decode share `status.complete` and
+`status.approximation`. Fit adds iteration and invalidity scalars. The embedding head declares
+classification fit, regression fit and both inference routes separately. BootsTAPIR requires the
+three-word tracking status. Embedding change classification requires completeness and
+approximation destinations.
+
+For compact output, `livePrefix` names each result group's count port. Read rows in `[0, count)`
+and retain the accompanying status fields. RF-DETR admits 1–300 output rows and
+requires count, required count, overflow, completeness and invalid count. Pack its per-frame
+parameters with `getGPUImageObjectDetectionParameterValues` in the order `[threshold, a, b, c, d, e, f]`.
+XFeat uses separate counts for each image and for the matches, and requires the affine
+destinations. Its native invalid count and match completeness are optional.
+
+For SAM 2 handoffs, match `featureSemantic` alongside format and dimensions. The default
+image encoder mode adds `no_mem_embed` for image decode. Video prompt and propagation use the
+raw features from `embeddingMode: 'video'`. The prompt stage adds the learned vector itself.
+Pass both skip maps and the encoder certificate with the embedding. SAM 2 video uses a fixed
+1024 × 1024 model canvas, source axes of 1–4,096 pixels, up to 64 prompt points and an imported
+bank of 1–7 frames for one object. MobileSAM quantizes calibrated 0–255 RGB before resize.
+EfficientTAM resizes calibrated 0–1 RGB in float32 and takes its binary mask alone on the square
+model canvas.
+
+For DA3, the caller's frame applies to conditioning cameras. Both image-only and conditioned
+routes predict depth and cameras in the model's relative frame and scale. Align those predictions
+before metric use. DA3 accepts 1–8 views with common axes of 14–518 pixels in multiples of 14.
+Conditioning uses one 3 × 3 intrinsics matrix and one 3 × 4 extrinsics matrix per view, additional
+camera-encoder shards, and optional nine-word pose rows for enabled views. See the
+[multiview depth contract](./gpu-raster/multiview-depth.md#gpuimagemultiviewdepth).
+
+For Galileo, follow each group's `bandAxes` for values and validity. Space-time cells carry
+consecutive acquisitions. For partitioned cloud masking, read probabilities, labels and validity
+after final publication. A nonfinal partition exposes running logits at cells with positive
+weight sum and the tiling status. The minimum budget includes one tile slot plus 16 correction
+bytes per output-window cell. The neural tile codec declares distinct encode and decode ports.
+Encode publishes reconstruction, error report and status views. Each decode halo window is
+limited to 262,144 output cells, subject to the separate total-resolution cap of 1,048,576 cells.
+
+For batch-one raster composition, supply a `GPUModelCapability` profile for the exact
+configured model. Use `validateGPUModelCapability` to check the profile, padded tile and memory
+estimate. For example, two interleaved channels from `GPUModelTensorInput` can feed a
+two-input `GPUDenseNetwork` with one batch row per pixel. Restore the predictions through
+`GPUModelTensorOutput` using the preparation geometry, input validity and prediction certificate.
+Native video, prompt, camera and compact-result ports require model-specific wiring. See
+[raster model tensor I/O](./gpu-raster/model-tensor.md#model-capability-and-allocation).
 
 ## Public class reference targets
 
@@ -709,21 +890,31 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `raster-analysis` | `GPURasterStructureTensor` | [Inputs, outputs and limits](./gpu-raster/remote-sensing.md#gpurasterstructuretensor) |
 | `raster-analysis` | `GPURasterTemporal` | [Inputs, outputs and limits](./gpu-raster/remote-sensing.md#temporal-stacks-rs06) |
 | `raster-analysis` | `GPURasterOpticalFlow` | [Inputs, outputs and limits](./gpu-raster/optical-flow.md#gpurasteropticalflow) |
+| `raster-analysis` | `GPURasterMaskWarp` | [Inputs, outputs and limits](./gpu-raster/optical-flow.md#gpurastermaskwarp) |
+| `raster-analysis` | `GPURasterSceneFlow` | [Inputs, outputs and limits](./gpu-raster/optical-flow.md#gpurastersceneflow) |
 | `raster-analysis` | `GPUVideoPointTracking` | [Inputs, outputs and limits](./gpu-raster/video-point-tracking.md#gpuvideopointtracking) |
 | `raster-analysis` | `GPURasterMonocularDepth` | [Inputs, outputs and limits](./gpu-raster/monocular-depth.md#gpurastermonoculardepth) |
 | `raster-analysis` | `GPUImageMultiviewDepth` | [Inputs, outputs and limits](./gpu-raster/multiview-depth.md#gpuimagemultiviewdepth) |
+| `raster-analysis` | `GPUTwoViewTriangulation` | [Inputs, outputs and limits](./gpu-raster/multiview-depth.md#gputwoviewtriangulation) |
+| `raster-analysis` | `GPUImagePlaneSweepDepth` | [Inputs, outputs and limits](./gpu-raster/plane-sweep-depth.md#gpuimageplanesweepdepth) |
 | `raster-analysis` | `GPUImageSegmentAnything` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#gpuimagesegmentanything) |
 | `raster-analysis` | `GPUImageSegmentAnything2` | [Inputs, outputs and limits](./gpu-raster/segment-anything-2.md#gpuimagesegmentanything2) |
+| `raster-analysis` | `GPUVideoSegmentAnything2` | [Inputs, outputs and limits](./gpu-raster/segment-anything-2.md#gpuvideosegmentanything2) |
 | `raster-analysis` | `GPUVideoSegmentAnything` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#gpuvideosegmentanything) |
 | `raster-analysis` | `addPromptExtractionImageRecipe` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#addpromptextractionimagerecipe) |
 | `raster-analysis` | `addPromptExtractionRecipe` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#addpromptextractionrecipe) |
 | `raster-analysis` | `GPUImageFeatureMatch` | [Inputs, outputs and limits](./gpu-raster/image-feature-match.md#gpuimagefeaturematch) |
+| `raster-analysis` | `GPUDepthOdometry` | [Inputs, outputs and limits](./gpu-raster/depth-odometry.md#gpudepthodometry) |
+| `raster-analysis` | `GPUKeyframeSelection` | [Inputs, outputs and limits](./gpu-raster/image-feature-match.md#gpukeyframeselection) |
 | `raster-analysis` | `GPUImageGeometryEstimate` | [Inputs, outputs and limits](./gpu-raster/image-geometry.md#gpuimagegeometryestimate) |
 | `raster-analysis` | `GPUImageHeightSurface` | [Inputs, outputs and limits](./gpu-raster/image-geometry.md#gpuimageheightsurface) |
+| `raster-analysis` | `GPURasterSpatialSuperResolution` | [Inputs, outputs and limits](./gpu-raster/image-geometry.md#gpurasterspatialsuperresolution) |
 | `raster-analysis` | `GPUImageDenseFeatures` | [Inputs, outputs and limits](./gpu-raster/image-dense-features.md#gpuimagedensefeatures) |
 | `raster-analysis` | `GPUImageObjectDetection` | [Inputs, outputs and limits](./gpu-raster/image-dense-features.md#gpuimageobjectdetection) |
+| `raster-analysis` | `GPUDFineObjectDetectionHead` | [Inputs, outputs and limits](./gpu-raster/image-dense-features.md#gpudfineobjectdetectionhead) |
 | `raster-analysis` | `GPUModelTensorInput` | [Inputs, outputs and limits](./gpu-raster/model-tensor.md#gpumodeltensorinput) |
 | `raster-analysis` | `GPUModelTensorOutput` | [Inputs, outputs and limits](./gpu-raster/model-tensor.md#gpumodeltensoroutput) |
+| `raster-analysis` | `GPUModelMaskDecoder` | [Inputs, outputs and limits](./gpu-raster/model-tensor.md#gpumodelmaskdecoder) |
 | `raster-analysis` | `GPUTiledInference` | [Inputs, outputs and limits](./gpu-raster/raster-embeddings.md#gputiledinference) |
 | `raster-analysis` | `GPURasterCloudMask` | [Inputs, outputs and limits](./gpu-raster/remote-sensing.md#gpurastercloudmask) |
 | `raster-analysis` | `GPURasterPredictionConfidence` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpurasterpredictionconfidence) |
@@ -744,6 +935,7 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `raster-analysis` | `GPURasterNBR` | [Inputs, outputs and limits](./gpu-raster/spectral-indices.md#formula-and-band-contracts) |
 | `raster-analysis` | `GPURasterEVI` | [Inputs, outputs and limits](./gpu-raster/spectral-indices.md#formula-and-band-contracts) |
 | `raster-analysis` | `GPURasterSAVI` | [Inputs, outputs and limits](./gpu-raster/spectral-indices.md#formula-and-band-contracts) |
+| `raster-analysis` | `GPURasterQualityMask` | [Inputs, outputs and limits](./gpu-raster/spectral-indices.md#gpurasterqualitymask) |
 | `gpu-spatial-analysis` | `GPUInstrumentalVariablesCovariance` | [Inputs, outputs and limits](./gpu-spatial-analysis/coverage-statistics.md#iv-covariance-and-robust-spatial-2sls) |
 | `gpu-spatial-analysis` | `GPURestrictedRegimeRegression` | [Inputs, outputs and limits](./gpu-spatial-analysis/coverage-statistics.md#regimes-panels-and-sur) |
 | `gpu-spatial-analysis` | `GPUProbitRegression` | [Inputs, outputs and limits](./gpu-spatial-analysis/coverage-statistics.md#probit-and-local-collinearity) |
@@ -753,6 +945,7 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `gpu-spatial-analysis` | `GPUSpatialCrossValidation` | [Inputs, outputs and limits](./gpu-spatial-analysis/coverage-statistics.md#weights-and-spatial-evaluation) |
 | `gpu-spatial-analysis` | `GPUSpatialCrossValidatedOLS` | [Inputs, outputs and limits](./gpu-spatial-analysis/coverage-statistics.md#weights-and-spatial-evaluation) |
 | `gpu-spatial-analysis` | `GPUSpatialSyntheticControl` | [Inputs, outputs and limits](./gpu-spatial-analysis/coverage-statistics.md#gpuspatialsyntheticcontrol) |
+| `gpu-spatial-analysis` | `GPUSpatialInterferenceSensitivity` | [Inputs, outputs and limits](./gpu-spatial-analysis/coverage-statistics.md#gpuspatialinterferencesensitivity) |
 | `gpu-spatial-analysis` | `GPUS2PolygonCovering` | [Inputs, outputs and limits](./gpu-spatial-analysis/global-coordinates.md#adaptive-polygon-covers) |
 | `gpu-spatial-analysis` | `GPUSphericalPolygonContains` | [Inputs, outputs and limits](./gpu-spatial-analysis/global-coordinates.md#general-spherical-topology) |
 | `gpu-spatial-analysis` | `GPUSphericalPolygonOverlay` | [Inputs, outputs and limits](./gpu-spatial-analysis/global-coordinates.md#general-spherical-topology) |
@@ -760,10 +953,13 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `gpu-spatial-analysis` | `GPUInhomogeneousPointPattern` | [Inputs, outputs and limits](./gpu-spatial-analysis/point-process.md#intensity-and-polygon-corrections) |
 | `gpu-spatial-analysis` | `GPUPointPatternEnvelope` | [Inputs, outputs and limits](./gpu-spatial-analysis/point-process.md#simulation-curves-and-global-tests) |
 | `gpu-spatial-analysis` | `GPUPoissonDiskSample` | [Inputs, outputs and limits](./gpu-spatial-analysis/point-process.md#gpupoissondisksample) |
+| `gpu-spatial-analysis` | `GPUPoissonDiskSampleElimination` | [Inputs, outputs and limits](./gpu-spatial-analysis/point-process.md#gpupoissondisksampleelimination) |
 | `gpu-spatial-analysis` | `GPUSpatialBalancedSample` | [Inputs, outputs and limits](./gpu-spatial-analysis/point-process.md#spatial-probability-sampling) |
 | `gpu-spatial-analysis` | `GPUSpatialSampleLocalVariance` | [Inputs, outputs and limits](./gpu-spatial-analysis/point-process.md#gpuspatialsamplelocalvariance) |
+| `gpu-spatial-analysis` | `GPUContinuousSurveyResponse` | [Inputs, outputs and limits](./gpu-spatial-analysis/point-process.md#gpucontinuoussurveyresponse) |
 | `gpu-spatial-analysis` | `GPUOPTICS` | [Inputs, outputs and limits](./gpu-spatial-analysis/point-process.md#optics-ordering) |
 | `gpu-terrain` | `GPUTerrainFlowFractions` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#branching-consumers) |
+| `gpu-terrain` | `GPUTerrainPourPointSnap` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gputerrainpourpointsnap) |
 | `gpu-terrain` | `GPUTerrainDepressionHierarchy` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#depression-hierarchy-and-stage-curves) |
 | `gpu-terrain` | `GPUTerrainCatchmentSummary` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#basin-summaries-and-profiles) |
 | `gpu-terrain` | `GPUTerrainDEMCoregistration` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#dem-comparison) |
@@ -780,7 +976,12 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `gpu-terrain` | `GPUTerrainBranchingFlow` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#branching-consumers) |
 | `gpu-terrain` | `GPUTerrainTiledFlow` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#cross-tile-d8-and-branching-accumulation-and-reach-ids) |
 | `gpu-terrain` | `TerrainPagedDepressionFill` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#terrainpageddepressionfill) |
+| `gpu-terrain` | `TerrainPagedD8Accumulation` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#terrainpagedd8accumulation) |
+| `gpu-terrain` | `TerrainPagedBranchingFlow` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#terrainpagedbranchingflow) |
 | `gpu-terrain` | `GPUTerrainSurfaceRunoff` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#gputerrainsurfacerunoff) |
+| `gpu-terrain` | `createGPUTerrainRunoffCMAESModel` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#creategputerrainrunoffcmaesmodel) |
+| `gpu-terrain` | `GPUTerrainRunoffMultilevelMonteCarlo` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#gputerrainrunoffmultilevelmontecarlo) |
+| `gpu-terrain` | `GPUTerrainShallowWaterRunoff` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#gputerrainshallowwaterrunoff) |
 | `gpu-terrain` | `GPURasterTracerTransport` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#gpurastertracertransport) |
 | `gpu-terrain` | `GPURasterInundationRecord` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#gpurasterinundationrecord) |
 | `gpu-terrain` | `GPURasterInfiltration` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gpurasterinfiltration) |
@@ -794,13 +995,18 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `gpu-terrain` | `GPUTerrainNoisePropagation` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gputerrainnoisepropagation) |
 | `gpu-terrain` | `GPUTerrainRadioCoverage` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gputerrainradiocoverage) |
 | `gpu-terrain` | `GPUSkyVisibilityDilution` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gpuskyvisibilitydilution) |
+| `gpu-terrain` | `GPUIncrementalTerrainCastShadow` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gpuincrementalterraincastshadow) |
 | `gpu-terrain` | `GPUViewshedCoveragePlacement` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gpuviewshedcoverageplacement) |
 | `gpu-terrain` | `addViewshedCoverageMasksRecipe` | [Inputs, outputs and limits](./gpu-terrain/operators.md#addviewshedcoveragemasksrecipe) |
+| `raster-analysis` | `GPUSplineTrajectoryFit` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpusplinetrajectoryfit) |
 | `gpu-terrain` | `GPUVirtualDepthCamera` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gpuvirtualdepthcamera) |
 | `gpu-terrain` | `GPUMeanRadiantTemperature` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gpumeanradianttemperature) |
 | `gpu-terrain` | `addMeanRadiantTemperatureRecipe` | [Inputs, outputs and limits](./gpu-terrain/operators.md#addmeanradianttemperaturerecipe) |
 | `raster-analysis` | `GPUCrowdSimulation` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpucrowdsimulation) |
+| `raster-analysis` | `GPUMPPIController` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpumppicontroller) |
 | `raster-analysis` | `GPURasterFireSpread` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpurasterfirespread) |
+| `raster-analysis` | `GPURasterFireSpreadEnsemble` | [Parallel Worlds inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpurasterfirespreadensemble) |
+| `raster-analysis` | `GPURasterFireFuel` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpurasterfirefuel) |
 | `raster-analysis` | `GPUWeightedVoronoiField` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpuweightedvoronoifield) |
 | `raster-analysis` | `GPUViewFactorHits`, `GPURadiositySolve` | [Inputs, outputs and limits](./gpu-raster/view-factor-radiosity.md) |
 | `raster-analysis` | `GPUReactionDiffusion` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpureactiondiffusion) |
@@ -811,12 +1017,22 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `raster-analysis` | `GPUPhysarumNetwork` | [Inputs, outputs and limits](./gpu-raster/physarum-network.md#gpuphysarumnetwork) |
 | `raster-analysis` | `GPUContourBoxplot` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpucontourboxplot) |
 | `gpu-network` | `GPUTensorFieldStreetTracing` | [Inputs, outputs and limits](./gpu-network/network-movement-coverage.md#gputensorfieldstreettracing) |
+| `gpu-network` | `GPUStreetParcelExtraction` | [Inputs, outputs and limits](./gpu-network/network-movement-coverage.md#gpustreetparcelextraction) |
 | `raster-analysis` | `GPURasterMaskPolygons` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpurastermaskpolygons) |
+| `gpu-spatial-analysis` | `GPURasterMaskPolygonSimplification` | [Inputs, outputs and limits](./gpu-spatial-analysis/operators-geometry.md#gpurastermaskpolygonsimplification) |
 | `raster-analysis` | `GPUVolumeIsosurface` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpuvolumeisosurface) |
+| `raster-analysis` | `GPUVolumeGradient` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpuvolumegradient) |
 | `raster-analysis` | `GPUEmptySpaceSkipField` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpuemptyspaceskipfield) |
+| `raster-analysis` | `GPUNestedEmptySpaceSkipTraversal` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpunestedemptyspaceskiptraversal) |
 | `raster-analysis` | `GPUVolumeVoxelization` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpuvolumevoxelization) |
+| `raster-analysis` | `GPUVolumeOccupancyFusion` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpuvolumeoccupancyfusion) |
+| `raster-analysis` | `GPUSemanticVoxelFusion` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpusemanticvoxelfusion) |
+| `gpu-spatial-analysis` | `GPUMeshSignedDistanceField`, `GPUMeshSignedDistanceFieldOperation` | [Inputs, outputs and limits](./gpu-spatial-analysis/operators-geometry.md#gpumeshsigneddistancefield) |
 | `raster-analysis` | `GPULabelSurfaceNets` | [Inputs, outputs and limits](./gpu-raster/label-surface-nets.md#gpulabelsurfacenets) |
 | `raster-analysis` | `GPUFlowPathlines` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpuflowpathlines) |
+| `raster-analysis` | `GPUFlowRibbonFrames` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpuflowribbonframes) |
+| `raster-analysis` | `GPUDifferentiableFieldSampling` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpudifferentiablefieldsampling) |
+| `raster-analysis` | `GPUFlowParameterInverse` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpuflowparameterinverse) |
 | `raster-analysis` | `GPULagrangianVortexBoundaries` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpulagrangianvortexboundaries) |
 | `raster-analysis` | `GPUResidenceTime` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpuresidencetime) |
 | `raster-analysis` | `GPUVariationalHyperbolicLCS` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpuvariationalhyperboliclcs) |
@@ -828,26 +1044,46 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `raster-analysis` | `GPURasterReconstruction` | [Inputs, outputs and limits](./gpu-raster/expansion.md#operations-and-contracts) |
 | `raster-analysis` | `GPURasterSkeleton` | [Inputs, outputs and limits](./gpu-raster/expansion.md#operations-and-contracts) |
 | `raster-analysis` | `addRoadExtractionRecipe` | [Inputs, outputs and limits](./gpu-raster/expansion-lenses.md#addroadextractionrecipe) |
+| `raster-analysis` | `GPURoadEndpointStitching` | [Inputs, outputs and limits](./gpu-raster/expansion-lenses.md#gpuroadendpointstitching) |
 | `gpu-network` | `addRoadExtractionCostMatrix` | [Inputs, outputs and limits](./gpu-raster/expansion-lenses.md#addroadextractioncostmatrix) |
 | `raster-analysis` | `GPURasterSkeletonNetwork` | [Inputs, outputs and limits](./gpu-raster/expansion.md#gpurasterskeletonnetwork) |
+| `raster-analysis` | `addPhysarumTrailNetworkRecipe` | [Inputs, outputs and limits](./gpu-raster/expansion-lenses.md#addphysarumtrailnetworkrecipe) |
 | `raster-analysis` | `GPURasterWatershedSegmentation` | [Inputs, outputs and limits](./gpu-raster/expansion.md#watershed-methods) |
+| `raster-analysis` | `GPURasterSuperpixels` | [Inputs, outputs and limits](./gpu-raster/expansion.md#gpurastersuperpixels) |
 | `raster-analysis` | `GPUScalarFieldPersistence` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpuscalarfieldpersistence) |
 | `raster-analysis` | `GPUSegmentationTopologyCleanup` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpusegmentationtopologycleanup) |
+| `raster-analysis` | `GPUTiledSegmentationTopologyCleanup` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gputiledsegmentationtopologycleanup) |
 | `raster-analysis` | `GPUInstanceDeduplication` | [Inputs, outputs and limits](./gpu-raster/raster-patches.md#gpuinstancededuplication) |
 | `raster-analysis` | `GPURasterConnectedComponents` | [Inputs, outputs and limits](./gpu-raster/raster-patches.md#gpurasterconnectedcomponents) |
+| `raster-analysis` | `GPURasterOccupancyFrontiers` | [Inputs, outputs and limits](./gpu-raster/raster-patches.md#gpurasteroccupancyfrontiers) |
 | `raster-analysis` | `GPUTileSeamReconciliation` | [Inputs, outputs and limits](./gpu-raster/raster-patches.md#gputileseamreconciliation) |
 | `raster-analysis` | `GPURasterRegionGraph` | [Inputs, outputs and limits](./gpu-raster/remote-sensing.md#region-adjacency-and-merging-rs08) |
 | `raster-analysis` | `addInstanceSegmentationRecipe` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#addinstancesegmentationrecipe) |
+| `raster-analysis` | `GPUTinyCLIPEncoder` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#gputinyclipencoder) |
+| `raster-analysis` | `GPUTinyCLIPDetectionSelection` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#gputinyclipdetectionselection) |
+| `raster-analysis` | `addTinyCLIPPromptExtractionRecipe` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#addtinyclippromptextractionrecipe) |
 | `pointcloud-analysis` | `GPUPointCloudRasterize` | [Inputs, outputs and limits](./pointcloud-analysis.md#gpupointcloudrasterize) |
 | `pointcloud-analysis` | `GPUPointCloudVoxelCentroids` | [Inputs, outputs and limits](./pointcloud-analysis.md#gpupointcloudvoxelcentroids) |
 | `pointcloud-analysis` | `GPUPointCloudGroundHeight` | [Inputs, outputs and limits](./pointcloud-analysis.md#gpupointcloudgroundheight) |
+| `pointcloud-analysis` | `GPUPointCloudClothGround` | [Inputs, outputs and limits](./pointcloud-analysis.md#gpupointcloudclothground) |
 | `pointcloud-analysis` | `GPUPointCloudNormalOrientation` | [Inputs, outputs and limits](./pointcloud-analysis.md#gpupointcloudnormalorientation) |
 | `splat-analysis` | `GPUVolumeSplatFit` | [Inputs, outputs and limits](./splat-analysis.md#gpuvolumesplatfit) |
+| `splat-analysis` | `GPUVolumeSplatFitSequence` | [Inputs, outputs and limits](./splat-analysis.md#gpuvolumesplatfitsequence) |
 | `splat-analysis` | `GPUSplatTrainingStep` | [Inputs, outputs and limits](./splat-analysis.md#gpusplattrainingstep) |
+| `splat-analysis` | `GPUSplatTrainingProjection` | [Inputs, outputs and limits](./splat-analysis.md#gpusplattrainingprojection) |
+| `splat-analysis` | `GPUSplatTrainingProjectionAdjoint` | [Inputs, outputs and limits](./splat-analysis.md#gpusplattrainingprojectionadjoint) |
 | `splat-analysis` | `GPUSplatWalkableSurface` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatwalkablesurface) |
+| `splat-analysis` | `GPUSplatClearanceCorridor` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatclearancecorridor) |
 | `splat-analysis` | `GPUSplatFeatureLifting` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatfeaturelifting) |
+| `splat-analysis` | `GPUSplatCodebookEncode` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatcodebookencode) |
+| `splat-analysis` | `GPUSplatCodebookQuery` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatcodebookquery) |
+| `splat-analysis` | `GPUSplatSemanticComponents` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatsemanticcomponents) |
 | `splat-analysis` | `GPUSplatRelight` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatrelight) |
 | `splat-analysis` | `GPUSplatMeasurement` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatmeasurement) |
+| `splat-analysis` | `GPUSplatToTriplet` | [Inputs, outputs and limits](./splat-analysis.md#gpusplattotriplet) |
+| `splat-analysis` | `GPUSplatFromTriplet` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatfromtriplet) |
+| `splat-analysis` | `GPUSplatBlockedTransportMorph` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatblockedtransportmorph) |
+| `splat-analysis` | `GPUSplatDepthCamera` | [Inputs, outputs and limits](./splat-analysis.md#gpusplatdepthcamera) |
 
 ### Analysis core producers
 
@@ -860,6 +1096,7 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `analysis-core` | `GPUDirtyRegionInvalidation` | [Contract](./analysis-core/dirty-region-invalidation.md#gpudirtyregioninvalidation) |
 | `analysis-core` | `GPUMultilevelMonteCarlo` | [Coupling, sample allocation and limits](./analysis-core/fitting-kernels.md#gpumultilevelmontecarlo) |
 | `analysis-core` | `GPUEnsembleKalmanFilter` | [Contract](./analysis-core/ensemble-kalman-filter.md#gpuensemblekalmanfilter) |
+| `analysis-core` | `GPUParticleFilterLocalization` | [Contract](./analysis-core/ensemble-kalman-filter.md#gpuparticlefilterlocalization) |
 | `analysis-core` | `GPUAdaptiveTimeStep` | [Contract](./analysis-core/fitting-kernels.md#gpuadaptivetimestep) |
 | `analysis-core` | `GPUScenarioEnsemble` | [Adapter, buffer layout and fold limits](./analysis-core/fitting-kernels.md#gpuscenarioensemble) |
 | `analysis-core` | `GPUDenseNetwork` | [Contract](./analysis-core/fitting-kernels.md#gpudensenetwork) |
@@ -878,6 +1115,7 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `analysis-core` | `GPUAdamStep` | [Contract](./analysis-core/fitting-kernels.md#gpuadamstep) |
 | `analysis-core` | `GPUEnsembleCMAES` | [Contract](./analysis-core/fitting-kernels.md#gpuensemblecmaes) |
 | `analysis-core` | `GPUEnsembleCMAESBatch` | [Contract](./analysis-core/fitting-kernels.md#gpuensemblecmaesbatch) |
+| `analysis-core` | `GPUPoseLeastSquares` | [Contract](./analysis-core/fitting-kernels.md#gpuposeleastsquares) |
 
 ### Inverse-problem testing helpers
 
@@ -900,19 +1138,27 @@ Parameters heading alone is not a reference target. Recording taps use the recor
 | `dataframe-analysis` | `GPUProgressiveAggregation` | [Batch state, sampling assumptions and error bounds](./gpu-dataframe-analysis.md#gpuprogressiveaggregation) |
 | `dataframe-analysis` | `GPUEnsembleFold` | [Persistent ensemble state and phase contracts](./gpu-dataframe-analysis.md#gpuensemblefold) |
 | `dataframe-analysis` | `GPUEnsembleReliability` | [Ensemble calibration diagnostics and limits](./gpu-dataframe-analysis.md#gpuensemblereliability) |
-| `gpu-spatial-analysis` | `GPULocalRegressionPrediction` | [GWR and MGWR prediction](./gpu-spatial-analysis/operators-regression.md#gpulocalregressionprediction) |
+| `gpu-spatial-analysis` | `GPULocalRegressionPrediction` | [GWR, MGWR and GTWR prediction](./gpu-spatial-analysis/operators-regression.md#gpulocalregressionprediction) |
 | `gpu-spatial-analysis` | `GPUSpatialLaggedRegression` | [Lagged designs, estimators and limits](./gpu-spatial-analysis/operators-regression.md#gpuspatiallaggedregression) |
 | `dataframe-analysis` | `GPUSpatialInteractionGLM` | [Count regression, Fisher standard errors and limits](./gpu-dataframe-analysis.md#gpuspatialinteractionglm) |
 | `dataframe-analysis` | `GPUPermutationImportance` | [Predictor adapters, loss metrics and limits](./gpu-dataframe-analysis.md#gpupermutationimportance) |
 | `dataframe-analysis` | `GPUParetoRanking` | [Pareto fronts, weight sensitivity and limits](./gpu-dataframe-analysis.md#gpuparetoranking) |
 | `gpu-spatial-analysis` | `GPUSegregationChange` | [Shapley decomposition and row permutation nulls](./gpu-spatial-analysis/landscape-ecology.md#gpusegregationchange) |
+| `gpu-spatial-analysis` | `CPUPairwiseResistanceOperation` | [Focal-pair resistance and validity](./gpu-spatial-analysis/landscape-ecology.md#cpupairwiseresistanceoperation) |
+| `gpu-spatial-analysis` | `CPUResistanceConnectivityOperation` | [Grounded CPU solve and packed status](./gpu-spatial-analysis/landscape-ecology.md#cpuresistanceconnectivityoperation) |
+| `gpu-spatial-analysis` | `GPUSegregationCounterfactualTables` | [Two-group replacement tables and reference limits](./gpu-spatial-analysis/landscape-ecology.md#gpusegregationcounterfactualtables) |
 | `dataframe-analysis` | `GPUStreamingWindowAggregation` | [Persistent state, window updates and limits](./gpu-dataframe-analysis.md#gpustreamingwindowaggregation) |
+| `dataframe-analysis` | `GPUAsOfJoin` | [Backward lookup, timestamp ordering and tolerance](./gpu-dataframe-analysis.md#gpuasofjoin) |
 | `dataframe-analysis` | `GPUSensitivityIndices` | [Sobol and Morris designs, estimators and limits](./gpu-dataframe-analysis.md#gpusensitivityindices) |
 | `gpu-spatial-analysis` | `GPUSpatialPanelErrorRandomEffectsMaximumLikelihood` | [Panel layout, likelihood search and clustered covariance](./gpu-spatial-analysis/operators-regression.md#gpuspatialpanelerrorrandomeffectsmaximumlikelihood) |
+| `gpu-spatial-analysis` | `GPUDynamicSpatialPanelRegression` | [First-difference 2SLS, instrument layout and fit diagnostics](./gpu-spatial-analysis/operators-regression.md#gpudynamicspatialpanelregression) |
 | `dataframe-analysis` | `GPUSpaceTimeKFunction` | [Dataframe pair-statistics contract](./gpu-spatial-analysis/space-time-density-and-k-function.md#space-time-k-pair-correlation-local-statistics-gpuspacetimekfunction) |
 | `dataframe-analysis` | `GPUSpaceTimeDiggleTest` | [Dataframe interaction-test contract](./gpu-spatial-analysis/space-time-density-and-k-function.md#diggle-test-of-space-time-interaction-gpuspacetimediggletest) |
 | `geospatial-analysis` | `CPUA5PointToCellOperation` | [Contract](./geospatial.md#a5-point-lookup) |
+| `geospatial-analysis` | `GPUA5PointToCell` | [Contract](./geospatial.md#gpua5pointtocell) |
 | `geospatial-analysis` | `GPUA5CellAggregation` | [Contract](./geospatial.md#gpua5cellaggregation) |
+| `geospatial-analysis` | `GPUS2CoveringMinimization` | [Inputs, outputs and limits](./geospatial.md#gpus2coveringminimization) |
+| `geospatial-analysis` | `GPUS2CoveringMinimizationOperation` | [Named graph values](./geospatial.md#gpus2coveringminimizationoperation) |
 | `gpu-spatial-analysis` | `GPUTransitionDiagnostics` | [Contract](./gpu-spatial-analysis/operators-dynamics.md#gputransitionmatrix) |
 | `gpu-spatial-analysis` | `GPURandomPointsOnLine` | [Contract](./gpu-spatial-analysis/operators-density.md#gpudotdensity-and-gpurandompointsinpolygon) |
 | `gpu-spatial-analysis` | `GPURoseStatistic` | [Contract](./gpu-spatial-analysis/operators-statistics.md#additional-spatial-statistics-and-bounded-optimization) |
@@ -922,9 +1168,12 @@ Parameters heading alone is not a reference target. Recording taps use the recor
 | `gpu-spatial-analysis` | `GPUPickRegionMask` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuregionstatistics) |
 | `gpu-spatial-analysis` | `GPULocalRBF` | [Contract](./gpu-spatial-analysis/interpolation-expansion.md#gpulocalrbf-local-radial-basis-interpolation) |
 | `gpu-spatial-analysis` | `GPUGlobalRBF` | [Contract](./gpu-spatial-analysis/interpolation-expansion.md#gpuglobalrbf-global-radial-basis-interpolation) |
+| `gpu-spatial-analysis` | `GPUGlobalKriging` | [Contract](./gpu-spatial-analysis/interpolation-expansion.md#gpuglobalkriging-indexed-global-covariance-kriging) |
 | `gpu-spatial-analysis` | `GPUNaturalNeighbor` | [Contract](./gpu-spatial-analysis/interpolation-expansion.md#gpunaturalneighbor-natural-neighbors) |
 | `gpu-spatial-analysis` | `GPUConditionalGaussianSimulation` | [Contract](./gpu-spatial-analysis/interpolation-expansion.md#gpuconditionalgaussiansimulation-conditional-gaussian-simulation) |
 | `gpu-spatial-analysis` | `GPUKrigingVarianceReduction` | [Contract](./gpu-spatial-analysis/operators-density.md#gpukrigingvariancereduction) |
+| `gpu-spatial-analysis` | `GPUKrigingMutualInformation` | [Contract](./gpu-spatial-analysis/operators-density.md#gpukrigingmutualinformation) |
+| `gpu-spatial-analysis` | `GPUProgressiveDensity` | [Batch state and census bounds](./gpu-spatial-analysis/operators-density.md#gpuprogressivedensity) |
 | `gpu-spatial-analysis` | `addGPUPredictionReconciliationPolygonInput` | [Polygonizer input adapter](./gpu-spatial-analysis/operators-geometry.md#gpupredictionreconciliation) |
 | `gpu-spatial-analysis` | `GPUAZPRegions` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuazpregions) |
 | `gpu-spatial-analysis` | `GPUWardRegions` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuwardregions) |
@@ -939,6 +1188,7 @@ Parameters heading alone is not a reference target. Recording taps use the recor
 | `gpu-network` | `GPUNetworkCirculation` | [Contract](./gpu-network/network-movement-coverage.md#gpunetworkcirculation) |
 | `gpu-network` | `GPUNetworkTimeRouting` | [Contract](./gpu-network/network-movement-coverage.md#bounded-network-optimization-and-trajectory-analysis) |
 | `gpu-network` | `GPUNetworkPointRouting` | [Contract](./gpu-network/network-movement-coverage.md#bounded-network-optimization-and-trajectory-analysis) |
+| `gpu-network` | `GPUNetworkDeltaSteppingRouting` | [Inputs, outputs and limits](./gpu-network/network-movement-coverage.md#gpunetworkdeltasteppingrouting) |
 | `gpu-network` | `GPUNetworkFacilityOptimization` | [Contract](./gpu-network/network-movement-coverage.md#bounded-network-optimization-and-trajectory-analysis) |
 | `gpu-network` | `GPUCapacitatedPMedian` | [Contract](./gpu-network/network-movement-coverage.md#gpucapacitatedpmedian) |
 | `gpu-network` | `GPUNetworkRationalAccess` | [Contract](./gpu-network/network-movement-coverage.md#bounded-network-optimization-and-trajectory-analysis) |
@@ -948,8 +1198,12 @@ Parameters heading alone is not a reference target. Recording taps use the recor
 | `gpu-network` | `GPUNetworkStronglyConnectedComponents` | [Contract](./gpu-network/expansion.md#large-graph-strongly-connected-components) |
 | `gpu-network` | `GPUNetworkNearestPOIs` | [Contract](./gpu-network/operators.md#gpunetworknearestpois) |
 | `gpu-network` | `GPUStreetStatistics` | [Contract](./gpu-network/operators.md#gpustreetstatistics) |
+| `gpu-network` | `GPUStreetSimplification` | [Contract](./gpu-network/operators.md#gpustreetsimplification) |
+| `gpu-network` | `GPUStreetTurnAngles` | [Contract](./gpu-network/operators.md#gpustreetturnangles) |
 | `gpu-network` | `GPUNetworkTraversalAdapter` | [Contract](./gpu-network/operators.md#gpunetworktraversaladapter) |
 | `gpu-network` | `GPUGraphSignalFilter` | [Contract](./gpu-network/operators.md#gpugraphsignalfilter) |
+| `gpu-network` | `GPUGraphFourier` | [Contract](./gpu-network/operators.md#gpugraphfourier) |
+| `gpu-network` | `GPUGraphNeuralOperator` | [Contract](./gpu-network/operators.md#gpugraphneuraloperator) |
 | `raster-analysis` | `GPURasterEmbeddingCovariance` | [Contract](./gpu-raster/raster-embeddings.md#pca-to-rgb) |
 | `raster-analysis` | `GPUEmbeddingFewShotClassifier` | [Contract](./gpu-raster/raster-embeddings.md#gpuembeddingfewshotclassifier) |
 | `raster-analysis` | `GPURasterEmbeddingAnomaly` | [Contract](./gpu-raster/raster-embeddings.md#gpurasterembeddinganomaly) |
@@ -966,6 +1220,7 @@ Parameters heading alone is not a reference target. Recording taps use the recor
 | `raster-analysis` | `GPURasterBlockCodec` | [Contract](./gpu-raster/operations.md#gpurasterblockcodec) |
 | `raster-analysis` | `GPUAnalysisAwareCodecSelection` | [Contract](./gpu-raster/operations.md#gpuanalysisawarecodecselection) |
 | `raster-analysis` | `GPURasterWaveletTransform` | [Contract](./gpu-raster/operations-analysis.md#gpurasterwavelettransform) |
+| `raster-analysis` | `GPURasterTemporalWaveletTransform` | [Contract](./gpu-raster/operations-analysis.md#gpurastertemporalwavelettransform) |
 | `raster-analysis` | `GPURasterBlockCompressedStatistics` | [Contract](./gpu-raster/operations-analysis.md#gpurasterblockcompressedstatistics) |
 | `raster-analysis` | `GPURasterNeuralField` | [Contract](./gpu-raster/neural-field.md#gpurasterneuralfield) |
 | `raster-analysis` | `GPURasterNeuralTileCodec` | [Contract](./gpu-raster/neural-field.md#gpurasterneuraltilecodec) |
@@ -1094,6 +1349,7 @@ implementation ceilings or bit-identical arithmetic.
 | Entry point | Public operation forms | Reference | Standalone CPU form |
 | --- | --- | --- | --- |
 | `analysis-core` | `CPUEnsembleCMAESBatchOperation`, `GPUEnsembleCMAESBatchOperation` | [Domain contract](./analysis-core/fitting-kernels.md#gpuensemblecmaesbatch) | [`computeEnsembleCMAESBatchOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/analysis-core/cma-es/cpu-ensemble-cma-es-batch-operation.ts) |
+| `analysis-core` | `CPUPoseLeastSquaresOperation`, `GPUPoseLeastSquaresOperation` | [Domain contract](./analysis-core/fitting-kernels.md#gpuposeleastsquares) | [`computePoseLeastSquaresOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/analysis-core/kernels/pose-least-squares/cpu-pose-least-squares-operation.ts) |
 #### Operation forms: gpu-spatial-analysis
 
 Use the [shared lifecycle](./operation-forms-and-cpu-twins.md#choosing-cpu-or-gpu) for transfers and execution. Each qualified row links its domain contract; array links open the exported function’s source signature and precision notes.
@@ -1117,6 +1373,7 @@ Use the [shared lifecycle](./operation-forms-and-cpu-twins.md#choosing-cpu-or-gp
 | `gpu-spatial-analysis` | `CPULocationAllocationOperation`, `GPULocationAllocationGraphOperation` | [Domain contract](./gpu-spatial-analysis/operators-statistics.md#gpulocationallocation) | [`computeLocationAllocationOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/location-allocation/cpu-location-allocation-operation.ts) |
 | `gpu-spatial-analysis` | `CPUMapColoringOperation`, `GPUMapColoringOperation` | [Domain contract](./gpu-spatial-analysis/operators-weights.md#gpumapcoloring) | [`computeMapColoringOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/map-coloring/cpu-map-coloring-operation.ts) |
 | `gpu-spatial-analysis` | `GPUMeshDifferentialOperatorsOperation` | [Domain contract](./gpu-spatial-analysis/operators-geometry.md#gpumeshdifferentialoperators) | — |
+| `gpu-spatial-analysis` | `GPUMeshHelmholtzHodgeOperation` | [Domain contract](./gpu-spatial-analysis/operators-geometry.md#gpumeshhelmholtzhodge) | — |
 | `gpu-spatial-analysis` | `CPUMinimumBoundsOperation`, `GPUMinimumBoundsOperation` | [Domain contract](./gpu-spatial-analysis/operators-geometry.md#gpuminimumbounds) | [`computeMinimumBoundsOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/minimum-bounds/cpu-minimum-bounds-operation.ts) |
 | `gpu-spatial-analysis` | `CPUMultipleTestingAdjustmentOperation`, `GPUMultipleTestingAdjustmentOperation` | [Domain contract](./gpu-spatial-analysis/operators-statistics.md#gpumultipletestingadjustment) | [`computeMultipleTestingAdjustmentOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/multiple-testing/cpu-multiple-testing-adjustment-operation.ts) |
 | `gpu-spatial-analysis` | `CPUNeighborhoodSummaryOperation`, `GPUNeighborhoodSummaryOperation` | [Domain contract](./gpu-spatial-analysis/operators-statistics.md#gpuneighborhoodsummary) | [`computeNeighborhoodSummaryOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/neighborhood-summary/cpu-neighborhood-summary-operation.ts) |
@@ -1129,7 +1386,10 @@ Use the [shared lifecycle](./operation-forms-and-cpu-twins.md#choosing-cpu-or-gp
 | `gpu-spatial-analysis` | `CPUMantelTestOperation`, `GPUMantelTestOperation` | [Domain contract](./gpu-spatial-analysis/operators-dynamics.md#gpuknoxtest-and-gpumanteltest) | [`computeMantelTestOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/space-time-tests/cpu-mantel-test-operation.ts) |
 | `gpu-spatial-analysis` | `CPUOPTICSOperation`, `GPUOPTICSOperation` | [Domain contract](./gpu-spatial-analysis/point-process.md#optics-ordering) | [`computeOPTICSOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-clustering/cpu-optics-operation.ts) |
 | `gpu-spatial-analysis` | `CPUConditionalGaussianSimulationOperation`, `GPUConditionalGaussianSimulationOperation` | [Domain contract](./gpu-spatial-analysis/interpolation-expansion.md#gpuconditionalgaussiansimulation-conditional-gaussian-simulation) | [`computeConditionalGaussianSimulationOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/cpu-conditional-gaussian-simulation-operation.ts) |
+| `gpu-spatial-analysis` | `GPULocalKrigingOperation` | [GPU operation contract](./gpu-spatial-analysis/interpolation-expansion.md#gpulocalkrigingoperation) | — |
 | `gpu-spatial-analysis` | `CPUKrigingVarianceReductionOperation`, `GPUKrigingVarianceReductionOperation` | [Domain contract](./gpu-spatial-analysis/operators-density.md#gpukrigingvariancereduction) | [`computeKrigingVarianceReductionOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/variance-reduction-design/cpu-kriging-variance-reduction-operation.ts) |
+| `gpu-spatial-analysis` | `CPUKrigingMutualInformationOperation`, `GPUKrigingMutualInformationOperation` | [Domain contract](./gpu-spatial-analysis/operators-density.md#gpukrigingmutualinformation) | [`computeKrigingMutualInformationOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/variance-reduction-design/mutual-information/cpu-kriging-mutual-information-operation.ts) |
+| `gpu-spatial-analysis` | `CPUPoissonDiskSampleEliminationOperation`, `GPUPoissonDiskSampleEliminationOperation` | [Domain contract](./gpu-spatial-analysis/point-process.md#gpupoissondisksampleelimination) | [`computePoissonDiskSampleEliminationOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/poisson-disk-sample/sample-elimination/cpu-poisson-disk-sample-elimination-operation.ts) |
 | `gpu-spatial-analysis` | `CPUVecchiaFisherScoringOperation`, `GPUVecchiaFisherScoringOperation` | [Domain contract](./gpu-spatial-analysis/vecchia-likelihood.md#gpuvecchiafisherscoring) | [`computeVecchiaFisherScoringOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/cpu-vecchia-fisher-scoring-operation.ts) |
 | `gpu-spatial-analysis` | `CPUVecchiaLogLikelihoodOperation`, `GPUVecchiaLogLikelihoodOperation` | [Domain contract](./gpu-spatial-analysis/vecchia-likelihood.md#gpuvecchialoglikelihood) | [`computeVecchiaLogLikelihoodOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/cpu-vecchia-log-likelihood-operation.ts) |
 | `gpu-spatial-analysis` | `CPUVecchiaSpaceTimeLogLikelihoodOperation`, `GPUVecchiaSpaceTimeLogLikelihoodOperation` | [Domain contract](./gpu-spatial-analysis/vecchia-likelihood.md#gpuvecchiaspacetimeloglikelihood) | [`computeVecchiaSpaceTimeLogLikelihoodOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/cpu-vecchia-space-time-log-likelihood-operation.ts) |
@@ -1152,6 +1412,7 @@ Use the [shared lifecycle](./operation-forms-and-cpu-twins.md#choosing-cpu-or-gp
 | `gpu-spatial-analysis` | `CPUSpatialLagMaximumLikelihoodOperation`, `GPUSpatialLagMaximumLikelihoodOperation` | [Domain contract](./gpu-spatial-analysis/operators-regression.md#gpuspatiallagmaximumlikelihood) | [`computeSpatialLagMaximumLikelihoodOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-regression/cpu-spatial-lag-maximum-likelihood-operation.ts) |
 | `gpu-spatial-analysis` | `CPUSpatialPanelLagMaximumLikelihoodOperation`, `GPUSpatialPanelLagMaximumLikelihoodOperation` | [Domain contract](./gpu-spatial-analysis/coverage-statistics.md#random-and-unit-effects-spatial-lag-maximum-likelihood) | [`computeSpatialPanelLagMaximumLikelihoodOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-regression/cpu-spatial-panel-lag-maximum-likelihood-operation.ts) |
 | `gpu-spatial-analysis` | `CPUSpatialSyntheticControlOperation`, `GPUSpatialSyntheticControlOperation` | [Domain contract](./gpu-spatial-analysis/coverage-statistics.md#gpuspatialsyntheticcontrol) | [`computeSpatialSyntheticControlOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/synthetic-control/cpu-spatial-causal-fit.ts), [`computeSpatialDifferenceInDifferencesOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/synthetic-control/cpu-spatial-causal-fit.ts) |
+| `gpu-spatial-analysis` | `CPUSpatialInterferenceSensitivityOperation`, `GPUSpatialInterferenceSensitivityOperation` | [Domain contract](./gpu-spatial-analysis/coverage-statistics.md#gpuspatialinterferencesensitivity) | [`computeSpatialInterferenceSensitivityOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/synthetic-control/interference-sensitivity/cpu-spatial-interference-sensitivity-operation.ts) |
 | `gpu-spatial-analysis` | `CPUContiguityWeightsOperation`, `GPUContiguityWeightsOperation` | [Domain contract](./gpu-spatial-analysis/operators-weights.md#gpucontiguityweights) | [`computeContiguityWeightsOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-weights/cpu-contiguity-weights-operation.ts), [`computePolygonContiguityOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-weights/prepare-polygon-contiguity-topology.ts) |
 | `gpu-spatial-analysis` | `CPUSpatialWeightsValidationOperation`, `GPUSpatialWeightsValidationOperation` | [Domain contract](./gpu-spatial-analysis/operators-weights.md#gpuspatialweightsvalidation) | [`computeSpatialWeightsValidationOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-weights/cpu-spatial-weights-validation-operation.ts) |
 | `gpu-spatial-analysis` | `CPUSpatialWeightsAlgebraOperation`, `GPUSpatialWeightsAlgebraOperation` | [Domain contract](./gpu-spatial-analysis/operators-weights.md#gpuspatialweightsalgebra) | [`computeSpatialWeightsAlgebraOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-weights/cpu-spatial-weights-algebra-operation.ts) |
@@ -1176,13 +1437,20 @@ Use the [shared lifecycle](./operation-forms-and-cpu-twins.md#choosing-cpu-or-gp
 | `gpu-spatial-analysis` | `CPUVectorStraightSkeletonOperation`, `GPUVectorStraightSkeletonOperation` | [Domain contract](./gpu-geometry-refinement.md#gpu-geometry-refinement) | [`computeVectorStraightSkeletonOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/geometry-refinement/cpu-vector-straight-skeleton-operation.ts) |
 | `gpu-spatial-analysis` | `GPUPopulationSupportAlignmentOperation` | [GPU operation contract](./gpu-spatial-analysis/landscape-ecology.md#gpupopulationsupportalignmentoperation) | [`computePopulationSupportAlignmentOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/landscape-ecology/cpu-population-support-alignment-operation.ts) |
 | `gpu-spatial-analysis` | `CPUPopulationSupportAlignmentOperation` | [CPU operation contract](./gpu-spatial-analysis/landscape-ecology.md#cpupopulationsupportalignmentoperation) | [`computePopulationSupportAlignmentOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/landscape-ecology/cpu-population-support-alignment-operation.ts) |
+| `gpu-spatial-analysis` | `CPUPairwiseResistanceOperation` | [CPU operation contract](./gpu-spatial-analysis/landscape-ecology.md#cpupairwiseresistanceoperation) | [`computePairwiseResistanceOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/cpu-pairwise-resistance-operation.ts) |
+| `gpu-spatial-analysis` | `CPUResistanceConnectivityOperation` | [CPU operation contract](./gpu-spatial-analysis/landscape-ecology.md#cpuresistanceconnectivityoperation) | [`computeResistanceConnectivityOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/cpu-resistance-connectivity-operation.ts) |
+| `gpu-spatial-analysis` | `GPUSegregationCounterfactualOperation` | [GPU operation contract](./gpu-spatial-analysis/landscape-ecology.md#gpusegregationcounterfactualoperation) | [`computeSegregationCounterfactualOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/landscape-ecology/segregation-counterfactual-stages/cpu-segregation-counterfactual-operation.ts) |
+| `gpu-spatial-analysis` | `CPUSegregationCounterfactualOperation` | [CPU operation contract](./gpu-spatial-analysis/landscape-ecology.md#cpusegregationcounterfactualoperation) | [`computeSegregationCounterfactualOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/landscape-ecology/segregation-counterfactual-stages/cpu-segregation-counterfactual-operation.ts) |
+| `gpu-spatial-analysis` | `GPUTwoGroupSegregationChangeOperation` | [GPU operation contract](./gpu-spatial-analysis/landscape-ecology.md#gputwogroupsegregationchangeoperation) | — |
 | `gpu-spatial-analysis` | `CPUContinuousSpatialSampleOperation`, `GPUContinuousSpatialSampleOperation` | [Domain contract](./gpu-spatial-analysis/point-process.md#continuous-line-and-area-survey-frames) | [`computeContinuousSpatialSampleOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/point-process/cpu-continuous-spatial-sample-operation.ts) |
+| `gpu-spatial-analysis` | `CPUContinuousSurveyResponseOperation`, `GPUContinuousSurveyResponseOperation` | [Domain contract](./gpu-spatial-analysis/point-process.md#gpucontinuoussurveyresponse) | [`computeContinuousSurveyResponseOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/point-process/survey-response/cpu-continuous-survey-response-operation.ts) |
 | `gpu-spatial-analysis` | `CPUSpatialBalancedSampleOperation`, `GPUSpatialBalancedSampleOperation` | [Domain contract](./gpu-spatial-analysis/point-process.md#spatial-probability-sampling) | [`computeSpatialBalancedSampleOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/point-process/cpu-spatial-balanced-sample-operation.ts) |
 | `gpu-spatial-analysis` | `CPUSpatialSampleLocalVarianceOperation`, `GPUSpatialSampleLocalVarianceOperation` | [Domain contract](./gpu-spatial-analysis/point-process.md#gpuspatialsamplelocalvariance) | [`computeSpatialSampleLocalVarianceOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/point-process/survey-sample/cpu-spatial-sample-local-variance-operation.ts) |
 | `gpu-spatial-analysis` | `CPUPointPatternEnvelopeOperation`, `GPUPointPatternEnvelopeOperation` | [Domain contract](./gpu-spatial-analysis/point-process.md#simulation-curves-and-global-tests) | [`computePointPatternEnvelopeOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/point-process/cpu-point-pattern-envelope-operation.ts) |
 | `gpu-spatial-analysis` | `CPUTrajectoryKalmanOperation`, `GPUTrajectoryKalmanOperation` | [Domain contract](./gpu-network/network-movement-coverage.md#bounded-network-optimization-and-trajectory-analysis) | [`computeTrajectoryKalmanOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/trajectory-estimation/cpu-trajectory-kalman-operation.ts) |
 | `gpu-spatial-analysis` | `CPUTrajectoryRestrictionOperation`, `GPUTrajectoryRestrictionOperation` | [Domain contract](./gpu-network/network-movement-coverage.md#bounded-network-optimization-and-trajectory-analysis) | [`computeTrajectoryRestrictionOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/trajectory-restriction/cpu-trajectory-restriction-operation.ts) |
 | `gpu-spatial-analysis` | `CPUSpatialCrossValidationOperation`, `GPUSpatialCrossValidationOperation` | [Domain contract](./gpu-spatial-analysis/coverage-statistics.md#weights-and-spatial-evaluation) | [`computeSpatialCrossValidationOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-validation/cpu-spatial-cross-validation-operation.ts) |
+| `gpu-spatial-analysis` | `CPUMultimodalAnalogueSearchOperation`, `GPUMultimodalAnalogueSearchOperation` | [Domain contract](./gpu-spatial-analysis/operators-statistics.md#graph-and-cpu-forms-of-multimodal-analogue-search) | [`computeMultimodalAnalogueSearchOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/analogue-search/cpu-multimodal-analogue-search-operation.ts) |
 | `gpu-spatial-analysis` | `CPUNestedInterpolationValidationOperation`, `GPUNestedInterpolationValidationOperation` | [Domain contract](./gpu-spatial-analysis/spatial-validation-advanced.md#nested-variogram-and-bandwidth-selection) | [`computeNestedInterpolationValidationOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-validation/cpu-nested-interpolation-validation-operation.ts) |
 | `gpu-spatial-analysis` | `CPUSpatialInteractionOperation`, `GPUSpatialInteractionOperation` | [Domain contract](./gpu-spatial-analysis/coverage-statistics.md#calibrated-spatial-interaction) | [`computeSpatialInteractionOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-interaction/cpu-spatial-interaction-operation.ts) |
 | `gpu-spatial-analysis` | `CPUSphericalArcOverlayOperation`, `GPUSphericalArcOverlayOperation` | [Domain contract](./gpu-spatial-analysis/global-coordinates.md#general-spherical-topology) | [`computeSphericalArcOverlayOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/global-coordinates/cpu-spherical-arc-overlay-operation.ts) |
@@ -1249,6 +1517,7 @@ Use the [shared lifecycle](./operation-forms-and-cpu-twins.md#choosing-cpu-or-gp
 | `dataframe-analysis` | `GPUCoregionalizationFitOperation` | [GPU operation contract](./dataframe-analysis/coregionalization-fit.md#gpucoregionalizationfitoperation) | [`computeCoregionalizationFitOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/dataframe-analysis/pair-statistics/cpu-coregionalization-fit-operation.ts) |
 | `dataframe-analysis` | `CPUCoregionalizationFitOperation` | [CPU operation contract](./dataframe-analysis/coregionalization-fit.md#cpucoregionalizationfitoperation-and-supplied-kriging-model) | [`computeCoregionalizationFitOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/dataframe-analysis/pair-statistics/cpu-coregionalization-fit-operation.ts) |
 | `gpu-spatial-analysis` | `CPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOperation`, `GPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOperation` | [Domain contract](./gpu-spatial-analysis/operators-regression.md#gpuspatialpanelerrorrandomeffectsmaximumlikelihood) | [`computeSpatialPanelErrorRandomEffectsMaximumLikelihoodOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-panel-error/cpu-spatial-panel-error-random-effects-maximum-likelihood-operation.ts) |
+| `gpu-spatial-analysis` | `CPUDynamicSpatialPanelRegressionOperation`, `GPUDynamicSpatialPanelRegressionOperation` | [Domain contract](./gpu-spatial-analysis/operators-regression.md#gpudynamicspatialpanelregression) | [`computeDynamicSpatialPanelRegressionOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/gpu-spatial-analysis/spatial-regression/dynamic-panel/cpu-dynamic-spatial-panel-regression-operation.ts) |
 
 #### Operation forms: raster-analysis
 
@@ -1259,6 +1528,7 @@ Use the [shared lifecycle](./operation-forms-and-cpu-twins.md#choosing-cpu-or-gp
 | `raster-analysis` | `CPUCostDistancePathOperation`, `GPUCostDistancePathOperation` | [Domain contract](./gpu-raster/operations-analysis.md#gpucostdistancepath) | [`computeCostDistancePathOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/raster-analysis/cost-distance/cpu-cost-distance-path-operation.ts) |
 | `raster-analysis` | `CPURasterWalkingCostOperation`, `GPURasterWalkingCostOperation` | [Domain contract](./gpu-raster/expansion.md#gpurasterwalkingcost-georeference) | [`computeRasterWalkingCostOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/raster-analysis/cost-distance/cpu-raster-walking-cost-operation.ts) |
 | `raster-analysis` | `CPUCostDistanceOperation`, `GPUCostDistanceOperation` | [Domain contract](./gpu-raster/operations-analysis.md#gpucostdistance) | [`computeCostDistanceOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/raster-analysis/cost-distance/cpu-cost-distance-operation.ts) |
+| `raster-analysis` | `GPUMPPIControllerOperation` | [GPU operation contract](./gpu-raster/operations-analysis.md#gpumppicontrolleroperation) | — |
 | `raster-analysis` | `CPUStreamlinesOperation`, `GPUStreamlinesOperation` | [Domain contract](./gpu-raster/operations-analysis.md#gpustreamlines) | [`computeStreamlinesOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/raster-analysis/flow-texture/cpu-streamlines-operation.ts) |
 | `raster-analysis` | `CPUIsolinesOperation`, `GPUIsolinesOperation` | [Domain contract](./gpu-raster/operations-analysis.md#gpuisolines) | [`computeIsolinesOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/raster-analysis/isolines/cpu-isolines-operation.ts) |
 | `raster-analysis` | `CPURasterFractionalZonalDistributionOperation`, `GPURasterFractionalZonalDistributionOperation` | [Domain contract](./gpu-raster/fractional-zonal-distribution.md#gpurasterfractionalzonaldistribution) | [`computeRasterFractionalZonalDistributionOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/raster-analysis/raster-zonal-statistics/cpu-raster-fractional-zonal-distribution-operation.ts) |
@@ -1328,14 +1598,17 @@ the operation forms reference above.
 | `gpu-spatial-analysis` | `GPUInverseDistanceWeighting` | [Contract](./gpu-spatial-analysis/operators-density.md#gpuinversedistanceweighting) | Interpolates scattered samples onto a raster with inverse distance weighting, `w = 1 / d^p` (Shepard 1968), or with the optional `'modified-shepard'` taper `w = ((R - d)+ / (R d))^p` (Franke and Nielson 1980), where `R` is the search radius. |
 | `gpu-spatial-analysis` | `GPUKernelDensity` | [Contract](./gpu-spatial-analysis/operators-density.md#gpukerneldensity) | Planar kernel density estimate on a raster, with the bandwidth in ground units. |
 | `gpu-spatial-analysis` | `GPUKriging` | [Contract](./gpu-spatial-analysis/operators-density.md#gpukriging) | Local ordinary kriging on a raster: for every output cell the `k` nearest samples within the search radius form a `(k + 1) x (k + 1)` ordinary kriging system under a fitted variogram model, solved in the invocation by Gaussian elimination with partial pivoting (Cressie 1993, eq. 3.2.12 to 3.2.16). |
+| `gpu-spatial-analysis` | `GPUKrigingMutualInformation` | [Contract](./gpu-spatial-analysis/operators-density.md#gpukrigingmutualinformation) | Scores prospective measurements in nats and greedily selects sites by conditional Gaussian mutual information with latent prediction targets. |
 | `gpu-spatial-analysis` | `GPUKrigingVarianceReduction` | [Contract](./gpu-spatial-analysis/operators-density.md#gpukrigingvariancereduction) | Scores prospective measurement sites by the reduction in summed latent simple-kriging variance and greedily selects a budgeted sequence. |
 | `gpu-spatial-analysis` | `GPULineDensity` | [Contract](./gpu-spatial-analysis/operators-density.md#gpulinedensity) | Line length per grid cell, and that length divided by the cell area (QGIS "Sum line lengths" per grid cell, PostGIS `ST_Length(ST_Intersection(line, cell))` summed). This is not the QGIS or ArcGIS "Line density" tool, which spreads each line over a circular search radius. |
 | `gpu-spatial-analysis` | `GPULineLengthPerPolygon` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpulinelengthperpolygon) | Total line length inside each polygon (QGIS "Sum line lengths", PostGIS `sum(ST_Length(ST_Intersection(line, polygon)))` per polygon), optionally weighted by a per-line value, plus the number of segments that contribute. |
 | `gpu-spatial-analysis` | `GPULocalKriging` | [Contract](./gpu-spatial-analysis/operators-density.md#gpulocalkriging) | Local covariance kriging with equilibrated partial-pivot bounded solves. |
 | `gpu-spatial-analysis` | `GPULocalRBF` | [Contract](./gpu-spatial-analysis/interpolation-expansion.md#gpulocalrbf-local-radial-basis-interpolation) | One GPU augmented kernel/polynomial solve per query. |
 | `gpu-spatial-analysis` | `GPUGlobalRBF` | [Contract](./gpu-spatial-analysis/interpolation-expansion.md#gpuglobalrbf-global-radial-basis-interpolation) | 1024 allocated samples and 128 PCG iterations. Iteration-limited fits publish the last iterate. |
+| `gpu-spatial-analysis` | `GPUGlobalKriging` | [Contract](./gpu-spatial-analysis/interpolation-expansion.md#gpuglobalkriging-indexed-global-covariance-kriging) | Known-mean spherical covariance with 2,048 sample rows, 4,096 query rows, 131,072 directed candidates per relation and 128 PCG iterations. |
 | `gpu-spatial-analysis` | `GPUNaturalNeighbor` | [Contract](./gpu-spatial-analysis/interpolation-expansion.md#gpunaturalneighbor-natural-neighbors) | Computes true stolen-Voronoi-area coordinates, independently of triangulation implementation. |
 | `gpu-spatial-analysis` | `GPUPointDensity` | [Contract](./gpu-spatial-analysis/operators-density.md#gpupointdensity) | Bins points into a square or hexagonal grid and writes per-cell count, sum, mean, a heatmap field, its extent and histogram, and an optional `r32float` texture, all on the GPU. |
+| `gpu-spatial-analysis` | `GPUProgressiveDensity` | [Contract](./gpu-spatial-analysis/operators-density.md#gpuprogressivedensity) | Refines cellwise census bounds for rectangular counts and bounded integer sums using the declared unseen rows and per-row cap. |
 | `gpu-spatial-analysis` | `GPUSinkhornDivergence` | [Contract](./gpu-spatial-analysis/sinkhorn-divergence.md#gpusinkhorndivergence) | Sinkhorn divergence between two spatial distributions on the same grid (Genevay et al. |
 | `gpu-spatial-analysis` | `GPUSpaceTimeKernelDensity` | [Contract](./gpu-spatial-analysis/space-time-density-and-k-function.md#space-time-kernel-density-gpuspacetimekerneldensity) | Space-time kernel density on a voxel cube with a fixed product kernel (sparr 2.3-16 `spattemp.density`, Fernando and Hazelton 2014; fixed bandwidths). |
 | `gpu-spatial-analysis` | `GPUSpaceTimeKriging` | [Contract](./gpu-spatial-analysis/operators-density.md#gpuspacetimekriging) | Local space-time kriging with one neighbor search per query, over a per-frame covariance from `SpaceTimeVariogramModel` (the gstat definitions, plus Gneiting). |
@@ -1421,9 +1694,11 @@ the operation forms reference above.
 | `gpu-spatial-analysis` | `GPULineSplit` | [Contract](./gpu-spatial-analysis/operators-lines.md#gpulinesplit-and-gpulinemerge) | Splits linestrings at every point where they cross, touch or overlap each other or themselves (turf `lineSplit` against the union of the lines, and the noding step of `lineIntersect`). |
 | `gpu-spatial-analysis` | `GPULocalFrameProjection` | [Contract](./gpu-spatial-analysis/operators-lines.md#geodesic_wgsl-creategpulocalframe-and-gpulocalframeprojection) | Projects GPU-resident longitude/latitude positions into a `createGPULocalFrame` frame on the GPU, so planar operators can consume them without a CPU readback ("project first"). |
 | `gpu-spatial-analysis` | `GPULonLatPolygonPreparation` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpulonlatpolygonpreparation) | Prepares short-way longitude/latitude polygons entirely on the GPU: densify, classify, cap, normalize and clip. |
+| `gpu-spatial-analysis` | `GPUMapBufferClosing` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpumapbufferclosing) | Closes narrow gaps and notches in bounded planar footprints and pairs closed polygons with original features that share interior area. |
 | `gpu-spatial-analysis` | `GPUMapGeneralization` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpumapgeneralization) | Selects representative footprints, aggregates nearby groups with convex hulls, or collapses small and narrow footprints. |
 | `gpu-spatial-analysis` | `GPUMaximumInscribedCircle` | [Contract](./gpu-geometry-refinement.md#composition) | Best-first branch-and-bound over all rings of each feature under even-odd fill. |
 | `gpu-spatial-analysis` | `GPUMeshDifferentialOperators` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpumeshdifferentialoperators) | Assembles cotangent stiffness and lumped mass and optionally computes gradient, divergence and heat-method distance on a triangle mesh. |
+| `gpu-spatial-analysis` | `GPUMeshHelmholtzHodge` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpumeshhelmholtzhodge) | Projects triangle flow onto vertex-potential gradients and publishes a residual field, measured weak residual norm and solve status. |
 | `gpu-spatial-analysis` | `GPUMinimumBounds` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpuminimumbounds) | Computes bounding rectangles, circles, diameters and axis-aligned envelopes per feature or label group. Select the required shapes rather than treating a rectangle and a circle as the same extent. |
 | `gpu-spatial-analysis` | `GPUMinimumClearance` | [Contract](./gpu-spatial-analysis/operators-validity.md#gpuminimumclearance) | Computes the minimum clearance of every feature: the GPU analog of `shapely.minimum_clearance` and `shapely.minimum_clearance_line` (GEOS `MinimumClearance`). |
 | `gpu-spatial-analysis` | `GPUNormalizeGeometry` | [Contract](./gpu-geometry-refinement.md#gpu-geometry-refinement) | Canonicalizes a mixed geometry collection while preserving its structural hierarchy. Use GPUNormalizePolygons for polygon-only inputs and canonical equality when the desired result is a comparison. |
@@ -1432,6 +1707,7 @@ the operation forms reference above.
 | `gpu-spatial-analysis` | `GPUOffsetCurve` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpuoffsetcurve-and-gpuvertexsnap) | One-sided offset of lines and rings (`shapely.offset_curve`, GeoPandas `offset_curve`, geo `OffsetCurve`-style raw offset). |
 | `gpu-spatial-analysis` | `GPUOffsetCurveComponents` | [Contract](./gpu-geometry-refinement.md#composition) | Node raw offsets, remove portions inside the source-distance band, select the requested side and compact multipart components. |
 | `gpu-spatial-analysis` | `GPUOutlineGeometry` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpuoutlinegeometry) | Builds render-only buffer geometry for points, lines and rings: for each input vertex a round join disc and a rectangle toward the next vertex, as non-indexed triangles ready to draw (turf `buffer` and `lineOffset` for the picture only). |
+| `gpu-spatial-analysis` | `GPUPointCloudSinkhorn` | [Contract](./gpu-spatial-analysis/sinkhorn-divergence.md#gpupointcloudsinkhorn) | Balanced planar point-cloud coupling with streamed pair costs, factorized output and both marginal sums. |
 | `gpu-spatial-analysis` | `GPUPointLabelPlacement` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpupointlabelplacement) | Places caller-measured label boxes around planar points in priority order with optional obstacles and refinement. |
 | `gpu-spatial-analysis` | `GPUPolygonPrecisionReduction` | [Contract](./gpu-geometry-refinement.md#gpu-geometry-refinement) | Hot-pixel noding plus even-odd polygon reconstruction. |
 | `gpu-spatial-analysis` | `GPUPolygonTriangulation` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpupolygontriangulation) | Triangulates polygons with holes on the GPU: the Earcut algorithm behind deck.gl's polygon tessellation, comparable to `geo` `TriangulateEarcut` and Sedona `ST_TriangulatePolygon`. |
@@ -1448,7 +1724,7 @@ the operation forms reference above.
 | `gpu-spatial-analysis` | `GPUSubdividePolygons` | [Contract](./gpu-geometry-refinement.md#gpu-geometry-refinement) | Bounded convex subdivision: triangulate polygon interiors (including holes), then merge edge-adjacent triangles while the union remains convex and within the vertex limit. |
 | `gpu-spatial-analysis` | `GPUVectorStraightSkeleton` | [Contract](./gpu-geometry-refinement.md#gpu-geometry-refinement) | Event-driven planar wavefront with explicit linked half-edge topology, reflex splits and hole merges. |
 | `gpu-spatial-analysis` | `GPUVertexSnap` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpuoffsetcurve-and-gpuvertexsnap) | Vertex-to-vertex snapping (`shapely.snap`, `shapely.ops.snap`, geo `snap`/Sedona `ST_Snap` subset): every vertex with a reference vertex strictly closer than `tolerance` moves onto the nearest such reference vertex, the lowest reference row winning ties; other vertices are kept bit-for-bit. |
-| `gpu-spatial-analysis` | `GPUVoronoiDiagram` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpudelaunaytessellation-and-gpuvoronoidiagram) | Derives vector Voronoi edges from accepted Delaunay topology entirely on the GPU. |
+| `gpu-spatial-analysis` | `GPUVoronoiDiagram` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpudelaunaytessellation-and-gpuvoronoidiagram) | Derives clipped planar Voronoi edges and optional source-tagged polygons. Polygon clipping uses float32, with up to 64 neighbors and 69 vertices per closed ring, subject to device binding limits. |
 
 #### Movement
 
@@ -1528,11 +1804,13 @@ the operation forms reference above.
 | `gpu-spatial-analysis` | `GPUPickRegionMask` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuregionstatistics) | Converts a capacity-bounded index-picking region result into a deduplicated source-aligned 0/1 mask. The application adds `GPUIndexPickingTarget.addRegionPass` before this contributor; the graph orders the two through the hazard on `picks`. |
 | `gpu-spatial-analysis` | `GPUPointMinimumSpanningForest` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpupointminimumspanningforest) | Computes a minimum spanning forest, single-linkage labels and finite H0 pairs over planar kNN candidates or a weighted edge list. |
 | `gpu-spatial-analysis` | `GPUPopulationSupportAlignment` | [Contract](./gpu-spatial-analysis/landscape-ecology.md#gpupopulationsupportalignment) | Exact support-ID alignment using two sort/index joins and parallel status reductions. |
-| `gpu-spatial-analysis` | `GPURedcapSSDRegions` | [Contract](./gpu-spatial-analysis/geographical-detector-redcap-entropy.md#gpuredcapssdregions) | Builds a contiguity-constrained linkage forest and finds the minimum float32 SSD over feasible cuts at the requested region count. |
+| `gpu-spatial-analysis` | `GPURedcapSSDForestCut` | [Contract](./gpu-spatial-analysis/geographical-detector-redcap-entropy.md#gpuredcapssdforestcut) | Scores the uncut preorder forest or selects a single minimum float32 SSD cut, with a row floor on every resulting region. |
+| `gpu-spatial-analysis` | `GPURedcapSSDRegions` | [Contract](./gpu-spatial-analysis/geographical-detector-redcap-entropy.md#gpuredcapssdregions) | Searches feasible cut masks through 16 rows. Above 16 rows, first-order single linkage scores the uncut minimum spanning forest or one removed edge. |
 | `gpu-spatial-analysis` | `GPURegionMask` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuregionstatistics) | Writes a 0/1 source-aligned mask of points inside a per-frame rectangle or even-odd lasso polygon, in world space or in screen pixels through a view-projection transform. |
 | `gpu-spatial-analysis` | `GPURegionPartitionEvaluation` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuspatialweightsminimumspanningtree-gpuskaterregions-and-gpuregionpartitionevaluation) | Evaluates a region partition on any label column: within-region and between-region sum of squares, the pseudo-F (Calinski-Harabasz) statistic, region sizes and a contiguity-graph boundary measure. |
 | `gpu-spatial-analysis` | `GPURegionStatistics` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuregionstatistics) | Selects points inside a per-frame rectangle, circle, lasso, or pick region and reduces them into counts, value statistics, a histogram, and stable selected IDs. |
 | `gpu-spatial-analysis` | `GPURobustFacilityChoice` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpurobustfacilitychoice) | Selects the lowest-scoring supplied decision for minimax regret, upper-tail cost CVaR and expected cost over equally probable scenarios. |
+| `gpu-spatial-analysis` | `GPUFacilityScenarioEvaluation` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpufacilityscenarioevaluation) | Evaluates bounded, uncapacitated facility plans with equally probable demand or cost scenarios and returns the original IDs of the winners. |
 | `gpu-spatial-analysis` | `GPUSimilarLocations` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpusimilarlocations) | Feature-space nearest neighbors: ranks every row by its weighted Euclidean distance in standardized attribute space to a reference row, or to the mean of several reference rows (the CARTO `FIND_SIMILAR_LOCATIONS` and ArcGIS Similarity Search model). |
 | `gpu-spatial-analysis` | `GPUSkaterRegions` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuspatialweightsminimumspanningtree-gpuskaterregions-and-gpuregionpartitionevaluation) | SKATER regionalization: greedy cuts of a minimum spanning forest into spatially contiguous regions that minimise within-region sum of squares (Assunção et al. 2006; PySAL `spopt` Skater). |
 | `gpu-spatial-analysis` | `GPUDBSCAN` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpudbscan) | GPU DBSCAN density clustering of two-dimensional planar points. |
@@ -1552,6 +1830,7 @@ and constrained spatial maximum-likelihood probit.
 | `gpu-spatial-analysis` | `GPUArealInterpolation` | [Contract](./gpu-spatial-analysis/operators-accessibility.md#gpuarealinterpolation) | Area-weighted transfer between two zone systems (the tobler `area_interpolate` and CARTO `ENRICH_POLYGONS` workload) on a common fine raster. |
 | `gpu-spatial-analysis` | `GPUAccessibilityInverse` | [Contract](./gpu-spatial-analysis/operators-accessibility.md#gpuaccessibilityinverse) | Fits continuous planar facility coordinates to sampled distances with a smooth nearest-facility model and bounded Adam updates. |
 | `gpu-spatial-analysis` | `GPUCatchmentAccessibility` | [Contract](./gpu-spatial-analysis/operators-accessibility.md#gpucatchmentaccessibility) | Two-step and three-step floating catchment area accessibility on any (Euclidean kernel, network-cost kernel, binary band). This is the library's one floating catchment kernel. |
+| `gpu-spatial-analysis` | `GPUDynamicSpatialPanelRegression` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpudynamicspatialpanelregression) | Bounded first-difference 2SLS for temporal and spatial lag coefficients in a balanced panel with caller-supplied instruments. |
 | `gpu-spatial-analysis` | `GPUFuzzyContiguity` | [Contract](./gpu-spatial-analysis/coverage-statistics.md#weights-and-spatial-evaluation) | Distance-based fuzzy polygon contiguity, including multipart geometry and holes. |
 | `gpu-spatial-analysis` | `GPUGeneralizedGeographicallyWeightedRegression` | [Contract](./gpu-spatial-analysis/statistical-expansion.md#generalized-geographically-weighted-regression) | Local Poisson log-link or Bernoulli logit regression with a fixed distance or adaptive neighbor bandwidth. |
 | `gpu-spatial-analysis` | `GPUGeographicallyTemporallyWeightedRegression` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpugeographicallytemporallyweightedregression) | Fits a local weighted regression at each observation using spatial and temporal distance. Choose fixed or adaptive bandwidth and a time-distance scale; this differs from spatial-only GWR. |
@@ -1559,9 +1838,9 @@ and constrained spatial maximum-likelihood probit.
 | `gpu-spatial-analysis` | `GPUGeographicallyWeightedRegressionNonstationarityTest` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpugeographicallyweightedregressionnonstationaritytest) | Monte Carlo test of the spatial non-stationarity of GWR coefficients (Brunsdon, Fotheringham and Charlton 1999; the permutation test of GWR4 and mgwr `GWRResults.spatial_variability`). |
 | `gpu-spatial-analysis` | `GPUHuffTradeAreas` | [Contract](./gpu-spatial-analysis/operators-accessibility.md#gpuhufftradeareas) | Huff gravity-model trade areas on any : the probability that demand location `i` patronises facility `j`, `p_ij = A_j^alpha w_ij / sum_k A_k^alpha w_ik`, the modal facility per demand location (its trade area), and the expected demand captured by each facility. |
 | `gpu-spatial-analysis` | `GPUInstrumentalVariablesCovariance` | [Contract](./gpu-spatial-analysis/coverage-statistics.md#iv-covariance-and-robust-spatial-2sls) | Centered and scaled IV sandwich covariance: A H' diag(u) K diag(u) H A', where A = (Z'P_H Z)^-1 Z'H(H'H)^-1. |
-| `gpu-spatial-analysis` | `GPUIslandAttachment` | [Contract](./gpu-spatial-analysis/coverage-statistics.md#weights-and-spatial-evaluation) | Attach original empty CSR rows to their nearest finite planar representative (ties: lowest ID), retaining original weights and adding binary edges. |
+| `gpu-spatial-analysis` | `GPUIslandAttachment` | [Contract](./gpu-spatial-analysis/coverage-statistics.md#weights-and-spatial-evaluation) | Attaches original empty CSR rows to the nearest usable representative by planar or great-circle distance, retaining original weights and adding binary edges. |
 | `gpu-spatial-analysis` | `GPULocalCollinearity` | [Contract](./gpu-spatial-analysis/coverage-statistics.md#probit-and-local-collinearity) | Weighted, centered local predictor VIF surfaces. |
-| `gpu-spatial-analysis` | `GPULocalRegressionPrediction` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpulocalregressionprediction) | Predicts at separate query locations from the original training rows and the fitted GWR bandwidth or MGWR component bandwidths and partial responses. |
+| `gpu-spatial-analysis` | `GPULocalRegressionPrediction` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpulocalregressionprediction) | Predicts at separate locations using fitted GWR or MGWR bandwidths, or at planar locations and relative times using fixed or adaptive GTWR. The dense GPU route allows 4,096 training rows, 65,536 query rows and 8,388,608 pairs, subject to storage-binding limits. |
 | `gpu-spatial-analysis` | `GPUMultiscaleGeographicallyTemporallyWeightedRegression` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpumultiscalegeographicallytemporallyweightedregression) | Multiscale GTWR by backfitting (the algorithm of mgtwr `multi_bws`, Wu et al. |
 | `gpu-spatial-analysis` | `GPUMultiscaleGeographicallyWeightedRegression` | [Contract](./gpu-spatial-analysis/operators-regression.md#mgwr-bandwidth-selection-and-limits) | Gaussian-response multiscale GWR with per-variable distance bandwidths and optional AICc-weight intervals. |
 | `gpu-spatial-analysis` | `GPUMultivariateLocalGearyPermutationTest` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpumultivariatelocalgearypermutationtest) | Per-frame: values, mask, weights and parameter contents (seed and significance). Compile-time: view shapes, variableCount, maximumPermutations, strategy, tile sizes, maximumNeighbors, tail/correction choices and which optional outputs are present. |
@@ -1574,11 +1853,13 @@ and constrained spatial maximum-likelihood probit.
 | `gpu-spatial-analysis` | `GPUSeeminglyUnrelatedRegression` | [Contract](./gpu-spatial-analysis/coverage-statistics.md#regimes-panels-and-sur) | Nonspatial one-step feasible SUR: equation OLS -> JOINT residual covariance -> system GLS. |
 | `gpu-spatial-analysis` | `GPUSegregation` | [Contract](./gpu-spatial-analysis/operators-accessibility.md#gpusegregation) | Residential segregation indices over population groups per unit (the PySAL `segregation` package), aspatial or spatial, global or local, and as a multiscale profile. |
 | `gpu-spatial-analysis` | `GPUSegregationChange` | [Contract](./gpu-spatial-analysis/landscape-ecology.md#gpusegregationchange) | Uses four population tables on the same support to attribute changes in global or local segregation to population composition and spatial redistribution, with optional permutation inference. |
+| `gpu-spatial-analysis` | `GPUSegregationCounterfactualTables` | [Contract](./gpu-spatial-analysis/landscape-ecology.md#gpusegregationcounterfactualtables) | Maps empirical ranks between aligned two-group population tables. Two serial quadratic dispatches support up to 2,048 units. |
 | `gpu-spatial-analysis` | `GPUSpatialCrossValidatedOLS` | [Contract](./gpu-spatial-analysis/coverage-statistics.md#weights-and-spatial-evaluation) | Repeated resident OLS fits over spatially buffered block folds. |
 | `gpu-spatial-analysis` | `GPUSpatialCrossValidation` | [Contract](./gpu-spatial-analysis/coverage-statistics.md#weights-and-spatial-evaluation) | Seeded spatial block holdouts with exact all-pairs planar buffer exclusion. Every valid row appears in exactly one test fold. Invalid rows appear in neither set. This bounded baseline costs O(folds * rows²); it makes no claim to blockCV's balancing or polygon generation. |
 | `gpu-spatial-analysis` | `GPUSpatialErrorGM` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpuspatialerrorgm) | Generalized-moments estimator of the spatial error model `y = X b + u`, `u = lambda W u + e`. |
 | `gpu-spatial-analysis` | `GPUSpatialErrorMaximumLikelihood` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpuspatialerrormaximumlikelihood) | Maximum-likelihood estimator of the spatial error model `y = X b + u`, `u = lambda W u + e`, `e ~ N(0, s2 I)` (Anselin 1988; spreg `ML_Error` with `method='full'`, whose exact log-determinant is replaced here by a truncated trace series). Nothing is read back. |
 | `gpu-spatial-analysis` | `GPUSpatialInteraction` | [Contract](./gpu-spatial-analysis/coverage-statistics.md#calibrated-spatial-interaction) | Calibrated one-covariate Poisson gravity models over a grid or bounded continuous coefficient interval. |
+| `gpu-spatial-analysis` | `GPUSpatialInterferenceSensitivity` | [Contract](./gpu-spatial-analysis/coverage-statistics.md#gpuspatialinterferencesensitivity) | Spillover difference-in-differences for up to 16 supplied GPU exposure mappings, with effects, CR1 errors and treatment-by-exposure support. |
 | `gpu-spatial-analysis` | `GPUSpatialLagImpacts` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpuspatiallagimpacts) | Average direct, indirect and total impacts of the predictors of a spatial lag model `y = rho W y + X beta + e` (LeSage and Pace 2009), from a fit table and the power traces of `W`. |
 | `gpu-spatial-analysis` | `GPUSpatialLagMaximumLikelihood` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpuspatiallagmaximumlikelihood) | Maximum-likelihood estimator of the spatial lag model `y = rho W y + X b + e`, `e ~ N(0, s2 I)` (Anselin 1988; spreg `ML_Lag` with `method='full'`, whose exact log-determinant is replaced here by a truncated trace series). Nothing is read back. |
 | `gpu-spatial-analysis` | `GPUSpatialLaggedRegression` | [Contract](./gpu-spatial-analysis/operators-regression.md#gpuspatiallaggedregression) | Appends selected spatially lagged predictors to the design and fits an SLX, spatial Durbin or spatial Durbin error model. |
@@ -1612,6 +1893,7 @@ and constrained spatial maximum-likelihood probit.
 | `gpu-spatial-analysis` | `GPUColocationQuotientInference` | [Contract](./gpu-spatial-analysis/colocation-category-dependence-adaptive-density.md#gpucolocationquotientinference) | Tests weighted global and local colocation quotients by fixed-frequency random labeling. |
 | `gpu-spatial-analysis` | `GPUContiguityWeights` | [Contract](./gpu-spatial-analysis/operators-weights.md#gpucontiguityweights) | Polygon contiguity weights (the PySAL `Queen` / `Rook` equivalent) written as a CSR whose rows are the polygon FEATURES. |
 | `gpu-spatial-analysis` | `GPUContinuousSpatialSample` | [Contract](./gpu-spatial-analysis/point-process.md#continuous-line-and-area-survey-frames) | Continuous random-shift probability sampling. |
+| `gpu-spatial-analysis` | `GPUContinuousSurveyResponse` | [Contract](./gpu-spatial-analysis/point-process.md#gpucontinuoussurveyresponse) | Fills primary survey response shortfalls with ordered same-stratum reserves and carries source rows and supplied finite inclusion probabilities. |
 | `gpu-spatial-analysis` | `GPUEmergingHotSpots` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuemerginghotspots) | ArcGIS-style emerging hot spot analysis over a dense space-time cube with lattice or CSR neighborhoods. |
 | `gpu-spatial-analysis` | `GPUEmpiricalBayesRates` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuempiricalbayesrates) | Global empirical-Bayes rate standardization and smoothing for rate variables, matching PySAL esda `smoothing.assuncao_rate` (used by `Moran_Rate` and `Moran_Local_Rate` with `adjusted=True`) and `smoothing.Empirical_Bayes`. |
 | `gpu-spatial-analysis` | `GPUExpectationBasedSpaceTimeScan` | [Contract](./gpu-spatial-analysis/change-points-and-expectation-based-scan.md#expectation-based-scan-gpuexpectationbasedspacetimescan) | Expectation-based space-time scan with Fast Subset Scan (Neill 2012), in the prospective form of surveillance: every time window ends at the last bucket. |
@@ -1643,9 +1925,11 @@ and constrained spatial maximum-likelihood probit.
 | `gpu-spatial-analysis` | `GPUNearRepeatKnox` | [Contract](./gpu-spatial-analysis/operators-dynamics.md#gpunearrepeatknox-gpulocalknox-and-gpujacqueztest) | Near-repeat Knox table: for every cell of distance band by time band, the number of event pairs in the cell and a Monte Carlo p-value per cell. The pair counts are exact integers. |
 | `gpu-spatial-analysis` | `GPUNeighborhoodSummary` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuneighborhoodsummary) | Per-row summaries of a neighborhood over a CSR: the generalized spatial lag family (momepy `describe`, libpysal `lag_categorical`). |
 | `gpu-spatial-analysis` | `GPUNeighborSearch` | [Contract](./gpu-spatial-analysis/operators-weights.md#gpuneighborsearch) | Builds CSR neighborhoods from planar or longitude/latitude points. Choose k-nearest neighbors for fixed neighbor counts or radius mode for distance support; the spatial context defines distance units. |
+| `gpu-spatial-analysis` | `GPUObjectLineageChange` | [Contract](./gpu-spatial-analysis/change-points-and-expectation-based-scan.md#gpuobjectlineagechange) | Joins live lineage history to selected object IDs and publishes per-epoch observations and Bayesian change posteriors. |
 | `gpu-spatial-analysis` | `GPUOPTICS` | [Contract](./gpu-spatial-analysis/point-process.md#optics-ordering) | Exact bounded OPTICS with deterministic (reachability, input-row) frontier ties. |
 | `gpu-spatial-analysis` | `GPUPettittTest` | [Contract](./gpu-spatial-analysis/change-points-and-expectation-based-scan.md#pettitt-test-gpupettitttest) | Pettitt (1979) non-parametric single change point test per location. `U_t = sum_{i<=t} sum_{j>t} sign(x_i - x_j)` runs in exact integers over the finite series (ties contribute 0; NaN is skipped), one invocation and `sliceCount^2` comparisons per cell. The p-value is the usual asymptotic approximation; it is two-sided. |
 | `gpu-spatial-analysis` | `GPUPoissonDiskSample` | [Contract](./gpu-spatial-analysis/point-process.md#gpupoissondisksample) | Seeded planar point sampling with minimum spacing and bounded coverage. |
+| `gpu-spatial-analysis` | `GPUPoissonDiskSampleElimination` | [Contract](./gpu-spatial-analysis/point-process.md#gpupoissondisksampleelimination) | Weighted elimination over supplied planar candidates, with exact-count status and retained source IDs. |
 | `gpu-spatial-analysis` | `GPUPointPatternEnvelope` | [Contract](./gpu-spatial-analysis/point-process.md#simulation-curves-and-global-tests) | Pointwise envelopes and global deviation or extreme-rank tests, with optional extreme-rank-length tie breaking. |
 | `gpu-spatial-analysis` | `GPUQuantileLISA` | [Contract](./gpu-spatial-analysis/quantile-lisa.md#gpuquantilelisa) | Univariate or multivariate selected-quantile conditional local join counts. |
 | `gpu-spatial-analysis` | `GPURasterFalseDiscoveryRateMask` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpurasterfalsediscoveryratemask) | Field significance of a p-value raster: the multiple-testing adjustment of every tested cell (`GPUMultipleTestingAdjustment`: Bonferroni, Holm, Benjamini-Hochberg, Benjamini-Yekutieli) and a significance mask `adjusted <= alpha`, which is statsmodels' `reject`. |
@@ -1674,6 +1958,7 @@ and constrained spatial maximum-likelihood probit.
 | Entry | Exports | Reference | Input or calculation |
 | --- | --- | --- | --- |
 | `gpu-spatial-analysis` | `GPUBufferSurface` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpupolygonoverlay-and-gpubuffersurface) | Builds polygon buffer surfaces for lines and polygons. |
+| `gpu-spatial-analysis` | `GPUBufferSurfaceWithMembership` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpubuffersurfacewithmembership) | Builds bounded planar buffers with optional per-feature distances and dissolve, and pairs output polygons with original features that share interior area or length. |
 | `gpu-spatial-analysis` | `GPUCoverageDissolve` | [Contract](./gpu-spatial-analysis/operators-lines.md#gpucoveragedissolve) | Dissolves a polygon coverage by label: GeoPandas `dissolve(by=..., method='coverage')` and Shapely `coverage_union_all` per label. |
 | `gpu-spatial-analysis` | `GPUCoverageSimplification` | [Contract](./gpu-spatial-analysis/operators-lines.md#gpucoveragesimplification) | Gap-free polygon-coverage simplification (the Shapely `simplify_coverage` and PostGIS `ST_CoverageSimplify` idea): every arc shared by two polygons is simplified once, so both neighbours keep identical vertices along it. |
 | `gpu-spatial-analysis` | `GPUCoverageValidity` | [Contract](./gpu-spatial-analysis/operators-validity.md#gpucoveragevalidity) | Validates a polygon coverage: Shapely `coverage_is_valid` and `coverage_invalid_edges` (GEOS `CoverageValidator`), reported per ring segment. |
@@ -1731,6 +2016,7 @@ with their related task groups.
 - [Shared fitting kernels](./analysis-core/fitting-kernels.md)
 - [Dirty-region invalidation](./analysis-core/dirty-region-invalidation.md)
 - [Ensemble Kalman filter](./analysis-core/ensemble-kalman-filter.md)
+- [Particle-filter localization](./analysis-core/ensemble-kalman-filter.md#gpuparticlefilterlocalization)
 - [Neural compute kernels](./analysis-core/neural-kernels.md)
 - [GPU active sets](./analysis-core/active-sets.md)
 - [Certified float32 decisions](./analysis-core/certified-decision.md)
@@ -1790,6 +2076,7 @@ with their related task groups.
 - [Instrumental-variable robust covariance](./gpu-spatial-analysis/instrumental-variables-covariance.md)
 - [Proper scoring rules](./gpu-spatial-analysis/scoring-rules.md)
 - [Sinkhorn divergence between spatial distributions (STM-09)](./gpu-spatial-analysis/sinkhorn-divergence.md)
+- [Point-cloud Sinkhorn transport](./gpu-spatial-analysis/sinkhorn-divergence.md#gpupointcloudsinkhorn)
 - [Bounded GPU interpolation and simulation](./gpu-spatial-analysis/interpolation-expansion.md)
 - [Vecchia likelihood (STM-07)](./gpu-spatial-analysis/vecchia-likelihood.md)
 - [Gaussian random fields](./gpu-spatial-analysis/gaussian-random-field.md)
@@ -1917,6 +2204,7 @@ with their related task groups.
 
 - [Monocular depth](./gpu-raster/monocular-depth.md)
 - [Multiview depth](./gpu-raster/multiview-depth.md)
+- [Calibrated plane-sweep depth](./gpu-raster/plane-sweep-depth.md)
 - [Promptable image segmentation](./gpu-raster/segment-anything.md)
 - [SAM 2.1 promptable image segmentation](./gpu-raster/segment-anything-2.md)
 - [Promptable video segmentation](./gpu-raster/segment-anything.md#gpuvideosegmentanything)
@@ -1980,6 +2268,7 @@ with their related task groups.
 - [Gaussian splat analysis](./splat-analysis.md)
 - [Walkable floors and capsule clearance](./splat-analysis.md#gpusplatwalkablesurface)
 - [Gaussian splat transport morphing](./splat-analysis.md#gpusplattransportmorph)
+- [Gaussian splat transport within compatibility blocks](./splat-analysis.md#gpusplatblockedtransportmorph)
 - [Splat surface area, geometric distances and signed distance fields](./splat-analysis.md#gpusplatmeasurement)
 
 ### Computation records and views chooser

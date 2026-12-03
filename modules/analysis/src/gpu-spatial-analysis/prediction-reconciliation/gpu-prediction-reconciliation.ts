@@ -39,6 +39,7 @@ import {getPredictionReconciliationNodes} from './prediction-reconciliation-node
 import {
   GPU_PREDICTION_RECONCILIATION_PARAMETER_LENGTH,
   GPU_PREDICTION_RECONCILIATION_RASTER_PARAMETER_LENGTH,
+  MAXIMUM_FEATURES_PER_SIDE,
   PREDICTION_RECONCILIATION_ID
 } from './prediction-reconciliation-parameters';
 import {
@@ -48,7 +49,6 @@ import {
 } from './prediction-reconciliation-types';
 
 // Inherited conflation limits bound feature preparation, index sizes and pair refinement.
-const MAXIMUM_FEATURES_PER_SIDE = 16384;
 const MAXIMUM_VERTICES_PER_FEATURE = 64;
 const MAXIMUM_CANDIDATE_PAIRS = 262144;
 const MAXIMUM_ITERATIONS = 256;
@@ -140,7 +140,10 @@ function captureZones(
 function getInputViews(
   props: GPUPredictionReconciliationProps
 ): Record<string, GraphDataView | undefined> {
-  const views: Record<string, GraphDataView | undefined> = {parameters: props.parameters};
+  const views: Record<string, GraphDataView | undefined> = {
+    parameters: props.parameters,
+    predictionCount: props.predictionCount
+  };
   for (const [name, geometry] of [
     ['prediction', props.prediction],
     ['reference', props.reference],
@@ -255,7 +258,8 @@ function validateZones(id: string, zones: GPUPredictionReconciliationZones | und
  *
  * Compile-time: view shapes and identities, spatial context, candidate and iteration capacities,
  * vertex bound, and zone mode, dimensions, pixel convention and band metadata.
- * Per-frame: all view contents, including matching, change and raster affine parameters.
+ * Per-frame: all view contents, including the optional live prediction count and matching,
+ * change and raster affine parameters.
  * Use addGPUPredictionReconciliationPolygonInput to add identity feature offsets to polygonizer output.
  * Inputs must obey conflation's simple-ring, hole and multipolygon topology preconditions.
  */
@@ -263,6 +267,7 @@ export class GPUPredictionReconciliation implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: Readonly<GPUPredictionReconciliationProps>;
   readonly spatialContext: GPUSpatialContext;
+  /** Prediction view capacity when props.predictionCount is supplied, otherwise the fixed count. */
   readonly predictionCount: number;
   readonly referenceCount: number;
   readonly zoneCount: number;
@@ -277,6 +282,7 @@ export class GPUPredictionReconciliation implements GPUCommandNodeProducer {
       'id',
       'spatialContext',
       'prediction',
+      'predictionCount',
       'reference',
       'predictionStatus',
       'referenceStatus',
@@ -385,6 +391,9 @@ export class GPUPredictionReconciliation implements GPUCommandNodeProducer {
       'float32',
       GPU_PREDICTION_RECONCILIATION_PARAMETER_LENGTH
     );
+    if (snapshot.predictionCount !== undefined) {
+      validateColumn(id, 'predictionCount', snapshot.predictionCount, 'uint32', 1);
+    }
     for (const name of ['predictionStatus', 'referenceStatus'] as const) {
       const status = this.props[name];
       for (const field of RECONCILIATION_INPUT_STATUS_FIELDS) {
@@ -458,6 +467,9 @@ export class GPUPredictionReconciliation implements GPUCommandNodeProducer {
       'feature results': rowCount * RECONCILIATION_FEATURE_WORDS * 4,
       'summary keys': rowCount * (zoneCount ? 6 : 3) * 4,
       'summary counts': (zoneCount + 1) * RECONCILIATION_COUNT_WORDS * 4,
+      ...(props.predictionCount
+        ? {'masked prediction feature offsets': (predictionCount + 1) * 4}
+        : {}),
       ...(props.zones?.kind === 'polygons'
         ? {
             'polygon zone candidate page': props.zones.candidateCapacity * 8,

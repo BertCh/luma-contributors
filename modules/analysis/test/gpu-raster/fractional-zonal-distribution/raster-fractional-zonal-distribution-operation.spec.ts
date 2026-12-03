@@ -3,11 +3,17 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUVector} from '@luma.gl/graph/gpu-data';
 import {expect, it} from 'vitest';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {CPURasterFractionalZonalDistributionOperation} from '../../../src/raster-analysis/raster-zonal-statistics/cpu-raster-fractional-zonal-distribution-operation';
 import {GPURasterFractionalZonalDistributionOperation} from '../../../src/raster-analysis/raster-zonal-statistics/gpu-raster-fractional-zonal-distribution-operation';
-import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
+import {
+  getCPUVectorRows,
+  makeCPUVector,
+  runOperationGraph
+} from '../../utils/mixed-execution-test-utils';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {runPreparedCoverageRecovery} from '../fractional-final1-fixture';
 import {
@@ -54,6 +60,13 @@ it('F1 distribution operations suppress candidate-only coverage and recover afte
     ...DISTRIBUTION_PROPS,
     grid: makeGPURasterMetadata({width: 1, height: 1}),
     probabilityCount: 1,
+    output: {
+      ...DISTRIBUTION_PROPS.output,
+      zoneStatus: {
+        incompleteCoverage: 'incompleteCoverage',
+        insufficientSampleSupport: 'insufficientSampleSupport'
+      }
+    },
     coverage: {
       ...DISTRIBUTION_PROPS.coverage,
       status: {...DISTRIBUTION_PROPS.coverage.status, candidateOverflow: 'candidateOverflow'}
@@ -72,10 +85,12 @@ it('F1 distribution operations suppress candidate-only coverage and recover afte
       device,
       new Operation(props),
       inputs,
-      Object.values(props.output)
+      [...Object.values(DISTRIBUTION_PROPS.output), ...Object.values(props.output.zoneStatus)]
     )) {
       expect(result.rows['validity'][0]).toBe(Number(!result.incomplete));
       expect(result.rows['status'][0] & 1).toBe(Number(result.incomplete));
+      expect(result.rows['incompleteCoverage']).toEqual(Uint32Array.of(Number(result.incomplete)));
+      expect(result.rows['insufficientSampleSupport']).toEqual(Uint32Array.of(1));
       if (result.incomplete) {
         expect(result.rows['means'][0]).toBeNaN();
         expect(result.rows['coveredArea'][0]).toBeNaN();
@@ -84,6 +99,81 @@ it('F1 distribution operations suppress candidate-only coverage and recover afte
         expect(result.rows['coveredArea'][0]).toBe(1);
       }
     }
+  }
+});
+
+it('rewrites every CPU operation diagnostic on the same compiled graph', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const input = createUnitDistributionInput(Float32Array.of(2, 6, 12, 1, 5, 9), Float32Array.of(0.5));
+  input.coverage.zoneIds = Uint32Array.of(0, 0, 1, 3, 4, 4);
+  input.coverage.zoneValidity = Uint32Array.of(0, 1, 1, 1, 1);
+  input.coverage.fractions = Float32Array.of(1, 1, 1, 1, -0.5, 0);
+  input.observationWeights = Float32Array.of(1, 1, 1, 2 ** 100, 1, 1);
+  const zoneStatus = {
+    incompleteCoverage: 'incompleteCoverage',
+    invalidInput: 'invalidInput',
+    noValidSupport: 'noValidSupport',
+    insufficientSampleSupport: 'insufficientSampleSupport',
+    nonFiniteResult: 'nonFiniteResult'
+  };
+  const graph = new GPUGraph();
+  for (const [name, {format, values}] of Object.entries(getDistributionGraphInputs(input))) {
+    graph.addInput(name, gpuGraph.vector(format, {length: values.length}));
+  }
+  graph.add(
+    new CPURasterFractionalZonalDistributionOperation({
+      ...DISTRIBUTION_PROPS,
+      grid: makeGPURasterMetadata({width: 6, height: 1}),
+      zoneCount: 5,
+      probabilityCount: 1,
+      output: {...DISTRIBUTION_PROPS.output, zoneStatus}
+    })
+  );
+  const outputs = ['status', 'validity', ...Object.values(zoneStatus)];
+  const compiled = graph.compile(device, {
+    outputs,
+    outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const]))
+  });
+  const checkFrame = async (expected: Record<string, readonly number[]>) => {
+    const result = await compiled.run({
+      inputs: Object.fromEntries(
+        Object.entries(getDistributionGraphInputs(input)).map(([name, {format, values}]) => [
+          name,
+          makeCPUVector(format, values)
+        ])
+      )
+    });
+    for (const name of outputs) {
+      const vector = result[name];
+      if (!(vector instanceof CPUVector)) throw new Error(`Expected CPU rows for ${name}`);
+      expect(getCPUVectorRows(vector), name).toEqual(Uint32Array.from(expected[name]));
+    }
+  };
+  try {
+    await checkFrame({
+      status: [1, 8, 12, 24, 14],
+      validity: [0, 1, 0, 0, 0],
+      incompleteCoverage: [1, 0, 0, 0, 0],
+      invalidInput: [0, 0, 0, 0, 1],
+      noValidSupport: [0, 0, 1, 0, 1],
+      insufficientSampleSupport: [0, 1, 1, 1, 1],
+      nonFiniteResult: [0, 0, 0, 1, 0]
+    });
+    input.coverage.zoneValidity.fill(1);
+    input.coverage.fractions.fill(1);
+    input.observationWeights.fill(1);
+    await checkFrame({
+      status: [0, 8, 12, 8, 0],
+      validity: [1, 1, 0, 1, 1],
+      incompleteCoverage: [0, 0, 0, 0, 0],
+      invalidInput: [0, 0, 0, 0, 0],
+      noValidSupport: [0, 0, 1, 0, 0],
+      insufficientSampleSupport: [0, 1, 1, 1, 0],
+      nonFiniteResult: [0, 0, 0, 0, 0]
+    });
+  } finally {
+    compiled.destroy();
   }
 });
 

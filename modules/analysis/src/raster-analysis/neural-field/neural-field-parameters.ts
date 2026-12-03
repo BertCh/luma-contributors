@@ -37,8 +37,14 @@ const MAXIMUM_HIDDEN_LAYERS = 4;
 const MAXIMUM_HIDDEN_WIDTH = 512;
 /** Normalized coordinates are order one. Bounds typical Fourier phases well below the encoder's 8192 radian limit. */
 const MAXIMUM_FOURIER_SCALE = 32;
-/** Decode and training share one packed normalized planar affine. */
+/** Decode and training share one packed cell-center affine. */
 export const NEURAL_FIELD_GRID_PARAMETER_LENGTH = 6;
+/** Bounds float32 longitude evaluation after placing the first center within one half-turn. */
+export const NEURAL_FIELD_MAXIMUM_LONGITUDE = 720;
+/** Covers float32 coefficient, multiply and add rounding at the longitude bound. */
+export const NEURAL_FIELD_LONGITUDE_ROUNDING_TOLERANCE = 2 ** -11;
+/** Covers float32 affine rounding at the poles (at most 180 degrees of center-to-center span). */
+export const NEURAL_FIELD_LATITUDE_ROUNDING_TOLERANCE = 2 ** -14;
 /** Keeps whole-grid views within a 4 MiB scalar binding. */
 export const NEURAL_FIELD_MAXIMUM_CELL_COUNT = 2 ** 20;
 /** Keeps each batch at most sixteen dense gradient tiles. */
@@ -46,11 +52,16 @@ export const NEURAL_FIELD_MAXIMUM_BATCH_SIZE = 4096;
 /** Bounds graph compilation and command encoding costs for unrolled training. */
 export const NEURAL_FIELD_MAXIMUM_ITERATIONS = 512;
 
+/** The input coordinate frame recorded alongside fitted weights. */
+export type GPURasterNeuralFieldCoordinateFrame = 'planar' | 'unit-sphere';
+
 export type GPURasterNeuralFieldModel = Readonly<{
   bandCount: number;
   /** Fourier uses tanh hidden layers and optionally a direct linear readout. SIREN uses sine hidden layers. */
   encoding: Readonly<{kind: 'fourier'; frequencyCount: number} | {kind: 'siren'}>;
   hiddenWidths: readonly number[];
+  /** Defaults to planar. Unit-sphere SIREN takes WGS84 longitude/latitude in degrees. */
+  coordinateFrame?: GPURasterNeuralFieldCoordinateFrame;
 }>;
 
 export type GPURasterNeuralFieldLayout = Readonly<{
@@ -69,19 +80,37 @@ export type GPURasterNeuralFieldLayout = Readonly<{
 export function getGPURasterNeuralFieldLayout(
   model: GPURasterNeuralFieldModel
 ): GPURasterNeuralFieldLayout {
-  return planRasterNeuralField(RASTER_NEURAL_FIELD_ID, model).layout;
+  return planRasterNeuralField(RASTER_NEURAL_FIELD_ID, model, true).layout;
 }
 
-export function planRasterNeuralField(id: string, model: GPURasterNeuralFieldModel) {
+export function planRasterNeuralField(
+  id: string,
+  model: GPURasterNeuralFieldModel,
+  supportsUnitSphere = false
+) {
   const bandCount = model?.bandCount;
   const encoding = model?.encoding;
   const hiddenWidths = model?.hiddenWidths;
+  const declaredFrame = model?.coordinateFrame;
+  const coordinateFrame = declaredFrame === undefined ? 'planar' : declaredFrame;
   validateCapacity(id, 'model.bandCount', bandCount, 1, MAXIMUM_BAND_COUNT);
   const kind = encoding?.kind;
   validateRequirement(
     id,
     kind === 'fourier' || kind === 'siren',
     'model.encoding.kind must be fourier or siren'
+  );
+  validateRequirement(
+    id,
+    coordinateFrame === 'planar' || (supportsUnitSphere && coordinateFrame === 'unit-sphere'),
+    supportsUnitSphere
+      ? 'model.coordinateFrame must be planar or unit-sphere'
+      : 'model.coordinateFrame must be planar'
+  );
+  validateRequirement(
+    id,
+    coordinateFrame !== 'unit-sphere' || kind === 'siren',
+    'model.encoding.kind must be siren for a unit-sphere coordinateFrame'
   );
   validateRequirement(id, Array.isArray(hiddenWidths), 'model.hiddenWidths must be an array');
   validateCapacity(
@@ -110,7 +139,8 @@ export function planRasterNeuralField(id: string, model: GPURasterNeuralFieldMod
     }),
     Object.freeze({width: bandCount, activation: 'identity' as const})
   ]);
-  const featureCount = frequencyCount ? 2 * frequencyCount : 2;
+  const coordinateWidth = coordinateFrame === 'unit-sphere' ? 3 : 2;
+  const featureCount = frequencyCount ? 2 * frequencyCount : coordinateWidth;
   const denseLayout = planDenseNetworkLayout(id, featureCount, layers);
   const frequencyValueCount = 2 * frequencyCount;
   const storedParameterCount = denseLayout.parameterCount + frequencyValueCount;
@@ -130,9 +160,19 @@ export function planRasterNeuralField(id: string, model: GPURasterNeuralFieldMod
   const snapshot: GPURasterNeuralFieldModel = Object.freeze({
     bandCount,
     hiddenWidths: Object.freeze(layers.slice(0, -1).map(layer => layer.width)),
-    encoding: Object.freeze(kind === 'fourier' ? {kind, frequencyCount} : {kind: 'siren'})
+    encoding: Object.freeze(kind === 'fourier' ? {kind, frequencyCount} : {kind: 'siren'}),
+    ...(declaredFrame === undefined ? {} : {coordinateFrame})
   });
-  return Object.freeze({layout, denseLayout, layers, bandCount, frequencyCount, model: snapshot});
+  return Object.freeze({
+    layout,
+    denseLayout,
+    layers,
+    bandCount,
+    frequencyCount,
+    coordinateFrame,
+    coordinateWidth,
+    model: snapshot
+  });
 }
 
 export type GPURasterNeuralFieldInitialization = Readonly<{
@@ -154,7 +194,7 @@ export function initializeGPURasterNeuralField(
   minibatchParameters: Uint32Array;
 } {
   const id = RASTER_NEURAL_FIELD_ID;
-  const {denseLayout, frequencyCount} = planRasterNeuralField(id, model);
+  const {denseLayout, frequencyCount} = planRasterNeuralField(id, model, true);
   const {seed = [0, 0], frequencyScale, sineFrequency} = settings;
   validateCapacity(id, 'seed[0]', seed[0], 0, 0xffffffff);
   validateCapacity(id, 'seed[1]', seed[1], 0, 0xffffffff);
@@ -343,4 +383,85 @@ export function getGPURasterNeuralFieldGridParameterValues(
     'grid parameters must be finite in float32'
   );
   return values.map(value => value + 0);
+}
+
+/**
+ * Packs the six affine coefficients for WGS84 longitude and latitude in degrees at cell centers.
+ * Use the grid being evaluated in either mode. Weights in this frame share fixed global axes.
+ */
+export function getGPURasterNeuralFieldSphereGridParameterValues(
+  grid: GPURasterMetadata
+): Float32Array {
+  const id = RASTER_NEURAL_FIELD_ID;
+  validateRequirement(id, Array.isArray(grid?.affine), 'grid.affine must contain six finite values');
+  validateNeuralFieldGrid(id, grid);
+  return packNeuralFieldSphereGrid(id, grid);
+}
+
+/** Validate the declared spherical grid and pack its affine with one float32 rounding per word. */
+export function packNeuralFieldSphereGrid(id: string, grid: GPURasterMetadata): Float32Array {
+  const reference = grid.coordinateReferenceSystem;
+  const declaredAuthority = reference?.authority;
+  const authority =
+    typeof declaredAuthority === 'string' ? declaredAuthority.trim().toUpperCase() : undefined;
+  validateRequirement(
+    id,
+    reference === undefined || authority === 'EPSG:4326' || authority === 'OGC:CRS84',
+    'grid.coordinateReferenceSystem.authority must be EPSG:4326 or OGC:CRS84 when supplied'
+  );
+  const [
+    columnLongitude,
+    rowLongitude,
+    originLongitude,
+    columnLatitude,
+    rowLatitude,
+    originLatitude
+  ] = getAffineIntegers(grid.affine);
+  const center = grid.pixelInterpretation === 'area' ? 1n : 0n;
+  // Keep twice each offset in the same dyadic units as the input to preserve half pixels.
+  const degree = 1n << 1075n;
+  const halfTurn = 180n * degree;
+  const fullTurn = 2n * halfTurn;
+  const firstLongitude = 2n * originLongitude + center * (columnLongitude + rowLongitude);
+  const wrappedLongitude =
+    ((((firstLongitude + halfTurn) % fullTurn) + fullTurn) % fullTurn) - halfTurn;
+  const firstLatitude = 2n * originLatitude + center * (columnLatitude + rowLatitude);
+  const lastColumn = 2n * BigInt(grid.width - 1);
+  const lastRow = 2n * BigInt(grid.height - 1);
+  // Coefficients supplied as float64 may put an intended endpoint a few ulps past the bound.
+  const endpointRoundingTolerance = degree >> 40n;
+  for (const [name, first, column, row, bound] of [
+    ['longitude', wrappedLongitude, columnLongitude, rowLongitude, NEURAL_FIELD_MAXIMUM_LONGITUDE],
+    ['latitude', firstLatitude, columnLatitude, rowLatitude, 90]
+  ] as const) {
+    // An affine attains its extrema over the center rectangle at the four corners.
+    const columnDelta = lastColumn * column;
+    const rowDelta = lastRow * row;
+    const limit = BigInt(bound) * degree + endpointRoundingTolerance;
+    const wrapping = name === 'longitude' ? ' after wrapping the first center' : '';
+    validateRequirement(
+      id,
+      [first, first + columnDelta, first + rowDelta, first + columnDelta + rowDelta].every(
+        value => value >= -limit && value <= limit
+      ),
+      `grid.affine cell-center ${name} must be in [-${bound}, ${bound}] degrees${wrapping}`
+    );
+  }
+  const values = Float32Array.from(
+    [
+      2n * columnLongitude,
+      2n * rowLongitude,
+      wrappedLongitude,
+      2n * columnLatitude,
+      2n * rowLatitude,
+      firstLatitude
+    ],
+    value => divideAffineIntegers(value, degree, 24, -149) + 0
+  );
+  validateRequirement(
+    id,
+    values.every(Number.isFinite),
+    'grid.affine spherical parameters must be finite in float32'
+  );
+  return values;
 }

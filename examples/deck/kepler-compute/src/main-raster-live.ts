@@ -10,6 +10,7 @@ import {executeTerrainResidentPublication} from './terrain-resident-publication'
 import {store} from './app-store';
 import {getActiveRuntime} from './native-config';
 import {publishSource, attachPublishedDataset} from './publication';
+import {statusListeners} from './app-services';
 
 export const rasterLiveHost = createRasterLiveHost({
   getLayers: () =>
@@ -18,6 +19,14 @@ export const rasterLiveHost = createRasterLiveHost({
       type: string;
     }[],
   getDevice: () => appState.runtime?.device,
+  subscribeTerrainInputs: listener => {
+    const unsubscribe = store.subscribe(listener);
+    statusListeners.add(listener);
+    return () => {
+      unsubscribe();
+      statusListeners.delete(listener);
+    };
+  },
   listFlowGrids: () =>
     Object.entries(flowFieldBindings.getStats())
       .filter(([, stats]) => stats.mode === 'UV' || stats.mode === 'SPEED_DIR')
@@ -48,6 +57,7 @@ export const rasterLiveHost = createRasterLiveHost({
     return analysis
       ? {
           isAvailable: () => analysis.hasInterpolationGrid(),
+          getRevision: () => `${appState.deviceGeneration}:${analysis.tooltipResultRevision}`,
           read: async () => {
             const grid = await analysis.readInterpolationGrid();
             return {...grid, id: `${grid.sourceId}-${grid.operation}`};
@@ -75,7 +85,7 @@ export const rasterLiveHost = createRasterLiveHost({
       azimuthDegrees: options.azimuthDegrees,
       altitudeDegrees: options.altitudeDegrees,
       resultId: `terrain-${options.operation}-${Date.now().toString(36)}`,
-      isCurrent: () => appState.runtime === owner
+      isCurrent: () => appState.runtime === owner && (options.isCurrent?.() ?? true)
     });
     try {
       await attachPublishedDataset(
@@ -89,7 +99,7 @@ export const rasterLiveHost = createRasterLiveHost({
         undefined,
         undefined,
         undefined,
-        () => appState.runtime === owner && result.isCurrent()
+        () => appState.runtime === owner && result.isCurrent() && (options.isCurrent?.() ?? true)
       );
       result.transfer();
     } catch (error) {

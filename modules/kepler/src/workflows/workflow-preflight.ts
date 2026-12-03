@@ -8,12 +8,20 @@ import type {KeplerDatasetProfile} from '../profile/dataset-profile-types';
 import {
   getWorkflowAnalysisProfiles,
   getWorkflowTopologicalOrder,
+  planWorkflow,
   resolveWorkflowParameters
 } from './workflow-plan';
+import {
+  planWorkflowResidentSurfaces,
+  RESIDENT_SURFACE_BYTES_PER_CELL,
+  RESIDENT_SURFACE_INPUT,
+  RESIDENT_SURFACE_OUTPUT
+} from './workflow-resident-surface';
 import type {
   WorkflowDocument,
   WorkflowHost,
   WorkflowOperationRegistry,
+  WorkflowPlan,
   WorkflowRunnerState
 } from './workflow-types';
 
@@ -45,13 +53,15 @@ export type WorkflowMaterializationBoundary = {
   consumer: string;
   input: string;
   materialization: 'cpu-table' | 'cpu-raster';
+  /** A cold-run candidate. The actual execution selection, cache and device determine residency. */
+  residentCandidate?: {bytesPerCell: number};
   reason: string;
 };
 
 export type WorkflowPreflight = {
   steps: WorkflowStepEstimate[];
   boundaries: WorkflowMaterializationBoundary[];
-  /** Sequential runner releases each GPU session before the next step: max, not sum. */
+  /** Sequential GPU scratch peak. Excludes retained handoff buffers as well as other I/O. */
   peakScratchBytes: number | null;
   commandNodeCount: number | null;
   knownPeakScratchBytes: number;
@@ -111,7 +121,7 @@ function getProfileShape(
 }
 
 /**
- * Cold-run estimate of the current CPU-materialised plan, independent of cache hits. Unknown
+ * Cold-run estimate of the workflow, independent of cache hits. Unknown
  * operations and missing metadata stay unknown. This is not a memory reservation or a total
  * device-memory estimate. Source shapes must describe the document/revision being planned.
  * Optional source profiling reuses the shared AX profile cache; the first bounded embedded
@@ -125,9 +135,19 @@ export function estimateWorkflowPreflight(
     state?: WorkflowRunnerState | null;
     profileSources?: boolean;
     host?: WorkflowHost;
+    /** Include resident handoff candidates. Defaults to true. */
+    residentHandoff?: boolean;
   } = {}
 ): WorkflowPreflight {
   const {order, cyclic} = getWorkflowTopologicalOrder(document);
+  let coldPlan: WorkflowPlan | undefined;
+  const residentPairs =
+    options.residentHandoff === false
+      ? undefined
+      : planWorkflowResidentSurfaces(document, order, registry, stepId => {
+          coldPlan ??= planWorkflow(document, {registry, host: options.host});
+          return coldPlan.steps[stepId].status === 'ready';
+        });
   const definitions = new Map(document.steps.map(step => [step.id, step]));
   const estimates = new Map<string, WorkflowStepEstimate>();
   const boundaries: WorkflowMaterializationBoundary[] = [];
@@ -146,6 +166,10 @@ export function estimateWorkflowPreflight(
     estimates.set(stepId, estimate);
     for (const [input, connection] of Object.entries(step.inputs)) {
       const producer = definitions.get(connection.stepId);
+      const resident =
+        residentPairs?.get(connection.stepId) === stepId &&
+        input === RESIDENT_SURFACE_INPUT &&
+        connection.output === RESIDENT_SURFACE_OUTPUT;
       const raster =
         producer &&
         registry
@@ -157,9 +181,12 @@ export function estimateWorkflowPreflight(
         consumer: stepId,
         input,
         materialization: raster ? 'cpu-raster' : 'cpu-table',
-        reason: raster
-          ? 'The runner hands off a decoded CPU raster band and grid; GPU steps upload again.'
-          : 'The runner hands off a CPU table; GPU results are read back and later GPU steps upload again.'
+        ...(resident ? {residentCandidate: {bytesPerCell: RESIDENT_SURFACE_BYTES_PER_CELL}} : {}),
+        reason: resident
+          ? 'Eligible adjacent surface preparation steps can share packed GPU values and validity. The decoded CPU raster remains available for results and caching.'
+          : raster
+            ? 'The runner hands off a decoded CPU raster band and grid; GPU steps upload again.'
+            : 'The runner hands off a CPU table; GPU results are read back and later GPU steps upload again.'
       });
     }
     if (step.disabled) {

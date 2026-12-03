@@ -16,7 +16,15 @@ import {
 import type {WorkflowStep} from './workflows';
 import {WORKFLOWS} from './workflows';
 
-function StepPicture({pictures, title}: {pictures: WorkflowPicture[]; title: string}) {
+function StepPicture({
+  pictures,
+  title,
+  captureSource
+}: {
+  pictures: WorkflowPicture[];
+  title: string;
+  captureSource: string;
+}) {
   return (
     <div className="workflows-step__picture">
       {pictures.map(picture => (
@@ -29,7 +37,7 @@ function StepPicture({pictures, title}: {pictures: WorkflowPicture[]; title: str
           data-resource-ids={picture.sources.map(source => source.resourceId).join(' ')}
           width={640}
           height={360}
-          alt={`${title}: intermediate from one chained drainage run on Grand Canyon elevation`}
+          alt={`${title} from ${captureSource}`}
           loading="lazy"
           decoding="async"
         />
@@ -41,11 +49,13 @@ function StepPicture({pictures, title}: {pictures: WorkflowPicture[]; title: str
 function StepCard({
   step,
   number,
-  templateId
+  templateId,
+  captureSource
 }: {
   step: WorkflowStep;
   number: number;
   templateId: string;
+  captureSource: string;
 }) {
   const entry = step.entry ? getEntry(step.entry) : undefined;
   const kind = entry ? 'contributor' : 'adapter';
@@ -55,14 +65,22 @@ function StepCard({
     number - 1,
     step.entry
   );
+  const hasPicturePair =
+    pictures.length === 2 &&
+    pictures.some(picture => picture.theme === 'dark') &&
+    pictures.some(picture => picture.theme === 'light');
   return (
     <li
       className="workflows-step"
       data-kind={kind}
       data-optional={step.optional ? 'true' : undefined}
     >
-      {entry && pictures.length === 2 ? (
-        <StepPicture pictures={pictures} title={entry.title} />
+      {hasPicturePair ? (
+        <StepPicture
+          pictures={pictures}
+          title={entry?.title ?? step.label ?? 'Workflow step'}
+          captureSource={captureSource}
+        />
       ) : entry ? (
         <div className="workflows-step__picture" data-picture-source="operation-poster">
           <EntryPreview entry={entry} live={false} aspectRatio={16 / 9} />
@@ -101,16 +119,28 @@ export function ChainFigure({steps, label}: {steps: readonly WorkflowStep[]; lab
   const hasPictures = (manifest as WorkflowPictureManifest).runs.some(
     run => run.templateId === templateId
   );
+  const captureSource =
+    templateId === 'drainage-network'
+      ? 'one drainage run on a 96 × 60 Grand Canyon elevation grid'
+      : templateId === 'emerging-hot-spots'
+        ? 'one emerging hot spots run on a synthetic 5 × 5 lattice over six months'
+        : 'one chained workflow run';
   return (
     <>
       <p>
         {hasPictures
-          ? 'Step pictures show one separate drainage run on a 96 × 60 Grand Canyon elevation grid. The recipe metrics below describe the earlier recording.'
+          ? `Step pictures show ${captureSource}. The recipe metrics below describe the earlier recording.`
           : 'Step pictures show individual operation examples. Chain intermediate captures are pending (WEB-HIW-03).'}
       </p>
       <ol className="workflows-chain" aria-label={label}>
         {steps.map((step, index) => (
-          <StepCard key={step.source} step={step} number={index + 1} templateId={templateId} />
+          <StepCard
+            key={step.source}
+            step={step}
+            number={index + 1}
+            templateId={templateId}
+            captureSource={captureSource}
+          />
         ))}
       </ol>
     </>

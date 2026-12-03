@@ -395,6 +395,38 @@ it('preserves unsigned global IDs and counts the second round that observes the 
   }
 });
 
+it('replays identical budget status for a four-anchor chain spanning workgroups', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid = getSeamGrid(4, 256);
+  const tiles = Array.from({length: 4}, (_, column): SeamOracleTile => ({
+    pixelBounds: [column, 0, column + 1, 256],
+    labels: Array<number>(256).fill(7),
+    classes: Array<number>(256).fill(6)
+  }));
+  // From [0, 0, 1, 2] after round one, the snapshot in round two yields [0, 0, 0, 1].
+  // Round three shortens the remaining path. Round four certifies the fixed point.
+  for (const maximumIterations of [3, 4]) {
+    const fixture = createSeamGraph(device, grid, tiles, {connectivity: 4, maximumIterations});
+    try {
+      const converged = Number(maximumIterations === 4);
+      for (let replay = 0; replay < 3; replay++) {
+        const {result, status} = await fixture.submitAndRead();
+        expect(result.map(tile => tile.labels)).toEqual(tiles.map(() => Array<number>(256).fill(0)));
+        expect(status).toEqual({
+          iterationCount: maximumIterations,
+          converged,
+          iterationLimitReached: 1 - converged,
+          complete: converged,
+          inputIncomplete: 0
+        });
+      }
+    } finally {
+      fixture.destroy();
+    }
+  }
+});
+
 it('publishes connected minimum-labeled groups after a one-round exhaustion through a shared border cell', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

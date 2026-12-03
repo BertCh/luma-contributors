@@ -9,6 +9,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
 import {GPUParameterBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {makeTinyCLIPPromptAuditProps} from '../../analysis-core/kernel-audit/cases-expansion-recipes';
 import * as dataframe from '../../../src/dataframe-analysis/index';
 import * as network from '../../../src/gpu-network/index';
 import * as terrain from '../../../src/gpu-terrain/index';
@@ -145,6 +146,22 @@ type Fixture = ReturnType<typeof createFixture>;
 
 // Each invocation gets fresh views and a fresh caller graph. Calls are typed against the recipes.
 const declarations: Record<string, readonly ((fixture: Fixture) => void)[]> = {
+  '@luma-contributors/analysis/raster-analysis:addTinyCLIPPromptExtractionRecipe': [
+    ({graph, view}) => {
+      const polygonParameters = new GPUParameterBuffer(graph.device, {
+        id: 'tinyclip-conditional-polygon-parameters',
+        format: 'float32',
+        length: raster.GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH
+      });
+      try {
+        raster.addTinyCLIPPromptExtractionRecipe(
+          graph, makeTinyCLIPPromptAuditProps(view, polygonParameters, 0)
+        );
+      } finally {
+        polygonParameters.destroy();
+      }
+    }
+  ],
   [`${SPATIAL}:addHotSpotAnalysisRecipe`]: [
     ({graph, points, polygons, prepare, parameters, color, permutation}) =>
       spatial.addHotSpotAnalysisRecipe(graph, {

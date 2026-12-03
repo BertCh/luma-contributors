@@ -25,7 +25,7 @@ The longitude column below describes `longitudePolicy: 'family-default'`.
 | Point indexing family | Longitude convention | Precision at the trajectory handoff |
 | --- | --- | --- |
 | H3 | Periodic longitude reduction | Extended precision improves key agreement; boundary cases still require a tolerance policy |
-| S2 | Periodic direction on the sphere | float32; sampled mismatch series above |
+| S2 | Periodic direction on the sphere | Float32 by default, with the sampled mismatch series above. Double-single at levels 26–30 with a boundary guard. |
 | Quadbin | Clips to ±180°, both endpoints map to column zero | Deterministic integer-defined tiles of float32 positions |
 | Quadkey | Clips to ±180°, both endpoints map to column zero | Deterministic integer-defined tiles of float32 positions |
 | Geohash | Clips to ±180°, preserves the endpoint distinction | Bisection of float32 positions |
@@ -37,13 +37,13 @@ unwrapped trajectory consistently: geohash 190° and −170° at latitude 5° th
 Use the canonical `precision: 'double-single'` spelling where supported.
 
 
-Shared cell operators support S2 topology, compaction, grid paths, center covering and outlines.
-The separate S2 compatibility API retains its own status words and unit-sphere units
-(steradians and radians, little-endian keys only). Aggregation/rollup still support H3 and Quadbin.
+Shared cell operators support S2 topology, compaction, grid paths, center covering, outlines,
+aggregation, rollup and pyramids. The separate S2 compatibility API retains its own status words
+and unit-sphere units (steradians and radians, little-endian keys only).
 
-Use `GPUCellAggregationFamily` (`'quadbin' | 'h3'`) for aggregation, rollup and pyramid inputs,
-and `GPUCellTopologyFamily` (`'quadbin' | 'h3' | 's2'`) for topology, compaction, grid paths,
-covering and outlines. Both types are exported from `@luma-contributors/analysis/gpu-spatial-analysis`.
+Use `GPUCellAggregationFamily` (`'quadbin' | 'h3' | 's2'`) for aggregation, rollup and pyramid
+inputs, and `GPUCellTopologyFamily` (`'quadbin' | 'h3' | 's2'`) for topology, compaction, grid
+paths, covering and outlines. Both types are exported from `@luma-contributors/analysis/gpu-spatial-analysis`.
 `GPUCellIndexFamily` additionally includes `'quadkey'` and `'geohash'` for indexing.
 These capability types replace the two different types formerly named `GPUCellFamily`.
 
@@ -56,12 +56,12 @@ These capability types replace the two different types formerly named `GPUCellFa
 
 Topology children are additionally bounded by a 4096-cell output stride; disks and rings accept
 a radius at most 8. The expansion depth is `target resolution - input cell resolution`, bounded
-by `maximumDepth` (default 8) during uncompaction. S2 aggregation and non-center shared covering
-remain unsupported.
+by `maximumDepth` (default 8) during uncompaction. Shared S2 covering supports center containment
+through level 15, and S2 outlines require all input cells at the same level.
 
 | Operation | H3 | Quadbin | S2 | quadkey / geohash | A5 |
 | --- | --- | --- | --- | --- | --- |
-| Point to cell | `GPUPointToCell`; optional double-single arithmetic | `GPUPointToCell`, also inside `GPUCellAggregation` | `GPUPointToCell`, f32 only; see sampled precision below | `GPUPointToCell` | none |
+| Point to cell | `GPUPointToCell`; optional double-single arithmetic | `GPUPointToCell`, also inside `GPUCellAggregation` | `GPUPointToCell`, optional double-single at levels 26–30 with a boundary guard | `GPUPointToCell` | [`GPUA5PointToCell`](../geospatial.md#gpua5pointtocell) |
 | Cell to center / boundary | `GPUCellGeometry` (6 to 10 vertices) | `GPUCellGeometry` | `GPUCellGeometry` | `GPUCellGeometry` | `GPUCellGeometry` |
 | Parent | `GPUCellTopology` | `GPUCellTopology` | `GPUCellTopology`; `GPUS2CellHierarchy` compatibility | none | none |
 | Children | `GPUCellTopology`, any depth to stride 4096 | same | `GPUCellTopology`, any depth to stride 4096; compatibility `GPUS2CellHierarchy` also provides leaf ranges | none | none |
@@ -69,7 +69,7 @@ remain unsupported.
 | Grid distance / path | `GPUCellGridPath` | `GPUCellGridPath` | `GPUCellGridPath`, levels 0–30 | none | none |
 | Compact / uncompact | `GPUCellCompaction` | `GPUCellCompaction` | `GPUCellCompaction`, expansion depth ≤15 | none | none |
 | Polyfill / cover | `GPUCellCover` (scales) | `GPUCellCover` (scales) | `GPUCellCover` (center, level ≤15); `GPUS2PolygonCovering` (one polygon; `refinement: 'level-synchronous'` is parallel), `GPUS2CapCovering` (level at most 8, or 15 with `refinement: 'level-synchronous'`) | none | none |
-| Aggregation, rollup, pyramid | `GPUCellAggregation` (pre-keyed only), rollup, pyramid | all, including points | none | none | none |
+| Aggregation, rollup, pyramid | `GPUCellAggregation` (pre-keyed only), rollup, pyramid | all, including points | `GPUCellAggregation` (pre-keyed only), rollup, pyramid (levels 0–30) | none | none |
 | Cell set outline | `GPUCellSetOutline` | `GPUCellSetOutline` | `GPUCellSetOutline` | none | none |
 | Cell area, perimeter | `GPUCellMeasures`, metres or km | `GPUCellMeasures`, metres or km | `GPUCellMeasures`, metres or km; `GPUS2CellMeasures` for unit-sphere compatibility | none | none |
 | Edge / vertex identities | `GPUH3CellIdentities` | not applicable | none | not applicable | not applicable |
@@ -97,7 +97,7 @@ bound is not a device timing guarantee.
 scratchTileSize. Aggregate padded tile rows are at most 4,294,967,295; packed global aggregate
 outputs remain device-binding bounded.
 
-**`GPUCellAggregation`** — Counts and sums rows per Quadbin or H3 cell into a sorted, capacity-bounded cell table.
+**`GPUCellAggregation`** — Counts and sums rows per Quadbin, H3 or S2 cell into a sorted, capacity-bounded cell table.
 
 ::lens{scenario=gpu-spatial-analysis.cell-aggregation rung=result caption="Blue: Quadbin zoom-18 cells shaded by place count · grey: 1,275 Wicker Park places"}
 
@@ -113,17 +113,16 @@ outputs remain device-binding bounded.
 
 ::lens{scenario=gpu-spatial-analysis.cell-level-selection rung=result caption="Blue: the selected zoom-17 level, shaded by place count · grey: places"}
 
-Aggregates rows into discrete global grid cells (Quadbin or H3) and builds a zoom pyramid of
-cell tables. 64-bit cell keys are stored as two `uint32` words in little-endian `(low, high)`
-order, which is the layout of Arrow `Uint64` columns and of `GPUH3CellProjection` input. An H3
-table therefore feeds the projection directly.
+Aggregates rows into Quadbin, H3 or S2 cells and builds a zoom pyramid of cell tables. The tables
+store 64-bit keys as two `uint32` words in little-endian `(low, high)` order, which is the layout
+of Arrow `Uint64` columns and of `GPUH3CellProjection` input. An H3 table feeds the projection directly.
 
-- **Inputs.** `positions` (lng/lat degrees, Quadbin only) are keyed in WGSL. `cells` are
-  pre-keyed rows, for example CARTO Quadbin or H3 columns, as `uint32x2` (`wordOrder:
-  'high-low'` is also accepted). Pre-keyed rows finer than `resolution` are truncated to it.
-  Invalid rows, and rows coarser than `resolution`, are skipped. H3 validity comes from
-  gpu-dggs `dggs_h3_is_valid_cell_id`. Optional `values` and a `mask` can change every frame.
-  Rows with a NaN coordinate or a non-finite value are skipped.
+- **Inputs.** `positions` (lng/lat degrees, Quadbin only) are keyed in WGSL. `cells` takes pre-keyed
+  Quadbin, H3 or S2 rows as `uint32x2`. The default word order is little-endian. Use `wordOrder:
+  'high-low'` for high-word-first inputs. Rows already at `resolution` retain their keys and finer
+  rows contribute to their ancestors. Invalid or coarser keys, rows with a NaN coordinate and rows
+  with a non-finite value are skipped. H3 validity comes from gpu-dggs `dggs_h3_is_valid_cell_id`.
+  Optional `values` and `mask` can change each frame.
 - **Coordinate space.** `spatialContext` is checked at construction and exposed as a resolved
   field. `positions` are longitude/latitude degrees (default `{coordinateSpace:
   'longitude-latitude', metric: 'none'}`); a planar context throws, because Quadbin keying is
@@ -136,7 +135,9 @@ table therefore feeds the projection directly.
   and NaN extremes. Columns: `rowCount`, `fixedPointSum` (signed 64-bit words of
   `roundHalfEven(fround(value * sumScale))`, default scale 65536), `sum` (f32
   `fixedPointSum / sumScale`), `minimum` and `maximum`. On overflow the table keeps the smallest keys
-  and sets `status.overflow`. That flag describes only this destination. Optional
+  and sets `status.overflow`. That flag describes only this destination. Supply
+  `status.count` and `status.overflow` on every table. Each supplied status view
+  must hold exactly one packed `uint32` row. Optional
   `status.candidateOverflow` reports source-table loss and is cleared to zero by raw aggregation.
   Rollup destinations and every coarser pyramid level must provide that scalar; a missing scalar
   is rejected at construction. Forward the whole status when reusing a table as input.
@@ -246,7 +247,7 @@ export function declareCellPyramid(device: Device) {
   latitude row is a fixed-point Mercator (`ln(cos t) - ln(sin t)`, Q0.32 polynomials, exact long
   division), so every adapter and the CPU reference agree bit for bit. f32 polynomials would not
   agree, because WebGPU compilers may fuse `a * b + c` (Metal does). Sorting uses one stable
-  `GPUSort` when the key path fits 31 bits (Quadbin ≤ 15, H3 ≤ 8) and two otherwise. Rows
+  `GPUSort` when the key path fits 31 bits (Quadbin ≤ 15, H3 ≤ 8, S2 ≤ 14) and two otherwise. Rows
   accumulate with u32 atomics only: counts, 64-bit sums as two words with a carry, and extremes
   as order-preserving keys.
 - **Accuracy.** Compared with the f64 quadbin-py formula, the fixed-point row differs for 0% of
@@ -254,6 +255,29 @@ export function declareCellPyramid(device: Device) {
   26. It is never off by more than 1 row up to resolution 22, 2 rows at 24 and 5 rows at 26
   (f32 latitudes are not that precise). The column always matches.
 - Aligned chunked inputs use fixed tile scratch; packed aggregate outputs remain device-bound. Forward keying of points is Quadbin only.
+
+#### S2 aggregation and rollup
+
+Set `family: 's2'` and pass packed or chunked S2 CellIds at levels 0–30. Chunk boundaries in
+`values` and `mask` must match `cells`. S2 keys default to `{coordinateSpace: 'discrete-grid',
+gridFamily: 's2', metric: 'none'}`. For longitude/latitude rows, pass `GPUPointToCell`'s S2
+output as `cells`. The [S2 hierarchy](https://s2geometry.io/devguide/s2cell_hierarchy) defines
+the face and Hilbert prefix used to form each exact parent ID.
+
+Rollup reads the `source.status.count` live rows. Supply canonical little-endian keys at
+`sourceResolution` in ascending unsigned order and choose `0 ≤ resolution ≤ sourceResolution ≤ 30`.
+Every output table uses that same word order and unsigned ordering. Table status views hold one
+packed `uint32` each. Supply `count` and `overflow` for every table and `candidateOverflow` for
+rollup destinations. Rollup rejects `source.status.complete` at construction. Use `overflow` and
+`candidateOverflow` to carry source loss. After source loss, `requiredCount` is a lower bound.
+
+Pass a strictly decreasing list such as `resolutions: [30, 15, 0]` to `GPUCellPyramid` and
+supply one output table per level. A row coarser than the finest requested level is skipped at
+the first stage and never contributes to later levels. The S2 level range admits at most 31
+tables, subject to the device's binding limits and the 32,768-command whole-pyramid estimate.
+Rollup counts and fixed-point sums match direct aggregation when all contributions are retained
+and no intermediate published sum saturates. Request `sumOverflow` on a level to receive its
+saturation flag, including saturation inherited from finer levels.
 
 #### How it computes
 
@@ -388,6 +412,51 @@ export function addOperatorsCellsExample2(graph: GPUCommandGraph, inputs: {
     | S2 | 0 observed through 10, 1e-4 at 11, 5e-4 at 12, .0026 at 15, .066 at 20, .26 at 22, .78 at 24; nearly all at 26–30 |
 
   - Geometry matches h3-js / oracles within about 3e-5 degrees.
+
+#### Fine-resolution S2 point indexing
+
+Use `family: 's2'`, `precision: 'double-single'` and a `resolution` from 26 through 30 to select
+the S2 face and cell with double-single intermediates. Float32 remains the default for levels
+0–30. Positions are still `float32x2` longitude/latitude pairs in degrees, so input packing
+sets a limit on coordinate precision. For chunked input, align the mask, cells and optional
+validity with the position chunks.
+
+```ts
+import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUPointToCell} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+export function addFineS2PointIndex(
+  graph: GPUCommandGraph,
+  positions: GraphDataView<'float32x2'>,
+  cells: GraphDataView<'uint32x2'>,
+  validity: GraphDataView<'uint32'>,
+  unresolvedCount: GraphDataView<'uint32'>
+) {
+  graph.add(new GPUPointToCell({
+    family: 's2',
+    resolution: 30,
+    precision: 'double-single',
+    positions,
+    output: {cells, validity, status: {unresolvedCount}}
+  }));
+}
+```
+
+The route writes little-endian `uint32x2` S2CellIds. It withholds a key when the gap between the
+two largest absolute unit-vector components, or the distance from either normalized `st`
+coordinate to the nearest cell edge, rounds to a float32 value at most `2^-38`. Both forms
+compute the edge distance relative to `1/2` to retain small offsets. The guard covers exact face
+seams, projected grid lines and clamped poles. Withheld rows get the zero key and zero validity.
+
+The optional `output.status.unresolvedCount` is a single packed caller-owned `uint32` row. Each
+submission overwrites it with the number of finite, unmasked rows withheld across all chunks.
+Requesting the count uses one graph-owned flag word per position and a sum reduction. Its command
+estimate uses the reduction depth of each nonempty chunk and the depth of the partial-count merge.
+The count may occupy a disjoint range of the key buffer because the writes use separate dispatches.
+
+The CPU twin computes the boundary distances in binary64. The GPU uses double-single
+intermediates. Both compare float32-rounded distances, and their intermediate values can differ
+close to a rounding cutoff.
 
 #### How it computes
 
@@ -881,7 +950,9 @@ Chains directed boundary segments into closed rings on the GPU, the ring-assembl
 `cellsToMultiPolygon`. It consumes `GPUCellSetOutline` output, or any `float32x4` segment list whose
 vertices meet within a tolerance.
 
-`spatialContext` replaces the former `geographic` flag. It defaults to native planar coordinates (**behavior change:** `geographic` defaulted to true). A `longitude-latitude` context with metric `'none'` scales x differences by `cos(latitude)` (clamped at 0.01) when comparing turns at shared vertices; great-circle and other metrics are rejected because ring assembly measures nothing, and `vertexTolerance` stays in position units. Hole detection uses the exact orientation of the turn at each ring's lowest vertex (smallest y, then x; the f32 area sign only when that turn is zero), so a sliver ring whose f32 shoelace sum cancels is still classified correctly.
+`spatialContext` replaces the former `geographic` flag. It defaults to native planar coordinates (**behavior change:** `geographic` defaulted to true). A `longitude-latitude` context with metric `'none'` scales x differences by `cos(latitude)` (clamped at 0.01) when comparing turns at shared vertices; great-circle and other metrics are rejected because ring assembly measures nothing, and `vertexTolerance` stays in position units. For ordinary rings, hole detection uses the exact orientation of the turn at the lowest
+vertex (smallest y, then x), falling back to the float32 area sign when that turn is zero. This
+keeps the orientation of a sliver ring whose float32 shoelace sum cancels.
 
 The resolved `spatialContext` describes both input and output. For longitude/latitude it preserves
 the input `edgeModel`, including omission; both `'linear'` and `'great-circle'` edges are accepted
@@ -944,18 +1015,11 @@ export function addOperatorsCellsExample10(graph: GPUCommandGraph, inputs: {
   segment and follows its direction (or is reversed by `normalizeWinding`). Offsets past `status.count` repeat the
   final offset.
 - **Matching.** Each segment end is matched to segments that start within `vertexTolerance` in the same
-  group, through a sort of quantized vertex hashes and a 3 x 3 neighborhood lookup. Quadbin vertices are
-  bit-exact; H3 vertices of neighboring cells agree within f32 round-off (below 5e-5 degrees). Pick a
-  tolerance of at least four times the f32 spacing of the coordinates and well below the shortest segment.
-  Without `vertexTolerance` the tolerance is four f32 ulps of the frame extent (`extent * 2^-21`, measured
-  on the GPU), so only separately rounded copies of one vertex match (**behavior change:** the default was
-  an absolute 5e-5). `GPUCellSetOutline` keeps 5e-5 degrees as its own preset
-  (`GPU_CELL_SET_OUTLINE_VERTEX_TOLERANCE`), valid up to H3 resolution 12 and Quadbin zoom 22; pass about
-  a quarter of the shortest edge for finer cells. Vertices are hashed relative to the first segment's start vertex into unsigned cells of size
-  `max(vertexTolerance, extent * 2^-22)` (with a small slack), where `extent` is the largest coordinate
-  offset from that origin, measured on the GPU. Projected coordinates (UTM, Web Mercator) therefore never
-  collide at any tolerance, and candidates are still compared by their true distance against
-  `vertexTolerance`. `status.overflow` is also set when a valid segment has a non-finite coordinate.
+  group. Quadbin vertices are bit-exact. H3 vertices of neighboring cells agree within float32 round-off
+  (below 5e-5 degrees). Pick a tolerance of at least four times the float32 spacing of the coordinates
+  and well below the shortest segment. `GPUCellSetOutline` keeps 5e-5 degrees as its own preset
+  (`GPU_CELL_SET_OUTLINE_VERTEX_TOLERANCE`), valid up to H3 resolution 12 and Quadbin zoom 22. Pass about
+  a quarter of the shortest edge for finer cells.
 - **Shells and holes.** The signed area (shoelace, relative to the first vertex) is compared with
   `interiorSide`: with `'left'` shells are counter-clockwise. `ringIsHole` flags holes. `ringShells`
   assigns every hole to its innermost enclosing shell (same group), a
@@ -988,9 +1052,8 @@ export function addOperatorsCellsExample10(graph: GPUCommandGraph, inputs: {
   from the float32 differences, which round when the two ends of a segment differ in magnitude; with
   edges about 1e-7 radians apart at a matched vertex that lost rings. Longitude/latitude input is ordered
   by the same exact tests: its turns are measured with longitude differences scaled by the cosine of the
-  latitude, a positive scale of one axis, which changes no orientation sign and so no order. It used a
-  float32 turn key before, which sent near-parallel candidates to the lowest index. Only non-finite
-  coordinates still fall back to that key. A candidate that exactly reverses the incoming segment (and is
+  latitude, a positive scale of one axis, which changes no orientation sign and so no order. An ordinary
+  finite comparison uses the float32 pseudo-angle key when the exact predicate cannot certify a sign. A candidate that exactly reverses the incoming segment (and is
   not removed as its paired or cancelled twin) is the tightest turn for either `interiorSide`, so a scene
   and its mirror image with the interior on the other side give the same rings; until 2026-11-11 it was
   the first choice for `'left'` and the last for `'right'`, and a square with a zero-width spike came back
@@ -1019,7 +1082,33 @@ export function addOperatorsCellsExample10(graph: GPUCommandGraph, inputs: {
 - Deterministic (integer atomics only). The cost is two pointer-jumping phases of `ceil(log2(rows))`
   dispatches each (plus the second tracing pass), a sort and scans. Rings that cross the antimeridian keep
   the input longitudes; use `GPULonLatPolygonPreparation` for global or antimeridian-crossing rings.
-  Turn comparison uses a monotone pseudo angle, not `atan2`. Ring areas are f32.
+
+#### Extreme finite coordinates
+
+The default `vertexTolerance` is `extent * 2^-21`, where `extent` is the largest
+axis difference from the start of the first live segment with two finite
+endpoints to any endpoint of a finite live segment. When subtraction could
+overflow float32, assembly measures the difference in quarter units and restores
+the scale when deriving the tolerance. An explicit tolerance keeps matching in
+ordinary groups independent of distant groups. Matching and turn comparisons
+use exact significands for extreme and subnormal coordinates. Segments with a
+non-finite endpoint are excluded from successor matching and reverse
+cancellation and set `status.overflow`.
+
+A ring with any coordinate of magnitude at least `2^46` or with a subnormal
+coordinate uses an exact shoelace sum for orientation and area. Written vertices
+retain their input float32 bits. The area is rounded to float32, with a signed
+minimum normal value for nonzero magnitudes below the normal range. An area
+outside the finite float32 range is clamped to the signed largest finite value
+and sets `status.overflow = 1`, even when `ringAreas` is omitted. The closed ring
+and its offsets remain available within the output capacities.
+
+Wide shell containment uses the symbolic side of the midpoint of the hole's
+first edge, including when a subnormal vertex lies away from the ring's bounds.
+Strictly nested boxes select the inner containing shell. For equal or non-nested
+boxes, the smallest published area magnitude wins, with the lowest ring index
+breaking ties. Rounded or saturated magnitudes can tie even when the exact
+areas differ.
 
 #### How it computes
 
@@ -1236,9 +1325,11 @@ Inspect `feasible`, `constraints`, `bindingRequirements` (bytes and scope), and
 tiled routes require **256 lanes** within both `maxComputeInvocationsPerWorkgroup` and
 `maxComputeWorkgroupSizeX`; storage binding limits also apply (the table stage needs seven,
 and finishing all three float columns together needs eight). `GPUCellPyramid.limits` exposes
-the numeric contracts. The input domain maximum is **2,147,483,648 rows** across all chunks;
-the power-of-two scratch tile maximum is **1,073,741,824 rows per tile**; the finest aggregation
-stage budget is **32,768 command nodes**, not a whole-pyramid dispatch count.
+the numeric contracts. The input domain maximum is **2,147,483,648 rows** across all chunks,
+and the power-of-two scratch tile maximum is **1,073,741,824 rows per tile**. The **32,768-command**
+budget applies to the conservative whole-pyramid estimate, which includes aggregation, every
+rollup, and the parameter upload and dispatch for optional level-count packing. Inspect
+`commands.totalUpperBound` in the execution plan before allocating the tables.
 
 Without an explicit tile width, automatic scratch is packed at
 `rowCount * 4 <= min(maxStorageBufferBindingSize, maxBufferSize)` and tiled above it;
@@ -1308,6 +1399,10 @@ Outer-joins two sorted cell tables into one union table of before, after, delta,
 
 It compares tables keyed by cell, so it takes no `spatialContext`.
 
+Both inputs reject a supplied `status.complete` view at construction. Report input loss with
+`status.overflow` and `status.candidateOverflow`. The comparison combines both inputs' loss flags
+in its output `status.candidateOverflow`.
+
 ```ts
 import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {GPUCellTableCompare} from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -1374,6 +1469,12 @@ The merge is a binary-search merge path with an exclusive scan of matched rows, 
 `GPUPointToCellOperation` / `CPUPointToCellOperation` take logical names for longitude/latitude
 `float32x2` positions and an optional uint32 mask, plus `rowCount` and the contributor's family/
 resolution settings. They publish uint32x2 `cells` and optional uint32 `validity`, one per row.
+
+For S2 levels 26–30 with `precision: 'double-single'`, either operation can publish
+`output.status.unresolvedCount` as a named one-row `uint32` value. A requested count is zero on
+empty input. The array helper `computePointToCellOnCPU` returns a numeric
+`status.unresolvedCount` when that S2 precision option is selected.
+
 `GPUCellMeasuresOperation` / `CPUCellMeasuresOperation` take a logical uint32x2 `cells` column
 and `rowCount`, with the same family, word order, precision and unit settings. Select `areas`,
 `perimeters`, `edgeLengths`, `edgeCounts` and `pentagons` by output name; there is no separate

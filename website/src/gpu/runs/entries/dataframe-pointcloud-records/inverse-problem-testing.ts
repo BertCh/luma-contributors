@@ -5,7 +5,7 @@ import {GPUFittingGradientSums} from '@luma-contributors/analysis/analysis-core'
 import {FiniteDifferenceGradientCheck} from '@luma-contributors/analysis/testing/inverse-problem';
 import {defineOperationRun} from '../../define-run';
 import {bindAxes} from '../../interaction';
-import {createChartAxes, getChartRectangle} from '../../text';
+import {createChartAxes, getChartRectangle} from '../../text/index';
 import {parameters} from './inverse-problem-testing.parameters';
 
 const PARAMETER_VECTOR = [1.25, -0.5] as const;
@@ -15,7 +15,8 @@ const REMAINDER_RANGE = [-4.5, 0.75] as const;
 
 export default defineOperationRun({
   parameters,
-  caption: 'For this synthetic least-squares model, a correct GPU gradient gives Taylor order two.',
+  caption:
+    'For this synthetic least-squares model, a correct GPU gradient gives a Taylor remainder proportional to the squared step size on the log-log plot.',
   createInputs() {
     const [first, second] = PARAMETER_VECTOR;
     const firstResidual = 2 * first - second + 1.25;
@@ -76,8 +77,18 @@ export default defineOperationRun({
   draw: ({extra, world}) => {
     const {grid, ...labels} = createChartAxes({
       rectangle: getChartRectangle(world, PLOT),
-      x: {range: STEP_RANGE, ticks: [-2, -1, 0], title: 'log10 step size'},
-      y: {range: REMAINDER_RANGE, ticks: [-4, -2, 0], title: 'log10 Taylor remainder'}
+      x: {
+        range: [10 ** STEP_RANGE[0], 10 ** STEP_RANGE[1]],
+        scale: 'log10',
+        ticks: [0.01, 0.1, 1],
+        title: 'Step size (log)'
+      },
+      y: {
+        range: [10 ** REMAINDER_RANGE[0], 10 ** REMAINDER_RANGE[1]],
+        scale: 'log10',
+        ticks: [0.0001, 0.01, 1],
+        title: 'Remainder (log)'
+      }
     });
     return [
       {layer: 'text', context: true, ...grid},

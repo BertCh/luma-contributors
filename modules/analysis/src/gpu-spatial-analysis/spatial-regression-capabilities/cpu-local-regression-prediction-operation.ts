@@ -27,12 +27,23 @@ import {
   type GPUGeographicallyWeightedRegressionKernel
 } from '../spatial-regression/geographically-weighted-regression-parameters';
 import {GPU_LOCAL_REGRESSION_MAXIMUM_PREDICTOR_COUNT} from '../spatial-regression/gpu-generalized-geographically-weighted-regression';
+import {GPU_GTWR_MAXIMUM_PREDICTOR_COUNT} from '../spatial-regression/gpu-geographically-temporally-weighted-regression';
+import {
+  GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT,
+  GTWR_ADAPTIVE_BANDWIDTH_FACTOR
+} from '../spatial-regression/gtwr-bandwidth-search';
 import {validateGWRPositiveShaderFloat} from '../spatial-regression/gwr-scalability-utils';
 import {
   captureLocalPredictionOperation,
   GPULocalRegressionPredictionOperation,
   type LocalRegressionPredictionOperationProps
 } from './gpu-local-regression-prediction-operation';
+import {
+  captureGTWRPredictionOptions,
+  GTWR_PREDICTION_PARAMETER_LENGTH,
+  GTWR_PREDICTION_SPATIAL_SUPPORT,
+  type GTWRPredictionOptions
+} from './local-regression-prediction-parameters';
 
 export type CPULocalRegressionPredictionInput = {
   positions: Float32Array;
@@ -48,6 +59,14 @@ export type CPULocalRegressionPredictionInput = {
         selectedBandwidth: Float32Array;
         maximumNeighborCount?: number;
       }
+    | (GTWRPredictionOptions & {
+        kind: 'gtwr';
+        response: Float32Array;
+        mask?: Uint32Array;
+        times: Float32Array;
+        queryTimes: Float32Array;
+        parameters: Float32Array;
+      })
     | {
         kind: 'mgwr';
         kernel?: GPUGeographicallyWeightedRegressionKernel;
@@ -71,8 +90,12 @@ export type CPULocalRegressionPredictionResult = {
 
 /**
  * What differs from the GPU contributor:
- * - Distances, weights, and accumulators use float64. The GWR solve uses weighted QR; a
- *   poorly conditioned design refused by the float32 GPU pivot threshold can remain usable.
+ * - Distances, weights, and accumulators use float64. Relative GTWR weights can stay positive
+ *   after float32 underflows, and rounded distances can differ at support boundaries.
+ * - GTWR centers its predictors at the first maximum-weight row. Predictor differences below
+ *   the working precision of that subtraction can be lost in either form.
+ * - The GWR and GTWR solves use weighted QR. A poorly conditioned design refused by the
+ *   float32 GPU pivot threshold can remain usable.
  * - Dense dispatch row and pair caps are absent. Model predictor and adaptive-neighbor limits
  *   and the coordinate and cutoff ranges are shared. Status outputs use the same layouts.
  */
@@ -84,6 +107,8 @@ export function computeLocalRegressionPredictionOnCPU(
   const {model} = input;
   const {predictorCount, gaussianCutoff} = options;
   const isMultiscale = model.kind === 'mgwr';
+  const isSpatiotemporal = model.kind === 'gtwr';
+  if (isSpatiotemporal) captureGTWRPredictionOptions(id, model);
   const coefficientCount = predictorCount + 1;
   validateCapacity(
     id,
@@ -92,7 +117,9 @@ export function computeLocalRegressionPredictionOnCPU(
     1,
     isMultiscale
       ? GPU_LOCAL_REGRESSION_MAXIMUM_PREDICTOR_COUNT
-      : GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_PREDICTOR_COUNT
+      : isSpatiotemporal
+        ? GPU_GTWR_MAXIMUM_PREDICTOR_COUNT
+        : GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_PREDICTOR_COUNT
   );
   const trainingRowCount = input.positions.length / 2;
   const queryRowCount = input.queryPositions.length / 2;
@@ -100,18 +127,23 @@ export function computeLocalRegressionPredictionOnCPU(
   validateCapacity(id, 'queryPositions.length / 2', queryRowCount);
   validateViewLength(id, 'predictors', input.predictors, trainingRowCount * predictorCount);
   validateViewLength(id, 'queryPredictors', input.queryPredictors, queryRowCount * predictorCount);
-  const context = resolveGPUSpatialContext(id, options.spatialContext, {
-    ...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
-    measure: 'distance'
-  });
+  const context = resolveGPUSpatialContext(
+    id,
+    options.spatialContext,
+    isSpatiotemporal
+      ? GTWR_PREDICTION_SPATIAL_SUPPORT
+      : {...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT, measure: 'distance'}
+  );
   const radius = context.metric === 'great-circle' ? getGPUSphereRadius(context) : undefined;
   if (radius !== undefined)
     validateGWRPositiveShaderFloat(id, 'spatialContext.sphereRadius', radius);
   if (gaussianCutoff !== undefined)
     validateGWRPositiveShaderFloat(id, 'gaussianCutoff', gaussianCutoff);
-  const maximumNeighborCount = isMultiscale
-    ? 0
-    : (model.maximumNeighborCount ?? GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT);
+  const maximumNeighborCount = isSpatiotemporal
+    ? GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT
+    : isMultiscale
+      ? 0
+      : (model.maximumNeighborCount ?? GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT);
   if (isMultiscale) {
     validateRequirement(
       id,
@@ -134,19 +166,29 @@ export function computeLocalRegressionPredictionOnCPU(
       id,
       'model.parameters.length',
       model.parameters.length,
-      GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_PARAMETER_HEADER_LENGTH
+      isSpatiotemporal
+        ? GTWR_PREDICTION_PARAMETER_LENGTH
+        : GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_PARAMETER_HEADER_LENGTH
     );
-    validateCapacity(id, 'model.selectedBandwidth.length', model.selectedBandwidth.length, 2);
-    validateCapacity(
-      id,
-      'model.maximumNeighborCount',
-      maximumNeighborCount,
-      1,
-      GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT
-    );
+    if (isSpatiotemporal) {
+      validateViewLength(id, 'model.times', model.times, trainingRowCount);
+      validateViewLength(id, 'model.queryTimes', model.queryTimes, queryRowCount);
+    } else {
+      validateCapacity(id, 'model.selectedBandwidth.length', model.selectedBandwidth.length, 2);
+      validateCapacity(
+        id,
+        'model.maximumNeighborCount',
+        maximumNeighborCount,
+        1,
+        GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT
+      );
+    }
   }
-  const kernel = isMultiscale ? Number(model.kernel === 'bisquare') : model.parameters[0];
-  const mode = isMultiscale ? 0 : model.parameters[1];
+  const kernel = model.kind === 'gwr' ? model.parameters[0] : Number(model.kernel === 'bisquare');
+  const mode = model.kind === 'gwr'
+    ? model.parameters[1]
+    : Number(model.kind === 'gtwr' && model.adaptive === true);
+  const timeScale = isSpatiotemporal ? model.parameters[1] : 0;
   const result = {
     predictions: new Float32Array(queryRowCount).fill(NaN),
     validity: new Uint32Array(queryRowCount),
@@ -154,6 +196,8 @@ export function computeLocalRegressionPredictionOnCPU(
     iterationLimitReached: Uint32Array.of(Number(isMultiscale && model.codes.includes(3)))
   };
   if ((kernel !== 0 && kernel !== 1) || (mode !== 0 && mode !== 1)) return result;
+  if (!Number.isFinite(timeScale) || timeScale < 0) return result;
+  const timeMetricScale = Math.sqrt(timeScale);
   const positions = new Float64Array(input.positions.length + input.queryPositions.length);
   positions.set(input.positions);
   positions.set(input.queryPositions, input.positions.length);
@@ -169,7 +213,11 @@ export function computeLocalRegressionPredictionOnCPU(
         !finiteRow(model.partialResponses, row, coefficientCount)
       )
         return result;
-    } else if (!valid || !Number.isFinite(model.response[row])) {
+    } else if (
+      !valid ||
+      !Number.isFinite(model.response[row]) ||
+      (isSpatiotemporal && !Number.isFinite(model.times[row]))
+    ) {
       continue;
     }
     includedRows.push(row);
@@ -177,17 +225,26 @@ export function computeLocalRegressionPredictionOnCPU(
   if (!includedRows.length) return result;
   const bandwidths = isMultiscale
     ? Array.from(model.selectedBandwidths)
-    : [model.selectedBandwidth[1]];
+    : [isSpatiotemporal ? model.parameters[0] : model.selectedBandwidth[1]];
   if (bandwidths.some(value => !(value > 0) || !Number.isFinite(value))) return result;
   for (let query = 0; query < queryRowCount; query++) {
     if (
       !validPosition(positions, trainingRowCount + query, radius) ||
-      !finiteRow(input.queryPredictors, query, predictorCount)
+      !finiteRow(input.queryPredictors, query, predictorCount) ||
+      (isSpatiotemporal && !Number.isFinite(model.queryTimes[query]))
     )
       continue;
-    const distances = includedRows.map(row =>
-      getCPUTrajectoryDistance(positions, trainingRowCount + query, row, radius)
-    );
+    const distances = includedRows.map(row => {
+      const spatialDistance = getCPUTrajectoryDistance(
+        positions,
+        trainingRowCount + query,
+        row,
+        radius
+      );
+      return isSpatiotemporal
+        ? Math.hypot(spatialDistance, timeMetricScale * (model.queryTimes[query] - model.times[row]))
+        : spatialDistance;
+    });
     const minimum = distances.reduce((nearest, distance) => Math.min(nearest, distance), Infinity);
     const weight = (distance: number, bandwidth: number, nearestDistance = minimum) => {
       if (kernel === 1) return distance < bandwidth ? (1 - (distance / bandwidth) ** 2) ** 2 : 0;
@@ -226,24 +283,38 @@ export function computeLocalRegressionPredictionOnCPU(
     } else {
       let bandwidth = bandwidths[0];
       if (mode === 1) {
-        if (bandwidth < 2 || bandwidth > maximumNeighborCount) continue;
+        if (
+          bandwidth > maximumNeighborCount ||
+          (isSpatiotemporal ? bandwidth < 1 || !Number.isInteger(bandwidth) : bandwidth < 2)
+        )
+          continue;
         const sorted = distances.slice().sort((left, right) => left - right);
         bandwidth =
           sorted[Math.floor(bandwidth + 0.5) - 1] *
-          GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_ADAPTIVE_BANDWIDTH_FACTOR;
+          (isSpatiotemporal
+            ? GTWR_ADAPTIVE_BANDWIDTH_FACTOR
+            : GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_ADAPTIVE_BANDWIDTH_FACTOR);
         if (!(bandwidth > 0) || !Number.isFinite(bandwidth)) continue;
       }
       const neighborhood = includedRows
         .map((row, index) => ({row, weight: weight(distances[index], bandwidth)}))
         .filter(neighbor => neighbor.weight > 0);
       if (neighborhood.length < coefficientCount) continue;
+      // The maximum-weight row is the nearest usable row for either kernel. A remote outlier
+      // must not set the predictor origin just because it occurs first in the training data.
+      const anchorOffset = isSpatiotemporal
+        ? includedRows[distances.indexOf(minimum)] * predictorCount
+        : 0;
+      const predictorOrigin = (column: number) =>
+        isSpatiotemporal ? input.predictors[anchorOffset + column] : 0;
+      const trainingPredictor = (row: number, column: number) =>
+        input.predictors[row * predictorCount + column] - predictorOrigin(column);
       const weightSum = neighborhood.reduce((sum, neighbor) => sum + neighbor.weight, 0);
       const predictorMeans = Array.from(
         {length: predictorCount},
         (_, column) =>
           neighborhood.reduce(
-            (sum, neighbor) =>
-              sum + neighbor.weight * input.predictors[neighbor.row * predictorCount + column],
+            (sum, neighbor) => sum + neighbor.weight * trainingPredictor(neighbor.row, column),
             0
           ) / weightSum
       );
@@ -255,7 +326,7 @@ export function computeLocalRegressionPredictionOnCPU(
       const design = neighborhood.map(({row, weight: spatialWeight}) =>
         predictorMeans.map(
           (mean, column) =>
-            Math.sqrt(spatialWeight) * (input.predictors[row * predictorCount + column] - mean)
+            Math.sqrt(spatialWeight) * (trainingPredictor(row, column) - mean)
         )
       );
       const response = neighborhood.map(
@@ -267,7 +338,11 @@ export function computeLocalRegressionPredictionOnCPU(
       const queryOffset = query * predictorCount;
       prediction = fit.estimate.reduce(
         (value, slope, column) =>
-          value + slope * (input.queryPredictors[queryOffset + column] - predictorMeans[column]),
+          value + slope * (
+            input.queryPredictors[queryOffset + column] -
+            predictorOrigin(column) -
+            predictorMeans[column]
+          ),
         responseMean
       );
     }
@@ -336,21 +411,32 @@ export class CPULocalRegressionPredictionOperation extends GPUCPUOperation {
             queryPositions,
             queryPredictors: floatRows('queryPredictors'),
             model:
-              model.kind === 'gwr'
+              model.kind === 'mgwr'
                 ? {
-                    kind: model.kind,
-                    maximumNeighborCount: model.maximumNeighborCount,
-                    response: floatRows('response'),
-                    mask: model.mask !== undefined ? uintRows('mask') : undefined,
-                    parameters: floatRows('parameters'),
-                    selectedBandwidth: floatRows('selectedBandwidth')
-                  }
-                : {
                     kind: model.kind,
                     kernel: model.kernel,
                     selectedBandwidths: floatRows('selectedBandwidths'),
                     partialResponses: floatRows('partialResponses'),
                     codes: uintRows('codes')
+                  }
+                : {
+                    ...(model.kind === 'gtwr'
+                      ? {
+                          kind: model.kind,
+                          times: floatRows('times'),
+                          queryTimes: floatRows('queryTimes'),
+                          temporalContext: model.temporalContext,
+                          adaptive: model.adaptive,
+                          kernel: model.kernel
+                        }
+                      : {
+                          kind: model.kind,
+                          maximumNeighborCount: model.maximumNeighborCount,
+                          selectedBandwidth: floatRows('selectedBandwidth')
+                        }),
+                    response: floatRows('response'),
+                    mask: model.mask !== undefined ? uintRows('mask') : undefined,
+                    parameters: floatRows('parameters')
                   }
           },
           props

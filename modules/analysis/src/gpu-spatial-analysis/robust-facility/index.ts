@@ -15,3 +15,19 @@ export {
   GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_SCENARIO_COUNT,
   GPU_ROBUST_FACILITY_CHOICE_SELECTION
 } from './robust-facility-parameters';
+
+export {
+  GPUFacilityScenarioEvaluation,
+  GPU_FACILITY_SCENARIO_MAXIMUM_DEMAND_COUNT,
+  GPU_FACILITY_SCENARIO_MAXIMUM_FACILITY_COUNT,
+  GPU_FACILITY_SCENARIO_MAXIMUM_INPUT,
+  GPU_FACILITY_SCENARIO_MAXIMUM_SELECT_COUNT,
+  GPU_FACILITY_SCENARIO_MAXIMUM_TERM_COUNT
+} from './scenario-evaluation/index';
+export type {
+  GPUFacilityScenarioCostSource,
+  GPUFacilityScenarioDemandSource,
+  GPUFacilityScenarioEvaluationOutput,
+  GPUFacilityScenarioEvaluationProps,
+  GPUFacilityScenarioEvaluationStatus
+} from './scenario-evaluation/index';

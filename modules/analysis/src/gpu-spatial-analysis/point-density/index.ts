@@ -31,6 +31,17 @@ export {
   createGPUPointDensityGaussianKernel1D
 } from './point-density-smoothing';
 export {
+  GPUProgressiveDensity,
+  getGPUProgressiveDensityBatchParameterValues
+} from './progressive-density/index';
+export type {
+  GPUProgressiveDensityBatchParameters,
+  GPUProgressiveDensityOutput,
+  GPUProgressiveDensityProps,
+  GPUProgressiveDensityState,
+  GPUProgressiveDensityStatus
+} from './progressive-density/index';
+export {
   getGPUKernelDensityParameterValues,
   GPU_KERNEL_DENSITY_PARAMETER_LENGTH,
   GPUKernelDensity

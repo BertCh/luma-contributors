@@ -168,7 +168,7 @@ export function computeRestrictedRegimeRegressionOnCPU(
         neighbors.length === weights.length,
         'robust.kernelWeights.weights length must equal neighbors length'
       );
-      kernelStatus = status && snapshotRestrictedRegimeKernelStatus(id, status);
+      kernelStatus = status && snapshotRestrictedRegimeKernelStatus(id, status, 'cpu-rows');
       for (const [name, values] of Object.entries(kernelStatus ?? {}))
         if (values)
           validateRequirement(

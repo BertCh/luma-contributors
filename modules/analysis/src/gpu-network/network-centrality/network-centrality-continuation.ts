@@ -3,7 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type GPUCommandNode, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUIterationBatch,
+  setGPUComputeDispatchWorkgroups,
+  type GPUCommandNode,
+  type GPUIterationBatchProps,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
 import {
   GPUParameterBuffer,
   importGraphBuffer,
@@ -25,7 +32,11 @@ import {
 } from '../network-reachability/network-reachability-passes';
 import {
   getFrontierPhaseLayout,
+  FRONTIER_CONTROL_PARAMETER_0,
   FRONTIER_DISPATCH_SLOT_WORDS,
+  FRONTIER_PHASE_HEADER_WORDS,
+  FRONTIER_SLOT_ROUND,
+  FRONTIER_WORKGROUP_SIZE,
   getFrontierDispatchSlotByteOffset,
   type FrontierState,
   type FrontierPhase
@@ -59,6 +70,8 @@ const CENTRALITY_CONTINUATION_DEFAULT_ROUNDS_PER_STEP = 64;
 export type NetworkCentralityContinuationProps = GPUNetworkCentralityProps & {
   /** Rounds per submitted window, 1..1023 (default 64). Independent of total maximumIterations. */
   roundsPerStep?: number;
+  /** Requests the iteration pilot. The public runner uses conditioned windows with luma.gl 10.0.0. */
+  iterationBatch?: boolean;
 };
 
 type CentralityContinuationPhase = 'search' | 'sigma' | 'delta';
@@ -116,7 +129,8 @@ function captureCentralityContinuationProps(input: NetworkCentralityContinuation
     'betweennessScale',
     'sampling',
     'output',
-    'roundsPerStep'
+    'roundsPerStep',
+    'iterationBatch'
   ]);
   const id = props.id ?? 'network-centrality-continuation';
   const output = captureConstructionFields(props.output, [
@@ -189,7 +203,8 @@ export async function runCentralityContinuationPhases(props: {
  */
 export function createCentralityContinuationGraphs(
   originalGraph: GPUCommandGraph,
-  inputProps: NetworkCentralityContinuationProps
+  inputProps: NetworkCentralityContinuationProps,
+  enableIterationPilot = false
 ) {
   const captured = captureCentralityContinuationProps(inputProps);
   const {id} = captured;
@@ -226,6 +241,16 @@ export function createCentralityContinuationGraphs(
   const phaseLayout = getFrontierPhaseLayout(phase.maximumIterations);
   const device = originalGraph.device;
   const hasBetweenness = Boolean(captured.output.betweenness || captured.output.edgeBetweenness);
+  validateRequirement(
+    id,
+    captured.iterationBatch === undefined || typeof captured.iterationBatch === 'boolean',
+    'iterationBatch must be a boolean'
+  );
+  const batchDependencies =
+    enableIterationPilot &&
+    captured.iterationBatch === true &&
+    hasBetweenness &&
+    expandedNodeCount <= FRONTIER_WORKGROUP_SIZE;
   const validator = createNetworkCentralityForComposition({
     ...captured,
     laneCount,
@@ -326,19 +351,30 @@ export function createCentralityContinuationGraphs(
       Math.max(count, 1) * 4,
       'reduce laneCount, edges or roundsPerStep'
     );
-  // Each phase has a guard and round per slot plus a boundary snapshot. Count every fixed
-  // initialization, carry, closeness, accumulation, merge and optional status node exactly.
-  const phaseCount = hasBetweenness ? 3 : 1;
+  // A conditioned window has a guard and round per slot plus a boundary snapshot.
+  // GPUIterationBatch wraps each direct round and acknowledgement in a gate and adds two copies.
+  // Own both exact sizes for each phase so even the short window uses upstream's cached graph.
+  const conditionedWindowNodes = 2 * roundsPerStep + 1;
+  const remainder = maximumIterations % roundsPerStep;
+  const iterationWindowLengths = [
+    ...(maximumIterations >= roundsPerStep ? [roundsPerStep] : []),
+    ...(remainder ? [remainder] : [])
+  ];
+  const dependencyWindowNodes = batchDependencies
+    ? iterationWindowLengths.reduce((count, length) => count + 4 * length + 2, 0)
+    : conditionedWindowNodes;
   const betweennessOutputCount =
     Number(Boolean(props.output.betweenness)) + Number(Boolean(props.output.edgeBetweenness));
   const hasCloseness = Boolean(
     props.output.closeness || props.output.harmonicCloseness || props.output.reachedCounts
   );
   const estimatedCommandNodeCount =
-    phaseCount * (2 * roundsPerStep + 1) +
+    conditionedWindowNodes +
+    2 * Number(hasBetweenness) * dependencyWindowNodes +
     3 +
     Number(hasBetweenness) +
     4 * Number(hasBetweenness) +
+    2 * Number(batchDependencies) +
     2 +
     2 * Number(hasCloseness) +
     3 * betweennessOutputCount +
@@ -375,6 +411,17 @@ export function createCentralityContinuationGraphs(
       length: 5
     });
     resources.unshift(parameters);
+    const continuation = batchDependencies
+      ? device.createBuffer({
+          id: `${id}-iteration-active`,
+          byteLength: Uint32Array.BYTES_PER_ELEMENT,
+          usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
+        })
+      : undefined;
+    if (continuation) resources.unshift(continuation);
+    const iterationBatches: Partial<
+      Record<CentralityContinuationPhase, ReadonlyMap<number, GPUIterationBatch>>
+    > = {};
     const graphs: Record<string, GPUCommandGraph> = {};
     const buildGraph = (
       name: string,
@@ -491,6 +538,46 @@ export function createCentralityContinuationGraphs(
         sigmaPhase: phase,
         deltaPhase: phase
       });
+    const getDispatchSlot = (graph: GPUCommandGraph, state: FrontierState, round: number) => {
+      const dispatch = round % 2 === 0 ? state.dispatchEven : state.dispatchOdd;
+      return graph.createDataView(dispatch.buffer, {
+        format: 'uint32',
+        length: FRONTIER_DISPATCH_SLOT_WORDS,
+        byteOffset: getFrontierDispatchSlotByteOffset(phase, round)
+      });
+    };
+    const acknowledgeIteration = (
+      graph: GPUCommandGraph,
+      views: ReturnType<typeof createViews>,
+      continuationWord: GraphDataView<'uint32'>,
+      boundary: number
+    ) =>
+      setGPUComputeDispatchWorkgroups(
+        createWGSLKernelNode(graph, {
+          id: `${id}-acknowledge-${boundary}`,
+          operation: 'NetworkCentralityContinuation',
+          variant: 'acknowledge-iteration',
+          invocationCount: 1,
+          bindings: [
+            {name: 'control', view: views.state.control, type: 'u32', access: 'read'},
+            {
+              name: 'boundarySlot',
+              view: getDispatchSlot(graph, views.state, boundary),
+              type: 'u32',
+              access: 'read'
+            },
+            {name: 'signal', view: views.signal, type: 'u32', access: 'read_write'},
+            {name: 'continuationWord', view: continuationWord, type: 'u32', access: 'read_write'}
+          ],
+          body: `let boundary = boundarySlot[boundarySlotOffset + ${FRONTIER_SLOT_ROUND}u];
+  let count = control[controlOffset + ${FRONTIER_PHASE_HEADER_WORDS}u + boundary];
+  signal[signalOffset] = count;
+  signal[signalOffset + 1u] = control[controlOffset + ${FRONTIER_CONTROL_PARAMETER_0}u];
+  signal[signalOffset + 2u] = boundary & 1u;
+  continuationWord[continuationWordOffset] = count;`
+        }),
+        [1, 1, 1]
+      );
     buildGraph('initialize-search', (graph, views) => [
       ...(hasBetweenness
         ? [
@@ -531,34 +618,82 @@ export function createCentralityContinuationGraphs(
       })
     ]);
     if (hasBetweenness) {
-      buildGraph('initialize-sigma', (graph, views) => [
-        reset(graph, views),
-        createCentralitySigmaInitializeNode(graph, {
-          id: `${id}-sigma-initialize`,
-          ...phaseProps(views)
-        })
-      ]);
-      buildGraph('initialize-delta', (graph, views) => [
-        reset(graph, views),
-        createCentralityDeltaInitializeNode(graph, {
-          id: `${id}-delta-initialize`,
-          ...phaseProps(views)
-        })
-      ]);
+      for (const name of ['sigma', 'delta'] as const) {
+        buildGraph(`initialize-${name}`, (graph, views) => {
+          const initialize =
+            name === 'sigma' ? createCentralitySigmaInitializeNode : createCentralityDeltaInitializeNode;
+          const nodes = [
+            reset(graph, views),
+            initialize(graph, {id: `${id}-${name}-initialize`, ...phaseProps(views)})
+          ];
+          if (continuation) {
+            const continuationWord = importGraphBuffer(
+              graph,
+              `${id}-iteration-active`,
+              continuation,
+              'uint32'
+            );
+            nodes.push(acknowledgeIteration(graph, views, continuationWord, 0));
+          }
+          return nodes;
+        });
+      }
     }
     for (const name of [
       'search',
       ...(hasBetweenness ? (['sigma', 'delta'] as const) : [])
     ] as CentralityContinuationPhase[]) {
+      if (continuation && name !== 'search') {
+        const createRound =
+          name === 'sigma' ? createCentralitySigmaRoundNode : createCentralityDeltaRoundNode;
+        const viewsByGraph = new WeakMap<GPUCommandGraph, ReturnType<typeof createViews>>();
+        const createIteration: GPUIterationBatchProps['createIteration'] = ({
+          graph,
+          active: continuationWord,
+          index: round
+        }) => {
+          let views = viewsByGraph.get(graph);
+          if (!views) {
+            views = createViews(graph);
+            viewsByGraph.set(graph, views);
+          }
+          const frontierRound = createRound(graph, {
+            id: `${id}-${name}-${round}`,
+            ...phaseProps(views),
+            round,
+            localIterations: 1
+          });
+          // A stamped queue contains at most one entry per expanded node. On this route its
+          // nonempty dispatch is exactly (1, 1, 1); the batch scalar supplies the empty case.
+          // Keep the same kernel, CSR and queue writes, including the slot for the next round.
+          const directRound = setGPUComputeDispatchWorkgroups(
+            {
+              ...frontierRound,
+              condition: undefined,
+              resources: frontierRound.resources?.filter(resource => resource.usage !== 'indirect')
+            },
+            [1, 1, 1]
+          );
+          return [directRound, acknowledgeIteration(graph, views, continuationWord, round + 1)];
+        };
+        const windows = new Map<number, GPUIterationBatch>();
+        for (const length of iterationWindowLengths) {
+          const batch = new GPUIterationBatch<void>(device, {
+            id: `${id}-${name}-iteration-${length}`,
+            active: continuation,
+            iterationsPerBatch: length,
+            createIteration
+          });
+          windows.set(length, batch);
+          resources.unshift(batch);
+        }
+        iterationBatches[name] = windows;
+        continue;
+      }
       buildGraph(name, (graph, views) => {
         const nodes: GPUCommandNode[] = [];
         for (let round = 0; round < roundsPerStep; round++) {
-          const dispatch = round % 2 === 0 ? views.state.dispatchEven : views.state.dispatchOdd;
-          const slot = graph.createDataView(dispatch.buffer, {
-            format: 'uint32',
-            length: FRONTIER_DISPATCH_SLOT_WORDS,
-            byteOffset: getFrontierDispatchSlotByteOffset(phase, round)
-          });
+          const slot = getDispatchSlot(graph, views.state, round);
           nodes.push(
             createWGSLKernelNode(graph, {
               id: `${id}-guard-${round}`,
@@ -754,6 +889,7 @@ export function createCentralityContinuationGraphs(
     return {
       id,
       graphs,
+      iterationBatches,
       parameters,
       signal: buffers.signal,
       maximumIterations,
@@ -778,10 +914,12 @@ export function createCentralityContinuationGraphs(
  *
  * maximumIterations bounds each phase per pivot batch across ALL windows (1..4294967294,
  * default nodeCount). roundsPerStep bounds rounds per submitted window (1..1023, default 64),
- * independently of that total. Distances, sigma/exponents, counters, dependencies and frontier queues persist
- * on the GPU. Each window reads only one uint32 boundary-queue count. Completed phases stop;
- * exhausted phases publish incumbent values with iterationLimitReached=1. Zero cycles remain a
- * separate failure. reset=true or 1 starts a new run (the default); reset=false or 0 adds totals
+ * independently of that total. Distances, sigma/exponents, counters, dependencies and frontier
+ * queues persist on the GPU. Each window reads one uint32 boundary-queue count. Completed phases
+ * stop, and exhausted phases publish incumbent values with iterationLimitReached=1. Zero cycles
+ * remain a separate failure. With luma.gl 10.0.0, the public runner uses conditioned windows even
+ * when iterationBatch is requested, so it owns the encoder through synchronous encoding failures.
+ * reset=true or 1 starts a new run (the default); reset=false or 0 adds totals
  * and merges status: iterationLimitReached stays set through later successful batches until
  * reset. A planner descriptor can be passed directly to runBatch. Per-pivot
  * outputs are overwritten by each batch. Changing topology/pivots mid-batch is unsupported.
@@ -793,7 +931,24 @@ export function createNetworkCentralityContinuation(
   graph: GPUCommandGraph,
   props: NetworkCentralityContinuationProps
 ) {
-  const schedule = createCentralityContinuationGraphs(graph, props);
+  // GPUIterationBatch 10.0.0 does not release the encoder when graph encoding throws before finish.
+  return createContinuationRunner(graph, props, false);
+}
+
+/** Qualifies upstream dependency batches before the encoder lifetime fix. @internal */
+export function createNetworkCentralityIterationBatchPilot(
+  graph: GPUCommandGraph,
+  props: NetworkCentralityContinuationProps
+) {
+  return createContinuationRunner(graph, props, true);
+}
+
+function createContinuationRunner(
+  graph: GPUCommandGraph,
+  props: NetworkCentralityContinuationProps,
+  enableIterationPilot: boolean
+) {
+  const schedule = createCentralityContinuationGraphs(graph, props, enableIterationPilot);
   const {id} = schedule;
   const device = graph.device;
   const compiled = new Map<string, ReturnType<GPUCommandGraph['compile']>>();
@@ -829,6 +984,16 @@ export function createNetworkCentralityContinuation(
           ...schedule,
           initialize: phase => submit(`initialize-${phase}`),
           execute: async (phase, roundCount, carry) => {
+            const batch = schedule.iterationBatches[phase]?.get(roundCount);
+            if (batch) {
+              if (carry) submit('carry');
+              // Pass one window so carry can rebase its queue and stamps between submissions.
+              const {converged} = await batch.run({
+                maximumIterations: roundCount,
+                parameters: undefined
+              });
+              return converged ? 0 : 1;
+            }
             schedule.parameters.write(Uint32Array.of(roundCount), 0);
             if (carry) submit('carry');
             submit(phase);

@@ -11,13 +11,15 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {prepareArrowTableForGPUAnalytics} from '@luma-contributors/analysis/analysis-core';
 import {
-  addKeplerGroupBy,
+  compileKeplerGroupBy,
   getKeplerGroupByMemoryEstimate,
+  KEPLER_GROUP_BY_PASS_WORKING_BYTES,
   mergeKeplerGroupByPasses,
   parseKeplerGroupBySettings,
   planKeplerGroupByPasses,
   type KeplerGroupByPass,
   type KeplerGroupByPassResult,
+  type KeplerGroupByProps,
   type KeplerArrowDataset,
   type KeplerComputeSession,
   type KeplerDatasetReference,
@@ -186,6 +188,19 @@ export async function executeResidentGroupBy(props: {
       plan.keyCapacity * 128 +
       65536;
     cpuReservation = session.registry.reserveMemory(cpuBytes, 'cpu', 'readback');
+    // Keep the direct route available within its ordinary reservation. Give the dataframe query
+    // extra space only after reserving output, merge and readback storage for either route.
+    const maximumDataFrameBytes = Math.max(
+      0,
+      Math.min(
+        passBytes,
+        KEPLER_GROUP_BY_PASS_WORKING_BYTES - passBytes,
+        session.registry.memoryUsage.availableBytes
+      )
+    );
+    if (maximumDataFrameBytes) {
+      gpuReservation.resize(passBytes + mergedBytes + maximumDataFrameBytes);
+    }
     const passResults: KeplerGroupByPassResult[] = [];
     let singlePassBuffers:
       | {
@@ -239,7 +254,7 @@ export async function executeResidentGroupBy(props: {
       }));
       const keyInput = graph.importGPUVector('group-key', key);
       const validityInput = source.analytics.validity[settings.keyColumn];
-      addKeplerGroupBy(graph, {
+      const groupByProps: KeplerGroupByProps = {
         id: `kepler-group-by-${passIndex}`,
         source: sourceReference,
         settings: batchSettings,
@@ -289,14 +304,14 @@ export async function executeResidentGroupBy(props: {
             ])
           )
         }
-      });
+      };
+      const groupBy = compileKeplerGroupBy(graph, groupByProps, maximumDataFrameBytes);
+      compiled = groupBy.compiled;
       const ownedBytes = passBuffers.reduce((bytes, buffer) => bytes + buffer.byteLength, 0);
-      // Published luma.gl has no pre-compile resource plan: compile, then admit the measured
-      // transient bytes. The compiled graph is destroyed by the cleanup if admission fails.
-      compiled = graph.compile();
-      const plannedBytes = compiled.stats.physicalTransientResourceBytes + ownedBytes;
-      if (plannedBytes > estimate.totalByteLength)
+      const baseBytes = compiled.stats.physicalTransientResourceBytes + ownedBytes;
+      if (baseBytes > estimate.totalByteLength || groupBy.dataFrameByteLength > maximumDataFrameBytes)
         throw new Error('Group By exceeds admitted GPU working memory');
+      const plannedBytes = baseBytes + groupBy.dataFrameByteLength;
       if (!multiPass) gpuReservation.resize(plannedBytes);
       assertCurrent();
       encoder = device.createCommandEncoder();

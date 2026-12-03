@@ -224,6 +224,11 @@ fn cellIndexS2FromLngLat(longitude: f32, latitude: f32, level: u32) -> vec2u {
   }
   let i = cellIndexS2StToIj(cellIndexS2UvToSt(uv.x));
   let j = cellIndexS2StToIj(cellIndexS2UvToSt(uv.y));
+  return cellIndexS2Encode(face, i, j, level);
+}
+
+// IJ are leaf coordinates. Only the high 'level' bits of each coordinate enter the key.
+fn cellIndexS2Encode(face: u32, i: u32, j: u32, level: u32) -> vec2u {
   var orientation = face & 1u;
   // Face in bits 61..63 and the level marker at bit 60 - 2 level.
   var key = cellShiftLeft(vec2u(0u, face), 61u) | cellShiftLeft(vec2u(0u, 1u), 60u - 2u * level);

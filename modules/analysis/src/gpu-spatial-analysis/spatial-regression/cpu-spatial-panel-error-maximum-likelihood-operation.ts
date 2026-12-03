@@ -4,7 +4,8 @@
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {
   validateCapacity,
-  validateRequirement
+  validateRequirement,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getCPUOperationFloat32Rows,
@@ -39,6 +40,7 @@ import {
   type SpatialPanelErrorMaximumLikelihoodOperationProps
 } from './gpu-spatial-panel-error-maximum-likelihood-operation';
 import type {CPUSpatialErrorMaximumLikelihoodResult} from './cpu-spatial-error-maximum-likelihood-operation';
+import {validatePanelErrorClusterAxis} from './panel-error-clustered-covariance';
 
 /** Balanced period-major input; eigenvalues describe W (N values) or the expanded N*T block graph. */
 export type CPUSpatialPanelErrorMaximumLikelihoodInput = {
@@ -49,6 +51,8 @@ export type CPUSpatialPanelErrorMaximumLikelihoodInput = {
   response: Float32Array;
   eigenvalues?: Float32Array;
   traceParameters?: Uint32Array;
+  /** Optional group labels, one per entity or time period as selected by clusterAxis. */
+  clusterIds?: Uint32Array;
 };
 export type CPUSpatialPanelErrorMaximumLikelihoodOptions = Pick<
   SpatialPanelErrorMaximumLikelihoodOperationProps,
@@ -60,13 +64,21 @@ export type CPUSpatialPanelErrorMaximumLikelihoodOptions = Pick<
   | 'traceProbeCount'
   | 'tailExtrapolation'
   | 'logDeterminant'
->;
+> & {
+  /** Requests slope-only CR0 conditional on the fitted lambda. */
+  clusterAxis?: 'entity' | 'time';
+};
 export type CPUSpatialPanelErrorMaximumLikelihoodResult = CPUSpatialErrorMaximumLikelihoodResult & {
   diagnosticTests: Float32Array;
   diagnosticStatus: Uint32Array;
+  /** Row-major slope covariance, present when clusterAxis is supplied. */
+  covariance?: Float32Array;
+  covarianceValidity?: Uint32Array;
 };
 
 function validateOptions(id: string, options: CPUSpatialPanelErrorMaximumLikelihoodOptions): void {
+  if (options.clusterAxis !== undefined)
+    validatePanelErrorClusterAxis(id, options.clusterAxis, 'clusterAxis');
   validateCapacity(id, 'periodCount', options.periodCount, 2);
   validateCapacity(id, 'predictorCount', options.predictorCount);
   validateCapacity(
@@ -96,6 +108,44 @@ function validateOptions(id: string, options: CPUSpatialPanelErrorMaximumLikelih
     options.logDeterminant === undefined || ['exact', 'series'].includes(options.logDeterminant),
     "logDeterminant must be 'exact' or 'series'"
   );
+}
+
+function getClusteredSlopeCovariance(
+  filtered: readonly number[][],
+  innovations: readonly number[],
+  inverseRoot: readonly number[][],
+  entityCount: number,
+  predictorCount: number,
+  axis: 'entity' | 'time',
+  clusterIds?: Uint32Array
+): Float32Array {
+  const scores = new Map<number, Float64Array>();
+  const width = inverseRoot.length;
+  for (let row = 0; row < filtered.length; row++) {
+    const axisIndex = axis === 'entity' ? row % entityCount : Math.floor(row / entityCount);
+    const label = clusterIds?.[axisIndex] ?? axisIndex;
+    let score = scores.get(label);
+    if (!score) {
+      score = new Float64Array(width);
+      scores.set(label, score);
+    }
+    for (let column = 0; column < width; column++)
+      score[column] += filtered[row][column] * innovations[row];
+  }
+  // QR supplies an inverse root of the filtered Gram inverse.
+  const bread = inverseRoot.slice(1, predictorCount + 1).map(first =>
+    inverseRoot.map(second => getCPUErrorDot(first, second))
+  );
+  const covariance = new Float64Array(predictorCount ** 2);
+  for (const score of scores.values()) {
+    const influence = bread.map(row =>
+      row.reduce((total, entry, column) => total + entry * score[column], 0)
+    );
+    for (let first = 0; first < predictorCount; first++)
+      for (let second = 0; second < predictorCount; second++)
+        covariance[first * predictorCount + second] += influence[first] * influence[second];
+  }
+  return Float32Array.from(covariance);
 }
 
 // Every finite float32 value is an integer multiple of 2^-149.
@@ -188,6 +238,8 @@ function getPanelWithinResponseRelation(
  * - Initial rank deficiency returns status 1; no filtered rescue is attempted. No mask or
  *   missing panels: any nonfinite observation returns status 3. Overflow suppresses the fit
  *   and diagnostics (status 3 and 1 respectively). Per-frame values remain ordinary arrays.
+ * - Clustered CR0 uses the fit's float64 QR inverse root and unrounded residuals. The GPU uses
+ *   a float32 Gram of the explicitly filtered rows and a tiled sum of cluster influences.
  * - Shared float64 chi-square survival and conditioning helpers retain their own conventions.
  * - An exact original-data certificate rejects a zero-variance pooled OLS fit with diagnostic
  *   status 2; roundoff in a QR residual cannot supply the positive variance required by LM tests.
@@ -204,7 +256,13 @@ export function computeSpatialPanelErrorMaximumLikelihoodOnCPU(
   const id = 'computeSpatialPanelErrorMaximumLikelihoodOnCPU';
   validateOptions(id, options);
   const entities = validateCPURegressionWeights(id, input.weights, 'handled-by-caller');
-  const {periodCount, predictorCount} = options;
+  const {periodCount, predictorCount, clusterAxis} = options;
+  const {clusterIds} = input;
+  const clusterCount = clusterAxis === 'entity' ? entities : periodCount;
+  if (clusterIds !== undefined) {
+    validateRequirement(id, clusterAxis !== undefined, 'clusterIds requires clusterAxis');
+    validateViewLength(id, 'clusterIds', clusterIds, clusterCount);
+  }
   const rows = entities * periodCount;
   validateRequirement(
     id,
@@ -261,7 +319,13 @@ export function computeSpatialPanelErrorMaximumLikelihoodOnCPU(
     status: Uint32Array.of(0),
     converged: Uint32Array.of(0),
     diagnosticTests: new Float32Array(6).fill(NaN),
-    diagnosticStatus: Uint32Array.of(1)
+    diagnosticStatus: Uint32Array.of(1),
+    ...(clusterAxis
+      ? {
+          covariance: new Float32Array(predictorCount ** 2).fill(NaN),
+          covarianceValidity: new Uint32Array(1)
+        }
+      : {})
   };
   result.summary[0] = rows;
   const fail = (code: number) => {
@@ -430,6 +494,7 @@ export function computeSpatialPanelErrorMaximumLikelihoodOnCPU(
       fit,
       filtered,
       residual,
+      innovations: errors,
       sigmaSquared: squares / rows,
       objective: (-rows / 2) * Math.log(squares / rows) + determinant(parameter),
       derivative: (rows * getCPUErrorDot(errors, lagged)) / squares - traceOne(parameter)
@@ -565,6 +630,27 @@ export function computeSpatialPanelErrorMaximumLikelihoodOnCPU(
     determinant(parameter)
   ]);
   result.converged[0] = Number(!atBoundary);
+  if (
+    clusterAxis &&
+    result.covariance &&
+    result.covarianceValidity &&
+    (!clusterIds ||
+      clusterIds.every(label => Number.isInteger(label) && label >= 0 && label < clusterCount))
+  ) {
+    const covariance = getClusteredSlopeCovariance(
+      best.filtered,
+      best.innovations,
+      best.fit.inverseRoot,
+      entities,
+      predictorCount,
+      clusterAxis,
+      clusterIds
+    );
+    if (covariance.every(Number.isFinite)) {
+      result.covariance.set(covariance);
+      result.covarianceValidity[0] = 1;
+    }
+  }
   return result;
 }
 
@@ -691,6 +777,7 @@ export class CPUSpatialPanelErrorMaximumLikelihoodOperation extends GPUCPUOperat
       'eigenvalues are required exactly when logDeterminant is exact'
     );
     const operation = new GPUSpatialPanelErrorMaximumLikelihoodOperation(props);
+    const cluster = props.output.clusteredCovariance;
     super({
       id,
       inputs: operation.inputs,
@@ -744,9 +831,13 @@ export class CPUSpatialPanelErrorMaximumLikelihoodOperation extends GPUCPUOperat
             traceParameters:
               props.traceParameters !== undefined
                 ? getCPUOperationUint32Rows(id, inputs, 'traceParameters')
+                : undefined,
+            clusterIds:
+              cluster?.clusterIds !== undefined
+                ? getCPUOperationUint32Rows(id, inputs, 'clusterIds')
                 : undefined
           },
-          props
+          {...props, clusterAxis: cluster?.axis}
         );
         validateRequirement(
           id,
@@ -757,6 +848,12 @@ export class CPUSpatialPanelErrorMaximumLikelihoodOperation extends GPUCPUOperat
           [props.output.table]: result.table,
           [props.output.summary]: result.summary,
           [props.output.status.code]: result.status,
+          ...(cluster
+            ? {
+                [cluster.matrix]: result.covariance!,
+                [cluster.validity]: result.covarianceValidity!
+              }
+            : {}),
           ...(props.output.status.converged !== undefined
             ? {[props.output.status.converged]: result.converged}
             : {}),

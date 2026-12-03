@@ -12,7 +12,11 @@ import {
 } from './particle-footprint-parameters';
 
 /** @internal */
-export function getParticleFootprintIntegrationWGSL(width: number, height: number): string {
+export function getParticleFootprintIntegrationWGSL(
+  width: number,
+  height: number,
+  mode: 'direct' | 'composition' | 'map' = 'direct'
+): string {
   // Retain the shared four-corner reads, conservative no-data rule and interpolation. The inputs
   // to those reads are derived locally so the float never carries the absolute cell index.
   const sampling = getFieldSamplingWGSL('velocities', width, height)
@@ -35,11 +39,20 @@ fn sampleField(position: ParticlePosition) -> vec3<f32> {
   let row1 = stencil.w;
 `
     );
+  const dwellWrites = /* wgsl */ `      let exitQuanta = u32(floor(leftAt * durationQuanta + 0.5));
+      let bin = binsAt(currentCell);
+      addDwell(bin, exitQuanta - entryQuanta);
+      if (HAS_FIRST_ARRIVAL) {
+        atomicMin(&accumulators[bin + 3u], step * TIME_QUANTA + entryQuanta);
+      }
+      entryQuanta = exitQuanta;`;
+  const chordWrites =
+    mode === 'map' ? '' : mode === 'composition' ? /* wgsl */ `      if (deposit) {
+${dwellWrites.replace(/^/gm, '  ')}
+      }` : dwellWrites;
   return /* wgsl */ `
-override MAXIMUM_STEPS: u32;
-override SLICE_COUNT: u32;
-override HAS_FIRST_ARRIVAL: bool;
-const TIME_QUANTA: u32 = ${PARTICLE_FOOTPRINT_TIME_QUANTA}u;
+${mode === 'map' ? '' : 'override MAXIMUM_STEPS: u32;\n'}override SLICE_COUNT: u32;
+${mode === 'map' ? '' : 'override HAS_FIRST_ARRIVAL: bool;\n'}const TIME_QUANTA: u32 = ${PARTICLE_FOOTPRINT_TIME_QUANTA}u;
 const MAXIMUM_CELLS_PER_STEP: u32 = ${GPU_PARTICLE_FOOTPRINT_MAXIMUM_CELLS_PER_STEP}u;
 const RELEASED: u32 = 0u;
 const ESCAPED: u32 = 1u;
@@ -212,7 +225,7 @@ fn displace(position: ParticlePosition, offset: vec2<f32>) -> ParticlePosition {
     vec2<f32>(column.fraction, row.fraction));
 }
 
-fn binsAt(cell: vec2<i32>) -> u32 {
+${mode !== 'map' ? /* wgsl */ `fn binsAt(cell: vec2<i32>) -> u32 {
   return accumulatorsOffset + (u32(cell.y) * FIELD_WIDTH + u32(cell.x)) *
     select(3u, 4u, HAS_FIRST_ARRIVAL);
 }
@@ -223,7 +236,7 @@ fn recordVisit(cell: vec2<i32>, arrivalStep: u32) {
   if (HAS_FIRST_ARRIVAL) {
     atomicMin(&accumulators[bin + 3u], arrivalStep * TIME_QUANTA);
   }
-}
+}` : ''}
 
 fn faceTime(distance: f32, displacement: f32) -> f32 {
   let magnitude = abs(displacement);
@@ -233,7 +246,7 @@ fn faceTime(distance: f32, displacement: f32) -> f32 {
   return distance / magnitude;
 }
 
-fn addDwell(bin: u32, quanta: u32) {
+${mode !== 'map' ? /* wgsl */ `fn addDwell(bin: u32, quanta: u32) {
   if (quanta != 0u) {
     // uint32 visit budget times TIME_QUANTA needs at most 48 bits. Each wrapped low-word
     // addition identifies its own carry. The two atomic words are read only after this pass.
@@ -242,11 +255,11 @@ fn addDwell(bin: u32, quanta: u32) {
       atomicAdd(&accumulators[bin + 2u], 1u);
     }
   }
-}
+}` : ''}
 
 fn accumulateChord(
   position: ParticlePosition, movement: ParticleDisplacement, step: u32,
-  attemptedFraction: f32, duration: f32, stepTime: f32, spacing: f32
+  attemptedFraction: f32, duration: f32, stepTime: f32, spacing: f32${mode === 'composition' ? ', deposit: bool' : ''}
 ) -> u32 {
   let offset = movement.offset;
   let durationFraction = attemptedFraction * movement.durationFraction;
@@ -296,13 +309,7 @@ fn accumulateChord(
           (laterSlice != lowerSlice && !stencilIsUsable(stencil, laterSlice))) {
         return INVALID;
       }
-      let exitQuanta = u32(floor(leftAt * durationQuanta + 0.5));
-      let bin = binsAt(currentCell);
-      addDwell(bin, exitQuanta - entryQuanta);
-      if (HAS_FIRST_ARRIVAL) {
-        atomicMin(&accumulators[bin + 3u], step * TIME_QUANTA + entryQuanta);
-      }
-      entryQuanta = exitQuanta;
+${chordWrites}
       enteredAt = leftAt;
     }
     if (leftAt >= 1.0) { return CHORD_RESOLVED; }
@@ -321,21 +328,26 @@ fn accumulateChord(
   return UNRESOLVED;
 }
 
-fn publishChordResult(result: u32, exitsGrid: bool) {
+${mode !== 'map' ? /* wgsl */ `fn publishChordResult(result: u32, exitsGrid: bool) {
   if (exitsGrid && result != INVALID) {
     atomicAdd(&counters[countersOffset + ESCAPED], 1u);
   }
   if (result != CHORD_RESOLVED) {
     atomicAdd(&counters[countersOffset + result], 1u);
   }
-}
+}` : ''}
 `;
 }
 
 /** @internal */
-export function getParticleFootprintIntegrationBody(fromMask: boolean): string {
+export function getParticleFootprintIntegrationBody(
+  fromMask: boolean,
+  hasOriginAttribution = false,
+  hasComposition = false
+): string {
   return /* wgsl */ `
-  if (!parametersAreValid()) { return; }
+  ${hasOriginAttribution ? 'endpoints[endpointsOffset + index] = ENDPOINT_NO_RELEASE;' : ''}
+${hasComposition ? '  initializeFootprintComposition(index);\n' : ''}  if (!parametersAreValid()) { return; }
   let duration = parameters[parametersOffset];
   let startTime = max(0.0, parameters[parametersOffset + 1u]);
   let sliceSpacing = parameters[parametersOffset + 2u];
@@ -353,6 +365,7 @@ export function getParticleFootprintIntegrationBody(fromMask: boolean): string {
     return;
   }
   atomicAdd(&counters[countersOffset + RELEASED], 1u);
+  ${hasOriginAttribution ? 'endpoints[endpointsOffset + index] = ENDPOINT_UNKNOWN;' : ''}
 
   let seedColumn = receptorCell % FIELD_WIDTH;
   let seedRow = (receptorCell - seedColumn) / FIELD_WIDTH;
@@ -365,15 +378,44 @@ export function getParticleFootprintIntegrationBody(fromMask: boolean): string {
 
   var steps = 0u;
   recordVisit(position.cell, 0u);
+  ${hasOriginAttribution ? /* wgsl */ `
+  if (MAXIMUM_STEPS == 0u) {
+    endpoints[endpointsOffset + index] = receptorCell;
+  }` : ''}
+  ${hasComposition ? /* wgsl */ `
+  var composition = composeFootprint(position, startTime, duration, sliceSpacing);
+  var fallbackResolved = !composition.valid && MAXIMUM_STEPS == 0u;` : ''}
   // contract-allow: single-invocation MAXIMUM_STEPS is limited by GPU_PARTICLE_FOOTPRINT_MAXIMUM_STEPS.
   for (var step = 0u; step < MAXIMUM_STEPS; step += 1u) {
     steps = step + 1u;
     let stepTime = startTime - f32(step) * duration;
-    let predictor = getDisplacement(velocity.xy, 0.5 * duration);
+${hasComposition ? /* wgsl */ `    if (composition.valid) {
+      let mapStep = sampleFootprintShortMap(position, step);
+      let movement = ParticleDisplacement(mapStep.offset, 1.0);
+      let landing = displace(position, movement.offset);
+      let result = accumulateChord(position, movement, step, 1.0, duration, stepTime, sliceSpacing, true);
+      if (result != CHORD_RESOLVED || !inside(landing.cell)) {
+        composition.valid = false;
+        atomicAdd(&counters[countersOffset + UNRESOLVED], 1u);
+        break;
+      }
+      recordVisit(landing.cell, steps);
+      position = landing;
+      ${hasOriginAttribution ? /* wgsl */ `
+      if (steps == MAXIMUM_STEPS) {
+        endpoints[endpointsOffset + index] = u32(landing.cell.y) * FIELD_WIDTH + u32(landing.cell.x);
+      }` : ''}
+      continue;
+    }
+` : ''}    let predictor = getDisplacement(velocity.xy, 0.5 * duration);
     let midpoint = displace(position, predictor.offset);
     if (!inside(midpoint.cell)) {
-      let result = accumulateChord(position, predictor, step, 0.5, duration, stepTime, sliceSpacing);
+      let result = accumulateChord(position, predictor, step, 0.5, duration, stepTime, sliceSpacing${hasComposition ? ', true' : ''});
       publishChordResult(result, true);
+${hasComposition ? '      fallbackResolved = result == CHORD_RESOLVED;\n' : ''}      ${hasOriginAttribution ? /* wgsl */ `
+      if (result == CHORD_RESOLVED) {
+        endpoints[endpointsOffset + index] = ENDPOINT_OUTSIDE;
+      }` : ''}
       break;
     }
     let middleTime = max(0.0, startTime - (f32(step) + 0.5) * duration);
@@ -385,9 +427,13 @@ export function getParticleFootprintIntegrationBody(fromMask: boolean): string {
     let movement = getDisplacement(midpointVelocity.xy, duration);
     let landing = displace(position, movement.offset);
     let exitsGrid = !inside(landing.cell);
-    let result = accumulateChord(position, movement, step, 1.0, duration, stepTime, sliceSpacing);
+    let result = accumulateChord(position, movement, step, 1.0, duration, stepTime, sliceSpacing${hasComposition ? ', true' : ''});
     publishChordResult(result, exitsGrid);
     if (exitsGrid || result != CHORD_RESOLVED) {
+${hasComposition ? '      fallbackResolved = exitsGrid && result == CHORD_RESOLVED;\n' : ''}      ${hasOriginAttribution ? /* wgsl */ `
+      if (exitsGrid && result == CHORD_RESOLVED) {
+        endpoints[endpointsOffset + index] = ENDPOINT_OUTSIDE;
+      }` : ''}
       break;
     }
     let landingTime = max(0.0, startTime - f32(steps) * duration);
@@ -398,7 +444,15 @@ export function getParticleFootprintIntegrationBody(fromMask: boolean): string {
     }
     recordVisit(landing.cell, steps);
     position = landing;
+${hasComposition ? '    fallbackResolved = steps == MAXIMUM_STEPS;\n' : ''}    ${hasOriginAttribution ? /* wgsl */ `
+    if (steps == MAXIMUM_STEPS) {
+      endpoints[endpointsOffset + index] = u32(landing.cell.y) * FIELD_WIDTH + u32(landing.cell.x);
+    }` : ''}
   }
   atomicMax(&counters[countersOffset + STEPS], steps);
-`;
+${hasComposition ? /* wgsl */ `  if (fallbackResolved) {
+    atomicAdd(&counters[countersOffset + COMPOSITION_FALLBACK], 1u);
+  }
+  storeFootprintComposition(index, composition);
+` : ''}`;
 }

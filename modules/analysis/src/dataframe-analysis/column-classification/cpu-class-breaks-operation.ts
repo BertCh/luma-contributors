@@ -34,7 +34,9 @@ import {
   GPU_COLUMN_QUANTILE_INTERPOLATION_CODES
 } from './column-quantiles-parameters';
 import {computeColumnQuantilesOnCPU} from './cpu-column-quantiles-operation';
+import {getExactQuantileClassEdgeOnCPU} from './classification-ranks-on-cpu';
 import {getComparisonFloat32Key, getOrderedFloat32Key} from './column-classification-shared';
+import {CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS} from './order-statistic-wgsl';
 import type {ClassBreaksOperationProps} from './gpu-class-breaks-operation';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 
@@ -124,6 +126,8 @@ function computeNaturalEdges(sorted: number[], requestedClasses: number): number
  * - Arithmetic uses float64 with one float32 edge rounding. Quantile ranks and head thresholds
  *   can differ near a float32 boundary. Compare conditioned arithmetic edges within 3e-5 relative;
  *   counts can differ when a computed edge crosses a source value.
+ * - Quantile-only graphs above 2^24 valid rows select the same exact neighboring ranks as the
+ *   GPU, including for a hand-written packed probability. The CPU interpolates in float64.
  * - Natural breaks always find the global float64 Fisher-Jenks optimum over distinct-value
  *   boundaries, using all source multiplicities, for approximate, exact and monotone GPU modes.
  *   There is no binning, quantization, local refinement or normalized float32 recurrence. Exact
@@ -131,7 +135,7 @@ function computeNaturalEdges(sorted: number[], requestedClasses: number): number
  * - Maximum-break gaps and midpoints use float64; float32 gap overflow or rounded gap ties no
  *   longer affect their order. Equal exact gaps still favor the lower sorted position.
  *   Published edges are float32; a midpoint rounding to the lower observation uses the upper one.
- * - The GPU's 64-class, 2^24-row, bin-count and exact/monotone storage limits are dropped;
+ * - The GPU's class, row, bin-count and exact/monotone storage limits are dropped;
  *   uint32 counts and edge-array lengths remain. Natural-break execution/storage settings are
  *   ignored numerically by the CPU operation. Explicit approximate graph declarations still
  *   require maximumClassCount <= naturalBreaksBinCount; implicit CPU defaults retain the exact
@@ -161,9 +165,8 @@ export function computeClassBreaksOnCPU(
     classCounts: new Uint32Array(maximumClassCount)
   };
   const [methodCode, classValue, standardDeviationInterval, rawRatio, hinge] = parameters;
-  const method = resolveClassBreaksMethods('computeClassBreaksOnCPU', options, false, false).find(
-    candidate => GPU_CLASS_BREAKS_METHOD_CODES[candidate] === methodCode
-  );
+  const methods = resolveClassBreaksMethods('computeClassBreaksOnCPU', options, false, false);
+  const method = methods.find(candidate => GPU_CLASS_BREAKS_METHOD_CODES[candidate] === methodCode);
   if (method === undefined) return result;
   const converted = values instanceof Float32Array ? values : Float32Array.from(values);
   const sorted: number[] = [];
@@ -194,6 +197,23 @@ export function computeClassBreaksOnCPU(
         case 'quantile':
         case 'box-plot': {
           const quantileCount = method === 'quantile' ? classes - 1 : 3;
+          if (
+            method === 'quantile' &&
+            methods.length === 1 &&
+            sorted.length > CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS
+          ) {
+            for (let edge = 1; edge < classes; edge++) {
+              inner.push(
+                getExactQuantileClassEdgeOnCPU(
+                  sorted,
+                  edge,
+                  classes,
+                  parameters[GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH + edge - 1]
+                )
+              );
+            }
+            break;
+          }
           const quantileParameters = new Float32Array(
             getGPUColumnQuantilesParameterLength(quantileCount)
           );

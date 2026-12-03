@@ -31,6 +31,9 @@ const ATTENTION_TILE_KEYS = 16;
 const ATTENTION_MINIMUM_WORKGROUP_BYTES = 16384;
 const ATTENTION_MAXIMUM_HEAD_WIDTH = 96;
 const ATTENTION_SUMMARY_WORDS = 3;
+// Seven 256-wide key/value pairs fit with the reduction scratch in 16 KiB.
+const VIDEO_ATTENTION_MINIMUM_TILE_KEYS = 7;
+const VIDEO_ATTENTION_MAXIMUM_HEAD_WIDTH = 256;
 
 type AttentionShape = {
   windowCount: number;
@@ -47,6 +50,8 @@ type Attention = AttentionShape & {
   values: MobileSAMTensor;
   result: MobileSAMTensor;
   complete: MobileSAMTensor<'uint32'>;
+  queryChunkRows: number;
+  mask?: MobileSAMTensor;
 };
 type Sum = {
   kind: 'sum';
@@ -73,12 +78,39 @@ export class SAM2Program extends MobileSAMProgram {
     shape: AttentionShape,
     query: MobileSAMTensor,
     key: MobileSAMTensor,
-    values: MobileSAMTensor
+    values: MobileSAMTensor,
+    video?: {queryChunkRows: number; mask?: MobileSAMTensor}
   ) {
     const result = this.allocate(name, query.length, 'float32');
-    const complete = this.allocate(`${name}-complete`, 1, 'uint32');
-    this.append({kind: 'attention', name, ...shape, query, key, values, result, complete});
-    this.attentionCompletes.push(complete);
+    const queryChunkRows = Math.min(shape.queryCount, video?.queryChunkRows ?? shape.queryCount);
+    const chunkCount = Math.ceil(shape.queryCount / queryChunkRows);
+    const complete = this.allocate(`${name}-complete`, chunkCount, 'uint32');
+    this.append({
+      kind: 'attention',
+      name,
+      ...shape,
+      query,
+      key,
+      values,
+      result,
+      complete,
+      queryChunkRows,
+      mask: video?.mask
+    });
+    if (chunkCount === 1) {
+      this.attentionCompletes.push(complete);
+    } else {
+      const invalid = this.allocate(`${name}-invalid-chunks`, chunkCount, 'uint32');
+      this.kernel(invalid.name, {complete}, {invalid}, chunkCount, /* wgsl */ `
+        invalid[invalidOffset + index] = u32(complete[completeOffset + index] != 1u);
+      `);
+      const anyInvalid = this.reduce(`${name}-any-invalid-chunks`, invalid);
+      const certificate = this.allocate(`${name}-all-complete`, 1, 'uint32');
+      this.kernel(certificate.name, {anyInvalid}, {certificate}, 1, /* wgsl */ `
+        certificate[certificateOffset] = u32(anyInvalid[anyInvalidOffset] == 0u);
+      `);
+      this.attentionCompletes.push(certificate);
+    }
     return result;
   }
 
@@ -92,7 +124,11 @@ export class SAM2Program extends MobileSAMProgram {
     let count = super.estimatedCommandNodeCount;
     for (const steps of this.deferred.values()) {
       for (const step of steps) {
-        count += step.kind === 'sum' ? 4 : 3 + Math.ceil(Math.log2(step.keyCount));
+        count +=
+          step.kind === 'sum'
+            ? 4
+            : Math.ceil(step.queryCount / step.queryChunkRows) *
+              (3 + Math.ceil(Math.log2(step.keyCount)));
       }
     }
     return count;
@@ -110,8 +146,16 @@ export function preflightSAM2Program(
   for (const steps of program.deferred.values()) {
     for (const step of steps) {
       if (step.kind !== 'attention') continue;
-      const {name, windowCount, headCount, queryCount, keyCount, headWidth} = step;
-      validateMaximumCount(id, `${name} head width`, headWidth, ATTENTION_MAXIMUM_HEAD_WIDTH);
+      const {name, windowCount, headCount, queryCount, keyCount, headWidth, queryChunkRows} = step;
+      const wide = headWidth > ATTENTION_MAXIMUM_HEAD_WIDTH;
+      if (wide || queryChunkRows < queryCount || step.mask) {
+        validateRequirement(
+          id,
+          windowCount === 1 && headCount === 1,
+          `${name} video attention must have one window and one head`
+        );
+      }
+      validateMaximumCount(id, `${name} head width`, headWidth, VIDEO_ATTENTION_MAXIMUM_HEAD_WIDTH);
       validateMaximumCount(
         id,
         `${name} workgroup storage bytes`,
@@ -119,12 +163,14 @@ export function preflightSAM2Program(
         device.limits.maxComputeWorkgroupStorageSize,
         'maxComputeWorkgroupStorageSize'
       );
-      const tileCount = Math.ceil(keyCount / ATTENTION_TILE_KEYS);
+      const tileCount = Math.ceil(
+        keyCount / (wide ? VIDEO_ATTENTION_MINIMUM_TILE_KEYS : ATTENTION_TILE_KEYS)
+      );
       if (tileCount <= 1) continue;
       const summaryByteLength =
         windowCount *
         headCount *
-        queryCount *
+        queryChunkRows *
         tileCount *
         (headWidth + ATTENTION_SUMMARY_WORDS) *
         Float32Array.BYTES_PER_ELEMENT;
@@ -192,22 +238,54 @@ export function getSAM2CommandNodes<Parameters>(
           }).getCommandNodes(graph)
         );
       } else {
-        nodes.push(
-          ...new GPUNeuralFlashAttention({
-            id: `${id}-${step.name}`,
+        const slice = <Format extends 'float32' | 'uint32'>(
+          tensor: MobileSAMTensor<Format>,
+          firstWord: number,
+          length: number
+        ) => {
+          const view = resolve(tensor);
+          return firstWord === 0 && length === view.length
+            ? view
+            : graph.createDataView(view.buffer, {
+                format: tensor.format,
+                byteOffset: view.byteOffset + firstWord * Float32Array.BYTES_PER_ELEMENT,
+                length
+              });
+        };
+        let previousChunk: string | undefined;
+        for (let firstRow = 0; firstRow < step.queryCount; firstRow += step.queryChunkRows) {
+          const queryCount = Math.min(step.queryChunkRows, step.queryCount - firstRow);
+          const firstWord = firstRow * step.headWidth;
+          const length = queryCount * step.headWidth * step.headCount * step.windowCount;
+          const chunk = firstRow / step.queryChunkRows;
+          const chunkNodes = new GPUNeuralFlashAttention({
+            id: `${id}-${step.name}${step.complete.length > 1 ? `-chunk-${chunk}` : ''}`,
             device,
             batchSize: step.windowCount,
             headCount: step.headCount,
-            queryCount: step.queryCount,
+            queryCount,
             keyCount: step.keyCount,
             queryWidth: step.headWidth,
             valueWidth: step.headWidth,
-            query: resolve(step.query),
+            query: slice(step.query, firstWord, length),
             key: resolve(step.key),
             inputValues: resolve(step.values),
-            output: {values: resolve(step.result), status: {complete: resolve(step.complete)}}
-          }).getCommandNodes(graph)
-        );
+            ...(step.mask && {
+              mask: {values: resolve(step.mask), shape: [1, 1, 1, step.keyCount] as const}
+            }),
+            output: {
+              values: slice(step.result, firstWord, length),
+              status: {complete: slice(step.complete, chunk, 1)}
+            }
+          }).getCommandNodes(graph);
+          // Finish each query chunk before allocating the next chunk's live tile summaries.
+          for (const node of chunkNodes) {
+            nodes.push(
+              previousChunk ? {...node, dependsOn: [...(node.dependsOn ?? []), previousChunk]} : node
+            );
+          }
+          previousChunk = chunkNodes[chunkNodes.length - 1].id;
+        }
       }
     }
   }

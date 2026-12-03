@@ -21,3 +21,18 @@ export {
   GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH
 } from './particle-footprint-parameters';
 export type {GPUParticleFootprintParameterSettings} from './particle-footprint-parameters';
+export {
+  getGPUParticleFootprintCompositionParameterValues,
+  GPU_PARTICLE_FOOTPRINT_COMPOSITION_PARAMETER_LENGTH,
+  GPU_PARTICLE_FOOTPRINT_MAXIMUM_COMPOSITION_ROWS
+} from './composition/index';
+export type {
+  GPUParticleFootprintCompositionOutput,
+  GPUParticleFootprintCompositionParameterSettings
+} from './composition/index';
+export {GPU_PARTICLE_FOOTPRINT_MAXIMUM_REGION_COUNT} from './particle-footprint-origin-attribution';
+export type {
+  GPUParticleFootprintOriginAttribution,
+  GPUParticleFootprintOriginOutput,
+  GPUParticleFootprintOriginStatus
+} from './particle-footprint-origin-attribution';

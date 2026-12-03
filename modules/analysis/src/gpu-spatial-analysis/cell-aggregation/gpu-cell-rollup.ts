@@ -20,6 +20,7 @@ import {
   CELL_KEY_WGSL,
   getCellKeyLayout,
   resolveCellSpatialContext,
+  validateCellAggregationFamily,
   type CellKeyLayout,
   type GPUCellAggregationFamily
 } from './cell-keys';
@@ -59,7 +60,7 @@ const OPERATION = 'GPUCellRollup';
 export type GPUCellRollupProps = {
   /** Prefix for generated node and transient IDs. Defaults to `'cell-rollup'`. */
   id?: string;
-  /** Grid family of both tables. */
+  /** Grid family of both tables: Quadbin, H3 or S2. */
   family: GPUCellAggregationFamily;
   /**
    * Optional `discrete-grid` context of the keys. Defaults to
@@ -73,8 +74,9 @@ export type GPUCellRollupProps = {
   resolution: number;
   /**
    * A table written by {@link GPUCellAggregation} or another {@link GPUCellRollup} at
-   * `sourceResolution`: ascending keys in rows `[0, count)`. Output sums need `source.fixedPointSum`, and
-   * output extremes need the matching source extremes.
+   * `sourceResolution`: canonical keys at that resolution in ascending unsigned order in
+   * rows `[0, count)`. Output sums need `source.fixedPointSum`, and output extremes need the
+   * matching source extremes. Report prior loss through `overflow` or `candidateOverflow`.
    */
   source: GPUCellTable;
   /** Fixed-point scale used by the source sums. Defaults to 65536. */
@@ -97,12 +99,14 @@ const CONSTRUCTION_FIELDS = [
 /**
  * Rolls a sorted cell table up to a coarser resolution without re-reading the source rows.
  *
- * The parent key truncates the cell path (`cellToParent` for Quadbin and H3), which is monotone
+ * The parent key truncates the cell path (including S2's face and Hilbert prefix), which is monotone
  * in the child key, so the source order is already the parent order and no sort is needed: one
  * key pass, a head scan, and per-parent reductions of the child cells. Counts and fixed-point sums
- * are integer sums, so the result equals a direct aggregation at `resolution` bit for bit. The
- * output `candidateOverflow` includes source final and inherited loss; `overflow` describes only
- * this destination. Its requirement is a lower bound on the full result after source loss.
+ * are integer sums and equal direct aggregation at `resolution` bit for bit when all contributions
+ * are retained and no intermediate published sum saturates. The output `sumOverflow` reports
+ * saturation when requested. The output `candidateOverflow` includes source final and inherited
+ * loss. The output `overflow` describes this destination. Its requirement is a lower bound on
+ * the full result after source loss.
  */
 export class GPUCellRollup implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
@@ -124,25 +128,21 @@ export class GPUCellRollup implements GPUCommandNodeProducer {
     extraCounts: readonly GraphDataView<'uint32'>[] = []
   ) {
     const fields = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const id = fields.id ?? 'cell-rollup';
     const props = Object.freeze({
       ...fields,
-      source: snapshotCellTable(fields.source),
-      output: snapshotCellTable(fields.output),
+      source: snapshotCellTable(fields.source, {id, path: 'source', access: 'read'}),
+      output: snapshotCellTable(fields.output, {id, path: 'output', access: 'write'}),
       spatialContext: fields.spatialContext
         ? snapshotConstructionSpatialContext(fields.spatialContext)
         : undefined
     });
     this.extraCounts = [...extraCounts];
-    this.id = props.id ?? 'cell-rollup';
+    this.id = id;
     this.props = props;
-    const id = this.id;
-    validateRequirement(
-      id,
-      props.family === 'quadbin' || props.family === 'h3',
-      "family must be 'quadbin' or 'h3'"
-    );
-    this.#layout = getCellKeyLayout(props.family, props.resolution);
-    getCellKeyLayout(props.family, props.sourceResolution);
+    validateCellAggregationFamily(id, props.family);
+    this.#layout = getCellKeyLayout(props.family, props.resolution, id);
+    getCellKeyLayout(props.family, props.sourceResolution, id, 'sourceResolution');
     this.spatialContext = resolveCellSpatialContext(
       id,
       props.family,
@@ -150,9 +150,11 @@ export class GPUCellRollup implements GPUCommandNodeProducer {
       'cells',
       props.resolution
     );
-    if (props.resolution > props.sourceResolution) {
-      throw new Error(`${id} resolution must not exceed sourceResolution`);
-    }
+    validateRequirement(
+      id,
+      props.resolution <= props.sourceResolution,
+      'resolution must not exceed sourceResolution'
+    );
     this.sumScale = props.sumScale ?? GPU_CELL_DEFAULT_SUM_SCALE;
     validateSumScale(id, this.sumScale);
     validateCellTable(id, 'source', props.source);
@@ -206,6 +208,11 @@ export class GPUCellRollup implements GPUCommandNodeProducer {
     const keyHigh = twoWords
       ? createTransientView(graph, `${id}-key-high`, 'uint32', rows)
       : undefined;
+    // S2 has no resolution header. The source table contract guarantees a live prefix of
+    // canonical IDs at sourceResolution, followed by ignored capacity rows.
+    const resolutionMask = props.family === 'quadbin' ? '0x1fu' : '0xfu';
+    const sourceResolutionCheck =
+      props.family === 's2' ? '' : ' && ((key.x >> 20u) & RESOLUTION_MASK) == SOURCE_RESOLUTION';
     const keyNode = createCellLevelKernelNode<Parameters>(
       graph,
       {
@@ -238,11 +245,13 @@ export class GPUCellRollup implements GPUCommandNodeProducer {
             : [])
         ],
         invocationCount: rows,
-        declarations: `const RESOLUTION_MASK: u32 = ${props.family === 'quadbin' ? '0x1fu' : '0xfu'};
-${CELL_KEY_WGSL}`,
+        declarations:
+          props.family === 's2'
+            ? CELL_KEY_WGSL
+            : `const RESOLUTION_MASK: u32 = ${resolutionMask};\n${CELL_KEY_WGSL}`,
         body: `var compact = cellShiftLeft(vec2u(0u, 1u), CELL_WIDTH);
   let key = vec2u(childCells[childCellsOffset + 2u * index + 1u], childCells[childCellsOffset + 2u * index]);
-  if (index < childCount[childCountOffset] && ((key.x >> 20u) & RESOLUTION_MASK) == SOURCE_RESOLUTION) {
+  if (index < childCount[childCountOffset]${sourceResolutionCheck}) {
     compact = cellGetCompactKey(key, CELL_LOW_BIT, CELL_WIDTH);
   }
   keyLow[keyLowOffset + index] = compact.y;

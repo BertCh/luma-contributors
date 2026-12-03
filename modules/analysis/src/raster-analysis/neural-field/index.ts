@@ -9,15 +9,18 @@ export type {
   GPURasterNeuralFieldDecodeProps,
   GPURasterNeuralFieldFitOutput,
   GPURasterNeuralFieldFitProps,
+  GPURasterNeuralFieldFittedModel,
   GPURasterNeuralFieldOutput,
   GPURasterNeuralFieldProps
 } from './gpu-raster-neural-field';
 export {
   getGPURasterNeuralFieldGridParameterValues,
   getGPURasterNeuralFieldLayout,
+  getGPURasterNeuralFieldSphereGridParameterValues,
   initializeGPURasterNeuralField
 } from './neural-field-parameters';
 export type {
+  GPURasterNeuralFieldCoordinateFrame,
   GPURasterNeuralFieldInitialization,
   GPURasterNeuralFieldLayout,
   GPURasterNeuralFieldModel

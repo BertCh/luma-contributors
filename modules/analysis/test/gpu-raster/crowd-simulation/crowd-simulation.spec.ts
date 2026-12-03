@@ -10,11 +10,13 @@ import {
   GPUParameterBuffer,
   importGraphBuffer
 } from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {getCrowdGridAffine} from '../../../src/raster-analysis/crowd-simulation/crowd-simulation-parameters';
 import {
   getGPUCrowdSimulationParameterValues,
   GPU_CROWD_SIMULATION_PARAMETER_LENGTH,
   GPUCrowdSimulation,
-  GPUCrowdSimulationOperation
+  GPUCrowdSimulationOperation,
+  type GPUCrowdSimulationProps
 } from '../../../src/raster-analysis/crowd-simulation/index';
 import {
   createInputBuffer,
@@ -25,15 +27,21 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {getPreDestinationCrowdSimulationNodes} from './crowd-simulation-before-destinations';
 import {
+  CAPPED_COINCIDENT_DESTINATIONS_FIXTURE,
+  DESTINATION_VALIDITY_FIXTURE,
   FLOW_FIXTURE,
   GOAL_FIXTURE,
   HALO_FIXTURE,
+  INTERSECTING_DESTINATIONS_FIXTURE,
   JAM_FIXTURE,
   OVERFLOW_FIXTURE,
   POINT_GRID_FIXTURE,
   REPRESENTABLE_POSITION_FIXTURE,
+  SEPARATE_EXITS_FIXTURE,
   SPEED_CAP_FIXTURE,
+  THREE_DESTINATIONS_FIXTURE,
   WALL_FIXTURE
 } from './crowd-simulation-fixtures';
 import {simulateCrowdOnCPU, type CrowdFixture} from './crowd-simulation-oracle';
@@ -70,12 +78,17 @@ function expectCrowd(actual: CrowdResult, expected: CrowdResult): void {
   }
 }
 
-function setupSimulation(device: Device, fixture: CrowdFixture, prefixLength = 0) {
+function setupSimulation(
+  device: Device,
+  fixture: CrowdFixture,
+  prefixLength = 0,
+  implementation: 'current' | 'pre-destination' = 'current'
+) {
   const graph = new GPUCommandGraph(device);
   const buffers: Buffer[] = [];
   const cellCount = fixture.grid.width * fixture.grid.height;
   const agentCount = fixture.positions.length;
-  function input<Format extends 'float32x2' | 'float32' | 'uint32'>(
+  function makeInput<Format extends 'float32x2' | 'float32' | 'uint32'>(
     name: string,
     format: Format,
     values: Float32Array | Uint32Array,
@@ -89,7 +102,15 @@ function setupSimulation(device: Device, fixture: CrowdFixture, prefixLength = 0
     const buffer =
       packed.length > 0 ? createInputBuffer(device, packed) : createOutputBuffer(device, 2);
     buffers.push(buffer);
-    return makeView(name, buffer, format, length);
+    return {view: makeView(name, buffer, format, length), buffer};
+  }
+  function input<Format extends 'float32x2' | 'float32' | 'uint32'>(
+    name: string,
+    format: Format,
+    values: Float32Array | Uint32Array,
+    length: number
+  ) {
+    return makeInput(name, format, values, length).view;
   }
   function output<Format extends 'float32x2' | 'float32' | 'uint32'>(
     name: string,
@@ -106,7 +127,9 @@ function setupSimulation(device: Device, fixture: CrowdFixture, prefixLength = 0
           ? []
           : (await (format === 'uint32' ? readUint32(buffer) : readFloat32(buffer))).slice(
               prefixLength
-            )
+            ),
+      readWords: async () =>
+        wordCount === 0 ? [] : (await readUint32(buffer)).slice(prefixLength)
     };
   }
   function makeView<Format extends 'float32x2' | 'float32' | 'uint32'>(
@@ -143,79 +166,137 @@ function setupSimulation(device: Device, fixture: CrowdFixture, prefixLength = 0
     const candidateOverflow = output('candidate-overflow', 'uint32', 1);
     const complete = output('complete', 'uint32', 1);
     const approximation = output('approximation', 'uint32', 1);
-    graph.add(
-      new GPUCrowdSimulation({
-        grid: fixture.grid,
-        parameters: parameters.importToGraph(graph),
-        maximumSteps: fixture.maximumSteps,
-        positions: input(
-          'positions',
-          'float32x2',
-          Float32Array.from(fixture.positions.flat()),
-          agentCount
-        ),
-        velocities: input(
-          'velocities',
-          'float32x2',
-          Float32Array.from(fixture.velocities.flat()),
-          agentCount
-        ),
-        goals: input('goals', 'float32x2', Float32Array.from(fixture.goals.flat()), agentCount),
-        navigation: {
+    const destinations = fixture.destinations;
+    const destinationRows = destinations && {
+      count: destinations.count,
+      ...makeInput(
+        'destination-rows',
+        'uint32',
+        Uint32Array.from(destinations.agentDestinationRows),
+        agentCount
+      )
+    };
+    const navigationCellCount = cellCount * (destinationRows?.count ?? 1);
+    const navigationValues = input(
+      'cost',
+      'float32',
+      Float32Array.from(fixture.navigation),
+      navigationCellCount
+    );
+    const navigationValidity =
+      fixture.navigationValidity === undefined
+        ? undefined
+        : input(
+            'cost-validity',
+            'uint32',
+            Uint32Array.from(fixture.navigationValidity),
+            navigationCellCount
+          );
+    const navigation: GPUCrowdSimulationProps['navigation'] = destinationRows
+      ? {
+          kind: 'destination-stack',
+          count: destinationRows.count,
+          agentDestinationRows: destinationRows.view,
+          values: navigationValues,
+          validity: navigationValidity
+        }
+      : {
           id: 'cost',
           format: 'float32',
-          storage: {
-            kind: 'buffer',
-            values: input('cost', 'float32', Float32Array.from(fixture.navigation), cellCount)
-          },
-          validity:
-            fixture.navigationValidity === undefined
-              ? undefined
-              : input(
-                  'cost-validity',
-                  'uint32',
-                  Uint32Array.from(fixture.navigationValidity),
-                  cellCount
-                )
+          storage: {kind: 'buffer', values: navigationValues},
+          validity: navigationValidity
+        };
+    const props: GPUCrowdSimulationProps = {
+      grid: fixture.grid,
+      parameters: parameters.importToGraph(graph),
+      maximumSteps: fixture.maximumSteps,
+      positions: input(
+        'positions',
+        'float32x2',
+        Float32Array.from(fixture.positions.flat()),
+        agentCount
+      ),
+      velocities: input(
+        'velocities',
+        'float32x2',
+        Float32Array.from(fixture.velocities.flat()),
+        agentCount
+      ),
+      goals: input('goals', 'float32x2', Float32Array.from(fixture.goals.flat()), agentCount),
+      navigation,
+      passability: {
+        id: 'walls',
+        format: 'uint32',
+        storage: {
+          kind: 'buffer',
+          values: input('walls', 'uint32', Uint32Array.from(fixture.passability), cellCount)
         },
-        passability: {
-          id: 'walls',
-          format: 'uint32',
-          storage: {
-            kind: 'buffer',
-            values: input('walls', 'uint32', Uint32Array.from(fixture.passability), cellCount)
-          },
-          validity:
-            fixture.passabilityValidity === undefined
-              ? undefined
-              : input(
-                  'wall-validity',
-                  'uint32',
-                  Uint32Array.from(fixture.passabilityValidity),
-                  cellCount
-                )
-        },
-        output: {
-          positions: positions.view,
-          velocities: velocities.view,
-          validity: validity.view,
-          arrived: arrived.view,
-          arrivalCount: arrivalCount.view,
-          density: {values: density.view, validity: densityValidity.view},
-          status: {
-            stepCount: stepCount.view,
-            invalidCount: invalidCount.view,
-            unresolvedCount: unresolvedCount.view,
-            candidateOverflow: candidateOverflow.view,
-            complete: complete.view,
-            approximation: approximation.view
-          }
+        validity:
+          fixture.passabilityValidity === undefined
+            ? undefined
+            : input(
+                'wall-validity',
+                'uint32',
+                Uint32Array.from(fixture.passabilityValidity),
+                cellCount
+              )
+      },
+      output: {
+        positions: positions.view,
+        velocities: velocities.view,
+        validity: validity.view,
+        arrived: arrived.view,
+        arrivalCount: arrivalCount.view,
+        density: {values: density.view, validity: densityValidity.view},
+        status: {
+          stepCount: stepCount.view,
+          invalidCount: invalidCount.view,
+          unresolvedCount: unresolvedCount.view,
+          candidateOverflow: candidateOverflow.view,
+          complete: complete.view,
+          approximation: approximation.view
         }
-      })
-    );
+      }
+    };
+    if (implementation === 'pre-destination') {
+      if ('kind' in navigation) throw new Error('The historical fixture requires a shared field');
+      const id = 'crowd-simulation-before-destinations';
+      graph.add(
+        getPreDestinationCrowdSimulationNodes(
+          graph,
+          id,
+          {...props, navigation},
+          getCrowdGridAffine(id, fixture.grid)
+        )
+      );
+    } else {
+      graph.add(new GPUCrowdSimulation(props));
+    }
     const compiled = graph.compile();
     return {
       parameters,
+      writeDestinationRows(values: Uint32Array) {
+        if (!destinationRows) throw new Error('The test fixture has no destination mapping');
+        destinationRows.buffer.write(values, prefixLength * Uint32Array.BYTES_PER_ELEMENT);
+      },
+      async runWords(): Promise<number[][]> {
+        submitGraph(device, compiled);
+        return Promise.all([
+          positions,
+          velocities,
+          validity,
+          arrived,
+          arrivalCount,
+          density,
+          densityValidity,
+          stepCount,
+          invalidCount,
+          unresolvedCount,
+          candidateOverflow,
+          complete,
+          approximation
+        ].map(port => port.readWords()));
+      },
       async run(): Promise<CrowdResult> {
         submitGraph(device, compiled);
         const [
@@ -289,6 +370,159 @@ it.each([
     expectCrowd(await simulation.run(), simulateCrowdOnCPU(fixture));
   } finally {
     simulation.destroy();
+  }
+});
+
+it.each([
+  ['intersecting streams', INTERSECTING_DESTINATIONS_FIXTURE],
+  ['separate exits', SEPARATE_EXITS_FIXTURE],
+  ['destination walls and invalid destination rows', DESTINATION_VALIDITY_FIXTURE],
+  [
+    'overflow shared across groups of 17 agents',
+    {
+      ...OVERFLOW_FIXTURE,
+      navigation: [...OVERFLOW_FIXTURE.navigation, ...OVERFLOW_FIXTURE.navigation],
+      destinations: {
+        count: 2,
+        agentDestinationRows: OVERFLOW_FIXTURE.positions.map((_, agentRow) => agentRow % 2)
+      }
+    }
+  ],
+  [
+    'no agents',
+    {
+      ...INTERSECTING_DESTINATIONS_FIXTURE,
+      positions: [],
+      velocities: [],
+      goals: [],
+      destinations: {count: 2, agentDestinationRows: []}
+    }
+  ]
+] as const)('matches CPU stepping for %s', async (_name, fixture) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const simulation = setupSimulation(device, fixture, 2);
+  try {
+    expectCrowd(await simulation.run(), simulateCrowdOnCPU(fixture));
+  } finally {
+    simulation.destroy();
+  }
+});
+
+it('rechecks destination indices on replay and restores previously invalid rows', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = INTERSECTING_DESTINATIONS_FIXTURE;
+  const simulation = setupSimulation(device, fixture, 2);
+  try {
+    const expected = simulateCrowdOnCPU(fixture);
+    expectCrowd(await simulation.run(), expected);
+    const changedRows = [0xffffffff, 0];
+    simulation.writeDestinationRows(Uint32Array.from(changedRows));
+    const changed = simulateCrowdOnCPU({
+      ...fixture,
+      destinations: {count: 2, agentDestinationRows: changedRows}
+    });
+    expectCrowd(await simulation.run(), changed);
+    const invalidRows = [2, 0xffffffff];
+    simulation.writeDestinationRows(Uint32Array.from(invalidRows));
+    expectCrowd(
+      await simulation.run(),
+      simulateCrowdOnCPU({...fixture, destinations: {count: 2, agentDestinationRows: invalidRows}})
+    );
+    simulation.writeDestinationRows(Uint32Array.of(1, 0));
+    expectCrowd(await simulation.run(), expected);
+  } finally {
+    simulation.destroy();
+  }
+});
+
+it('changes direction when a live agent selects the third field on the same graph', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = THREE_DESTINATIONS_FIXTURE;
+  const simulation = setupSimulation(device, fixture, 2);
+  try {
+    const eastbound = await simulation.run();
+    expect(eastbound.positions).toEqual([1.875, 1.5]);
+    expectCrowd(eastbound, simulateCrowdOnCPU(fixture));
+
+    simulation.writeDestinationRows(Uint32Array.of(2));
+    const northbound = await simulation.run();
+    expect(northbound.positions).toEqual([1.5, 1.875]);
+    expectCrowd(
+      northbound,
+      simulateCrowdOnCPU({...fixture, destinations: {count: 3, agentDestinationRows: [2]}})
+    );
+  } finally {
+    simulation.destroy();
+  }
+});
+
+it('rejects destination row one in an explicit single-field stack', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture: CrowdFixture = {
+    ...THREE_DESTINATIONS_FIXTURE,
+    navigation: THREE_DESTINATIONS_FIXTURE.navigation.slice(0, 9),
+    destinations: {count: 1, agentDestinationRows: [1]}
+  };
+  const simulation = setupSimulation(device, fixture);
+  try {
+    const rejected = await simulation.run();
+    expect(rejected.validity).toEqual([0]);
+    expect(rejected.invalidCount).toBe(1);
+    expect(rejected.stepCount).toBe(0);
+    expect(rejected.complete).toBe(0);
+    expectCrowd(rejected, simulateCrowdOnCPU(fixture));
+  } finally {
+    simulation.destroy();
+  }
+});
+
+it('counts both capped coincident agents in cell one', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = CAPPED_COINCIDENT_DESTINATIONS_FIXTURE;
+  const simulation = setupSimulation(device, fixture);
+  try {
+    const result = await simulation.run();
+    expect(result.positions).toEqual([1 + 2 ** -23, 0.5, 2 - 2 ** -23, 0.5]);
+    expect(result.density).toEqual([0, 2, 0, 0]);
+    expectCrowd(result, simulateCrowdOnCPU(fixture));
+  } finally {
+    simulation.destroy();
+  }
+});
+
+it.each([
+  {...FLOW_FIXTURE, maximumSteps: 0},
+  {...FLOW_FIXTURE, maximumSteps: 1},
+  FLOW_FIXTURE,
+  OVERFLOW_FIXTURE
+])('matches pre-destination GPU words at horizon $maximumSteps', async fixture => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const historical = setupSimulation(device, fixture, 0, 'pre-destination');
+  try {
+    const expectedWords = await historical.runWords();
+    const sharedField = setupSimulation(device, fixture);
+    try {
+      expect(await sharedField.runWords()).toEqual(expectedWords);
+    } finally {
+      sharedField.destroy();
+    }
+    const singleDestination = setupSimulation(device, {
+      ...fixture,
+      destinations: {count: 1, agentDestinationRows: Array<number>(fixture.positions.length).fill(0)}
+    });
+    try {
+      expect(await singleDestination.runWords()).toEqual(expectedWords);
+    } finally {
+      singleDestination.destroy();
+    }
+  } finally {
+    historical.destroy();
   }
 });
 
@@ -472,10 +706,12 @@ it('uses stable bounded neighbors and overwrites all results on invalid and reco
   }
 });
 
-it('runs through GPUGraph operation lowering, including output density validity and counts', async () => {
+it.each([
+  ['shared field', FLOW_FIXTURE],
+  ['different exits', SEPARATE_EXITS_FIXTURE]
+] as const)('runs through GPUGraph operation lowering with %s', async (_name, fixture) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const fixture = FLOW_FIXTURE;
   const operation = new GPUCrowdSimulationOperation({
     agentCount: fixture.positions.length,
     grid: fixture.grid,
@@ -483,17 +719,25 @@ it('runs through GPUGraph operation lowering, including output density validity 
     positions: 'initialPositions',
     velocities: 'initialVelocities',
     goals: 'goals',
-    navigation: {
-      id: 'cost',
-      format: 'float32',
-      storage: {kind: 'buffer', values: 'cost'},
-      validity: 'costValidity'
-    },
+    navigation: fixture.destinations
+      ? {
+          kind: 'destination-stack',
+          count: fixture.destinations.count,
+          agentDestinationRows: 'destinationRows',
+          values: 'cost',
+          validity: fixture.navigationValidity === undefined ? undefined : 'costValidity'
+        }
+      : {
+          id: 'cost',
+          format: 'float32',
+          storage: {kind: 'buffer', values: 'cost'},
+          validity: fixture.navigationValidity === undefined ? undefined : 'costValidity'
+        },
     passability: {
       id: 'walls',
       format: 'uint32',
       storage: {kind: 'buffer', values: 'walls'},
-      validity: 'wallValidity'
+      validity: fixture.passabilityValidity === undefined ? undefined : 'wallValidity'
     },
     parameters: 'controls',
     output: {
@@ -523,9 +767,19 @@ it('runs through GPUGraph operation lowering, including output density validity 
       },
       goals: {format: 'float32x2', values: Float32Array.from(fixture.goals.flat())},
       cost: {format: 'float32', values: Float32Array.from(fixture.navigation)},
-      costValidity: {format: 'uint32', values: Uint32Array.from(fixture.navigationValidity!)},
+      ...(fixture.navigationValidity === undefined ? {} : {
+        costValidity: {format: 'uint32' as const, values: Uint32Array.from(fixture.navigationValidity)}
+      }),
       walls: {format: 'uint32', values: Uint32Array.from(fixture.passability)},
-      wallValidity: {format: 'uint32', values: Uint32Array.from(fixture.passabilityValidity!)},
+      ...(fixture.passabilityValidity === undefined ? {} : {
+        wallValidity: {format: 'uint32' as const, values: Uint32Array.from(fixture.passabilityValidity)}
+      }),
+      ...(fixture.destinations === undefined ? {} : {
+        destinationRows: {
+          format: 'uint32' as const,
+          values: Uint32Array.from(fixture.destinations.agentDestinationRows)
+        }
+      }),
       controls: {
         format: 'float32',
         values: getGPUCrowdSimulationParameterValues(fixture.options, fixture.grid)

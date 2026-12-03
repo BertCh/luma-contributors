@@ -36,11 +36,12 @@ export class ObjectDetectionGraph<Parameters> {
     readonly graph: GPUCommandGraph<Parameters>,
     private readonly id: string,
     private readonly layout: ImageObjectDetectionWeightLayout,
-    private readonly buffers: readonly DetectionFloatView[]
+    private readonly buffers: readonly DetectionFloatView[],
+    private readonly namespace = id
   ) {}
 
   name(stage: string): string {
-    return `${this.id}-${stage}-${this.serial++}`;
+    return `${this.namespace}-${stage}-${this.serial++}`;
   }
 
   floats(name: string, length: number): DetectionFloatView {

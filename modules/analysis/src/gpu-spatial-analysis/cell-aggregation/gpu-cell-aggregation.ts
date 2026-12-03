@@ -34,6 +34,7 @@ import {
   getCellKeyLayout,
   QUADBIN_TILE_WGSL,
   resolveCellSpatialContext,
+  validateCellAggregationFamily,
   type CellKeyLayout,
   type GPUCellAggregationFamily
 } from './cell-keys';
@@ -91,7 +92,7 @@ export type GPUCellAggregationProps = {
   id?: string;
   /** Grid family of the keys. Points (`positions`) are supported for `'quadbin'` only. */
   family: GPUCellAggregationFamily;
-  /** Resolution of the output table: Quadbin 0-26, H3 0-15. */
+  /** Resolution of the output table: Quadbin 0–26, H3 0–15, S2 0–30. */
   resolution: number;
   /**
    * Coordinate space of the input rows. `positions` are longitude/latitude degrees, so the default
@@ -108,7 +109,7 @@ export type GPUCellAggregationProps = {
    */
   positions?: GraphDataView<'float32x2'> | GraphVectorView<'float32x2'>;
   /**
-   * Pre-keyed rows: one 64-bit Quadbin or H3 index per row as two `uint32` words, for example an
+   * Pre-keyed rows: one 64-bit Quadbin, H3 or S2 index per row as two `uint32` words, for example an
    * Arrow `Uint64` column. Rows finer than `resolution` are rolled up to it; invalid rows and rows
    * coarser than `resolution` are skipped.
    */
@@ -155,16 +156,16 @@ const CONSTRUCTION_FIELDS = [
  * Bins rows into discrete global grid cells and aggregates them per cell into a compact, sorted,
  * capacity-bounded cell table.
  *
- * Keys are 64-bit Quadbin or H3 indexes handled as two `u32` words. Point rows get Quadbin keys
+ * Keys are 64-bit Quadbin, H3 or S2 indexes handled as two `u32` words. Point rows get Quadbin keys
  * in WGSL with integer arithmetic only (exact tile column; fixed-point Mercator row, see
  * `QUADBIN_TILE_WGSL`), so every device and the BigInt CPU reference produce the same key; f32
- * polynomials would not, because compilers may fuse multiply-adds. Pre-keyed rows (Quadbin or H3,
- * for example CARTO tables) are validated (H3 through the gpu-dggs `dggs_h3_is_valid_cell_id`)
- * and truncated to `resolution`.
+ * polynomials would not, because compilers may fuse multiply-adds. Pre-keyed rows are validated
+ * and mapped to ancestors at `resolution`. S2 uses the face and Hilbert prefix and publishes the
+ * canonical S2CellId, including the marker at the output level.
  *
  * Rows are sorted by key with stable radix sorts (one when the key path fits 31 bits: Quadbin up
- * to resolution 15, H3 up to 8), and cell boundaries come from a scan of segment heads. Each row
- * then adds into its table row with integer atomics: counts, 64-bit fixed-point sums (two words
+ * to resolution 15, H3 up to 8, S2 up to 14). A scan of segment heads locates cell boundaries.
+ * Each row then adds into its table row with integer atomics: counts, 64-bit fixed-point sums (two words
  * with an explicit carry), and extremes as order-preserving u32 keys, so every output is exact and
  * independent of thread order. The table keeps the smallest keys when it overflows.
  *
@@ -204,22 +205,27 @@ export class GPUCellAggregation implements GPUCommandNodeProducer {
     sumAccumulator?: CellTableSumAccumulator
   ) {
     const fields = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const id = fields.id ?? 'cell-aggregation';
     const props = Object.freeze({
       ...fields,
-      output: snapshotCellTable(fields.output),
+      output: snapshotCellTable(fields.output, {id, path: 'output', access: 'write'}),
       spatialContext: fields.spatialContext
         ? snapshotConstructionSpatialContext(fields.spatialContext)
         : undefined
     });
     this.extraCounts = [...extraCounts];
     this.sumAccumulator = sumAccumulator;
-    this.id = props.id ?? 'cell-aggregation';
+    this.id = id;
     this.props = props;
-    const id = this.id;
-    if (props.family !== 'quadbin' && props.family !== 'h3') {
-      throw new Error(`${id} family must be 'quadbin' or 'h3'`);
-    }
-    this.#layout = getCellKeyLayout(props.family, props.resolution);
+    validateCellAggregationFamily(id, props.family);
+    this.#layout = getCellKeyLayout(props.family, props.resolution, id);
+    validateRequirement(
+      id,
+      props.wordOrder === undefined ||
+        props.wordOrder === 'little-endian' ||
+        props.wordOrder === 'high-low',
+      "wordOrder must be 'little-endian' or 'high-low'"
+    );
     this.spatialContext = resolveCellSpatialContext(
       id,
       props.family,
@@ -232,9 +238,11 @@ export class GPUCellAggregation implements GPUCommandNodeProducer {
     if (Boolean(props.positions) === Boolean(props.cells)) {
       throw new Error(`${id} needs exactly one of positions or cells`);
     }
-    if (props.positions && props.family !== 'quadbin') {
-      throw new Error(`${id} positions are supported for the quadbin family only`);
-    }
+    validateRequirement(
+      id,
+      !props.positions || props.family === 'quadbin',
+      'positions are supported for the quadbin family only'
+    );
     const rowView = (props.positions ?? props.cells)!;
     validateCapacity(id, 'input rows', rowView.length, 1, MAXIMUM_CELL_ROW_COUNT);
     for (const [name, view, formats] of [
@@ -487,7 +495,9 @@ export class GPUCellAggregation implements GPUCommandNodeProducer {
   ${
     props.family === 'h3'
       ? 'let isValidKey = dggs_h3_is_valid_cell_id(key) && dggs_h3_get_resolution(key) >= RESOLUTION;'
-      : 'let isValidKey = cellIsValidQuadbin(key) && ((key.x >> 20u) & 0x1fu) >= RESOLUTION;'
+      : props.family === 's2'
+        ? 'let isValidKey = dggs_s2_is_valid_cell_id(key) && dggs_s2_get_level(key) >= RESOLUTION;'
+        : 'let isValidKey = cellIsValidQuadbin(key) && ((key.x >> 20u) & 0x1fu) >= RESOLUTION;'
   }
   if (isValid && isValidKey) {
     compact = cellGetCompactKey(key, ${layout.lowBit}u, ${layout.width}u);
@@ -501,7 +511,7 @@ export class GPUCellAggregation implements GPUCommandNodeProducer {
           length: chunk.length,
           parameters,
           declarations: `const RESOLUTION: u32 = ${layout.resolution}u;
-${props.cells && props.family === 'h3' ? dggs.source : ''}
+${props.cells && props.family !== 'quadbin' ? dggs.source : ''}
 ${CELL_KEY_WGSL}
 ${props.positions ? QUADBIN_TILE_WGSL : ''}
 ${IS_NAN_BITS_WGSL}`,

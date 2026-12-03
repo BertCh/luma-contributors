@@ -32,11 +32,13 @@ import {
   getXFeatCandidateBody,
   getXFeatConvolutionConstants,
   getXFeatGatherBody,
+  getXFeatMutualMatchBody,
   getXFeatResizeCoordinates,
   getXFeatSoftmaxBody,
   XFEAT_CONVOLUTION_BODY,
   XFEAT_CONVOLUTION_DECLARATIONS,
   XFEAT_DENSE_NORMALIZATION_BODY,
+  XFEAT_PUBLISH_MATCHES_BODY,
   type XFeatTensorShape
 } from './image-feature-match-kernels';
 import {type XFeatConvolution, XFEAT_DESCRIPTOR_DIMENSIONS} from './image-feature-match-parameters';
@@ -466,33 +468,7 @@ overflow[overflowOffset] = select(0u, 1u, total > ${keypointCount}u);`
       binding('flags', flags, 'read_write')
     ],
     invocationCount: keypointCount,
-    body: `
-rows[rowsOffset + index] = index;
-let rightRow = forward[forwardOffset + index];
-let threshold = parameters[parametersOffset + 1u];
-var accept = false;
-if (rightRow < ${keypointCount}u && threshold >= -1.0 && threshold <= 1.0 &&
-    backward[backwardOffset + rightRow] == index) {
-  var score = clamp(scores[scoresOffset + index], -1.0, 1.0);
-  // The search's two rounded square roots can make identical unit descriptors score below one.
-  if (threshold == 1.0 && score < threshold) {
-    let firstStart = firstDescriptorsOffset + index * ${XFEAT_DESCRIPTOR_DIMENSIONS}u;
-    let secondStart = secondDescriptorsOffset + rightRow * ${XFEAT_DESCRIPTOR_DIMENSIONS}u;
-    var identical = true;
-    for (var component = 0u; component < ${XFEAT_DESCRIPTOR_DIMENSIONS}u; component++) {
-      if (firstDescriptors[firstStart + component] != secondDescriptors[secondStart + component]) {
-        identical = false;
-        break;
-      }
-    }
-    if (identical) {
-      score = 1.0;
-      scores[scoresOffset + index] = score;
-    }
-  }
-  accept = score >= threshold;
-}
-flags[flagsOffset + index] = select(0u, 1u, accept);`
+    body: getXFeatMutualMatchBody(keypointCount)
   });
   nodes.push(
     ...new GPUCompaction({
@@ -515,12 +491,7 @@ flags[flagsOffset + index] = select(0u, 1u, accept);`
       binding('scores', matches.scores, 'read_write')
     ],
     invocationCount: matches.capacity,
-    body: `
-if (index >= matchCount[matchCountOffset]) { return; }
-let row = compacted[compactedOffset + index];
-leftRows[leftRowsOffset + index] = row;
-rightRows[rightRowsOffset + index] = forward[forwardOffset + row];
-scores[scoresOffset + index] = clamp(sourceScores[sourceScoresOffset + row], -1.0, 1.0);`
+    body: XFEAT_PUBLISH_MATCHES_BODY
   });
   copyScalar('publish-required-matches', matchCount, matches.status.requiredCount);
   kernel('publish-match-counts', {

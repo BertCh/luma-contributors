@@ -16,6 +16,7 @@ import {
 
 export const RECONCILIATION_FEATURE_WORDS = 8;
 export const RECONCILIATION_COUNT_WORDS = 5;
+export const PREDICTION_LIVE_COUNT_WORD = 3;
 
 export const RECONCILIATION_COMMON_WGSL = /* wgsl */ `
 const NO_ROW: u32 = ${GPU_PREDICTION_RECONCILIATION_NO_ROW}u;
@@ -30,6 +31,15 @@ const ZONES_VALID: u32 = 1u;
 const INPUT_INCOMPLETE: u32 = 2u;
 const NAN_BITS: u32 = 0x7fc00000u;
 `;
+
+export function getReconciliationLivePredictionWGSL(predictionCapacity: number): string {
+  return /* wgsl */ `
+const PREDICTION_LIVE_COUNT: u32 = ${PREDICTION_LIVE_COUNT_WORD}u;
+fn isInactivePrediction(row: u32) -> bool {
+  return row < ${predictionCapacity}u && row >= control[controlOffset + PREDICTION_LIVE_COUNT];
+}
+`;
+}
 
 export const RECONCILIATION_THRESHOLDS_WGSL = /* wgsl */ `
 fn shiftThreshold() -> f32 { return parameters[parametersOffset + ${SHIFT_THRESHOLD_INDEX}u]; }
@@ -46,16 +56,19 @@ fn validChangeThreshold(value: f32) -> bool {
 `;
 
 export const RECONCILIATION_CLASSIFICATION_WGSL = /* wgsl */ `
-fn writeResult(row: u32, opposite: u32, flags: u32, zone: u32, metrics: vec3f, deviation: vec2f) {
+fn writeResultWords(row: u32, opposite: u32, flags: u32, zone: u32, metrics: vec3u, deviation: vec2u) {
   let address = recordsOffset + row * RECORD_WORDS;
   records[address] = opposite;
   records[address + 1u] = flags;
   records[address + 2u] = zone;
-  records[address + 3u] = bitcast<u32>(metrics.x);
-  records[address + 4u] = bitcast<u32>(metrics.y);
-  records[address + 5u] = bitcast<u32>(metrics.z);
-  records[address + 6u] = bitcast<u32>(deviation.x);
-  records[address + 7u] = bitcast<u32>(deviation.y);
+  records[address + 3u] = metrics.x;
+  records[address + 4u] = metrics.y;
+  records[address + 5u] = metrics.z;
+  records[address + 6u] = deviation.x;
+  records[address + 7u] = deviation.y;
+}
+fn writeResult(row: u32, opposite: u32, flags: u32, zone: u32, metrics: vec3f, deviation: vec2f) {
+  writeResultWords(row, opposite, flags, zone, bitcast<vec3u>(metrics), bitcast<vec2u>(deviation));
 }
 fn footprintMetrics(pair: u32, predictionRow: u32, referenceRow: u32, nan: f32) -> vec3f {
   let address = scoresOffset + pair * 3u;
@@ -74,8 +87,17 @@ fn footprintMetrics(pair: u32, predictionRow: u32, referenceRow: u32, nan: f32) 
 }
 `;
 
-export const RECONCILIATION_CLASSIFY_WGSL = /* wgsl */ `
-  let nan = bitcast<f32>(NAN_BITS | (index & 0u));
+export function getReconciliationClassifyWGSL(residentCount: boolean): string {
+  return /* wgsl */ `
+  ${
+    residentCount
+      ? `if (isInactivePrediction(index)) {
+    writeResultWords(index, NO_ROW, NO_ROW, NO_ROW, vec3u(NAN_BITS), vec2u(NAN_BITS));
+    return;
+  }
+  `
+      : ''
+  }let nan = bitcast<f32>(NAN_BITS | (index & 0u));
   if (control[controlOffset + GLOBAL_VALID] == 0u) {
     writeResult(index, NO_ROW, NO_ROW, NO_ROW, vec3f(nan), vec2f(nan));
     return;
@@ -97,6 +119,7 @@ export const RECONCILIATION_CLASSIFY_WGSL = /* wgsl */ `
   writeResult(index, opposite, flags, zoneForRow(referenceRow),
     footprintMetrics(pair, predictionRow, referenceRow, nan), deviation);
 `;
+}
 
 export const RECONCILIATION_KEYS_WGSL = /* wgsl */ `
 fn writeKeys(address: u32, bucket: u32, event: u32, flags: u32) {
@@ -119,18 +142,28 @@ fn ratio(numerator: u32, denominator: u32, nan: f32) -> f32 {
 }
 `;
 
-export const RECONCILIATION_PUBLISH_FEATURE_WGSL = /* wgsl */ `
+export function getReconciliationPublishFeatureWGSL(residentCount: boolean): string {
+  const globalValidity = 'control[controlOffset + GLOBAL_VALID]';
+  const validity = residentCount
+    ? `select(${globalValidity}, 0u, isInactivePrediction(index))`
+    : globalValidity;
+  const resultWord = (word: number) => {
+    const value = `records[address + ${word}u]`;
+    return residentCount ? value : `bitcast<f32>(${value})`;
+  };
+  return /* wgsl */ `
   let address = recordsOffset + (ROW_BASE + index) * RECORD_WORDS;
   matchRows[matchRowsOffset + index] = records[address];
   changeFlags[changeFlagsOffset + index] = records[address + 1u];
   zoneRows[zoneRowsOffset + index] = records[address + 2u];
-  metrics[metricsOffset + index * 3u] = bitcast<f32>(records[address + 3u]);
-  metrics[metricsOffset + index * 3u + 1u] = bitcast<f32>(records[address + 4u]);
-  metrics[metricsOffset + index * 3u + 2u] = bitcast<f32>(records[address + 5u]);
-  distances[distancesOffset + index * 2u] = bitcast<f32>(records[address + 6u]);
-  distances[distancesOffset + index * 2u + 1u] = bitcast<f32>(records[address + 7u]);
-  validity[validityOffset + index] = control[controlOffset + GLOBAL_VALID];
+  metrics[metricsOffset + index * 3u] = ${resultWord(3)};
+  metrics[metricsOffset + index * 3u + 1u] = ${resultWord(4)};
+  metrics[metricsOffset + index * 3u + 2u] = ${resultWord(5)};
+  distances[distancesOffset + index * 2u] = ${resultWord(6)};
+  distances[distancesOffset + index * 2u + 1u] = ${resultWord(7)};
+  validity[validityOffset + index] = ${validity};
 `;
+}
 
 export function getReconciliationPublishSummaryWGSL(zoned: boolean): string {
   return /* wgsl */ `

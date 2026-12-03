@@ -29,12 +29,12 @@ import {
 import {resolveGPUTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
 import {GPUTrajectoryTrackRelativeTimes} from '../trajectory-cleaning/gpu-trajectory-track-relative-times';
 import {
-  createRasterIterationFinalizeNode,
-  createRasterIterationGateNode,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  getRasterIterationCondition
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  createIterationFinalizeNode,
+  createIterationGateNode,
+  createIterationResetNode,
+  createIterationState,
+  getIterationCondition
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {
   createLineImportanceInitNode,
   createLineImportanceRoundNodes,
@@ -598,9 +598,9 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
       floorKeys: createTransientView(graph, `${id}-floor-keys`, 'uint32', rowCount),
       pendingFlags: createTransientView(graph, `${id}-pending-flags`, 'uint32', rowCount)
     };
-    const state = createRasterIterationState(graph, `${id}-rounds`, OPERATION, rowCount, id);
+    const state = createIterationState(graph, `${id}-rounds`, OPERATION, rowCount, id);
     const nodes: GPUCommandNode<Parameters>[] = [
-      createRasterIterationResetNode<Parameters>(graph, {
+      createIterationResetNode<Parameters>(graph, {
         id: `${id}-rounds-reset`,
         operation: OPERATION,
         state
@@ -622,9 +622,9 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
           scratch,
           importance: props.importance,
           status: state.status,
-          gate: getRasterIterationCondition<Parameters>(state, roundId)
+          gate: getIterationCondition<Parameters>(state, roundId)
         }),
-        createRasterIterationGateNode<Parameters>(graph, {
+        createIterationGateNode<Parameters>(graph, {
           id: `${roundId}-gate`,
           operation: OPERATION,
           state,
@@ -642,7 +642,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
     const status = props.output?.status;
     if (status?.converged || status?.iterationCount) {
       nodes.push(
-        createRasterIterationFinalizeNode<Parameters>(graph, {
+        createIterationFinalizeNode<Parameters>(graph, {
           id: `${id}-status`,
           operation: OPERATION,
           state,
@@ -670,9 +670,9 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
       bestKeys: createTransientView(graph, `${id}-best-keys`, 'uint32', rowCount),
       bestRows: createTransientView(graph, `${id}-best-rows`, 'uint32', rowCount)
     };
-    const state = createRasterIterationState(graph, `${id}-rounds`, OPERATION, rowCount, id);
+    const state = createIterationState(graph, `${id}-rounds`, OPERATION, rowCount, id);
     const nodes: GPUCommandNode<Parameters>[] = [
-      createRasterIterationResetNode<Parameters>(graph, {
+      createIterationResetNode<Parameters>(graph, {
         id: `${id}-rounds-reset`,
         operation: OPERATION,
         state
@@ -695,11 +695,11 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
           scratch,
           importance: props.importance,
           status: state.status,
-          gate: getRasterIterationCondition<Parameters>(state, roundId),
+          gate: getIterationCondition<Parameters>(state, roundId),
           finishSpanLimit: this.finishSpanLimit,
           sphereRadius: this.sphereRadius
         }),
-        createRasterIterationGateNode<Parameters>(graph, {
+        createIterationGateNode<Parameters>(graph, {
           id: `${roundId}-gate`,
           operation: OPERATION,
           state,
@@ -717,7 +717,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
     const status = props.output?.status;
     if (status?.converged || status?.iterationCount) {
       nodes.push(
-        createRasterIterationFinalizeNode<Parameters>(graph, {
+        createIterationFinalizeNode<Parameters>(graph, {
           id: `${id}-status`,
           operation: OPERATION,
           state,

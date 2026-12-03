@@ -25,6 +25,7 @@ import {validateRegressionOutputDispatches} from '../spatial-regression/regressi
 import {validateGraphOutputsDisjointFromInputs} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createSpatialValidationDesignNodes,
+  getSpatialBlockRangeOutputViews,
   getSpatialDesignInputs,
   snapshotSpatialCrossValidationProps,
   type GPUSpatialValidationDesign,
@@ -103,6 +104,13 @@ export type GPUSpatialCrossValidationProps = {
  * compares folds before buffer exclusion. Check the published training masks and empty-set flags
  * for buffer effects. This route caps sample rows at 64 and reports design status 1 for
  * nonzero scoring distances below 2^-63, where the float32 squared norm can underflow.
+ * With `candidateMethod: 'continuous-range'`, the reference tier accepts 2–64 samples,
+ * 1–256 prediction locations and up to 16 folds. A one-sided two-sample KS test gates a
+ * seeded random assignment of rows. Otherwise a bounded, breadth-first interval refinement
+ * tests square side lengths within caller-supplied variogram range bounds. Preserves whole
+ * generated blocks and scores eligible partitions by pre-buffer Wasserstein-1 distance.
+ * Bounds, spacing, seed and maximum fold size are packed parameters. The iteration budget,
+ * view shapes and optional destinations are compile-time.
  * With `mode: 'balanced-blocks'`, up to 16 folds and 16 response strata are supported at up
  * to 256 rows. A greedy integer histogram objective assigns whole supplied blocks. Missing
  * responses and missing block IDs are excluded. Fewer usable blocks than folds yields design
@@ -161,12 +169,16 @@ export class GPUSpatialCrossValidation implements GPUCommandNodeProducer {
         validateSinglePackedView(view, [format], this.id);
         if (view.length !== length) throw new Error(`${this.id}: shape mismatch`);
       }
+    const designStatePorts =
+      props.design?.mode === 'knndm' && props.design.candidateMethod === 'continuous-range'
+        ? []
+        : ['diagnostics'];
     validateRegressionOutputDispatches(
       this.id,
       {...props.output, diagnostics: props.design?.diagnostics},
       [
-        ['folds', 'diagnostics'],
-        {read: ['folds', 'diagnostics'], write: ['training', 'testing']},
+        ['folds', ...designStatePorts],
+        {read: ['folds', ...designStatePorts], write: ['training', 'testing']},
         {read: ['folds', 'training', 'testing'], write: ['counts', 'status']}
       ]
     );
@@ -194,10 +206,13 @@ export class GPUSpatialCrossValidation implements GPUCommandNodeProducer {
     ]);
     if (
       props.design?.mode === 'balanced-blocks' ||
-      (props.design?.mode === 'knndm' && props.design.candidateMethod === 'hierarchical')
+      (props.design?.mode === 'knndm' &&
+        (props.design.candidateMethod === 'hierarchical' ||
+          props.design.candidateMethod === 'continuous-range'))
     ) {
       validateGraphViewsBelongToGraph(id, graph, [
         ...getSpatialDesignInputs(props.design),
+        ...Object.values(getSpatialBlockRangeOutputViews(props.design)),
         props.design.diagnostics
       ]);
     }

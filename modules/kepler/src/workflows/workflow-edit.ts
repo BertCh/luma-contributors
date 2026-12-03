@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {isKeplerPlainRecord} from '../recipes/kepler-plain-record';
+
 import type {CatalogParameterValue} from '../analysis/catalog-binding-types';
 import {
   isWorkflowId,
@@ -987,12 +989,7 @@ export function parseWorkflowClipboard(value: unknown): WorkflowClipboard {
       throw new WorkflowError('malformed', 'Clipboard: Text must be valid JSON.', {cause: error});
     }
   }
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
-  ) {
+  if (!isKeplerPlainRecord(value)) {
     throw new WorkflowError(
       'malformed',
       'Clipboard: Expected an object with schemaVersion, steps and inputs.'

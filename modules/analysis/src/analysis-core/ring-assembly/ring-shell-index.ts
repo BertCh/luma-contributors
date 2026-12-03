@@ -12,9 +12,54 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../kernels/wgsl-kernel-nodes';
 import {GET_ORDERED_KEY_WGSL, SPREAD_BITS_WGSL} from '../kernels/wgsl-common';
+import {RING_RANGE_WGSL, RING_WIDE_ORDER_WGSL} from './ring-wide-arithmetic-wgsl';
 
 /** Area, ring kind (0 shell, 1 hole, 2 unused) and group; bounds reuse the ring-stats view. */
 export const RING_SHELL_RECORD_WORDS = 3;
+/** The kind word leaves bit 2 available for the exact traversal flag. @internal */
+export const RING_SHELL_KIND_MASK = 3;
+export const RING_SHELL_EXACT_FLAG = 4;
+
+/**
+ * Start at node zero. Each hit returns the shell row and the cursor for the next subtree.
+ * An exhausted traversal returns two 0xffffffffu words. The caller supplies the nodeMinima,
+ * nodeMaxima and leafIds bindings and decides whether a candidate owns the hole.
+ */
+function getRingShellCandidateTraversalWGSL(internalNodeCount: number): string {
+  const traversalEnd = 0xffffffff;
+  return /* wgsl */ `
+const RING_SHELL_INTERNAL_NODE_COUNT: u32 = ${internalNodeCount}u;
+const RING_SHELL_TRAVERSAL_END: u32 = ${traversalEnd}u;
+
+// Inclusive bounds in (minX, minY, maxX, maxY) order.
+fn boundsContain(outer: vec4f, inner: vec4f) -> bool {
+  return outer.x <= inner.x && outer.y <= inner.y && outer.z >= inner.z && outer.w >= inner.w;
+}
+
+fn findShell(startNode: u32, holeBounds: vec4f) -> vec2u {
+  var node = startNode;
+  while (node != ${traversalEnd}u) {
+    let minimum = vec2f(nodeMinima[nodeMinimaOffset + 2u * node], nodeMinima[nodeMinimaOffset + 2u * node + 1u]);
+    let maximum = vec2f(nodeMaxima[nodeMaximaOffset + 2u * node], nodeMaxima[nodeMaximaOffset + 2u * node + 1u]);
+    let contains = boundsContain(vec4f(minimum, maximum), holeBounds);
+    if (contains && node < RING_SHELL_INTERNAL_NODE_COUNT) {
+      node = 2u * node + 1u;
+      continue;
+    }
+    var shell = RING_SHELL_TRAVERSAL_END;
+    if (contains) { shell = leafIds[leafIdsOffset + node - RING_SHELL_INTERNAL_NODE_COUNT]; }
+    // Ascend through completed right children to the next subtree.
+    loop {
+      if (node == 0u || (node & 1u) == 1u) { break; }
+      node = (node - 1u) / 2u;
+    }
+    node = select(node + 1u, RING_SHELL_TRAVERSAL_END, node == 0u);
+    if (shell != RING_SHELL_TRAVERSAL_END) { return vec2u(shell, node); }
+  }
+  return vec2u(RING_SHELL_TRAVERSAL_END);
+}
+`;
+}
 
 /**
  * Builds a shell BVH ordered by the full 64-bit Morton code of the two float32 center keys.
@@ -31,6 +76,7 @@ export function getRingShellIndexNodes<Parameters>(
     operation: string;
     bounds: GraphDataView<'float32'>;
     areas: GraphDataView<'float32'>;
+    /** 0 for a shell, 1 for a hole, optionally OR'd with RING_SHELL_EXACT_FLAG. */
     isHole: GraphDataView<'uint32'>;
     count: GraphDataView<'uint32'>;
     groups?: GraphDataView<'uint32'>;
@@ -39,6 +85,7 @@ export function getRingShellIndexNodes<Parameters>(
   records: GraphDataView<'uint32'>;
   bvh: GPUBVH;
   nodes: GPUCommandNode<Parameters>[];
+  candidateTraversalWGSL: string;
 } {
   const {id, operation} = props;
   const ringCapacity = props.isHole.length;
@@ -94,17 +141,24 @@ export function getRingShellIndexNodes<Parameters>(
         {name: 'rows', view: rows, type: 'u32', access: 'read_write'}
       ],
       invocationCount: ringCapacity,
-      declarations: `${GET_ORDERED_KEY_WGSL}\n${SPREAD_BITS_WGSL}`,
+      declarations: `${GET_ORDERED_KEY_WGSL}\n${SPREAD_BITS_WGSL}\n${RING_RANGE_WGSL}`,
       body: `let base = recordsOffset + ${RING_SHELL_RECORD_WORDS}u * index;
   var low = 0xffffffffu;
   var high = 0xffffffffu;
-  if (records[base + 1u] == 0u) {
-    // Halve before adding so finite bounds of either sign cannot overflow at their center.
+  if ((records[base + 1u] & ${RING_SHELL_KIND_MASK}u) == 0u) {
+    // Near the float32 ceiling, make the scaling explicit in the bits so fast math cannot
+    // reassociate the two unscaled bounds into an overflowing sum.
     let boundsBase = boundsOffset + 4u * index;
-    let centerX = 0.5 * bounds[boundsBase] + 0.5 * bounds[boundsBase + 2u];
-    let centerY = 0.5 * bounds[boundsBase + 1u] + 0.5 * bounds[boundsBase + 3u];
-    let coordinateKeyX = getOrderedKey(centerX);
-    let coordinateKeyY = getOrderedKey(centerY);
+    let minimum = vec2f(bounds[boundsBase], bounds[boundsBase + 1u]);
+    let maximum = vec2f(bounds[boundsBase + 2u], bounds[boundsBase + 3u]);
+    var center = vec2f(0.0);
+    if (ringFullExponentPoint(minimum) || ringFullExponentPoint(maximum)) {
+      center = (ringQuarterPoint(minimum) + ringQuarterPoint(maximum)) * 2.0;
+    } else {
+      center = 0.5 * minimum + 0.5 * maximum;
+    }
+    let coordinateKeyX = getOrderedKey(center.x);
+    let coordinateKeyY = getOrderedKey(center.y);
     low = spreadBits(coordinateKeyX & 0xffffu) | (spreadBits(coordinateKeyY & 0xffffu) << 1u);
     high = spreadBits(coordinateKeyX >> 16u) | (spreadBits(coordinateKeyY >> 16u) << 1u);
   }
@@ -152,13 +206,16 @@ export function getRingShellIndexNodes<Parameters>(
         {name: 'maxima', view: maxima, type: 'f32', access: 'read_write'}
       ],
       invocationCount: ringCapacity,
+      declarations: RING_WIDE_ORDER_WGSL,
       body: `let ring = rows[rowsOffset + index];
-  let unused = records[recordsOffset + ${RING_SHELL_RECORD_WORDS}u * ring + 1u] != 0u;
+  let kind = records[recordsOffset + ${RING_SHELL_RECORD_WORDS}u * ring + 1u] & ${RING_SHELL_KIND_MASK}u;
+  let unused = kind != 0u;
   let base = boundsOffset + 4u * ring;
-  minima[minimaOffset + 2u * index] = select(bounds[base], 3.402823466e+38, unused);
-  minima[minimaOffset + 2u * index + 1u] = select(bounds[base + 1u], 3.402823466e+38, unused);
-  maxima[maximaOffset + 2u * index] = select(bounds[base + 2u], -3.402823466e+38, unused);
-  maxima[maximaOffset + 2u * index + 1u] = select(bounds[base + 3u], -3.402823466e+38, unused);`
+  // Widen only the pruning boxes where BVH float arithmetic could flush a subnormal bound.
+  minima[minimaOffset + 2u * index] = select(ringWidenSubnormalBound(bounds[base], true), 3.402823466e+38, unused);
+  minima[minimaOffset + 2u * index + 1u] = select(ringWidenSubnormalBound(bounds[base + 1u], true), 3.402823466e+38, unused);
+  maxima[maximaOffset + 2u * index] = select(ringWidenSubnormalBound(bounds[base + 2u], false), -3.402823466e+38, unused);
+  maxima[maximaOffset + 2u * index + 1u] = select(ringWidenSubnormalBound(bounds[base + 3u], false), -3.402823466e+38, unused);`
     })
   ];
   const bvh = new GPUBVH({
@@ -175,5 +232,10 @@ export function getRingShellIndexNodes<Parameters>(
     overflow: createTransientView(graph, `${id}-overflow`, 'uint32', 1)
   });
   nodes.push(...bvh.getCommandNodes<Parameters>(graph));
-  return {records, bvh, nodes};
+  return {
+    records,
+    bvh,
+    nodes,
+    candidateTraversalWGSL: getRingShellCandidateTraversalWGSL(bvh.internalNodeCount)
+  };
 }

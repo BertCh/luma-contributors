@@ -16,6 +16,8 @@ import {
 } from '@luma-contributors/analysis/catalog';
 import type {CatalogParameterValue} from '../analysis/catalog-binding-types';
 import {getKeplerOperationDescriptor} from '../descriptors/operation-descriptors';
+import {isPlainRecordPrototype} from '@luma-contributors/analysis/analysis-core';
+import {hasKeplerPlainArrayPrototype} from '../recipes/kepler-plain-record';
 import {parseWorkflowDocument} from './workflow-document';
 import {getWorkflowOperationRegistry} from './workflow-operations';
 import {normalizeWorkflowParameters} from './workflow-parameters';
@@ -82,10 +84,7 @@ function copyTemplateData(value: unknown, omitUndefinedOptionals = false): unkno
     ancestors.add(item);
     const array = Array.isArray(item);
     const prototype = Object.getPrototypeOf(item);
-    if (
-      prototype !== (array ? Array.prototype : Object.prototype) &&
-      !(prototype === null && !array)
-    )
+    if (!(array ? hasKeplerPlainArrayPrototype(prototype) : isPlainRecordPrototype(prototype)))
       reject(path, 'inherited fields are not allowed');
     const result: unknown[] | TemplateRecord = array ? [] : {};
     if (array) checkLimit(path, item.length, 'maximumArrayLength');

@@ -4,7 +4,6 @@
 
 type Observation = {slice: number; value: number; design: number[]};
 
-/** Solve binary64 normal equations with pivoting, independently of the shader's QR. */
 function getResidualSumSquares(interval: readonly Observation[], includeTrend: boolean): number {
   let observations = interval;
   if (includeTrend) {
@@ -17,6 +16,19 @@ function getResidualSumSquares(interval: readonly Observation[], includeTrend: b
       return {...observation, design};
     });
   }
+  const coefficients = fitBFASTReferenceOnCPU(observations);
+  if (!coefficients) return Infinity;
+  return observations.reduce((total, {value, design}) => {
+    const predicted = design.reduce(
+      (sum, coefficient, column) => sum + coefficient * coefficients[column],
+      0
+    );
+    return total + (value - predicted) ** 2;
+  }, 0);
+}
+
+/** Solve binary64 normal equations with pivoting, independently of the shader's QR. */
+export function fitBFASTReferenceOnCPU(observations: readonly Observation[]): number[] | null {
   const columnCount = observations[0].design.length;
   const augmented = Array.from({length: columnCount}, (_, row) =>
     Array.from({length: columnCount + 1}, (_, column) =>
@@ -29,12 +41,14 @@ function getResidualSumSquares(interval: readonly Observation[], includeTrend: b
       )
     )
   );
+  const designScale = Math.max(...augmented.map((row, column) => Math.abs(row[column])));
+  const pivotTolerance = 32 * Number.EPSILON * designScale;
   for (let column = 0; column < columnCount; column++) {
     let pivot = column;
     for (let row = column + 1; row < columnCount; row++) {
       if (Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column])) pivot = row;
     }
-    if (Math.abs(augmented[pivot][column]) < 1e-10) return Infinity;
+    if (Math.abs(augmented[pivot][column]) <= pivotTolerance) return null;
     [augmented[column], augmented[pivot]] = [augmented[pivot], augmented[column]];
     const divisor = augmented[column][column];
     augmented[column] = augmented[column].map(value => value / divisor);
@@ -46,13 +60,7 @@ function getResidualSumSquares(interval: readonly Observation[], includeTrend: b
       );
     }
   }
-  return observations.reduce((total, {value, design}) => {
-    const predicted = design.reduce(
-      (sum, coefficient, column) => sum + coefficient * augmented[column][columnCount],
-      0
-    );
-    return total + (value - predicted) ** 2;
-  }, 0);
+  return augmented.map(row => row[columnCount]);
 }
 
 /** Enumerate complete partitions by break combinations and rank them by binary64 Gaussian BIC. */
@@ -67,14 +75,17 @@ export function findBreakpointsByEnumeration(
     harmonicCount: number;
     includeTrend: boolean;
     period?: number;
-  }
+  },
+  getSeasonalTurns?: (slice: number) => number
 ): number[] | null {
   const observations: Observation[] = [];
   for (let slice = 0; slice < options.historySliceCount; slice++) {
     if (!mask[slice] || !Number.isFinite(values[slice])) continue;
     const design = options.includeTrend ? [1, years[slice]] : [1];
     for (let harmonic = 1; harmonic <= options.harmonicCount; harmonic++) {
-      const angle = (2 * Math.PI * harmonic * years[slice]) / (options.period ?? 1);
+      const angle = getSeasonalTurns
+        ? 2 * Math.PI * harmonic * getSeasonalTurns(slice)
+        : (2 * Math.PI * harmonic * years[slice]) / (options.period ?? 1);
       design.push(Math.cos(angle), Math.sin(angle));
     }
     observations.push({slice, value: values[slice], design});

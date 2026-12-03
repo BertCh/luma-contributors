@@ -34,9 +34,9 @@ import {
 } from './survey-variance-nodes';
 
 export type GPUSpatialSampleLocalVarianceOutput = {
-  /** One estimate of design variance of the Horvitz–Thompson total, in squared total units. */
+  /** Local-neighborhood estimate for the Horvitz–Thompson total, in squared total units. */
   variance: GraphDataView<'float32'>;
-  /** One if the estimate is usable, zero if variance is NaN. */
+  /** One if the estimator produced a finite result for this draw, zero if variance is NaN. */
   validity: GPUStatusScalar;
   status: Required<Pick<GPUInvalidStatusPort, 'invalidCount'>>;
 };
@@ -51,6 +51,8 @@ export type GPUSpatialSampleLocalVarianceProps = {
   values: GraphDataView<'float32'>;
   /** The realized sample's analysis probabilities, positive normal float32 values at most 1. */
   inclusionProbabilities: GraphDataView<'float32'>;
+  /** Optional one-word uint32 parameter view containing the finite target population count. */
+  parameters?: GraphDataView<'uint32'>;
   output: GPUSpatialSampleLocalVarianceOutput;
 };
 
@@ -63,6 +65,15 @@ export function resolveSurveyVarianceSpatialContext(id: string, context?: GPUSpa
   });
 }
 
+/** Pack the population count for per-frame local-variance parameters. */
+export function getGPUSpatialSampleLocalVarianceParameterValues(
+  populationCount: number,
+  id = 'spatial-sample-local-variance'
+): Uint32Array {
+  validateCapacity(id, 'populationCount', populationCount);
+  return Uint32Array.of(populationCount);
+}
+
 /**
  * Stevens–Olsen (2003) local-neighborhood estimator for one realized, finite planar stratum.
  * Start each neighborhood with the site and its three nearest neighbors. Symmetrize membership,
@@ -70,12 +81,19 @@ export function resolveSurveyVarianceSpatialContext(id: string, context?: GPUSpa
  * squares. Sum the resulting local contrasts of the response divided by its inclusion probability.
  *
  * Reference tier: exhaustive planar neighbor search and a small dense solve, capped at 32 sites.
- * A noncensus draw needs at least four sites. A census returns zero. Invalid sites are counted
- * and invalidate the whole estimate. A nonfinite calculation or failed weight solve also returns
- * NaN with validity zero. A materially negative estimate from the signed least-squares weights
- * also publishes NaN. Negative roundoff within the contrast-sum tolerance is clamped to zero.
+ * A noncensus draw needs at least four sites. A census returns zero. With parameters, a
+ * population smaller than the draw, or an all-certainty draw smaller than the population,
+ * publishes NaN. Omit parameters to use the convention that all probabilities of one identify
+ * a census. Invalid sites are counted and invalidate the estimate. A nonfinite calculation or
+ * failed weight solve also returns NaN with validity zero. A materially negative estimate from
+ * the signed least-squares weights also publishes NaN. Negative roundoff within the contrast-sum
+ * tolerance is clamped to zero.
  *
- * Compile-time: packed view topology and spatial context. Per-frame: view contents.
+ * Validity confirms a computable local estimate. For response-dependent sampling it gives no
+ * guarantee of unbiasedness or agreement with design variance over repeated draws.
+ *
+ * Compile-time: packed view topology and spatial context. Per-frame: view contents, including
+ * the target population count when the parameters view is supplied.
  */
 export class GPUSpatialSampleLocalVariance implements GPUCommandNodeProducer {
   readonly id: string;
@@ -89,6 +107,7 @@ export class GPUSpatialSampleLocalVariance implements GPUCommandNodeProducer {
       'positions',
       'values',
       'inclusionProbabilities',
+      'parameters',
       'output'
     ]);
     const id = captured.id ?? 'spatial-sample-local-variance';
@@ -105,6 +124,9 @@ export class GPUSpatialSampleLocalVariance implements GPUCommandNodeProducer {
     );
     const siteCount = props.positions.length;
     validateCapacity(id, 'positions rows', siteCount, 1, MAXIMUM_LOCAL_VARIANCE_SITE_COUNT);
+    if (props.parameters !== undefined) {
+      validatePointProcessView(id, 'parameters', props.parameters, ['uint32'], 1);
+    }
     validatePointProcessView(id, 'values', props.values, ['float32'], siteCount);
     validatePointProcessView(
       id,
@@ -124,7 +146,8 @@ export class GPUSpatialSampleLocalVariance implements GPUCommandNodeProducer {
     validateGraphOutputsDisjointFromInputs(id, outputs, {
       positions: props.positions,
       values: props.values,
-      inclusionProbabilities: props.inclusionProbabilities
+      inclusionProbabilities: props.inclusionProbabilities,
+      parameters: props.parameters
     });
     validateSpatialOutputViews(id, outputs, [Object.values(outputs)]);
     this.props = props;
@@ -138,6 +161,7 @@ export class GPUSpatialSampleLocalVariance implements GPUCommandNodeProducer {
       positions: props.positions,
       values: props.values,
       inclusionProbabilities: props.inclusionProbabilities,
+      parameters: props.parameters,
       'output.variance': props.output.variance,
       'output.validity': props.output.validity,
       'output.status.invalidCount': props.output.status.invalidCount

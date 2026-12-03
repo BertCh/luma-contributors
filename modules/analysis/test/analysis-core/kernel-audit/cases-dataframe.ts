@@ -16,6 +16,12 @@ import {
   GPUSegregationChange,
   getGPUSegregationChangeValueCount,
   GPUSpatialPanelErrorRandomEffectsMaximumLikelihood,
+  GPUDynamicSpatialPanelRegression,
+  DYNAMIC_PANEL_MAXIMUM_EDGE_CAPACITY,
+  DYNAMIC_PANEL_MAXIMUM_INSTRUMENT_COUNT,
+  DYNAMIC_PANEL_MAXIMUM_PERIOD_COUNT,
+  DYNAMIC_PANEL_MAXIMUM_PREDICTOR_COUNT,
+  DYNAMIC_PANEL_MAXIMUM_ROW_COUNT,
   GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_ENTITY_COUNT,
   GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_ITERATIONS,
   GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_PERIOD_COUNT,
@@ -31,6 +37,7 @@ import {
   getGPUEnsembleFoldParameterValues,
   getGPUEnsembleFoldPercentileValues,
   getGPUEnsembleFoldStateLengths,
+  GPUAsOfJoin,
   GPUBivariateClassification,
   GPUCalendarBuckets,
   GPUClassBreaks,
@@ -61,6 +68,7 @@ import {
   GPU_SPATIAL_INTERACTION_GLM_PARAMETER_COUNT,
   GPUStreamingWindowAggregation,
   GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH,
+  GPU_STREAMING_WINDOW_AGGREGATION_FLOAT_SUMMARY_WORD_COUNT,
   GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT,
   GPUTemporalReduction,
   GPUTimeWindowFilter,
@@ -2483,6 +2491,43 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
     }
   },
   {
+    exportName: 'GPUDynamicSpatialPanelRegression',
+    name: 'maximum rows, periods, predictors, instruments and CSR slots with loss status',
+    build: ({graph, view, weights}) => {
+      const periodCount = DYNAMIC_PANEL_MAXIMUM_PERIOD_COUNT;
+      const predictorCount = DYNAMIC_PANEL_MAXIMUM_PREDICTOR_COUNT;
+      const instrumentCount = DYNAMIC_PANEL_MAXIMUM_INSTRUMENT_COUNT;
+      const rowCount = DYNAMIC_PANEL_MAXIMUM_ROW_COUNT;
+      const entityCount = rowCount / periodCount;
+      graph.add(
+        new GPUDynamicSpatialPanelRegression({
+          periodCount,
+          predictorCount,
+          instrumentCount,
+          response: view('float32', rowCount),
+          predictors: view('float32', rowCount * predictorCount),
+          instruments: view('float32', rowCount * instrumentCount),
+          weights: {
+            ...weights(entityCount, DYNAMIC_PANEL_MAXIMUM_EDGE_CAPACITY / entityCount),
+            status: {
+              complete: view('uint32', 1),
+              count: view('uint32', 1),
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1),
+              candidateOverflow: view('uint32', 1),
+              invalidCount: view('uint32', 1)
+            }
+          },
+          output: {
+            coefficients: view('float32', predictorCount + 2),
+            rowCount: view('uint32', 1),
+            status: {code: view('uint32', 1), validity: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPUParetoRanking',
     name: 'maximum rows, objectives and weights with mask and both peeling controls',
     build: ({graph, view}) => {
@@ -2626,33 +2671,39 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
     }
   },
   ...GROUP_STATISTICS_CASES,
-  {
-    exportName: 'GPUStreamingWindowAggregation',
-    name: 'masked batches and persistent state with maximum per-group capacities',
-    build: ({graph, device, view}) => {
-      const groupCount = 256;
-      const batchRowCapacity = 256;
-      const residentRowCapacity = 256;
-      const parameterLength = GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH;
-      const batchLength = groupCount * batchRowCapacity;
-      const residentLength = groupCount * residentRowCapacity;
-      const importState = <Format extends 'uint32' | 'uint32x3'>(
-        name: string,
-        format: Format,
-        length: number
-      ) =>
-        importGraphBuffer(
-          graph,
-          name,
-          device.createBuffer({
-            byteLength: length * (format === 'uint32x3' ? 12 : 4),
-            usage: Buffer.STORAGE
-          }),
-          format,
-          length
-        );
-      graph.add(
-        new GPUStreamingWindowAggregation({
+  ...(['sint32', 'float32'] as const).map(
+    (valueFormat): KernelAuditCase => ({
+      exportName: 'GPUStreamingWindowAggregation',
+      name:
+        valueFormat === 'float32'
+          ? 'masked float32 batches and persistent state with maximum per-group capacities'
+          : 'masked batches and persistent state with maximum per-group capacities',
+      build: ({graph, device, view}) => {
+        const groupCount = 256;
+        const batchRowCapacity = 256;
+        const residentRowCapacity = 256;
+        const batchLength = groupCount * batchRowCapacity;
+        const residentLength = groupCount * residentRowCapacity;
+        const summaryWords =
+          valueFormat === 'float32'
+            ? GPU_STREAMING_WINDOW_AGGREGATION_FLOAT_SUMMARY_WORD_COUNT
+            : GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT;
+        const importState = <Format extends 'uint32' | 'uint32x3'>(
+          name: string,
+          format: Format,
+          length: number
+        ) =>
+          importGraphBuffer(
+            graph,
+            name,
+            device.createBuffer({
+              byteLength: length * (format === 'uint32x3' ? 12 : 4),
+              usage: Buffer.STORAGE
+            }),
+            format,
+            length
+          );
+        const props = {
           groupCount,
           batchRowCapacity,
           residentRowCapacity,
@@ -2661,38 +2712,60 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
             unit: 'second',
             epoch: 'unix',
             axis: {kind: 'irregular'}
-          },
+          } as const,
           timestamps: view('uint32x2', batchLength),
-          values: view('sint32', batchLength),
           batchRowCounts: view('uint32', groupCount),
           mask: view('uint32', batchLength),
-          parameters: view('uint32', parameterLength),
+          parameters: view('uint32', GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH),
           state: {
             rows: importState('state-rows', 'uint32x3', residentLength),
-            summary: importState(
-              'state-summary',
-              'uint32',
-              groupCount * GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT
-            ),
+            summary: importState('state-summary', 'uint32', groupCount * summaryWords),
             window: importState('state-window', 'uint32', 5)
-          },
-          output: {
-            count: view('uint32', groupCount),
-            sum: view('uint32x3', groupCount),
-            sumOfSquares: view('uint32x3', groupCount),
-            minimum: view('sint32', groupCount),
-            maximum: view('sint32', groupCount),
-            validity: view('uint32', groupCount),
-            status: {
-              complete: view('uint32', 1),
-              candidateOverflow: view('uint32', 1),
-              validity: view('uint32', 1)
-            }
           }
-        })
-      );
-    }
-  },
+        };
+        const status = {
+          complete: view('uint32', 1),
+          candidateOverflow: view('uint32', 1),
+          validity: view('uint32', 1)
+        };
+        const output = {
+          count: view('uint32', groupCount),
+          validity: view('uint32', groupCount),
+          status
+        };
+        if (valueFormat === 'float32') {
+          graph.add(
+            new GPUStreamingWindowAggregation({
+              ...props,
+              values: view('float32', batchLength),
+              output: {
+                ...output,
+                sum: view('float32', groupCount),
+                sumOfSquares: view('float32', groupCount),
+                minimum: view('float32', groupCount),
+                maximum: view('float32', groupCount),
+                status: {...status, sumOverflow: view('uint32', 1), invalidCount: view('uint32', 1)}
+              }
+            })
+          );
+        } else {
+          graph.add(
+            new GPUStreamingWindowAggregation({
+              ...props,
+              values: view('sint32', batchLength),
+              output: {
+                ...output,
+                sum: view('uint32x3', groupCount),
+                sumOfSquares: view('uint32x3', groupCount),
+                minimum: view('sint32', groupCount),
+                maximum: view('sint32', groupCount)
+              }
+            })
+          );
+        }
+      }
+    })
+  ),
   ...[
     {
       name: 'maximum population, group count and histogram cells on the global count route',
@@ -2931,6 +3004,33 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
     }
   },
   ...KEY_JOIN_CASES,
+  {
+    exportName: 'GPUAsOfJoin',
+    name: 'grouped Int64 join with all ports at the timestamp binding limit',
+    build: ({graph, view, maximumRows}) => {
+      const rowCount = maximumRows(8);
+      graph.add(
+        new GPUAsOfJoin({
+          leftTimestamps: view('uint32x2', rowCount),
+          rightTimestamps: view('uint32x2', rowCount),
+          leftGroupIds: view('uint32', rowCount),
+          rightGroupIds: view('uint32', rowCount),
+          leftMask: view('uint32', rowCount),
+          rightMask: view('uint32', rowCount),
+          leftSourceIds: view('uint32', rowCount),
+          rightSourceIds: view('uint32', rowCount),
+          parameters: view('uint32', 2),
+          output: {
+            rightRows: view('uint32', rowCount),
+            validity: view('uint32', rowCount),
+            leftIds: view('uint32', rowCount),
+            rightIds: view('uint32', rowCount),
+            status: {count: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
   ...withPairRowCount(VARIOGRAM_CASES, 0),
   ...withPairRowCount(CORRELOGRAM_CASES, 0),
   ...withPairRowCount(RIPLEY_CASES, 0),

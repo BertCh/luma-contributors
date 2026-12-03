@@ -9,6 +9,12 @@ import {
 
 import {
   GPUSplatCoverage,
+  GPUSplatTrainingProjection,
+  GPUSplatTrainingProjectionAdjoint,
+  GPU_SPLAT_TRAINING_PROJECTION_CAMERA_GRADIENT_LENGTH,
+  GPU_SPLAT_TRAINING_PROJECTION_COVARIANCE_LENGTH,
+  GPU_SPLAT_TRAINING_PROJECTION_GRADIENT_LENGTH,
+  GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS,
   GPUSplatTrainingStep,
   GPU_SPLAT_TRAINING_MAXIMUM_IMAGE_AXIS_PIXELS,
   GPU_SPLAT_TRAINING_MAXIMUM_SPLATS,
@@ -23,6 +29,65 @@ import {
   GPU_SPLAT_MAXIMUM_TILE_SPLATS
 } from '@luma-contributors/analysis/splat-analysis';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+
+function makeTrainingProjectionViews({view}: KernelAuditContext, splatCount: number) {
+  return {
+    positions: view('float32x3', splatCount),
+    covariances: view('float32', splatCount * GPU_SPLAT_TRAINING_PROJECTION_COVARIANCE_LENGTH),
+    camera: view('float32', GPU_SPLAT_CAMERA_PARAMETER_LENGTH)
+  };
+}
+
+function makeTrainingProjectionStatus({view}: KernelAuditContext) {
+  return {
+    complete: view('uint32', 1),
+    invalidCount: view('uint32', 1),
+    approximation: view('uint32', 1)
+  };
+}
+
+function buildTrainingProjection(
+  context: KernelAuditContext,
+  {splatCount = GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS, missingAppearanceRow = false} = {}
+): void {
+  const {view, graph, construct} = context;
+  graph.add(
+    construct(GPUSplatTrainingProjection, {
+      ...makeTrainingProjectionViews(context, splatCount),
+      appearance: view('float32x4', splatCount - Number(missingAppearanceRow)),
+      output: {
+        depths: view('float32', splatCount),
+        weights: view('float32', splatCount * GPU_SPLAT_TRAINING_WEIGHT_LENGTH),
+        validity: view('uint32', splatCount),
+        status: makeTrainingProjectionStatus(context)
+      }
+    })
+  );
+}
+
+function buildTrainingProjectionAdjoint(
+  context: KernelAuditContext,
+  {
+    splatCount = GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS,
+    includeDepth = true,
+    missingValidityRow = false
+  } = {}
+): void {
+  const {view, graph, construct} = context;
+  graph.add(
+    construct(GPUSplatTrainingProjectionAdjoint, {
+      ...makeTrainingProjectionViews(context, splatCount),
+      projectionValidity: view('uint32', splatCount - Number(missingValidityRow)),
+      projectedGradients: view('float32', splatCount * GPU_SPLAT_TRAINING_WEIGHT_LENGTH),
+      ...(includeDepth ? {depthAdjoints: view('float32', splatCount)} : {}),
+      output: {
+        gradients: view('float32', splatCount * GPU_SPLAT_TRAINING_PROJECTION_GRADIENT_LENGTH),
+        cameraGradients: view('float32', GPU_SPLAT_TRAINING_PROJECTION_CAMERA_GRADIENT_LENGTH),
+        status: makeTrainingProjectionStatus(context)
+      }
+    })
+  );
+}
 
 function buildTraining(
   {graph, construct, view}: KernelAuditContext,
@@ -212,5 +277,44 @@ export const SPLAT_COMPOSITE_CASES: KernelAuditCase[] = [
     name: 'maximumIterations one above 10000',
     build: context =>
       buildTraining(context, {maximumIterations: GPU_ADAM_STEP_MAXIMUM_ITERATIONS + 1})
+  },
+  {
+    exportName: 'GPUSplatTrainingProjection',
+    name: 'maximum splats and all outputs',
+    build: context => buildTrainingProjection(context)
+  },
+  {
+    exportName: 'GPUSplatTrainingProjection',
+    name: 'splat count one above 256',
+    build: context => buildTrainingProjection(context, {
+      splatCount: GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS + 1
+    })
+  },
+  {
+    exportName: 'GPUSplatTrainingProjection',
+    name: 'appearance one row short',
+    build: context => buildTrainingProjection(context, {missingAppearanceRow: true})
+  },
+  {
+    exportName: 'GPUSplatTrainingProjectionAdjoint',
+    name: 'maximum splats with depth adjoints',
+    build: context => buildTrainingProjectionAdjoint(context)
+  },
+  {
+    exportName: 'GPUSplatTrainingProjectionAdjoint',
+    name: 'maximum splats without depth adjoints',
+    build: context => buildTrainingProjectionAdjoint(context, {includeDepth: false})
+  },
+  {
+    exportName: 'GPUSplatTrainingProjectionAdjoint',
+    name: 'splat count one above 256',
+    build: context => buildTrainingProjectionAdjoint(context, {
+      splatCount: GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS + 1
+    })
+  },
+  {
+    exportName: 'GPUSplatTrainingProjectionAdjoint',
+    name: 'projection validity one row short',
+    build: context => buildTrainingProjectionAdjoint(context, {missingValidityRow: true})
   }
 ];

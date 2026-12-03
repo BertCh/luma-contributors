@@ -16,12 +16,16 @@ import {
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createWGSLKernelNode,
+  preflightWGSLKernelNode
+} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   validateCapacity,
   validateCommandNodeBudget,
   validateGraphOutputsDisjointFromInputs,
+  validateMaximumCount,
   validateSinglePackedView,
   validateRequirement,
   validateViewLength
@@ -31,11 +35,16 @@ import {
   type GPUNetworkTimeRoutingProps
 } from '../network-optimization/gpu-network-time-routing';
 import {createNetworkTimeRoutingElapsedNode} from '../network-optimization/network-time-routing-elapsed';
+import {snapshotNetworkTimeRoutingSchedule} from '../network-optimization/network-time-routing-parameters';
 import {validateNetworkOptimizationBindings} from '../network-optimization/network-optimization-bindings';
 import {getNetworkTravelTimePercentileRank} from './network-travel-time-percentile-rank';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {SCHEDULED_DEPARTURE_WINDOW_WGSL} from './scheduled-departure-window-wgsl';
 
 const OPERATION = 'GPUNetworkTravelTimePercentiles';
+// The cooperative router needs the most bindings of any stage in this batch.
+const ROUTING_STORAGE_BINDING_COUNT = 8;
+const ROUTING_WORKGROUP_SIZE = 64;
 
 /** Most departure times of the window: the per-vertex sort is a private array of this size. */
 export const GPU_NETWORK_TRAVEL_TIME_PERCENTILES_MAXIMUM_DEPARTURE_COUNT = 60;
@@ -49,12 +58,17 @@ const ROUTING_SUMMARY_LENGTH = 4;
 /**
  * Properties for {@link GPUNetworkTravelTimePercentiles}.
  *
- * Compile-time: the restriction automaton shape, `departureCount`, `percentiles`, `vertexCount`.
- * Per-frame: `window`, `costs` and `initialState`. Percentiles are percentages in (0, 100].
+ * Compile-time: view shapes, `departureCount`, `percentiles`, `vertexCount`, model and budget options.
+ * Per-frame: `stateVertices`, `transitions`, `costs`, `window` and `initialState` contents.
  */
 export type GPUNetworkTravelTimePercentilesProps = Pick<
   GPUNetworkTimeRoutingProps,
-  'stateVertices' | 'transitions' | 'costModel' | 'samplesPerTransition' | 'waitingPolicy' | 'costs'
+  | 'stateVertices'
+  | 'transitions'
+  | 'costModel'
+  | 'samplesPerTransition'
+  | 'waitingPolicy'
+  | 'costs'
 > & {
   /** Prefix for generated node and transient IDs. Defaults to `'network-travel-time-percentiles'`. */
   id?: string;
@@ -71,14 +85,19 @@ export type GPUNetworkTravelTimePercentilesProps = Pick<
    * percentile's shortest decimal (`String(p)`), so a typed decimal such as `99.9` behaves as
    * written rather than as the binary64 just above it.
    */
-  /** Percentages in (0, 100], not fractions: probability .95 is percentile 95. */
   percentiles: readonly number[];
-  /** Two rows: the first departure time and the step between departures (nonnegative, relative). */
-  /** Rebase t′ = t - origin together with affine base′ = base + slope * origin.
-   * For piecewise schedules subtract origin from both time columns, retaining nonnegative samples.
-   * Durations and departures share a time unit; slope has duration/time units.
+  /**
+   * Two rows: the first relative departure and the step between departures. A negative step
+   * produces a descending window. Each generated departure is valid only if finite and nonnegative
+   * and its routing inputs are valid, so one window can mix valid and invalid departures.
+   * Rebase t′ = t - origin together with affine base′ = base + slope * origin.
+   * For piecewise and scheduled costs subtract origin from both time columns, retaining nonnegative
+   * times. With `schedule`, the first departure uses its clock and the step uses its time unit.
+   * Both the index-times-step product and the subsequent sum round to nearest-even float32.
    */
   window: GraphDataView<'float32'>;
+  /** Prepared windows or timetable legs. Use `schedule.maximumIterations` for the sweep budget. */
+  schedule?: GPUNetworkTimeRoutingProps['schedule'];
   /** Forwarded to `GPUNetworkTimeRouting.props.maximumRelaxations`. */
   maximumRelaxations?: number;
   output: {
@@ -101,16 +120,16 @@ export type GPUNetworkTravelTimePercentilesProps = Pick<
 };
 
 /**
- * Travel-time percentiles over a departure window on a FIFO time-dependent network: the
+ * Travel-time percentiles over a departure window on a time-dependent or scheduled network: the
  * departure-time analogue of r5r's `time_window` (one result per departure, then percentiles of
  * the travel time at each destination).
  *
- * The window is an unrolled batch: one elapsed routing solve per departure, in the same
- * graph, each over the same restriction automaton. Because the arrival functions are FIFO, the
- * routing is exact for each valid, converged departure. Travel times use the minimum elapsed
- * label over a vertex's states directly, avoiding subtraction of rounded absolute arrivals. The
- * percentile kernel then sorts the `departureCount` values of each vertex (one thread per vertex,
- * at most 60 values).
+ * The window is an unrolled GPU batch: one routing solve per departure, each over the same
+ * restriction automaton. FIFO models use the minimum elapsed label over a vertex's states
+ * directly. With `schedule`, boarding uses the router's stored float32 arrival labels. The
+ * percentile kernel takes the earliest accepted label at each vertex, subtracts that departure
+ * and clamps to zero, preserving unreachable infinity. One thread per vertex sorts its at most
+ * 60 elapsed values. Routing labels and summaries stay on the GPU.
  *
  * Reference tier (contributor contract rule 2): each departure uses one cooperative 64-lane
  * workgroup, committing transitions in input order with a barrier per transition (at most
@@ -123,7 +142,7 @@ export type GPUNetworkTravelTimePercentilesProps = Pick<
 export class GPUNetworkTravelTimePercentiles implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: Readonly<ReturnType<typeof snapshotNetworkTravelTimePercentilesProps>>;
-  /** One window node, one elapsed solve per departure, and percentiles. */
+  /** One window node, one solve per departure, and percentiles. */
   readonly estimatedCommandNodeCount: number;
 
   constructor(originalProps: GPUNetworkTravelTimePercentilesProps) {
@@ -199,7 +218,8 @@ export class GPUNetworkTravelTimePercentiles implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
-    const {output} = props;
+    const {output, departureCount} = props;
+    const firstRoutingId = `${id}-routing-0`;
     validateNetworkViewBindings(id, graph, [
       props.stateVertices,
       props.transitions,
@@ -208,18 +228,62 @@ export class GPUNetworkTravelTimePercentiles implements GPUCommandNodeProducer {
       props.window,
       ...Object.values(output)
     ]);
+    // Check physical buffer usage once, before registering any of the batch's scratch IDs.
+    validateNetworkOptimizationBindings(graph, firstRoutingId, {
+      'view 0': props.stateVertices,
+      'view 1': props.transitions,
+      'view 2': props.costs
+    });
+    validateNetworkOptimizationBindings(graph, id, {
+      window: props.window,
+      initialState: props.initialState,
+      ...output
+    });
+    const {maxStorageBuffersPerShaderStage, maxBufferSize} = graph.device.limits;
+    if (maxStorageBuffersPerShaderStage < ROUTING_STORAGE_BINDING_COUNT) {
+      throw new Error(
+        `GPUNetworkTimeRouting: kernel ${firstRoutingId} binds ${ROUTING_STORAGE_BINDING_COUNT} storage buffers, ` +
+          `more than the device limit of ${maxStorageBuffersPerShaderStage}`
+      );
+    }
+    // Caller bindings and scratch sizes are checked separately. Preflight the dispatches here
+    // so a device refusal cannot leave partially registered resources on the caller's graph.
+    preflightWGSLKernelNode(graph, {
+      id: firstRoutingId,
+      operation: 'GPUNetworkTimeRouting',
+      invocationCount: ROUTING_WORKGROUP_SIZE,
+      workgroupSize: ROUTING_WORKGROUP_SIZE,
+      bindings: []
+    });
+    const windowInvocationCount = Math.max(departureCount, 2);
+    preflightWGSLKernelNode(graph, {
+      id: `${id}-window`,
+      operation: OPERATION,
+      invocationCount: windowInvocationCount,
+      bindings: []
+    });
+    preflightWGSLKernelNode(graph, {
+      id: `${id}-percentiles`,
+      operation: OPERATION,
+      invocationCount: props.vertexCount,
+      bindings: []
+    });
     const stateCount = props.stateVertices.length;
-    const departureCount = props.departureCount;
     // Each solve binds the same view lengths and alignment residue. Padding is scratch only;
     // departure indices never reach WGSL text or pipeline constants.
     const stateStride = alignElementCount(stateCount);
     const parameterStride = NETWORK_ALIGNMENT_ELEMENTS;
-    validateNetworkViewBindings(id, graph, [], {
+    const scratchByteLengths = {
       departures: departureCount * parameterStride * 4,
       arrivals: departureCount * stateStride * 4,
+      predecessors: stateCount * 4,
       summaries: departureCount * parameterStride * 4,
       endpoints: 8
-    });
+    };
+    validateNetworkViewBindings(id, graph, [], scratchByteLengths);
+    for (const [name, byteLength] of Object.entries(scratchByteLengths)) {
+      validateMaximumCount(id, `${name} byteLength`, byteLength, maxBufferSize, 'maxBufferSize');
+    }
     const departures = createTransientView(
       graph,
       `${id}-departures`,
@@ -252,46 +316,41 @@ export class GPUNetworkTravelTimePercentiles implements GPUCommandNodeProducer {
         byteStride: view.byteStride,
         rowByteLength: view.rowByteLength
       }) as GraphDataView<Format>;
+    // Read and publish scheduled clock words as integers so the generation step cannot contract.
+    const windowWordType = props.schedule ? 'u32' : 'f32';
+    const departureTimeExpression = props.schedule
+      ? 'getScheduledDepartureWord(window[windowOffset], window[windowOffset + 1u], index)'
+      : 'window[windowOffset] + f32(index) * window[windowOffset + 1u]';
     const nodes: GPUCommandNode<Parameters>[] = [
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-window`,
         operation: OPERATION,
         variant: 'departure-window',
-        invocationCount: Math.max(departureCount, 2),
+        invocationCount: windowInvocationCount,
         bindings: [
-          {name: 'window', view: props.window, type: 'f32', access: 'read'},
+          {name: 'window', view: props.window, type: windowWordType, access: 'read'},
           {name: 'initialState', view: props.initialState, type: 'u32', access: 'read'},
-          {name: 'departures', view: departures, type: 'f32', access: 'read_write'},
+          {name: 'departures', view: departures, type: windowWordType, access: 'read_write'},
           {name: 'endpoints', view: endpoints, type: 'u32', access: 'read_write'}
         ],
+        declarations: props.schedule ? SCHEDULED_DEPARTURE_WINDOW_WGSL : undefined,
         // The routing's destination is unused here: every state's arrival is read afterwards.
-        body: `if (index < ${departureCount}u) { departures[departuresOffset + index * ${parameterStride}u] = window[windowOffset] + f32(index) * window[windowOffset + 1u]; }
+        body: `if (index < ${departureCount}u) { departures[departuresOffset + index * ${parameterStride}u] = ${departureTimeExpression}; }
 if (index == 0u) { endpoints[endpointsOffset] = initialState[initialStateOffset]; endpoints[endpointsOffset + 1u] = 0u; }`
       })
     ];
     for (let departureIndex = 0; departureIndex < departureCount; departureIndex++) {
       const routingId = `${id}-routing-${departureIndex}`;
       const departure = slice(departures, departureIndex * parameterStride, 1);
-      const elapsed = slice(arrivals, departureIndex * stateStride, stateCount);
+      const labels = slice(arrivals, departureIndex * stateStride, stateCount);
       const summary = slice(summaries, departureIndex * parameterStride, ROUTING_SUMMARY_LENGTH);
-      // Keep the standalone router's aligned-range and physical STORAGE checks on its inputs.
-      validateNetworkOptimizationBindings(graph, routingId, {
-        'view 0': props.stateVertices,
-        'view 1': props.transitions,
-        'view 2': props.costs,
-        'view 3': endpoints,
-        'view 4': departure,
-        'view 6': elapsed,
-        'view 7': predecessors,
-        'view 8': summary
-      });
       nodes.push(
         createNetworkTimeRoutingElapsedNode(
           graph,
           routingId,
           {...props, endpoints, departure},
           predecessors,
-          elapsed,
+          labels,
           summary,
           false
         )
@@ -301,6 +360,11 @@ if (index == 0u) { endpoints[endpointsOffset] = initialState[initialStateOffset]
     const ranks = props.percentiles.map(percentile =>
       getNetworkTravelTimePercentileRank(percentile, departureCount)
     );
+    // Subtraction and clamping are monotone for one departure, so convert its minimum once.
+    // As in standalone routing, the finite guard leaves every unreachable label at +Infinity.
+    const arrivalToElapsed = props.schedule
+      ? `best = max(0.0, best - departures[departuresOffset + departure * ${parameterStride}u]); `
+      : '';
     nodes.push(
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-percentiles`,
@@ -352,7 +416,7 @@ for (var departure = 0u; departure < ${departureCount}u; departure++) {
       }
     }
   }
-  if (isFiniteValue(best)) { reached++; }
+  if (isFiniteValue(best)) { ${arrivalToElapsed}reached++; }
   var slot = departure;
   while (slot > 0u && values[slot - 1u] > best) { values[slot] = values[slot - 1u]; slot--; }
   values[slot] = best;
@@ -393,14 +457,22 @@ function snapshotNetworkTravelTimePercentilesProps(
     'departureCount',
     'percentiles',
     'costModel',
+    'schedule',
     'maximumRelaxations',
     'samplesPerTransition',
     'waitingPolicy',
     'output'
   ]);
-  return {
+  return Object.freeze({
     ...settings,
+    schedule:
+      settings.schedule === undefined
+        ? undefined
+        : snapshotNetworkTimeRoutingSchedule(
+            settings.id ?? 'network-travel-time-percentiles',
+            settings.schedule
+          ),
     percentiles: Object.freeze(Array.from(settings.percentiles)),
     output: captureConstructionFields(settings.output, ['travelTimes', 'reachedCounts', 'status'])
-  };
+  });
 }

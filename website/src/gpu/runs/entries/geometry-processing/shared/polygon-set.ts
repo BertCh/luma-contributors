@@ -13,6 +13,7 @@ import {
   RIVER_REACH_COUNT
 } from '../../../../data/hydrography';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
+import {recordStickyPick, takeRestoredStickyPick, type StickyVertexChoice} from '../../../pick';
 import {triangulatePolygon} from './triangulation';
 
 export type World = {width: number; height: number};
@@ -264,12 +265,40 @@ export function findNearestVertex(
       }
     }
   }
-  if (!best || !previous) return best;
-  const previousBase = getBaseVertex(set, previous);
-  const previousDistance = Math.hypot(previousBase[0] - x, previousBase[1] - y);
-  // A pointer right on another vertex always picks it, so the poster's rest position is unique.
-  if (bestDistance > 0.02 && previousDistance <= hold) return previous;
-  return bestDistance < previousDistance * (1 - margin) ? best : previous;
+  if (!best) return null;
+  const restored = takeRestoredStickyPick((choice): choice is StickyVertexChoice => {
+    if (
+      choice.kind !== 'polygon-vertex' ||
+      choice.x !== x ||
+      choice.y !== y ||
+      choice.featureCount !== set.count ||
+      choice.feature >= set.count ||
+      choice.vertex >= getShellRows(set, choice.feature).count
+    ) {
+      return false;
+    }
+    const [baseX, baseY] = getBaseVertex(set, choice);
+    return baseX === choice.base[0] && baseY === choice.base[1];
+  });
+  if (restored) previous = {feature: restored.feature, vertex: restored.vertex};
+  let selected = best;
+  if (previous) {
+    const [baseX, baseY] = getBaseVertex(set, previous);
+    const previousDistance = Math.hypot(baseX - x, baseY - y);
+    // A pointer right on another vertex bypasses the hold radius so rest can pick the poster vertex.
+    const isHeld = bestDistance > 0.02 && previousDistance <= hold;
+    selected = !isHeld && bestDistance < previousDistance * (1 - margin) ? best : previous;
+  }
+  recordStickyPick(() => ({
+    kind: 'polygon-vertex',
+    x,
+    y,
+    featureCount: set.count,
+    feature: selected.feature,
+    vertex: selected.vertex,
+    base: getBaseVertex(set, selected)
+  }));
+  return selected;
 }
 
 /** The shell positions (x, y pairs) of a feature with `drag` applied to the base geometry. */

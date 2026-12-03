@@ -6,10 +6,15 @@ import type {RunLegendItem} from '../../legend';
 
 // `sources` and `formulas` are createGPUComputationRecord props (how many extra source and formula
 // refs are passed); `iterations` only sets how long the recorded graph is.
+export const MAXIMUM_RECORD_RELAXATION_ITERATIONS = 4;
+
 export const parameters: GpuSceneParameter[] = [
   {id: 'sources', label: 'sources', min: 0, max: 6, step: 1, default: 3, unit: ' extra refs'},
   {id: 'formulas', label: 'formulas', min: 0, max: 4, step: 1, default: 2, unit: ' refs'},
-  {id: 'iterations', label: 'Data: iterations', min: 1, max: 4, step: 1, default: 3}
+  {
+    id: 'iterations', label: 'Data: iterations', min: 1,
+    max: MAXIMUM_RECORD_RELAXATION_ITERATIONS, step: 1, default: 3
+  }
 ];
 
 export const legend: RunLegendItem[] = [

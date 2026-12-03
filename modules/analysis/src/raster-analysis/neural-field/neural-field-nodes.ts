@@ -38,6 +38,7 @@ import {
   NEURAL_FIELD_MASKED_RESIDUAL_WGSL,
   NEURAL_FIELD_ROUND_EXACT_LOSS_WGSL,
   NEURAL_FIELD_SCALED_LOSS_TERMS_WGSL,
+  NEURAL_FIELD_SPHERE_COORDINATE_DECLARATIONS,
   NEURAL_FIELD_SUBNORMAL_LOSS_RANGE_WGSL
 } from './neural-field-wgsl';
 
@@ -58,6 +59,15 @@ function read(name: string, view: FloatView | WordView): WGSLKernelBinding {
 
 function write(name: string, view: FloatView | WordView): WGSLKernelBinding {
   return {name, view, type: view.format === 'float32' ? 'f32' : 'u32', access: 'read_write'};
+}
+
+function readCoordinateGrid(view: FloatView, sphere: boolean): WGSLKernelBinding {
+  // Load the spherical inputs as integer storage words before checking their float encodings.
+  return {name: 'grid', view, type: sphere ? 'u32' : 'f32', access: 'read'};
+}
+
+function writeInvalidCoordinate(view: WordView): WGSLKernelBinding {
+  return {name: 'coordinateInvalid', view, type: 'atomic<u32>', access: 'read_write'};
 }
 
 function createFieldNode<Parameters>(
@@ -125,7 +135,13 @@ export function getRasterNeuralFieldDecodeNodes<Parameters>(
   cellCount: number
 ): readonly GPUCommandNode<Parameters>[] {
   const {grid, gridParameters, frequencies, output, weights, fitComplete} = props;
-  const coordinates = createTransientView(graph, `${id}-coordinates`, 'float32', 2 * cellCount);
+  const {coordinateFrame, coordinateWidth} = plan;
+  const coordinates = createTransientView(
+    graph,
+    `${id}-coordinates`,
+    'float32',
+    coordinateWidth * cellCount
+  );
   const features = frequencies
     ? createTransientView(graph, `${id}-features`, 'float32', plan.layout.featureCount * cellCount)
     : coordinates;
@@ -136,13 +152,36 @@ export function getRasterNeuralFieldDecodeNodes<Parameters>(
     output.values.length
   );
   const networkComplete = createTransientView(graph, `${id}-network-complete`, 'uint32', 1);
+  const coordinateInvalid =
+    coordinateFrame === 'unit-sphere'
+      ? createTransientView(graph, `${id}-coordinate-invalid`, 'uint32', 1)
+      : undefined;
+  const coordinateCertificate = coordinateInvalid
+    ? '\n        && coordinateInvalid[coordinateInvalidOffset] == 0u'
+    : '';
   return [
+    ...(coordinateInvalid
+      ? [
+          createFieldNode(graph, {
+            id: `${id}-reset-coordinate-invalid`,
+            variant: 'reset-coordinate-certificate',
+            invocationCount: 1,
+            bindings: [write('coordinateInvalid', coordinateInvalid)],
+            body: 'coordinateInvalid[coordinateInvalidOffset] = 0u;'
+          })
+        ]
+      : []),
     createFieldNode(graph, {
       id: `${id}-coordinates`,
       variant: 'grid-cell-centers',
       invocationCount: cellCount,
-      bindings: [read('grid', gridParameters), write('coordinates', coordinates)],
-      body: getNeuralFieldCoordinatesWGSL(grid.width, false)
+      bindings: [
+        readCoordinateGrid(gridParameters, coordinateInvalid !== undefined),
+        write('coordinates', coordinates),
+        ...(coordinateInvalid ? [writeInvalidCoordinate(coordinateInvalid)] : [])
+      ],
+      declarations: coordinateInvalid ? NEURAL_FIELD_SPHERE_COORDINATE_DECLARATIONS : undefined,
+      body: getNeuralFieldCoordinatesWGSL(grid.width, false, coordinateFrame)
     }),
     ...getFeatureNodes(graph, id, cellCount, plan, coordinates, frequencies, features),
     ...makeNetwork(
@@ -162,11 +201,12 @@ export function getRasterNeuralFieldDecodeNodes<Parameters>(
       bindings: [
         read('networkComplete', networkComplete),
         ...(fitComplete ? [read('fitComplete', fitComplete)] : []),
+        ...(coordinateInvalid ? [read('coordinateInvalid', coordinateInvalid)] : []),
         write('complete', output.status.complete),
         write('approximation', output.status.approximation)
       ],
       body: `complete[completeOffset] = u32(networkComplete[networkCompleteOffset] == 1u
-        ${fitComplete ? '&& fitComplete[fitCompleteOffset] == 1u' : ''});
+        ${fitComplete ? '&& fitComplete[fitCompleteOffset] == 1u' : ''}${coordinateCertificate});
       approximation[approximationOffset] = 1u;`
     }),
     createFieldNode(graph, {
@@ -195,7 +235,7 @@ export function getRasterNeuralFieldFitNodes<Parameters>(
   const {grid, gridParameters, initialWeights, frequencies, batchSize, maximumIterations, output} =
     props;
   const {status, weights, lossHistory} = output;
-  const {bandCount, layout} = plan;
+  const {bandCount, coordinateFrame, coordinateWidth, layout} = plan;
   const nodes: GPUCommandNode<Parameters>[] = [];
   const floats = (name: string, count: number) =>
     createTransientView(graph, `${id}-${name}`, 'float32', count);
@@ -316,7 +356,7 @@ export function getRasterNeuralFieldFitNodes<Parameters>(
       optimizer[optimizerOffset + index] = select(bits, 0u, disablePlateau);`
     })
   );
-  const coordinates = floats('coordinates', 2 * batchSize);
+  const coordinates = floats('coordinates', coordinateWidth * batchSize);
   const features = frequencies ? floats('features', layout.featureCount * batchSize) : coordinates;
   const batchCells = words('batch-cells', batchSize);
   const targets = floats('targets', batchSize * bandCount);
@@ -368,22 +408,27 @@ export function getRasterNeuralFieldFitNodes<Parameters>(
 
   function makeEvaluation(round: number): readonly GPUCommandNode<Parameters>[] {
     const prefix = `${id}-round-${round}`;
+    const sphere = coordinateFrame === 'unit-sphere';
     const evaluate = [
       fieldNode({
         id: `${prefix}-coordinates`,
         variant: 'cyclic-valid-cell-minibatch',
         invocationCount: batchSize,
         bindings: [
-          read('grid', gridParameters),
+          readCoordinateGrid(gridParameters, sphere),
           read('eligible', eligible),
           read('eligibleCount', eligibleCount),
           read('iterations', status.iterationCount),
           write('coordinates', coordinates),
-          write('batchCells', batchCells)
+          write('batchCells', batchCells),
+          // Adam reads invalidCount before consuming the loss or updating weights.
+          ...(sphere ? [writeInvalidCoordinate(status.invalidCount)] : [])
         ],
-        declarations: 'override BATCH_SIZE: u32;',
+        declarations:
+          'override BATCH_SIZE: u32;' +
+          (sphere ? NEURAL_FIELD_SPHERE_COORDINATE_DECLARATIONS : ''),
         constants: {BATCH_SIZE: batchSize},
-        body: getNeuralFieldCoordinatesWGSL(grid.width, true)
+        body: getNeuralFieldCoordinatesWGSL(grid.width, true, coordinateFrame)
       }),
       ...bands.map((band, bandIndex) =>
         fieldNode({

@@ -46,11 +46,17 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {getGraphViewBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
+import {GPU_TRANSITION_DIAGNOSTICS_MAXIMUM_CLASS_COUNT} from './gpu-transition-diagnostics';
 import {
   GPUTransitionMatrix,
   GPU_TRANSITION_MATRIX_MAXIMUM_CLASS_COUNT,
   type GPUTransitionMatrixOutput
 } from './gpu-transition-matrix';
+import {
+  createRankMarkovTiledDiagnosticNodes,
+  getRankMarkovTiledDiagnosticPlan
+} from './rank-markov-diagnostics';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {createSortedRankNodes, createRankMobilityNodes} from './rank-markov-sorted';
 import {getLoadBalancedTileCount} from '../../analysis-core/kernels/load-balanced-for-each';
@@ -144,9 +150,12 @@ function captureRankMarkovProps(inputProps: GPURankMarkovProps) {
  * in this mode and n by n entries otherwise, with n the input row count. The matrix retains its
  * original capacity when rows are excluded; zero transition rows remain zero. Transition diagnostics
  * explicitly report nonergodicity instead of inventing a unique stationary distribution.
- * Pairwise ranking supports at most 64 input rows. Optional reference diagnostics support at
- * most 64 transition states. Sorted ranking supports up to 65,535 states, subject to dense output
- * bindings. All settings and view identities are compile-time; values and mask contents are per-frame.
+ * Pairwise ranking supports at most 64 input rows. Sorted ranking supports up to 65,535 states,
+ * subject to dense output bindings. Above 64 states, optional diagnostics tile the single-chain
+ * state axis. The steady-state solve also needs a dense scratch binding and a budgeted graph
+ * schedule. All settings and view identities are compile-time; values and mask contents are per-frame.
+ * On the tiled route, an effective escape probability below 2^-126 reports numerical failure
+ * through NaN steady states and zero convergence.
  * Portable GPU rank ordering requires zero or normal float32 values, including after interpolation.
  * A nonzero magnitude below 2^-126 may be treated as zero by the GPU and change ties.
  */
@@ -243,13 +252,39 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
         if (view.length !== length) throw new Error(`${this.id}: shape mismatch`);
       }
     validateGraphOutputsDisjointFromInputs(this.id, outputs, [props.values, props.mask]);
-    // Validate optional diagnostics at declaration, before constructing transient rank occupants.
+    const stateCount = getRankMarkovStateCount(this.rowCount, props.tieOrder);
+    const transitionOutput = getRankMarkovTransitionOutput(props.output, stateCount);
+    if (transitionOutput !== props.output) {
+      const transitionId = `${this.id}-transitions`;
+      const {steadyStates, stateSparsity, status} = props.output;
+      for (const [field, view, format] of [
+        ['steadyStates', steadyStates, 'float32'],
+        ['stateSparsity', stateSparsity, 'uint32'],
+        ['status.converged', status?.converged, 'uint32']
+      ] as const) {
+        if (view) {
+          validateSinglePackedView(view, [format], `${transitionId} output.${field}`, transitionId);
+        }
+      }
+      const transitionViews = getGraphOutputViews({
+        ...transitionOutput,
+        steadyStates,
+        stateSparsity,
+        status: {converged: status?.converged}
+      });
+      validateRequirement(
+        transitionId,
+        new Set(transitionViews.map(getGraphViewBufferIdentity)).size === transitionViews.length,
+        'output transition and diagnostic views must use separate buffers'
+      );
+    }
+    // Validate transition outputs at construction, before declaring transient rank occupants.
     new GPUTransitionMatrix({
       id: `${this.id}-transitions`,
       classes: props.output.ranks,
       periodCount: props.periodCount,
-      classCount: getRankMarkovStateCount(this.rowCount, props.tieOrder),
-      output: props.output
+      classCount: stateCount,
+      output: transitionOutput
     });
   }
   getCommandNodes<Parameters>(
@@ -404,18 +439,45 @@ if (rank < ${rows}u) { classes[classesOffset + index - row + rank] = row; }`
         })
       );
     }
+    const stateCount = getRankMarkovStateCount(rows, props.tieOrder);
+    const transitionOutput = getRankMarkovTransitionOutput(props.output, stateCount);
     nodes.push(
       ...new GPUTransitionMatrix({
         id: `${id}-transitions`,
         classes,
         periodCount: props.periodCount,
-        classCount: getRankMarkovStateCount(rows, props.tieOrder),
-        output: props.output
+        classCount: stateCount,
+        output: transitionOutput
       }).getCommandNodes(graph)
     );
+    if (transitionOutput !== props.output) {
+      nodes.push(
+        ...createRankMarkovTiledDiagnosticNodes(
+          graph,
+          `${id}-transitions-diagnostics`,
+          stateCount,
+          props.output
+        )
+      );
+    }
     nodes.push(...createRankMobilityNodes(graph, id, props));
     return nodes;
   }
+}
+
+/** The small diagnostic shaders retain their original arithmetic and output words. */
+function getRankMarkovTransitionOutput(
+  output: GPURankMarkovProps['output'],
+  stateCount: number
+): GPUTransitionMatrixOutput {
+  if (
+    stateCount <= GPU_TRANSITION_DIAGNOSTICS_MAXIMUM_CLASS_COUNT ||
+    !(output.steadyStates || output.stateSparsity)
+  ) {
+    return output;
+  }
+  const {counts, probabilities, rowTotals, ignored} = output;
+  return {counts, probabilities, rowTotals, ignored};
 }
 
 function getRankMarkovSortedMaximumRows(tieOrder: GPURankMarkovProps['tieOrder']): number {
@@ -451,12 +513,10 @@ function getCapturedRankMarkovExecutionPlan(
     (requested === 'auto' && rows <= GPU_RANK_MARKOV_PAIRWISE_MAXIMUM_ROWS)
       ? 'pairwise'
       : 'sorted';
-  const diagnostics = Boolean(
-    props.output.homogeneity ||
-      props.output.steadyStates ||
-      props.output.stateSparsity ||
-      props.output.status?.converged
-  );
+  const tiledDiagnostics =
+    stateCount > GPU_TRANSITION_DIAGNOSTICS_MAXIMUM_CLASS_COUNT
+      ? getRankMarkovTiledDiagnosticPlan(stateCount, props.output)
+      : undefined;
   const descriptor = GPU_RANK_MARKOV_ROUTES[0];
   const checks = [
     evaluateStatisticsRoute(descriptor, rows),
@@ -512,20 +572,6 @@ function getCapturedRankMarkovExecutionPlan(
       rows * (props.periodCount - 1)
     )
   ];
-  if (diagnostics)
-    checks.push(
-      evaluateStatisticsRoute(
-        {
-          ...descriptor,
-          name: 'diagnostic-state-maximum',
-          quantity: 'classCount',
-          kind: 'hard-limit',
-          maximum: 64,
-          appliesWhen: 'any diagnostic output or convergence destination'
-        },
-        stateCount
-      )
-    );
   const bindings: Record<string, number> = {
     values: getStatisticsViewBindingByteLength(props.values),
     ...(props.mask ? {mask: getStatisticsViewBindingByteLength(props.mask)} : {}),
@@ -534,6 +580,7 @@ function getCapturedRankMarkovExecutionPlan(
     [props.tieOrder === 'average'
       ? 'dense counts: states * states * 4'
       : 'dense counts: rows * rows * 4']: stateCount ** 2 * 4,
+    ...tiledDiagnostics?.bindings,
     'mobility offsets: periodCount * 4': props.periodCount * 4,
     ...(props.missingPanel === 'interpolate'
       ? {
@@ -609,6 +656,7 @@ function getCapturedRankMarkovExecutionPlan(
     route,
     checks,
     RANK_MARKOV_COMMAND_NODE_ALLOWANCE +
+      (tiledDiagnostics?.estimatedCommandNodeCount ?? 0) +
       Number(route === 'sorted' && props.tieOrder === 'average') +
       (props.missingPanel === 'interpolate' ? RANK_MARKOV_INTERPOLATION_COMMAND_NODE_ALLOWANCE : 0),
     bindings,

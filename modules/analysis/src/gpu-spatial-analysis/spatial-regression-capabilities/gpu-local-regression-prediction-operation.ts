@@ -16,12 +16,18 @@ import {
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
+import {GPU_GTWR_MAXIMUM_PREDICTOR_COUNT} from '../spatial-regression/gpu-geographically-temporally-weighted-regression';
 import {validateGWRPositiveShaderFloat} from '../spatial-regression/gwr-scalability-utils';
 import {
   GPULocalRegressionPrediction,
   type GPULocalRegressionPredictionModel,
   type GPULocalRegressionPredictionProps
 } from './gpu-local-regression-prediction';
+import {
+  captureGTWRPredictionOptions,
+  GTWR_PREDICTION_SPATIAL_SUPPORT,
+  type GTWRPredictionOptions
+} from './local-regression-prediction-parameters';
 
 type SingleScaleModel = Extract<GPULocalRegressionPredictionModel, {kind: 'gwr'}>;
 type MultiscaleModel = Extract<GPULocalRegressionPredictionModel, {kind: 'mgwr'}>;
@@ -42,6 +48,14 @@ export type LocalRegressionPredictionOperationProps = Pick<
         mask?: string;
         parameters: string;
         selectedBandwidth: string;
+      })
+    | (GTWRPredictionOptions & {
+        kind: 'gtwr';
+        response: string;
+        mask?: string;
+        times: string;
+        queryTimes: string;
+        parameters: string;
       })
     | (Pick<MultiscaleModel, 'kind' | 'kernel'> & {
         selectedBandwidths: string;
@@ -74,11 +88,32 @@ export function captureLocalPredictionOperation(input: LocalRegressionPrediction
   const id = captured.id ?? 'local-regression-prediction';
   validateCapacity(id, 'trainingRowCount', captured.trainingRowCount);
   validateCapacity(id, 'queryRowCount', captured.queryRowCount);
-  validateCapacity(id, 'predictorCount', captured.predictorCount);
-  const spatialContext = resolveGPUSpatialContext(id, captured.spatialContext, {
-    ...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
-    measure: 'distance'
-  });
+  const model = captured.model;
+  validateRequirement(
+    id,
+    model !== undefined && model !== null,
+    'model must supply a gwr, mgwr or gtwr descriptor'
+  );
+  const kind = model.kind;
+  validateRequirement(
+    id,
+    kind === 'gwr' || kind === 'mgwr' || kind === 'gtwr',
+    'model.kind must be gwr, mgwr or gtwr'
+  );
+  validateCapacity(
+    id,
+    'predictorCount',
+    captured.predictorCount,
+    1,
+    kind === 'gtwr' ? GPU_GTWR_MAXIMUM_PREDICTOR_COUNT : undefined
+  );
+  const spatialContext = resolveGPUSpatialContext(
+    id,
+    captured.spatialContext,
+    kind === 'gtwr'
+      ? GTWR_PREDICTION_SPATIAL_SUPPORT
+      : {...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT, measure: 'distance'}
+  );
   if (spatialContext.metric === 'great-circle') {
     validateGWRPositiveShaderFloat(
       id,
@@ -89,14 +124,6 @@ export function captureLocalPredictionOperation(input: LocalRegressionPrediction
   if (captured.gaussianCutoff !== undefined) {
     validateGWRPositiveShaderFloat(id, 'gaussianCutoff', captured.gaussianCutoff);
   }
-  const model = captured.model;
-  validateRequirement(
-    id,
-    model !== undefined && model !== null,
-    'model must supply a gwr or mgwr descriptor'
-  );
-  const kind = model.kind;
-  validateRequirement(id, kind === 'gwr' || kind === 'mgwr', 'model.kind must be gwr or mgwr');
   validateRequirement(
     id,
     Boolean(captured.output),
@@ -119,15 +146,27 @@ export function captureLocalPredictionOperation(input: LocalRegressionPrediction
             ]),
             kind
           })
-        : Object.freeze({
-            ...captureConstructionFields(model, [
-              'kernel',
-              'selectedBandwidths',
-              'partialResponses',
-              'codes'
-            ]),
-            kind
-          }),
+        : kind === 'gtwr'
+          ? Object.freeze({
+              ...captureConstructionFields(model, [
+                'response',
+                'mask',
+                'times',
+                'queryTimes',
+                'parameters'
+              ]),
+              ...captureGTWRPredictionOptions(id, model),
+              kind
+            })
+          : Object.freeze({
+              ...captureConstructionFields(model, [
+                'kernel',
+                'selectedBandwidths',
+                'partialResponses',
+                'codes'
+              ]),
+              kind
+            }),
     output: Object.freeze({
       ...output,
       status:
@@ -143,24 +182,26 @@ export function captureLocalPredictionOperation(input: LocalRegressionPrediction
   });
 }
 
-/** Named graph operation for GPU GWR and MGWR prediction. */
+/** Named graph operation for GPU GWR, MGWR and GTWR prediction. */
 export class GPULocalRegressionPredictionOperation extends GPUContributorOperation {
   constructor(input: LocalRegressionPredictionOperationProps) {
     const props = captureLocalPredictionOperation(input);
     const {id, model, output, queryRowCount, trainingRowCount} = props;
     const {approximation, iterationLimitReached} = output.status ?? {};
     const modelInputs: Record<string, string> =
-      model.kind === 'gwr'
+      model.kind === 'mgwr'
         ? {
-            response: model.response,
-            ...(model.mask !== undefined ? {mask: model.mask} : {}),
-            parameters: model.parameters,
-            selectedBandwidth: model.selectedBandwidth
-          }
-        : {
             selectedBandwidths: model.selectedBandwidths,
             partialResponses: model.partialResponses,
             codes: model.codes
+          }
+        : {
+            response: model.response,
+            ...(model.mask !== undefined ? {mask: model.mask} : {}),
+            parameters: model.parameters,
+            ...(model.kind === 'gtwr'
+              ? {times: model.times, queryTimes: model.queryTimes}
+              : {selectedBandwidth: model.selectedBandwidth})
           };
     super({
       id,
@@ -210,21 +251,32 @@ export class GPULocalRegressionPredictionOperation extends GPUContributorOperati
           spatialContext: props.spatialContext,
           gaussianCutoff: props.gaussianCutoff,
           model:
-            model.kind === 'gwr'
+            model.kind === 'mgwr'
               ? {
-                  kind: model.kind,
-                  response: getView('response', 'float32'),
-                  mask: model.mask !== undefined ? getView('mask', 'uint32') : undefined,
-                  parameters: getView('parameters', 'float32'),
-                  selectedBandwidth: getView('selectedBandwidth', 'float32'),
-                  maximumNeighborCount: model.maximumNeighborCount
-                }
-              : {
                   kind: model.kind,
                   kernel: model.kernel,
                   selectedBandwidths: getView('selectedBandwidths', 'float32'),
                   partialResponses: getView('partialResponses', 'float32'),
                   codes: getView('codes', 'uint32')
+                }
+              : {
+                  ...(model.kind === 'gtwr'
+                    ? {
+                        kind: model.kind,
+                        times: getView('times', 'float32'),
+                        queryTimes: getView('queryTimes', 'float32'),
+                        temporalContext: model.temporalContext,
+                        adaptive: model.adaptive,
+                        kernel: model.kernel
+                      }
+                    : {
+                        kind: model.kind,
+                        selectedBandwidth: getView('selectedBandwidth', 'float32'),
+                        maximumNeighborCount: model.maximumNeighborCount
+                      }),
+                  response: getView('response', 'float32'),
+                  mask: model.mask !== undefined ? getView('mask', 'uint32') : undefined,
+                  parameters: getView('parameters', 'float32')
                 },
           output: {
             predictions: getView<'float32'>('predictions'),

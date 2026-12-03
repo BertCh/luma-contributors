@@ -48,3 +48,9 @@ export * from './tabular-trips';
 export * from './trip-gpu-vectors';
 export * from './tabular-trip-gpu-vectors';
 export {makeKeplerPolygonPositionsLow} from './polygon-positions-low';
+export {
+  assembleKeplerGroupedPolygons,
+  GROUPED_POLYGON_FEATURE_ID_COLUMN,
+  GROUPED_POLYGON_GEOMETRY_COLUMN
+} from './grouped-polygons/index';
+export type {AssembledKeplerGroupedPolygons, GroupedPolygonColumns} from './grouped-polygons/index';

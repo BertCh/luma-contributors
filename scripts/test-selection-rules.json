@@ -71,6 +71,12 @@
       "reason": "Catalog status claims inspect source implementation and writer registration"
     },
     {
+      "glob": ["modules/analysis/src/**"],
+      "when": "always",
+      "specs": ["modules/lenses/test/computation-lenses/website-generated-metadata.node.spec.ts"],
+      "reason": "Building-block source inventory scans analysis source files"
+    },
+    {
       "glob": ["modules/analysis/src/{dataframe-analysis/column-profile,gpu-spatial-analysis/spatial-weights}/**"],
       "when": "always",
       "specs": ["modules/analysis/test/analysis-core/analysis-layering.node.spec.ts"],
@@ -176,10 +182,31 @@
       "reason": "Documentation publication, parameter, and executable snippet checks"
     },
     {
+      "glob": ["dev-docs/upstream-first-plan.md", "dev-docs/upstream-workarounds.md"],
+      "when": "always",
+      "specs": ["modules/analysis/test/gpu-raster/cost-distance/iteration-gate-docs.node.spec.ts"],
+      "reason": "Iteration gate regression reads both upstream integration pages"
+    },
+    {
       "glob": ["website/src/catalog/**", "website/src/lens/generated/**"],
       "when": "always",
       "specsMatching": ["modules/*/test/**/website-*.node.spec.ts"],
       "reason": "Website-generated metadata parity"
+    },
+    {
+      "glob": [
+        "website/scripts/{verify-runs,run-verification-*}.mjs",
+        "website/scripts/{check-catalog,run-registrations}.ts",
+        "website/src/gpu/runs/{define-run,harness,registry}.ts",
+        "website/src/gpu/runs/entries/*/*.ts"
+      ],
+      "when": "always",
+      "specs": [
+        "modules/lenses/test/computation-docs/website-run-settlement.node.spec.ts",
+        "modules/lenses/test/computation-docs/website-run-wall-clock-settlement.spec.ts",
+        "modules/lenses/test/computation-docs/website-run-watchdog.node.spec.ts"
+      ],
+      "reason": "Website run inventory and settlement checks"
     },
     {
       "glob": ["docs/api/**/*.md", "docs/lens-records/**/*.json"],
@@ -192,6 +219,14 @@
       "when": "always",
       "specs": ["modules/analysis/test/analysis-core/page-generator-bump.node.spec.ts"],
       "reason": "Website page generator sources read by name"
+    },
+    {
+      "glob": [
+        "modules/analysis/src/raster-analysis/contour-boxplot/{gpu-contour-boxplot,contour-boxplot-vector-recipe,index}.ts"
+      ],
+      "when": "always",
+      "specs": ["modules/analysis/test/gpu-raster/contour-boxplot/contour-boxplot-vector-entry-formats.node.spec.ts"],
+      "reason": "Contour boxplot vector composition through the local ESM and CommonJS entry points"
     },
     {
       "glob": ["scripts/**/*.mjs"],
@@ -243,6 +278,18 @@
       "when": "always",
       "specs": ["modules/lenses/test/computation-lenses/showcase-remote-data.node.spec.ts"],
       "reason": "Frozen spectral manifest, lock, and band read by the showcase fixture routing check"
+    },
+    {
+      "glob": [
+        "scripts/data-cache/bixi-*.mjs",
+        "scripts/data-cache/{data-lock.json,fetch-data.mjs}",
+        "examples/deck/spatial-analysis-showcase/scripts/data/bixi-flows/build.py",
+        "examples/deck/spatial-analysis-showcase/public/data/bixi-flows/manifest.json",
+        "test/data/showcase/bixi-flows/**"
+      ],
+      "when": "always",
+      "specs": ["modules/analysis/test/analysis-core/bixi-flows.node.spec.ts"],
+      "reason": "BIXI preparation exercises a Python trip fixture, the file lock and staged cache publication"
     },
     {
       "glob": ["modules/analysis/src/raster-analysis/flow-texture/**"],
@@ -365,6 +412,10 @@
         "modules/analysis/test/analysis-core/test-selection.node.spec.ts"
       ],
       "reason": "Filesystem operations use generated temporary fixtures"
+    },
+    {
+      "glob": ["test/data/showcase/bixi-flows/bixi-flows.node.spec.ts"],
+      "reason": "The registered BIXI Node cases create their input archive and cache state in temporary directories"
     },
     {
       "glob": [

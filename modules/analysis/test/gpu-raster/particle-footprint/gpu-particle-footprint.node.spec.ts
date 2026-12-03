@@ -19,11 +19,18 @@ import {
   GPU_PARTICLE_FOOTPRINT_MAXIMUM_STEPS,
   type GPUParticleFootprintProps
 } from '../../../src/raster-analysis/particle-footprint/index';
+import {GPU_PARTICLE_FOOTPRINT_MAXIMUM_REGION_COUNT} from '../../../src/raster-analysis/particle-footprint/particle-footprint-origin-attribution';
 import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU
 } from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+import {
+  computeFootprintOriginReference,
+  constantFlowOriginScene,
+  MISSING_ORIGIN_REGION,
+  rotatingOriginScene
+} from './particle-footprint-origin-reference';
 import {
   computeFootprintReference,
   crossingScene,
@@ -860,4 +867,278 @@ it.each([
   ['with a sheared affine', shearedScene()]
 ] as const)('interprets %s shader passes on CPU and checks every output', (_name, scene) => {
   expect(interpretFootprint(scene)).toEqual(computeFootprintReference(scene));
+});
+
+function createOriginProps(graph: GPUCommandGraph): GPUParticleFootprintProps {
+  const props = createProps(graph);
+  const words = (name: string, length: number) => createTransientView(graph, name, 'uint32', length);
+  props.originAttribution = {
+    regionCount: 2,
+    regionLabels: {
+      id: 'labels',
+      format: 'uint32',
+      storage: {kind: 'buffer', values: words('labels', 12)},
+      validity: words('label-validity', 12)
+    }
+  };
+  props.output.originAttribution = {
+    transitionCounts: words('transitions', 4),
+    originRegionId: words('origin-ids', 3),
+    status: {
+      complete: words('attribution-complete', 1),
+      unknownCount: words('unknown', 1),
+      outOfDomainCount: words('out-of-domain', 1)
+    }
+  };
+  return props;
+}
+
+const originRefusals: Refusal[] = [
+  [
+    'missing attribution input',
+    props => {
+      props.originAttribution = undefined;
+    },
+    /originAttribution and output\.originAttribution must be supplied together/
+  ],
+  [
+    'missing attribution output',
+    props => {
+      props.output.originAttribution = undefined;
+    },
+    /originAttribution and output\.originAttribution must be supplied together/
+  ],
+  [
+    'malformed attribution input',
+    props => {
+      Object.assign(props, {originAttribution: null});
+    },
+    /originAttribution must contain regionLabels and regionCount/
+  ],
+  [
+    'oversized region count',
+    props => {
+      props.originAttribution!.regionCount = GPU_PARTICLE_FOOTPRINT_MAXIMUM_REGION_COUNT + 1;
+    },
+    /originAttribution\.regionCount must be an integer in \[1, 5792\]/
+  ],
+  [
+    'malformed band',
+    props => {
+      Object.assign(props.originAttribution!, {regionLabels: null});
+    },
+    /originAttribution\.regionLabels must be a named uint32 buffer raster band/
+  ],
+  [
+    'wrong band storage',
+    props => {
+      Object.assign(props.originAttribution!.regionLabels.storage, {kind: 'texture'});
+    },
+    /originAttribution\.regionLabels\.storage\.kind must be buffer/
+  ],
+  [
+    'scaled band',
+    props => {
+      props.originAttribution!.regionLabels.scale = 2;
+    },
+    /originAttribution\.regionLabels\.scale and offset must be 1 and 0/
+  ],
+  [
+    'invalid label no-data value',
+    props => {
+      props.originAttribution!.regionLabels.noDataValue = -1;
+    },
+    /originAttribution\.regionLabels\.noDataValue must be an integer in \[0, 4294967295\]/
+  ],
+  [
+    'wrong label format',
+    (props, graph) => {
+      Object.assign(props.originAttribution!.regionLabels.storage, {
+        values: createTransientView(graph, 'float-labels', 'float32', 12)
+      });
+    },
+    /originAttribution\.regionLabels\.storage\.values must be packed, uint32-aligned uint32/
+  ],
+  [
+    'short label band',
+    (props, graph) => {
+      props.originAttribution!.regionLabels.storage.values = createTransientView(graph, 'short-labels', 'uint32', 11);
+    },
+    /originAttribution\.regionLabels\.storage\.values must have 12 rows/
+  ],
+  [
+    'short label validity',
+    (props, graph) => {
+      props.originAttribution!.regionLabels.validity = createTransientView(graph, 'short-label-validity', 'uint32', 11);
+    },
+    /originAttribution\.regionLabels\.validity must have 12 rows/
+  ],
+  [
+    'malformed attribution output',
+    props => {
+      Object.assign(props.output, {originAttribution: null});
+    },
+    /output\.originAttribution must contain caller-owned attribution destinations/
+  ],
+  [
+    'missing attribution status record',
+    props => {
+      Object.assign(props.output.originAttribution!, {status: undefined});
+    },
+    /output\.originAttribution\.status must contain the named one-row uint32 destinations/
+  ],
+  [
+    'unsupported status',
+    props => {
+      const status = props.output.originAttribution!.status;
+      Object.assign(status, {overflow: status.complete});
+    },
+    /output\.originAttribution\.status\.overflow has no writer/
+  ],
+  [
+    'short matrix',
+    (props, graph) => {
+      props.output.originAttribution!.transitionCounts = createTransientView(graph, 'short-matrix', 'uint32', 3);
+    },
+    /output\.originAttribution\.transitionCounts must have 4 rows/
+  ],
+  [
+    'short origin labels',
+    (props, graph) => {
+      props.output.originAttribution!.originRegionId = createTransientView(graph, 'short-origin-ids', 'uint32', 2);
+    },
+    /output\.originAttribution\.originRegionId must have 3 rows/
+  ],
+  [
+    'non-scalar status',
+    (props, graph) => {
+      props.output.originAttribution!.status.outOfDomainCount = createTransientView(graph, 'wide-exits', 'uint32', 2);
+    },
+    /output\.originAttribution\.status\.outOfDomainCount must have 1 rows/
+  ],
+  [
+    'overlapping input and output',
+    props => {
+      const output = props.output.originAttribution!;
+      props.release = {kind: 'cells', receptorCells: output.originRegionId!};
+    },
+    /outputs must not share buffers with inputs: output\.originAttribution\.originRegionId/
+  ],
+  [
+    'overlapping output and footprint status',
+    props => {
+      props.output.originAttribution!.status.unknownCount = props.output.status.particleCount;
+    },
+    /output\.status\.particleCount.*output\.originAttribution\.status\.unknownCount.*logical byte ranges must not overlap/
+  ]
+];
+
+it.each(originRefusals)('rejects attribution with %s at construction', (_name, mutate, message) => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = createOriginProps(graph);
+    mutate(props, graph);
+    expect(() => new GPUParticleFootprint(props)).toThrow(new RegExp(`^footprint ${message.source}`));
+  } finally {
+    device.destroy();
+  }
+});
+
+it('rejects disjoint aligned views on a buffer read and written by attribution publication', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = createOriginProps(graph);
+    const buffer = graph.createTransientBuffer({
+      id: 'read-write-status',
+      byteLength: 260,
+      usage: Buffer.STORAGE
+    });
+    props.output.status.complete = graph.createDataView(buffer, {
+      format: 'uint32',
+      byteOffset: 0,
+      length: 1
+    });
+    props.output.originAttribution!.status.unknownCount = graph.createDataView(buffer, {
+      format: 'uint32',
+      byteOffset: 256,
+      length: 1
+    });
+    expect(() => new GPUParticleFootprint(props)).toThrow(
+      /^footprint output\.originAttribution\.status\.unknownCount must not share a buffer with read-only output\.status\.complete in one dispatch$/
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('snapshots attribution and declares bounded single-endpoint counting and publication', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const props = createOriginProps(graph);
+    const attribution = props.originAttribution!;
+    const output = props.output.originAttribution!;
+    const labels = attribution.regionLabels.storage.values;
+    const validity = attribution.regionLabels.validity;
+    const transitionCounts = output.transitionCounts;
+    const complete = output.status.complete;
+    const footprint = new GPUParticleFootprint(props);
+    attribution.regionCount = 3;
+    attribution.regionLabels.storage.values = createTransientView(graph, 'replacement-labels', 'uint32', 12);
+    attribution.regionLabels.validity = undefined;
+    output.transitionCounts = createTransientView(graph, 'replacement-transitions', 'uint32', 9);
+    output.status.complete = createTransientView(graph, 'replacement-attribution-complete', 'uint32', 1);
+    props.originAttribution = undefined;
+    props.output.originAttribution = undefined;
+    const nodes = footprint.getCommandNodes(graph);
+    expect(nodes).toHaveLength(footprint.estimatedCommandNodeCount);
+    expect(nodes.filter(node => node.id.startsWith('footprint-origin-histogram-'))).toHaveLength(2);
+    const integration = getWGSLKernelNodeRecord(graph, 'footprint-integrate')!;
+    expect(integration.body).toMatch(/ENDPOINT_NO_RELEASE;\s+if \(!parametersAreValid/);
+    expect(integration.body).toMatch(/if \(!velocityIsUsable\(velocity\)\)[\s\S]+if \(steps == MAXIMUM_STEPS\)/);
+    const classification = getWGSLKernelNodeRecord(graph, 'footprint-attribute-origins')!;
+    expect(classification.invocationCount).toBe(3);
+    expect(classification.constants).toMatchObject({REGION_COUNT: 2, MATRIX_LENGTH: 4});
+    expect(classification.bindings).toEqual(expect.arrayContaining([
+      expect.objectContaining({name: 'endpoints', access: 'read_write'}),
+      expect.objectContaining({name: 'regionLabels', view: labels}),
+      expect.objectContaining({name: 'labelValidity', view: validity})
+    ]));
+    expect(classification.body).toContain('releaseLabel * REGION_COUNT + label');
+    expect(classification.body).toContain('endpoints[particleSlot] = binKey');
+    expect(classification.body).not.toContain('atomicAdd');
+    const publish = getWGSLKernelNodeRecord(graph, 'footprint-publish-origins')!;
+    expect(publish.invocationCount).toBe(4);
+    expect(publish.bindings).toEqual(expect.arrayContaining([
+      expect.objectContaining({name: 'transitionCounts', view: transitionCounts}),
+      expect.objectContaining({name: 'complete', view: complete})
+    ]));
+  } finally {
+    device.destroy();
+  }
+});
+
+it('classifies hand-derived constant-flow endpoints with row-major release-to-origin transitions', () => {
+  const {scene, labels} = constantFlowOriginScene();
+  const missing = MISSING_ORIGIN_REGION;
+  expect(computeFootprintOriginReference(scene, labels)).toEqual({
+    transitionCounts: [0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    originRegionId: [0, 0, 2, 1, missing, missing, missing, missing, missing, missing, 2, missing],
+    status: {unknownCount: 5, outOfDomainCount: 2, complete: 0}
+  });
+});
+
+it('uses the closed-form backward rotation endpoint cell rather than the seed or forward endpoint', () => {
+  const {scene, labels} = rotatingOriginScene();
+  const angle = -0.16 * scene.maximumSteps * scene.timeStep;
+  expect(Math.floor(16.5 + 8 * Math.cos(angle))).toBe(16);
+  expect(Math.floor(16.5 + 8 * Math.sin(angle))).toBe(8);
+  expect(computeFootprintOriginReference(scene, labels)).toEqual({
+    transitionCounts: [0, 0, 0, 1, 0, 0, 0, 0, 0],
+    originRegionId: [0],
+    status: {unknownCount: 0, outOfDomainCount: 0, complete: 1}
+  });
 });

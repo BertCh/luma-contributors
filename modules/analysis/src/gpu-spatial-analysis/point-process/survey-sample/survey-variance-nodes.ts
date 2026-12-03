@@ -29,7 +29,14 @@ export function createSurveyVarianceNodes<Parameters>(
   const pairCount = siteCount * siteCount;
   const distances = createTransientView(graph, `${id}-squared-distances`, 'float32x4', pairCount);
   const nearest = createTransientView(graph, `${id}-nearest`, 'uint32', siteCount);
-  const neighbors = createTransientView(graph, `${id}-neighborhoods`, 'uint32', siteCount);
+  // The optional last word carries the exact population count to the estimator without a
+  // ninth storage binding. Neighborhood masks occupy the unchanged site-count prefix.
+  const neighbors = createTransientView(
+    graph,
+    `${id}-neighborhoods`,
+    'uint32',
+    siteCount + Number(props.parameters !== undefined)
+  );
   const priors = createTransientView(graph, `${id}-prior-weights`, 'float32', pairCount);
   const distanceDeclarations = /* wgsl */ `
 const SITE_COUNT = ${siteCount}u;
@@ -121,6 +128,9 @@ fn isNearer(center: u32, first: u32, second: u32) -> bool {
         {name: 'distances', view: distances, type: 'f32', access: 'read'},
         {name: 'nearest', view: nearest, type: 'u32', access: 'read'},
         {name: 'probabilities', view: props.inclusionProbabilities, type: 'f32', access: 'read'},
+        ...(props.parameters
+          ? [{name: 'parameters', view: props.parameters, type: 'u32' as const, access: 'read' as const}]
+          : []),
         {name: 'neighbors', view: neighbors, type: 'u32', access: 'read_write'},
         {name: 'priors', view: priors, type: 'f32', access: 'read_write'}
       ],
@@ -131,6 +141,9 @@ fn isNearer(center: u32, first: u32, second: u32) -> bool {
     if ((nearest[nearestOffset + other] & siteBit(index)) != 0u) { included |= siteBit(other); }
   }
   neighbors[neighborsOffset + index] = included;
+  ${props.parameters ? `if (index == 0u) {
+    neighbors[neighborsOffset + SITE_COUNT] = parameters[parametersOffset];
+  }` : ''}
   let degree = countOneBits(included);
   var minimumProbability = 1.0;
   for (var column = 0u; column < SITE_COUNT; column++) {
@@ -191,12 +204,12 @@ fn siteBit(row: u32) -> u32 { return 1u << row; }
 fn prior(row: u32, column: u32) -> f32 { return priors[priorsOffset + row * SITE_COUNT + column]; }
 fn neighborhood(row: u32) -> u32 { return neighbors[neighborsOffset + row]; }
 `,
-      body: getSurveyVarianceEstimateBody(siteCount)
+      body: getSurveyVarianceEstimateBody(siteCount, props.parameters !== undefined)
     })
   ];
 }
 
-function getSurveyVarianceEstimateBody(siteCount: number): string {
+function getSurveyVarianceEstimateBody(siteCount: number, hasPopulationCount: boolean): string {
   return /* wgsl */ `
   variance[varianceOffset] = bitcast<f32>(0x7fc00000u | (index & 0u));
   validity[validityOffset] = 0u;
@@ -226,6 +239,8 @@ function getSurveyVarianceEstimateBody(siteCount: number): string {
   }
   invalidCount[invalidCountOffset] = rejected;
   if (rejected > 0u) { return; }
+  ${hasPopulationCount ? `let populationCount = neighbors[neighborsOffset + SITE_COUNT];
+  if (populationCount < SITE_COUNT || (census && populationCount != SITE_COUNT)) { return; }` : ''}
   if (census) {
     variance[varianceOffset] = 0.0;
     validity[validityOffset] = 1u;

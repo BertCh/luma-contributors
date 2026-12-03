@@ -816,6 +816,25 @@ defaults to 1.5 m above the DEM. Scalar `groundFactor` ranges from 0 (hard groun
 (porous ground) and defaults to 0. An optional co-registered `groundFactor` band overrides
 the scalar.
 
+You can supply a co-registered `barrierHeight?: GPURasterBand` for independent acoustic
+obstacles. After applying scale and offset, each sampled corner with positive interpolation
+weight must have a finite height in [0, 2^116] metres above the DEM. Use zero for bare terrain.
+A contributing corner that is masked, is no-data or falls outside the range leaves the path
+unresolved. Source and receiver altitudes are measured from the ground DEM.
+
+The screening top at each interior profile position is the sum of the bilinearly interpolated
+DEM and barrier heights. With a barrier band, the first pass finds the greatest clearance above
+the direct ray that exceeds its float32 roundoff bound. For screened rays, the second pass
+revisits the same positions and selects the greatest two-leg path excess among clearances that
+tie with the final maximum within their combined roundoff bounds. Sparse profiles can miss
+narrow barriers, and `maximumProfileSamples: 0` disables interior screening.
+
+The barrier band adds one raster conversion and one packing pass. The packed profile raster
+uses 4 bytes per pixel for barrier height and 4 more when a `groundFactor` band is supplied.
+The barrier profile shader uses seven storage-buffer bindings. Band presence, storage layout
+and calibration are fixed at construction. Write new values or validity into the same views
+to replay the compiled graph.
+
 Use the same `cellSizeMode` in the contributor and the settings. Both default to `'uniform'`
 for orthogonal metre grids and reject declared angular coordinates in that mode. Use
 `'geographic'` for WGS84 degree grids or `'web-mercator'` for EPSG:3857. Those modes require
@@ -2366,6 +2385,84 @@ Parameter-buffer settings packed by `getGPUTerrainCastShadowParameterValues`:
 ::lens{scenario=gpu-terrain.terrain-cast-shadow rung=kernel caption="The sweep kernel walks digital lines along the sun azimuth and clips the solar disk."}
 ::lens{scenario=gpu-terrain.terrain-cast-shadow rung=graph caption="Elevation canonicalization and one sweep node; the sun azimuth sets the line family."}
 
+#### `GPUIncrementalTerrainCastShadow`
+
+`GPUIncrementalTerrainCastShadow` updates persistent hard-sun visibility and validity rasters
+after terrain edits. Add it with `graph.add(new GPUIncrementalTerrainCastShadow(props))`, then
+compile the graph. Construction fixes the grid, buffer bindings, band calibration and
+`maximumRadius`. Elevation, validity, edit bounds and packed solar settings can change on replay.
+
+Supply a whole-grid, row-major float32 elevation buffer band with optional raw nodata,
+calibration and uint32 validity. Use an axis-aligned grid with east-advancing columns, either row
+direction and constant horizontal spacing in metres. Rectangular cells are supported. Declared
+CRS metadata must establish metre units on both horizontal axes. For a local grid without CRS
+metadata, supply the affine in metres. Convert projected-foot coordinates and repack the solar
+parameters before construction. `cellSizeMode` defaults to `'uniform'`. Each axis is limited to
+32,767 cells, and the grid is limited to 33,554,432 cells. Aligned storage bindings and dispatch
+must also fit the device limits.
+
+Pack solar settings with `getGPUTerrainCastShadowParameterValues(settings, grid)`. Set
+`angularRadiusDegrees: 0` explicitly and omit the shared-source sweep settings. The adapter uses
+the standard 16-float layout. The caller supplies a coherent packet, including matching azimuth
+and packed direction. `maximumRadius` is an integer from 1 to 256 pixels along the ideal digital
+ray, inclusive. A positive `maximumDistance` also applies an inclusive ground-distance cutoff
+in metres. Rays end at the boundary of the supplied DEM.
+
+Allocate one row per cell in the imported, caller-owned `output.sunVisibility` and
+`output.validity` buffers. Keep the cache buffers separate from inputs and all planning outputs.
+Seed both caches by writing `[0, 0, width, height]` to `editBounds` and submitting. For replay,
+write the updated elevation or validity, then four uint32 half-open edges in
+`[minimumColumn, minimumRow, maximumColumn, maximumRow]` order. Cover every edit since the last
+successful submission. Submit full-grid bounds whenever the solar settings change.
+
+The GPU extends the rectangle away from the sun by the bounded ray reach. At `k` major steps,
+the receiver can differ by up to `ceil(abs(slope) * k)` minor cells in the digital line family.
+The GPU clips this conservative rectangle to the DEM, publishes the four edges in `pixelBounds`
+and uses [dirty-region invalidation](../analysis-core/dirty-region-invalidation.md) to select
+intersecting 8×8 tiles. `tileMask` holds one uint32 flag per tile in row-major order, including
+partial edge tiles. Selected cells read obstructions from the full DEM and overwrite both cache
+words. Unselected tiles retain their words.
+
+Visibility is 1 when a positive-altitude sun is strictly above the sampled horizon and 0 otherwise.
+Invalid centres produce NaN and validity 0. Invalid obstructions are transparent. The bounded
+scan ranks obstructions by float32 cross-products, retains the nearer sample on a tie and
+computes the metric angle for the winner. Intermediate rises and cross-products must be finite.
+The bounded scan and the full-grid hull can choose different winners for nearly tied obstructions
+if rounding changes the ranking.
+
+Each `status` field is one uint32 row. `count` is the selected tile count. `complete` certifies
+the plan for the supplied ray after checks on edit order, finite solar fields, spacing, zero disk
+radius and consistency of the packed slope, travel sign and pixel step. An empty valid edit
+reports `complete = 1`. A rejected edit or packet reports `complete = 0` and `invalidCount = 1`.
+Empty and rejected plans clear bounds, tile flags and count and preserve the caches. The caller
+owns initialization, edit coverage, readback and resource lifetime.
+
+{/* lens:GPUIncrementalTerrainCastShadow */}
+
+{/* parameters: GPUIncrementalTerrainCastShadow generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+##### `GPUIncrementalTerrainCastShadow` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUIncrementalTerrainCastShadow`.
+
+- Packer: `getGPUTerrainCastShadowParameterValues(settings, grid)`, writes `GPU_TERRAIN_CAST_SHADOW_PARAMETER_LENGTH` (16) `float32` values.
+  - Input port: `parameters`.
+  - This consumer reads only `azimuthDegrees`, `altitudeDegrees`, `angularRadiusDegrees`, `zFactor`, `curvatureCoefficient`, `maximumDistance`; other settings in the shared layout are ignored.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPUTerrainCastShadowParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `azimuthDegrees` | `number` | Direction of the sun, degrees clockwise from north. See `getSolarPosition`. |
+| `altitudeDegrees` | `number` | Elevation of the sun center above the astronomical horizon in degrees. |
+| `angularRadiusDegrees` (optional) | `number` | Set explicitly to 0 for this consumer. |
+| `zFactor` (optional) | `number` | Elevation multiplier. Defaults to 1. |
+| `curvatureCoefficient` (optional) | `number` | Earth curvature and refraction drop in 1/meters, see `GPUTerrainHorizonSettings`. Defaults to 0. |
+| `maximumDistance` (optional) | `number` | Ground search radius in meters; `<= 0` is unlimited. Defaults to 0. |
+
+{/* /parameters */}
+
 #### `GPUSolarIrradiance`
 
 Sums sun hours and insolation over a day or date range from a horizon map. Construction captures
@@ -2449,6 +2546,52 @@ binding limits.
 
 {/* lens:GPUMeanRadiantTemperature */}
 
+##### Directional surface exchange
+
+The equivalent-horizon model above is the default. To supply directional temperatures and
+separate terrain and building obstruction fractions, pass `directionalSurfaces` as a packed
+`GraphDataView<'float32x4'>` with exactly `6 * grid.width * grid.height` rows. Store the six rows
+for each cell consecutively in grid storage order. Use `obstructionModel: 'urban'` or omit it.
+
+| Panel | X | Y | Z | W |
+|---|---|---|---|---|
+| Up | Terrain fraction | Building fraction | Terrain temperature (K) | Building temperature (K) |
+| North | Terrain fraction | Building fraction | Terrain temperature (K) | Building temperature (K) |
+| East | Terrain fraction | Building fraction | Terrain temperature (K) | Building temperature (K) |
+| South | Terrain fraction | Building fraction | Terrain temperature (K) | Building temperature (K) |
+| West | Terrain fraction | Building fraction | Terrain temperature (K) | Building temperature (K) |
+| Down | Ground temperature (K) | Ignored | Ignored | Ignored |
+
+Use nonnegative fractions projected onto the full receiving panel. The upper hemisphere occupies
+the entire up panel and half of each cardinal panel. The two stored `float32` obstruction
+fractions must total at most 1 for up and 0.5 per cardinal panel, before rounding their sum.
+The remainder of that upper portion sees sky. Ground fills the down panel and the lower half
+of each cardinal panel. The down temperature and every temperature with a positive obstruction
+fraction must be finite and in [0, 1,000] K. Temperature lanes for zero fractions are ignored.
+
+Terrain uses ground emissivity and albedo. Buildings use wall emissivity and albedo. This
+approximation assumes isotropic sky diffuse and uniform illumination of equivalent obstructions.
+Open-sky longwave is the sole source for building-wall reflection on all five upper portions,
+including where direct sky coverage is zero. A blackbody 300 K enclosure with zero shortwave
+gives 300 K. With 300 K walls of emissivity 0.5 filling the upper hemisphere, black 300 K ground
+and a black 240 K sky, the modeled wall reflection gives
+`T_mrt^4 = 0.75 × 300^4 + 0.25 × 240^4` with `T_mrt` in kelvin.
+
+The 12-word weather packer still takes `groundTemperatureKelvin` and `wallTemperatureKelvin`
+in [0, 1,000] K. The directional exchange takes surface temperatures from the packed rows and
+the open-sky temperature from the weather record. The required `irradianceSkyViewFactor` view
+supplies terrain validity and must be finite and in [0, 1] for a valid receiver. The supplied
+up-panel fractions determine the sky-diffuse contribution. If you supply `horizontalIrradiance`
+directly, calculate its sky-diffuse component using the same upward sky fraction. When the sun
+center is above the horizon, the value must be finite and in [0, 20,000] W/m².
+
+Rewrite the directional rows and synchronize the weather and illumination views for each
+instant. Building or invalid cells receive NaN and validity zero, and the approximation status
+is one on each submission. The directional view uses 96 bytes per cell. Its aligned binding
+prefix plus `24 * grid.width * grid.height` scalar words must fit in `uint32`. Device storage
+binding limits also apply. Direct use with both mask validity and supplied horizontal irradiance
+requires nine storage bindings for the exchange dispatch.
+
 {/* parameters: GPUMeanRadiantTemperature generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
 ##### `GPUMeanRadiantTemperature` parameters
@@ -2505,6 +2648,13 @@ standard stage layouts for whole grids or local windows. Uniform-grid horizon ma
 `maximumRadius + 1` halo for interior cells. Seamless oblique sweep shadows and seamless
 latitude-dependent marching require shared source placement or reference geometry on the individual
 terrain stages.
+
+Pass `directionalSurfaces` using the [directional surface exchange layout](#directional-surface-exchange)
+in any of the three solar routes with `obstructionModel: 'urban'` or the default. The exchange
+uses terrain validity and the solar stage's disk visibility, and computes horizontal sky diffuse
+from the supplied up-panel fractions. The `horizontalIrradiance` intermediate on the
+`'solar-irradiance'` route reports terrain-derived irradiance for diagnostics. With directional
+surfaces, the exchange dispatch uses at most eight storage bindings.
 
 {/* lens:addMeanRadiantTemperatureRecipe */}
 
@@ -3509,6 +3659,74 @@ Parameter-buffer settings packed by `getGPUTerrainHydrologicIndicesParameterValu
 ::lens{scenario=gpu-terrain.terrain-hydrologic-indices rung=formula caption="Wetness and stream power from catchment width, area and the clamped D8 slope."}
 ::lens{scenario=gpu-terrain.terrain-hydrologic-indices rung=kernel caption="One kernel scans eight neighbours for the steepest descent, then forms the indices."}
 ::lens{scenario=gpu-terrain.terrain-hydrologic-indices rung=graph caption="Flow routing in square metres feeds one index kernel; no loop."}
+
+### `GPUTerrainPourPointSnap`
+
+`GPUTerrainPourPointSnap` moves each supplied outlet to the highest eligible flow-accumulation
+cell within an inclusive center-to-center ground distance. Use the same grid for flow accumulation,
+snapping and watershed delineation. Wrap `GPUTerrainFlow`'s `output.accumulation` view with
+`makeGPURasterBand(accumulation, grid)`. To require a converged surface, wire the flow output's
+`status.accumulationConverged` to the snapper's `accumulationConverged` port.
+
+#### How it computes
+
+{/* lens:GPUTerrainPourPointSnap */}
+
+Construction uses the full binary64 affine basis, including rotation and shear, to select the
+offsets and order them by exact squared ground distance. The GPU checks each outlet independently.
+A candidate needs a finite raw sample distinct from any raw nodata sentinel and, when supplied,
+nonzero band validity. Use band validity to restrict the search to stream cells. A nodata sentinel
+may be NaN or a number that rounds to a finite float32 value.
+
+Eligibility and score order use the mathematical calibrated value with scale and offset rounded
+to float32. The calibrated value must be in `[0, 2^128 − 2^104]`. Negative scale reverses raw-value
+order and zero scale makes all eligible scores equal. Ties go to the shorter distance, then to the
+lowest row-major cell index. An outlet already at its winning cell keeps its index and zero distance.
+
+Outputs keep input order and have exactly one row per outlet. An unresolved row retains its ID and
+writes cell `0xffffffff`, NaN distance and validity zero. A resolved row has validity one and a
+float32 distance. The required `output.status.unresolvedCount` is a single uint32 row. Invalid
+outlet indices, empty neighbourhoods and a supplied convergence word other than one contribute
+to that count. With zero outlets, the graph writes only the status scalar, setting it to zero.
+Empty row views may start at the end of their backing buffers. Keep the writable scalar disjoint
+from the accumulation values, validity and convergence inputs even for an empty submission.
+
+Pass nonempty `output.pourPoints` directly to `GPUTerrainWatersheds` on the same graph. Watersheds
+ignore unresolved cell indices and use the earliest input row when outlets share a winning cell.
+Use that row in `output.pourPointIds` to recover the caller's ID.
+
+{/* constructor-parameters: GPUTerrainPourPointSnap */}
+
+#### `GPUTerrainPourPointSnap` parameters
+
+Import `GPUTerrainPourPointSnap` from `@luma-contributors/analysis/gpu-terrain`.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` (optional) | `string` | Node and transient ID prefix. Defaults to `'terrain-pour-point-snap'`. |
+| `grid` | `GPURasterMetadata` | Shared affine raster grid for accumulation and watershed flow directions. |
+| `cellSizeMode` (optional) | `GPURasterCellSizeMode` | Supports `'uniform'`, the default. |
+| `searchDistance` | `number` | Inclusive radius in native linear grid units. Zero tests the original cell. |
+| `accumulation` | `GPURasterBufferBand<'float32'>` | Packed row-major flow accumulation with optional validity, nodata and calibration. |
+| `accumulationConverged` (optional) | `GraphDataView<'uint32'>` | One word. A value other than one suppresses all matches. |
+| `pourPoints` | `GraphDataView<'uint32'>` | Original outlet cells as `row * grid.width + column`. |
+| `pourPointIds` | `GraphDataView<'uint32'>` | One arbitrary caller ID per outlet. |
+| `output` | `GPUTerrainPourPointSnapOutput` | Caller-owned `pourPoints`, `pourPointIds`, `distance`, `validity` and `status.unresolvedCount` views. |
+
+{/* /constructor-parameters */}
+
+The grid, radius, band metadata, view shapes and presence of optional ports are fixed at construction.
+View contents may change between frames. Use one packed view per port. For nonempty submissions,
+use separate input and output buffers and disjoint writable storage binding ranges. Device
+storage-binding limits also apply.
+
+Searches stay inside a single uniform planar tile. The radius must lie in `[0, 2^127]` in native
+linear units and fit `GPU_TERRAIN_POUR_POINT_SNAP_MAXIMUM_PIXEL_RADIUS` (32 cells per pixel axis)
+after clipping to the tile extent. The parameter table holds at most 4,225 offsets. The largest
+affine basis coefficient magnitude must be in `[2^-110, 2^127]` and the magnitude of the determinant
+after power-of-two normalization must be at least `1/256`. Projected grids use their native
+linear units for both radius and distance. Without CRS metadata, supply an affine in consistent
+linear units. Recognized geographic CRSs, angular axes and latitude-dependent spacing are unsupported.
 
 ### `GPUTerrainFlowField`
 

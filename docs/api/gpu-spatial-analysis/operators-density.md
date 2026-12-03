@@ -24,19 +24,16 @@ may be GPU views; the field can be smoothed with a per-frame `GPUConvolution` ke
 `kernel`, pass a separable `separableKernel: {horizontal, vertical}` (one of the two is required), which smooths
 in two 1D passes.
 
-Grid bounds accept every validated finite float32 literal, including scientific notation such as
-`[-3e38, 0, 3e38, 1]`. For scientific-notation integer bounds, one initialization pass writes a
-`float32x4` bounds view consumed by the published grid builders, avoiding their literal formatter.
-The inclusive maximum belongs to the final column/row in both sum accumulation modes.
-Known limit (rectangular grid, every frame): when the float32 width or height of the bounds
-reaches `2^126` or overflows (for example x from `-3e38` to `3e38`), the counts and atomic sums come from the published
-luma.gl `GPUGridBinning` and `GPUGridAggregation`, which on Apple Metal with luma.gl
-`10.0.0-alpha.16` put `x = 0` in column 0 of 360 instead of column 180, while workgroup sums use
-this package's own grid keys. Counts, sums and means can then disagree. Keep each positive float32 bounds extent below `2^126` (about `8.51e37`) to keep its reciprocal
-from becoming subnormal. Rescale positions and bounds together if either extent reaches that limit.
+Rectangular grid bounds accept ordered endpoints that are finite in float32, including
+`[-3e38, 0, 3e38, 1]`. When any encoded endpoint has magnitude at least `2^125`, counts and
+weight sums use the same row-major cell keys. On each axis that reaches the threshold, the
+key uses exact edge comparisons on the encoded coordinates. An interior boundary belongs to
+the cell on its upper side and the inclusive maximum belongs to the last cell of a nondegenerate
+axis. Ordinary rectangular frames use the published float32 grid route for counts and atomic sums.
+
 Bounds are captured once at construction. Literal tuples are copied, so later caller mutation
 does not change validation, node estimation or the emitted domain. A GPU bounds view retains
-its identity and its contents remain per-frame.
+its identity and selects the ordinary or wide result from the encoded bounds on each replay.
 
 **This is binned counting, not a kernel density estimate.** `output.values` is the count (or weight
 sum or mean) per cell, so it changes with `gridSize` and is not an intensity per unit area or a
@@ -49,17 +46,20 @@ is planar/native only (omitted means planar/native); longitude/latitude throws, 
 It measures area, so `local-azimuthal-equidistant` frames throw.
 
 Weighted sums default to `sumAccumulation: 'auto'`, which always selects the deterministic
-`'workgroup'` path, because reproducible sums are the contract. `'atomic'` (direct float
-compare-exchange atomics, no key pass) is an explicit opt-in for known diffuse input and is not
-deterministic: its last float bits depend on the atomic interleaving. Each 256-row
-workgroup pre-aggregates in shared memory before writing to the grid, so a hotspot no longer
-serializes on one cell (90% of 1M points in one cell drops from seconds to about 4 ms, at about 2 ms
-extra on uniform data). `'workgroup'` sums are fixed point: each weight is quantized to one
-power-of-two unit derived from the largest weight and the row count, then added as an exact 96-bit
-integer, so the sums are bitwise identical across runs, row orders and chunkings and are the f32
-nearest to the exact sum of the quantized weights. Weights smaller than about `2^(h - 71)` times
-the largest (`h` is the bit length of the row count, so about `1e-15` at a million rows) round to
-the unit. `'atomic'` sums can differ from a CPU sum, and between runs, in the last bits.
+Weighted sums default to `sumAccumulation: 'auto'`, which selects the deterministic `'workgroup'`
+path. Each weight is quantized to one power-of-two unit derived from the largest weight and the
+row count, then added as an exact 96-bit integer. These sums are bitwise identical across row
+orders and chunkings and are the nearest float32 values to the exact sums of the quantized weights.
+Weights smaller than about `2^(h - 71)` times the largest (`h` is the bit length of the row count)
+may round to zero. The fixed-point table uses 12 bytes per cell and is limited to 11,184,810 cells.
+The table and all other scratch and output bindings must fit the device.
+
+On ordinary rectangular frames, `'atomic'` uses the published float atomic reducer, which can
+differ between runs in the last bits. Wide rectangular frames use the published fixed-order
+grouped reducer over the cell keys. Its command estimate counts spans between distinct position
+and weight chunk boundaries, counting each shared boundary once. The contributor admits at most
+4,294,967,295 input rows and a 32,768-command estimate across chunks, tiles and grouped-sum
+partitions.
 
 ```ts
 import {GPUPointDensity} from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -107,6 +107,81 @@ the center weight is one and all other weights are zero.
 ::lens{scenario=gpu-spatial-analysis.point-density rung=kernel caption="Read the count-to-float finalization kernel."}
 
 ::lens{scenario=gpu-spatial-analysis.point-density rung=graph caption="Follow grid binning, aggregation and count publication."}
+
+### `GPUProgressiveDensity`
+
+`GPUProgressiveDensity` from `@luma-contributors/analysis/gpu-spatial-analysis` updates an
+unsmoothed rectangular grid as batches arrive. For each cell, `output.values` is the observed
+count or sum and `output.upperBound` adds `remainingRowCount * maximumContribution`. Both
+endpoints are inclusive. The bounds hold in any caller-defined population order. Each cell's
+upper bound allows the entire unseen contribution to land in that cell.
+
+Zero `state.progress` and `state.sum` before the first batch. Put them in separate caller-owned,
+non-transient buffers, disjoint from inputs and outputs. Keep all writable ranges disjoint and
+aligned. Submit consecutive offsets on one queue, with each row appearing once. Reuse the graph
+for batches of its input shape. For a different shape, import the same retained buffers into a
+graph for that shape. Keep the grid, bounds, population size, weighting mode and contribution cap
+fixed across the population. `rowOffset` is the first row in the batch and `remainingRowCount`
+counts rows still unseen after the batch.
+
+| View | Packed format and layout |
+| --- | --- |
+| `positions` | One `float32x2` planar XY per batch row. |
+| `weights` | Optional `float32` integer in `[0, maximumContribution]` per batch row. For unweighted counts omit it and declare a cap of 1. |
+| `parameters` | Three `uint32` words in the order emitted by `getGPUProgressiveDensityBatchParameterValues`. |
+| `state.progress` | Three `uint32` words for consumed rows, rejected weights and the cap encoded as cap plus one. |
+| `state.sum` | One running `uint32` total per row-major cell. |
+| `output.values`, `output.upperBound` | One `float32` per row-major cell in each field. |
+| `output.rowCount`, `output.coverage` | One `uint32` count of admitted rows with valid contributions and one `float32` fraction of the population. Coverage is 1 for an empty population. |
+| `output.status` | Required one-row `uint32` views for `complete`, `approximation` and `invalidCount`. |
+
+Off-grid and nonfinite positions add zero mass and still advance coverage if their weights are
+valid. An empty batch at the next offset publishes the current prefix and can initialize the
+cap. Empty position and weight views may start at the end of their buffers. A replay, gap,
+inconsistent remaining count or changed cap leaves the accepted prefix in place. Before a valid
+initial declaration both grid fields are NaN. An invalid weight in an admitted batch increments
+`invalidCount`, clears both flags and leaves both fields NaN until the caller resets the state.
+
+`approximation` marks a usable partial interval. `complete` certifies that all rows have been
+counted and the endpoints have collapsed to the same density. At completion the field matches
+the words of ordinary unsmoothed rectangular `GPUPointDensity` for finite positions using count
+or atomic sums. Both contributors use the upstream float32 cell assignment, which can move a
+point across an exact geometric cell edge. For example, with two columns spanning −1 to 1, the
+point −2⁻²⁶ can map to the right cell if subtraction rounds to nearest.
+
+The grid and population each allow up to 16,777,216 cells or rows. The population size times the
+contribution cap must be at most 16,777,216 (2²⁴). Use ordered finite literal bounds whose
+float32-rounded endpoint magnitudes are strictly less than 2¹²⁵. Within the supported range,
+`GPUPointDensity` chooses how to represent those bounds for both batch and census binning. Each
+batch uses up to seven storage bindings per shader stage and eleven command nodes. Position
+scratch uses eight bytes per batch row, and weighted validation adds four bytes per row. All
+packed views and scratch bindings must fit device binding and allocation limits.
+
+#### How it computes
+
+{/* lens:GPUProgressiveDensity */}
+
+{/* parameters: GPUProgressiveDensity generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUProgressiveDensity` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUProgressiveDensity`.
+
+- Packer: `getGPUProgressiveDensityBatchParameterValues({
+  rowOffset,
+  remainingRowCount,
+  maximumContribution
+})`, writes the `uint32` parameter view.
+
+Parameter-buffer settings packed by `getGPUProgressiveDensityBatchParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `rowOffset` | `number` | First row of the batch in the caller's population ordering. |
+| `remainingRowCount` | `number` | Number of rows still unseen after this batch. |
+| `maximumContribution` | `number` | Maximum contribution of any row to a cell, in density units. Use 1 for unweighted counts. |
+
+{/* /parameters */}
 
 
 ### `GPUStudyWindowPreparation`
@@ -241,9 +316,13 @@ piece length can depend on the grid. `output.status.overflow` still reports drop
 
 ### `GPUKernelDensity`
 
-Explicit method binned accepts aligned chunked positions and weights. Corrected-weight scalar
-scratch splits when a global binding cannot fit; split totals use fixed-point accumulation. Exact
-and auto retain packed indexed inputs, and shared grid outputs must fit.
+Exact KDE and explicit Gaussian `method: 'binned'` accept packed inputs or chunked
+`positions`. Supply optional `weights` and `mask` as packed views for packed positions, or as
+explicit vectors with the same ordered chunk lengths as the position vector, including empty
+chunks. An explicit single-chunk vector follows the vector rule. In `getExecutionPlan`, provide
+`positionChunkLengths` and matching `weightChunkLengths` or `maskChunkLengths` for the vectors
+you supply. Gaussian `method: 'auto'` requires packed inputs. Non-Gaussian `auto` resolves to
+the exact route.
 
 Estimates event intensity on a raster from points with a planar kernel, a ground-unit bandwidth and edge correction.
 
@@ -355,11 +434,35 @@ The readable pixel count is `grid.width * grid.height`. `kde.outputBand.storage.
 - **Bandwidth.** Per-frame `h` is in position units: Gaussian standard deviation for `'gaussian'`, support radius for `'epanechnikov'` and `'quartic'` / `'bisquare'`. With `bandwidthRule: 'scott'` or `'silverman'`, each encoding computes `h = kernelFactor * n_eff^(-1/6) * sqrt((varianceX + varianceY) / 2)`, with unbiased weighted covariance and `n_eff = (sum w)^2 / sum(w^2)`. The two rules coincide in two dimensions; the IQR-based one-dimensional Silverman rule is not used. `kernelFactor` is 1 for Gaussian, `2.40187391` for Epanechnikov and `2.77919324` for quartic/bisquare.
   `bandwidthPopulation: 'all-finite'` is the default: moments use finite positions and finite nonnegative weights even outside `indexBounds` or the active edge window. Set `bandwidthPopulation: 'included'` to use the density's inclusion population instead, applying index bounds and the active rectangular/polygon edge window. Two centered reduction passes use a shared per-axis minimum among eligible positive-weight rows as their numerical origin, independent of grid placement. Zero-weight rows are eligible for the population count but do not choose the origin or add moment weight.
   `parameters` slot 4 is ignored with an automatic rule. Optional `output.bandwidth` is one float32 row containing the resolved h; optional `output.bandwidthPopulationCount` is one uint32 row counting selected eligible rows, including zero weights, and requires `bandwidthRule`. These differ from `output.weightSum` (density's total included weight, in original weight units) and `output.status.invalidCount` (excluded density rows). The Gaussian unit triangle `(0,0),(1,0),(0,1)` gives h≈`.4807498568`. Adding `(1000,1000)` outside the index leaves included h unchanged, but default all-finite h becomes `396.718156`; density weightSum and included population count remain 3, while invalidCount is 1. With an automatic rule, insufficient effective sample size or zero spread yields NaN h and an all-NaN raster. Normal-reference rules can oversmooth clustered data; likelihood cross-validation and Diggle's selector are not provided.
-- **Exclusions.** A non-finite position or weight, a negative weight, or a position outside `indexBounds` excludes the row. With active edge correction, a position outside the active rectangular or polygon study window is also excluded, even when finite, positively weighted and inside the index. `output.status.invalidCount` counts all these excluded density rows. Zero-weight rows satisfying the spatial inclusion rules remain included. These density diagnostics do not count the default all-finite bandwidth population: that population may still include a finite out-of-window event; choose `bandwidthPopulation: 'included'` to align the populations.
+- **Exclusions.** A zero `uint32` mask, non-finite position or weight, negative weight, or position
+  outside `indexBounds` excludes the row from density. Active edge correction also excludes
+  points outside its rectangular or polygon study window. `output.status.invalidCount` counts
+  each excluded row once. A nonzero mask makes a row eligible for density and automatic
+  bandwidth subject to the other inclusion rules. Eligible zero-weight rows still count toward
+  the population. The default all-finite bandwidth population can include a finite out-of-window
+  event. Choose `bandwidthPopulation: 'included'` to apply the density inclusion rules to it.
 - **Determinism and precision.** The index is rebuilt every encoding, IDs are put back in ascending
   row order inside each index cell by a stable sort of the rows by cell (linear in the row count, however many rows share a cell), and each cell sums in a fixed order (index row, column, ascending row), with no float
   atomics. Distances use offsets from the grid's start corner to limit f32 cancellation; the f32 inputs
   themselves are not recentered, so use local coordinates for fine resolution far from the origin.
+- **Chunked exact execution.** Use one planar frame for positions, grid, index bounds and the
+  study window, with bandwidth in the same units. Both exact gathers round their search
+  endpoints outward. Chunked exact KDE schedules one nonempty chunk's index, stable sort and
+  gather at a time so index and sort scratch can be reused. Each gather adds a float32 subtotal
+  to a raster-sized accumulator. Probability normalization uses the total included weight across
+  all chunks, uniform correction applies after gathering, and Diggle correction applies to each
+  point before gathering. The different summation order can change the last float32 bits relative
+  to packed exact. When global scalar scratch exceeds a binding, scalar scratch is split across
+  chunks and split totals use fixed-point accumulation. Weighted Scott and Silverman bandwidths
+  can use a separate positive cross-term reduction to preserve the unbiased denominator when
+  one weight dominates.
+- **Chunked limits.** Input and scratch bindings, including alignment prefixes, must fit the
+  device, as must the packed raster outputs and common index grid. Logical rows are limited to
+  4,294,967,295. The published sort limits an exact chunk to `2^31` rows before device limits
+  are applied. Binned and chunked exact declarations have a 32,768-command estimate limit.
+  The exact estimate is `512 + 128 * nonemptyChunkCount`, allowing at most 252 nonempty chunks.
+  Both packed and chunked exact frames write NaN density when the encoded support radius is
+  at least `2^64` position units, because its square overflows float32.
 - **Large bandwidths (`method`).** The default `'exact'` gather costs `(5h / cell)^2` cells per point and
   explodes when the bandwidth spans many cells. `method: 'binned'` (gaussian only; other kernels throw)
   splits each included weight over the four nearest cell centers (linear, cloud-in-cell binning, Wand
@@ -740,6 +843,9 @@ Local kriging in simple, ordinary, universal, external-drift, block and co-krigi
 - `observations.w` includes a sample only when it is greater than zero; zero, negative and NaN
   validity values skip the sample.
 - With convenience `covariance`, `coregionalization` or `coregionalizationModels` props, call `kriging.setCovariance(settings)` between submitted frames to change values without recompiling; preserve `covarianceStructureCount` and `variableCount`. With caller-owned `parameters`, write its owning `GPUParameterBuffer` using `getGPULocalKrigingParameterValues(settings)` instead. The parameter view consumes one storage binding. Submit preceding encodings before updating either route.
+- In co-kriging mode, `layout: 'extended'` supports 2–8 variables and 1–8 structures. A
+  resident fit can supply covariance through `coregionalizationFit`. See the layout and fit
+  requirements in [Extended co-kriging and resident fits](./interpolation-expansion.md#extended-co-kriging-and-resident-fits).
 
 Conditional Gaussian simulations capture covariance at construction. By default, preparation is rebuilt every encoding. With `reusePreparation: true`, write changed geometry/input buffers and call `simulation.invalidatePreparation()` before the next encoding; retained preparation otherwise replays. Both routes require a new simulation and graph for new covariance. See [Interpolation and simulation](./interpolation-expansion.md) for prediction and conditional realization examples.
 
@@ -820,6 +926,57 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUKrigingVaria
   - `measurementErrorVariance` (`unknown`)
 
 Parameter-buffer settings packed by `getGPUKrigingVarianceReductionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `model` | `GPUPredictionCovarianceModel` | Family. `'matern'` needs `smoothness`; `'matern-3/2'` and `'matern-5/2'` do not. |
+| `range` | `number` | Effective range, positive. |
+| `sill` | `number` | Partial sill, at least 0. |
+| `nugget` (optional) | `number` | Process microscale variance; observation error is separately supplied per observation. |
+| `smoothness` (optional) | `GPUPredictionCovarianceSmoothness` | Matern smoothness `nu`: `0.5` (the exponential model), `1.5` or `2.5`. |
+
+{/* /parameters */}
+
+### `GPUKrigingMutualInformation`
+
+Ranks prospective measurements by their conditional Gaussian mutual information with a fixed set of latent prediction targets and greedily selects a budgeted sequence. Import it from `@luma-contributors/analysis/gpu-spatial-analysis`. Supply packed `float32x2` observation, candidate and target coordinates in the same planar space and units as the covariance range. Site locations and the covariance model determine the gains.
+
+The eight-word `float32` `parameters` view uses the same covariance and independent `measurementErrorVariance` as `GPUKrigingVarianceReduction`. Both parameter-length constants describe the same layout. The mutual-information alias is `GPU_KRIGING_MUTUAL_INFORMATION_PARAMETER_LENGTH`. The spherical, exponential, Gaussian and supported Matérn families follow `GPULocalKriging`'s effective-range convention. The process nugget is shared by exact coordinate matches. Independent measurement noise is added to observed and prospective measurement pivots. The range and prior observed variance must encode as positive normal float32 values. A positive normalized noise fraction must also be normal, and the normalized sill and nugget must retain positive combined variance.
+
+For a candidate measurement `Y`, the observations and previous picks `C`, and the latent targets `T`, subtracting scalar Gaussian conditional entropies gives `0.5 * log(Var(Y | C) / Var(Y | C,T))` nats. The block determinant identity gives the same ratio from the joint covariance. The GPU applies rank-one Schur updates to a joint covariance and factors the unknown targets in one cooperative workgroup before initial scoring and after each pick. It computes the explained variance `E` from the squared norm of the whitened candidate–target cross-covariance. Finite gains use a stable equivalent of `0.5 * log1p(E / Var(Y | C,T))` to retain weak gains when the two variances round to the same value.
+
+Repeated target coordinates are deduplicated. A noiseless observation or pick makes a coincident target known. Candidates already known without noise and designs with no unknown targets have zero gain. Exact revelation of a still-random target by a noiseless candidate has positive-infinite gain, and selection can continue after such a pick. Repeated measurements with independent noise can yield finite positive gains. Equal computed scores prefer the lower candidate input row.
+
+The GPU rejects unresolved nonstructural pivots at or below one millionth of the corresponding prior variance and requires normal positive pivots. Residual latent variance below minus four millionths of the prior latent variance clears validity. Very small float32 cross-covariance products can underflow. Near ties and near-singular targets can yield different results from the float64 host form.
+
+| Output | Layout and meaning |
+| --- | --- |
+| `output.mutualInformation` | `float32` initial gain in nats per candidate, including with a zero pick budget. |
+| `output.selectedCandidateRows` | `uint32` zero-based candidate input rows in pick order. Unused slots are `0xffffffff`. |
+| `output.selectedMutualInformation` | `float32` marginal gain in nats per pick. Unused slots are NaN. |
+| `output.validity` | One `uint32` row. Zero for malformed coordinates, invalid parameters or unresolved pivots. Any scores and picks written in that submission are diagnostic on failure. |
+| `output.status.iterationCount` | One `uint32` row with the number of picks written. |
+| `output.status.converged` | One `uint32` row. One when a valid run has no positive gain remaining at working precision. |
+| `output.status.iterationLimitReached` | One `uint32` row. One when a valid run reaches its budget with positive gain remaining. |
+
+Both stopping flags are zero on numerical failure.
+
+The GPU accepts 0–32 observations, 1–128 candidates, 1–256 targets and a pick budget of zero to the lesser of the candidate count and 32. The graph declares at most 199 commands. The largest scratch bindings are the 416-by-416 float32 joint covariance (692,224 bytes) and the 256-by-256 float32 target factor (262,144 bytes). Declaration checks that the device supports eight storage bindings per shader stage, the required binding sizes and dispatch layouts, 64-invocation workgroups and 32 bytes of workgroup storage for target factorization before registering transient resources. Later pick rounds are armed only after a successful pick. Writes preserve destination tails beyond the candidate and pick prefixes. The two pick views may be empty at a zero budget. Counts, view layouts, spatial context and the pick budget are fixed at construction. Coordinate and parameter view contents may change between submissions.
+
+Add the direct producer with `graph.add(producer)`. The named `GPUKrigingMutualInformationOperation` and `CPUKrigingMutualInformationOperation` share `KrigingMutualInformationOperationProps`, with row counts and graph value names for four inputs and seven outputs. For host-resident arrays, prefer `computeKrigingMutualInformationOnCPU`. The CPU forms return the same packed results using float64 arithmetic with float32 scores. They allow up to 4,194,304 combined covariance and factor elements and 67,108,864 estimated elements of conditioning, factorization and projection work, with a pick budget bounded by the candidate count.
+
+{/* lens:GPUKrigingMutualInformation */}
+
+{/* parameters: GPUKrigingMutualInformation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUKrigingMutualInformation` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUKrigingMutualInformation`.
+
+- Packer: `getGPUKrigingMutualInformationParameterValues(covariance, measurementErrorVariance?)`, writes `GPU_KRIGING_VARIANCE_REDUCTION_PARAMETER_LENGTH` (8) `float32` values.
+  - `measurementErrorVariance` (`unknown`)
+
+Parameter-buffer settings packed by `getGPUKrigingMutualInformationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

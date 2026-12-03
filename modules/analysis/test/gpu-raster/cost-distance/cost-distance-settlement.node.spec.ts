@@ -28,6 +28,15 @@ function createProps(width = 64, maximumIterations = 4, continued = true) {
   };
   const view = <Format extends 'uint32' | 'float32'>(id: string, format: Format, length: number) =>
     createTransientView(graph, id, format, length);
+  const importView = <Format extends 'uint32' | 'float32'>(
+    id: string,
+    format: Format,
+    length: number
+  ) =>
+    graph.createDataView(
+      graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}),
+      {format, length}
+    );
   const props = {
     grid,
     maximumIterations,
@@ -40,13 +49,13 @@ function createProps(width = 64, maximumIterations = 4, continued = true) {
     sources: view('sources', 'uint32', 1),
     continuation: continued
       ? {
-          state: view('state', 'uint32', getGPURasterRelaxationContinuationStateLength(grid)),
-          values: view('working', 'float32', width)
+          state: importView('state', 'uint32', getGPURasterRelaxationContinuationStateLength(grid)),
+          values: importView('working', 'float32', width)
         }
       : undefined,
     output: {
       costs: view('costs', 'float32', width),
-      settledAt: view('settled-at', 'uint32', width)
+      settledAt: (continued ? importView : view)('settled-at', 'uint32', width)
     }
   };
   return {graph, props};
@@ -214,7 +223,7 @@ it('rejects caller bindings without STORAGE usage before declaring resources or 
 
 it('accepts packed costs, stamps and status when shared alignment prefixes are used in separate dispatches', () => {
   const {graph, props} = createProps(1, 1);
-  const buffer = graph.createTransientBuffer({
+  const buffer = graph.importBuffer({
     id: 'packed-cost-outputs',
     byteLength: 768,
     usage: Buffer.STORAGE

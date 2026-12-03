@@ -11,6 +11,7 @@ import type {
 } from '@luma.gl/graph/gpu-core';
 import {
   addGPUParquetEncodedPageBatchToGraph,
+  planGPUParquetEncodedPageBatch,
   type GPUParquetByteArrayPageValues,
   type GPUParquetDecodedPage,
   type GPUParquetDecodedPagePlan,
@@ -34,6 +35,7 @@ import {
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {addGeoParquetScalarAttributeNodes} from './geoparquet-attribute-nodes';
+import {preflightGeoParquetPlanning} from './geoparquet-file-budget';
 import {
   readGeoParquetGeometryMetadata,
   validateGeoParquetGeometryKind,
@@ -134,32 +136,7 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
     this.pageBatch = captured.pageBatch;
     this.inputBuffer = captured.inputBuffer;
     const {pageBatch, inputBuffer} = this;
-    validateRequirement(
-      id,
-      pageBatch?.shape === 'gpu-parquet-page-batch-plan',
-      'pageBatch must be produced by planGPUParquetEncodedPageBatch'
-    );
-    validateCapacity(
-      id,
-      'pageBatch.pages.length',
-      pageBatch.pages.length,
-      0,
-      MAXIMUM_PAGES_AND_COLUMNS
-    );
-    validateCapacity(
-      id,
-      'pageBatch.source.columns.length',
-      pageBatch.source.columns.length,
-      1,
-      MAXIMUM_PAGES_AND_COLUMNS
-    );
-    validateCapacity(
-      id,
-      'pageBatch.uploadData.byteLength',
-      pageBatch.uploadData.byteLength,
-      0,
-      MAXIMUM_BATCH_BYTES
-    );
+    validateGeoParquetPageBatchSize(id, pageBatch);
     const requiredUsage = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST;
     validateRequirement(
       id,
@@ -168,26 +145,7 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
         (inputBuffer.usage & requiredUsage) === requiredUsage,
       `inputBuffer must be the pageBatch upload with STORAGE, COPY_SRC and COPY_DST and at least ${Math.max(4, pageBatch.uploadData.byteLength)} bytes`
     );
-    for (const page of pageBatch.pages) {
-      validateRequirement(
-        id,
-        page.mode === 'gpu',
-        `pageBatch.pages must all support GPU decoding; ${page.path.join('.')} page ${page.pageOrdinal}${page.mode === 'cpu-fallback' ? ` requires CPU fallback (${page.reason})` : ''}`
-      );
-      validateCapacity(id, 'pageBatch page valueCount', page.valueCount, 0, MAXIMUM_ROWS_OR_SLOTS);
-      validateCapacity(
-        id,
-        'pageBatch page decodedByteLength',
-        page.values.decodedByteLength,
-        0,
-        MAXIMUM_BATCH_BYTES
-      );
-    }
-    const pages = pageBatch.pages.filter(
-      (page): page is GPUParquetDecodedPagePlan => page.mode === 'gpu'
-    );
-    const decodedBytes = pages.reduce((sum, page) => sum + page.values.decodedByteLength, 0);
-    validateCapacity(id, 'pageBatch total decoded bytes', decodedBytes, 0, MAXIMUM_BATCH_BYTES);
+    const pages = getValidatedGeoParquetPages(id, pageBatch);
     this.columnLayout = getColumnLayout(id, this.metadata, pageBatch, pages, this.rowCount);
 
     this.output = snapshotOutput(id, captured.output);
@@ -211,10 +169,7 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
         `${name} must use storage separate from inputBuffer`
       );
     }
-    this.estimatedCommandNodeCount =
-      FIXED_COMMAND_NODES +
-      COMMAND_NODES_PER_PAGE_OR_COLUMN * (pageBatch.pages.length + pageBatch.source.columns.length);
-    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+    this.estimatedCommandNodeCount = getGeoParquetCommandNodeBudget(id, pageBatch);
   }
 
   /** Raw attribute page views in decoder order, available after graph.add(table). */
@@ -327,6 +282,110 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
     this.attributePages.set(graph, Object.freeze(attributes));
     return nodes;
   }
+}
+
+function validateGeoParquetPageBatchSize(id: string, pageBatch: GPUGeoParquetTableProps['pageBatch']) {
+  validateRequirement(
+    id,
+    pageBatch?.shape === 'gpu-parquet-page-batch-plan',
+    'pageBatch must be produced by planGPUParquetEncodedPageBatch'
+  );
+  validateCapacity(id, 'pageBatch.pages.length', pageBatch.pages.length, 0, MAXIMUM_PAGES_AND_COLUMNS);
+  validateCapacity(
+    id,
+    'pageBatch.source.columns.length',
+    pageBatch.source.columns.length,
+    1,
+    MAXIMUM_PAGES_AND_COLUMNS
+  );
+  validateCapacity(
+    id,
+    'pageBatch.uploadData.byteLength',
+    pageBatch.uploadData.byteLength,
+    0,
+    MAXIMUM_BATCH_BYTES
+  );
+}
+
+function getValidatedGeoParquetPages(
+  id: string,
+  pageBatch: GPUGeoParquetTableProps['pageBatch']
+): GPUParquetDecodedPagePlan[] {
+  const pages: GPUParquetDecodedPagePlan[] = [];
+  let decodedBytes = 0;
+  for (const page of pageBatch.pages) {
+    validateRequirement(
+      id,
+      page.mode === 'gpu',
+      `pageBatch.pages must all support GPU decoding; ${page.path.join('.')} page ${page.pageOrdinal}${page.mode === 'cpu-fallback' ? ` requires CPU fallback (${page.reason})` : ''}`
+    );
+    validateCapacity(id, 'pageBatch page valueCount', page.valueCount, 0, MAXIMUM_ROWS_OR_SLOTS);
+    validateCapacity(
+      id,
+      'pageBatch page decodedByteLength',
+      page.values.decodedByteLength,
+      0,
+      MAXIMUM_BATCH_BYTES
+    );
+    decodedBytes += page.values.decodedByteLength;
+    pages.push(page);
+  }
+  validateCapacity(id, 'pageBatch total decoded bytes', decodedBytes, 0, MAXIMUM_BATCH_BYTES);
+  return pages;
+}
+
+function getGeoParquetCommandNodeBudget(
+  id: string,
+  pageBatch: GPUGeoParquetTableProps['pageBatch']
+): number {
+  const commandNodeCount =
+    FIXED_COMMAND_NODES +
+    COMMAND_NODES_PER_PAGE_OR_COLUMN * (pageBatch.pages.length + pageBatch.source.columns.length);
+  validateCommandNodeBudget(id, commandNodeCount);
+  return commandNodeCount;
+}
+
+/** @internal Plans and checks file-derived inputs before callers allocate device resources. */
+export function prepareGeoParquetTableInput(
+  id: string,
+  batch: GPUGeoParquetTableProps['pageBatch']['source'],
+  metadata: GeoParquetGeometryMetadata,
+  rowCount: number,
+  scalarColumns: readonly string[],
+  remainingFrameBytes: number
+) {
+  validateCapacity(id, 'rowCount', rowCount, 0, MAXIMUM_ROWS_OR_SLOTS);
+  validateCapacity(
+    id,
+    'pageBatch.source.columns.length',
+    batch.columns.length,
+    1,
+    MAXIMUM_PAGES_AND_COLUMNS
+  );
+  validateCapacity(
+    id,
+    'pageBatch.pages.length',
+    batch.columns.reduce((count, column) => count + column.pages.length, 0),
+    0,
+    MAXIMUM_PAGES_AND_COLUMNS
+  );
+  preflightGeoParquetPlanning(id, batch, MAXIMUM_ROWS_OR_SLOTS, MAXIMUM_BATCH_BYTES, remainingFrameBytes);
+  const pageBatch = planGPUParquetEncodedPageBatch(batch);
+  validateGeoParquetPageBatchSize(id, pageBatch);
+  const pages = getValidatedGeoParquetPages(id, pageBatch);
+  const layout = getColumnLayout(id, metadata, pageBatch, pages, rowCount);
+  const attributes = Object.fromEntries(
+    scalarColumns.map(name => {
+      const column = batch.columns.find(
+        candidate => candidate.path.length === 1 && candidate.path[0] === name
+      );
+      const format = column?.physicalType === 'INT32' ? 'sint32' : 'float32';
+      getScalarColumnIndex(id, name, format, pageBatch, pages, rowCount);
+      return [name, format] as const;
+    })
+  );
+  getGeoParquetCommandNodeBudget(id, pageBatch);
+  return {pageBatch, attributes, outputLengths: getGeoParquetOutputLengths(layout)};
 }
 
 function getCheckedColumnPages(
@@ -614,6 +673,23 @@ function snapshotOutput(id: string, output: GPUGeoParquetTableOutput): GPUGeoPar
   });
 }
 
+function getGeoParquetOutputLengths(layout: ColumnLayout) {
+  if (layout.encoding === 'WKB') {
+    return {
+      positions: Math.max(1, Math.floor(layout.decodedBytes / 16)),
+      lineOffsets: Math.floor(layout.decodedBytes / 9) + 1,
+      polygonOffsets: Math.floor(layout.decodedBytes / 9) + 1,
+      ringOffsets: Math.floor(layout.decodedBytes / 4) + 1
+    };
+  }
+  return {
+    positions: Math.max(1, layout.physicalCount),
+    lineOffsets: layout.slotCount + 1,
+    polygonOffsets: layout.slotCount + 1,
+    ringOffsets: layout.slotCount + 1
+  };
+}
+
 function validateOutput(
   id: string,
   output: GPUGeoParquetTableOutput,
@@ -635,14 +711,13 @@ function validateOutput(
     else validateCapacity(id, `${path}.length`, view.length, length, MAXIMUM_BATCH_BYTES / 4);
     views[path] = view;
   };
-  const vertexCapacity =
-    layout.encoding === 'WKB' ? Math.floor(layout.decodedBytes / 16) : layout.physicalCount;
+  const outputLengths = getGeoParquetOutputLengths(layout);
   if (geometry.kind === 'points') {
     check(
       'geometry.positionCapacity',
       geometry.positionCapacity,
       'float32x2',
-      Math.max(1, vertexCapacity),
+      outputLengths.positions,
       false
     );
   } else {
@@ -650,7 +725,7 @@ function validateOutput(
       'geometry.positions',
       geometry.positions,
       'float32x2',
-      Math.max(1, vertexCapacity),
+      outputLengths.positions,
       false
     );
   }
@@ -658,9 +733,7 @@ function validateOutput(
   check('sourceFeatureRows', output.sourceFeatureRows, 'uint32', rowCount);
   check('validity', output.validity, 'uint32', rowCount);
   if (geometry.kind === 'lines') {
-    const partCapacity =
-      layout.encoding === 'WKB' ? Math.floor(layout.decodedBytes / 9) : layout.slotCount;
-    check('geometry.lineOffsets', geometry.lineOffsets, 'uint32', partCapacity + 1, false);
+    check('geometry.lineOffsets', geometry.lineOffsets, 'uint32', outputLengths.lineOffsets, false);
   }
   for (const [name, attribute] of Object.entries(output.attributes ?? {})) {
     check(`attributes.${name}.values`, attribute.values, attribute.values.format, rowCount);
@@ -668,12 +741,8 @@ function validateOutput(
     check(`attributes.${name}.complete`, attribute.complete, 'uint32', 1);
   }
   if (geometry.kind === 'polygons') {
-    const polygonCapacity =
-      layout.encoding === 'WKB' ? Math.floor(layout.decodedBytes / 9) : layout.slotCount;
-    const ringCapacity =
-      layout.encoding === 'WKB' ? Math.floor(layout.decodedBytes / 4) : layout.slotCount;
-    check('geometry.polygonOffsets', geometry.polygonOffsets, 'uint32', polygonCapacity + 1, false);
-    check('geometry.ringOffsets', geometry.ringOffsets, 'uint32', ringCapacity + 1, false);
+    check('geometry.polygonOffsets', geometry.polygonOffsets, 'uint32', outputLengths.polygonOffsets, false);
+    check('geometry.ringOffsets', geometry.ringOffsets, 'uint32', outputLengths.ringOffsets, false);
   }
   for (const [name, view] of Object.entries(status)) check(`status.${name}`, view, 'uint32', 1);
   // Kernels bind several outputs in later dispatches alongside read-only status; keep physical

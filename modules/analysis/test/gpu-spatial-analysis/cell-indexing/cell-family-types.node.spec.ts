@@ -39,11 +39,11 @@ it('library family contracts pin their public ranges without website dependencie
     geohash: {minimum: 1, maximum: 12},
     s2: {minimum: 0, maximum: 30}
   });
-  expect(GPU_CELL_MAXIMUM_RESOLUTION).toEqual({quadbin: 26, h3: 15});
+  expect(GPU_CELL_MAXIMUM_RESOLUTION).toEqual({quadbin: 26, h3: 15, s2: 30});
 });
 
-it('exports separate aggregation and topology capability types including S2 only for topology', () => {
-  expectTypeOf<GPUCellAggregationFamily>().toEqualTypeOf<'quadbin' | 'h3'>();
+it('includes S2 in both the aggregation and topology capability types', () => {
+  expectTypeOf<GPUCellAggregationFamily>().toEqualTypeOf<'quadbin' | 'h3' | 's2'>();
   expectTypeOf<GPUCellTopologyFamily>().toEqualTypeOf<'quadbin' | 'h3' | 's2'>();
   expectTypeOf<GPUCellIndexFamily>().toEqualTypeOf<GPUCellTopologyFamily | 'quadkey' | 'geohash'>();
   expectTypeOf<GPUCellAggregationProps['family']>().toEqualTypeOf<GPUCellAggregationFamily>();

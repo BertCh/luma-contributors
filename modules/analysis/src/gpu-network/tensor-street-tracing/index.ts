@@ -20,3 +20,10 @@ export type {
   GPUTensorFieldStreetTracingSettings,
   GPUTensorStreetBasis
 } from './street-tracing-parameters';
+
+export {GPUStreetParcelExtraction} from './street-parcel-extraction/index';
+export type {
+  GPUStreetParcelExtractionOutput,
+  GPUStreetParcelExtractionProps,
+  GPUStreetParcelExtractionStatus
+} from './street-parcel-extraction/index';

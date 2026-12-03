@@ -1,0 +1,252 @@
+// luma.gl
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  readGeoParquetGeometryMetadata,
+  resolveGeoParquetGeometryKind,
+  type GeoParquetGeometryMetadata
+} from './geoparquet-metadata';
+import type {GPUGeoParquetTableOutput, GPUGeoParquetTableProps} from './geoparquet-table-types';
+import {prepareGeoParquetTableInput} from './gpu-geoparquet-table';
+import {validateGeoParquetFileSchema, type GeoParquetFooterElement} from './geoparquet-file-schema';
+import {countGeoParquetBackingBytes} from './geoparquet-file-budget';
+
+const CONTRIBUTOR_ID = 'GPUGeoParquetTable';
+// Kepler preflights the complete file before starting a resident upload. Bound both the
+// encoded file and the page storage retained by the host across all row groups.
+const MAXIMUM_FILE_BYTES = 256 * 1024 * 1024;
+const MAXIMUM_RETAINED_FRAME_BYTES = 256 * 1024 * 1024;
+const MAXIMUM_FILE_ROW_GROUPS = 1024;
+// Opening magic, footer length and closing magic.
+const MINIMUM_PARQUET_FILE_BYTES = 12;
+
+type RowGroupMetadata = Readonly<{index: number; rowOffset: number; rowCount: number}>;
+type PageBatch = GPUGeoParquetTableProps['pageBatch']['source'] & {
+  readonly rowGroup: RowGroupMetadata;
+};
+type GeometryKind = GPUGeoParquetTableOutput['geometry']['kind'];
+
+/** Structural subset of the public loaders.gl ParquetSource API. */
+export type GeoParquetPageSource = {
+  getMetadata(options: {signal?: AbortSignal; formatSpecificMetadata: true}): Promise<{
+    readonly keyValueMetadata: Readonly<Record<string, string>>;
+    readonly rowCount: number;
+    readonly rowGroups: readonly RowGroupMetadata[];
+    readonly formatSpecificMetadata?: {readonly schema: readonly GeoParquetFooterElement[]};
+  }>;
+  readPages(options: {columns: readonly string[]; signal?: AbortSignal}): AsyncIterable<PageBatch>;
+  close(): Promise<void>;
+};
+
+export type GeoParquetFileOptions = Readonly<{
+  /** Returns a fresh, unfiltered source over the supplied Blob. Framing closes it. */
+  openSource: (file: Blob) => GeoParquetPageSource | Promise<GeoParquetPageSource>;
+  /** Defaults to the footer's primary geometry column. */
+  geometryColumn?: string;
+  /** Inferred from geometry metadata unless supplied. Required for untyped WKB. */
+  geometryKind?: GeometryKind;
+  /** Top-level INT32 or FLOAT attributes to project alongside the geometry. Defaults to none. */
+  scalarColumns?: readonly string[];
+  signal?: AbortSignal;
+}>;
+
+export type GeoParquetFileRowGroup = Readonly<
+  Pick<GPUGeoParquetTableProps, 'pageBatch' | 'geo' | 'rowCount'> & {
+    /** Absolute file row offset. The contributor's output source rows remain group-local. */
+    rowOffset: number;
+    rowGroupIndex: number;
+    geometryColumn: string;
+    attributes: Readonly<Record<string, 'sint32' | 'float32'>>;
+    /** Minimum capacities in elements. Offset lengths include their terminal element. */
+    outputLengths: Readonly<{
+      positions: number;
+      featureOffsets: number;
+      lineOffsets: number;
+      polygonOffsets: number;
+      ringOffsets: number;
+    }>;
+  }
+>;
+
+export type GeoParquetFileFrame = Readonly<{
+  geometryKind: GeometryKind;
+  metadata: GeoParquetGeometryMetadata;
+  rowCount: number;
+  rowGroups: readonly GeoParquetFileRowGroup[];
+}>;
+
+/** Reads a complete file and checks each projected row group for the existing GPU table route. */
+export async function frameGeoParquetFile(
+  file: Blob | Uint8Array,
+  options: GeoParquetFileOptions
+): Promise<GeoParquetFileFrame> {
+  const {openSource, signal, geometryColumn, geometryKind} = options;
+  const scalarColumns = [...(options.scalarColumns ?? [])];
+  const id = CONTRIBUTOR_ID;
+  signal?.throwIfAborted();
+  validateRequirement(
+    id,
+    typeof openSource === 'function',
+    'openSource must create a Parquet page source'
+  );
+  validateRequirement(
+    id,
+    file instanceof Blob || file instanceof Uint8Array,
+    'file must be a Blob or Uint8Array'
+  );
+  validateCapacity(
+    id,
+    'file.byteLength',
+    file instanceof Blob ? file.size : file.byteLength,
+    MINIMUM_PARQUET_FILE_BYTES,
+    MAXIMUM_FILE_BYTES
+  );
+  validateRequirement(
+    id,
+    scalarColumns.every(name => typeof name === 'string' && name.length > 0) &&
+      new Set(scalarColumns).size === scalarColumns.length,
+    'scalarColumns must contain distinct nonempty top-level column names'
+  );
+
+  // Blob takes a snapshot of exactly this view, including for a sliced or pooled byte array.
+  const source = await openSource(file instanceof Blob ? file : createFileBlob(file));
+  let frame: GeoParquetFileFrame;
+  try {
+    signal?.throwIfAborted();
+    const footer = await source.getMetadata({signal, formatSpecificMetadata: true});
+    signal?.throwIfAborted();
+    const geo = footer.keyValueMetadata['geo'];
+    const metadata = readGeoParquetGeometryMetadata(geo, geometryColumn, id);
+    const kind = resolveGeoParquetGeometryKind(id, metadata, geometryKind);
+    validateRequirement(
+      id,
+      !scalarColumns.includes(metadata.columnName),
+      'scalarColumns must exclude the selected geometryColumn'
+    );
+    validateGeoParquetFileSchema(id, footer.formatSpecificMetadata?.schema, metadata, scalarColumns);
+    validateCapacity(
+      id,
+      'file.rowGroups.length',
+      footer.rowGroups.length,
+      0,
+      MAXIMUM_FILE_ROW_GROUPS
+    );
+    const columns = [metadata.columnName, ...scalarColumns];
+    const rowGroups: GeoParquetFileRowGroup[] = [];
+    const retainedPageBuffers = new Set<ArrayBufferLike>();
+    let retainedBytes = 0;
+    let rowOffset = 0;
+    for await (const batch of source.readPages({columns, signal})) {
+      signal?.throwIfAborted();
+      const rowGroupIndex = rowGroups.length;
+      const expected = footer.rowGroups[rowGroupIndex];
+      validateRequirement(
+        id,
+        expected !== undefined &&
+          batch.rowGroup.index === rowGroupIndex &&
+          batch.rowGroup.index === expected.index &&
+          batch.rowGroup.rowOffset === rowOffset &&
+          batch.rowGroup.rowOffset === expected.rowOffset &&
+          batch.rowGroup.rowCount === expected.rowCount,
+        'file.rowGroups must match the footer in contiguous file order'
+      );
+      const {rowCount} = expected;
+      validateRequirement(
+        id,
+        batch.residualFilter === undefined &&
+          batch.filterColumns.length === 0 &&
+          batch.columns.every(column => columns.includes(column.path[0])),
+        'file.rowGroups must contain only the unfiltered projected columns'
+      );
+      retainedBytes += countGeoParquetBackingBytes(batch, retainedPageBuffers);
+      validateCapacity(
+        id,
+        'file retained frame byteLength',
+        retainedBytes,
+        0,
+        MAXIMUM_RETAINED_FRAME_BYTES
+      );
+      const {pageBatch, attributes, outputLengths} = prepareGeoParquetTableInput(
+        id,
+        batch,
+        metadata,
+        rowCount,
+        scalarColumns,
+        MAXIMUM_RETAINED_FRAME_BYTES - retainedBytes
+      );
+      retainedBytes += countGeoParquetBackingBytes(pageBatch, retainedPageBuffers);
+      validateCapacity(
+        id,
+        'file retained frame byteLength',
+        retainedBytes,
+        0,
+        MAXIMUM_RETAINED_FRAME_BYTES
+      );
+      rowGroups.push(
+        Object.freeze({
+          geo,
+          geometryColumn: metadata.columnName,
+          rowCount,
+          rowOffset,
+          rowGroupIndex,
+          pageBatch,
+          attributes: Object.freeze(attributes),
+          outputLengths: Object.freeze({...outputLengths, featureOffsets: rowCount + 1})
+        })
+      );
+      rowOffset += rowCount;
+    }
+    validateRequirement(
+      id,
+      rowGroups.length === footer.rowGroups.length && rowOffset === footer.rowCount,
+      'file.rowGroups must cover the complete footer row count'
+    );
+    frame = Object.freeze({
+      geometryKind: kind,
+      metadata,
+      rowCount: rowOffset,
+      rowGroups: Object.freeze(rowGroups)
+    });
+  } finally {
+    await source.close();
+  }
+  signal?.throwIfAborted();
+  return frame;
+}
+
+function createFileBlob(bytes: Uint8Array): Blob {
+  const fileBytes =
+    bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : new Uint8Array(bytes);
+  return new Blob([fileBytes]);
+}
+
+/**
+ * Upload boundary for callers with an existing whole-file decoder, including Kepler.
+ * Any framing refusal uses the original file. Cancellation and GPU upload errors propagate.
+ */
+export async function routeGeoParquetFileUpload<FramedResult, FallbackResult>(
+  file: Blob | Uint8Array,
+  options: GeoParquetFileOptions & {
+    uploadFramed: (frame: GeoParquetFileFrame) => Promise<FramedResult>;
+    uploadFallback: (file: Blob | Uint8Array, reason: unknown) => Promise<FallbackResult>;
+  }
+): Promise<FramedResult | FallbackResult> {
+  const {signal, uploadFramed, uploadFallback} = options;
+  let frame: GeoParquetFileFrame;
+  try {
+    frame = await frameGeoParquetFile(file, options);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof Error && error.name === 'AbortError') throw error;
+    return uploadFallback(file, error);
+  }
+  signal?.throwIfAborted();
+  return uploadFramed(frame);
+}

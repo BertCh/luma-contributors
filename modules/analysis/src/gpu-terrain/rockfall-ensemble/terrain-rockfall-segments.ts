@@ -9,7 +9,8 @@ import {
 
 export const ROCKFALL_CELL_WORDS = 4;
 
-export const ROCKFALL_SEGMENT_WGSL = /* wgsl */ `
+export function getRockfallSegmentWGSL(swept = false): string {
+  return /* wgsl */ `
 const IN_PROGRESS: u32 = 0u;
 const STOPPED: u32 = 1u;
 const EXITED: u32 = 2u;
@@ -174,40 +175,7 @@ fn crossingTime(position: f32, delta: f32, line: f32) -> f32 {
   return (line - position) / delta;
 }
 
-fn walkSegment(segment: Segment, realization: u32, previousCell: u32, publish: bool) -> WalkResult {
-  var columnLine = nextGridLine(segment.first.x, segment.delta.x);
-  var rowLine = nextGridLine(segment.first.y, segment.delta.y);
-  let columnStep = select(-0.5, 0.5, segment.delta.x > 0.0);
-  let rowStep = select(-0.5, 0.5, segment.delta.y > 0.0);
-  var firstTime = 0.0;
-  var cell = previousCell;
-  for (var interval = 0u; interval < ${GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_SEGMENT_INTERVALS}u; interval++) {
-    let columnTime = crossingTime(segment.first.x, segment.delta.x, columnLine);
-    let rowTime = crossingTime(segment.first.y, segment.delta.y, rowLine);
-    let lastTime = min(1.0, min(columnTime, rowTime));
-    if (lastTime > firstTime) {
-      let midpoint = segment.first.xy + segment.delta.xy * ((firstTime + lastTime) * 0.5);
-      let quad = floor(midpoint);
-      let diagonalTime = crossingTime(
-        segment.first.y - segment.first.x, segment.delta.y - segment.delta.x, quad.y - quad.x
-      );
-      if (diagonalTime > firstTime && diagonalTime < lastTime) {
-        let firstPiece = walkPiece(segment, firstTime, diagonalTime, realization, cell, publish);
-        if (firstPiece.outcome != IN_PROGRESS) { return firstPiece; }
-        cell = firstPiece.cell;
-        firstTime = diagonalTime;
-      }
-      let lastPiece = walkPiece(segment, firstTime, lastTime, realization, cell, publish);
-      if (lastPiece.outcome != IN_PROGRESS) { return lastPiece; }
-      cell = lastPiece.cell;
-      firstTime = lastTime;
-    }
-    if (lastTime >= 1.0) { return WalkResult(IN_PROGRESS, cell); }
-    if (columnTime <= rowTime) { columnLine += columnStep; }
-    if (rowTime <= columnTime) { rowLine += rowStep; }
-  }
-  return WalkResult(WALK_LIMIT, cell);
-}
+${getRockfallSegmentWalkWGSL(swept ? 'clipped' : 'discrete')}
 
 fn supportVertex(vertex: vec2i, center: vec3f) -> vec3f {
   return vec3f(worldOffset(vec2f(vertex) - center.xy), elevationAt(terrainIndex(vertex)) - center.z);
@@ -255,3 +223,60 @@ fn hasTerrainSupport(center: vec3f) -> bool {
   return false;
 }
 `;
+}
+
+export const ROCKFALL_SEGMENT_WGSL = getRockfallSegmentWGSL();
+
+/** Both observers traverse identical half-grid and diagonal boundaries. */
+export function getRockfallSegmentWalkWGSL(mode: 'discrete' | 'clipped' | 'swept'): string {
+  const swept = mode === 'swept';
+  const functionHeader = swept
+    ? 'fn walkSweptSegment(segment: Segment, worldFirst: vec3f, worldLast: vec3f, previousCell: u32) -> SweptWalkResult {'
+    : `fn walkSegment(segment: Segment, realization: u32, previousCell: u32, publish: bool${mode === 'clipped' ? ', stopTime: f32' : ''}) -> WalkResult {`;
+  const stopTime = mode === 'clipped' ? 'stopTime' : '1.0';
+  const maximumIntervals = swept
+    ? 'MAXIMUM_SWEEP_ITERATIONS'
+    : `${GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_SEGMENT_INTERVALS}u`;
+  const piece = (endTime: string) =>
+    swept
+      ? `sweepPiece(segment, worldFirst, worldLast, firstTime, ${endTime}, cell)`
+      : `walkPiece(segment, firstTime, ${endTime}, realization, cell, publish)`;
+  const result = (outcome: string) =>
+    swept ? `noSweptContact(${outcome}, cell, firstTime)` : `WalkResult(${outcome}, cell)`;
+  return /* wgsl */ `
+${functionHeader}
+  var columnLine = nextGridLine(segment.first.x, segment.delta.x);
+  var rowLine = nextGridLine(segment.first.y, segment.delta.y);
+  let columnStep = select(-0.5, 0.5, segment.delta.x > 0.0);
+  let rowStep = select(-0.5, 0.5, segment.delta.y > 0.0);
+  var firstTime = 0.0;
+  var cell = previousCell;
+  for (var interval = 0u; interval < ${maximumIntervals}; interval++) {
+    let columnTime = crossingTime(segment.first.x, segment.delta.x, columnLine);
+    let rowTime = crossingTime(segment.first.y, segment.delta.y, rowLine);
+    let lastTime = min(${stopTime}, min(columnTime, rowTime));
+    if (lastTime > firstTime) {
+      let midpoint = segment.first.xy + segment.delta.xy * ((firstTime + lastTime) * 0.5);
+      let quad = floor(midpoint);
+      let diagonalTime = crossingTime(
+        segment.first.y - segment.first.x, segment.delta.y - segment.delta.x, quad.y - quad.x
+      );
+      if (diagonalTime > firstTime && diagonalTime < lastTime) {
+        let firstPiece = ${piece('diagonalTime')};
+        if (firstPiece.outcome != IN_PROGRESS) { return firstPiece; }
+        cell = firstPiece.cell;
+        firstTime = diagonalTime;
+      }
+      let lastPiece = ${piece('lastTime')};
+      if (lastPiece.outcome != IN_PROGRESS) { return lastPiece; }
+      cell = lastPiece.cell;
+      firstTime = lastTime;
+    }
+    if (lastTime >= ${stopTime}) { return ${result('IN_PROGRESS')}; }
+    if (columnTime <= rowTime) { columnLine += columnStep; }
+    if (rowTime <= columnTime) { rowLine += rowStep; }
+  }
+  return ${result('WALK_LIMIT')};
+}
+`;
+}

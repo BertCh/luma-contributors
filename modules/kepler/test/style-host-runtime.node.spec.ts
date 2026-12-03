@@ -2,16 +2,24 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {afterEach, expect, test, vi} from 'vitest';
+import {afterEach, expect, expectTypeOf, test, vi} from 'vitest';
 import type {GPUVector} from '@luma.gl/graph/gpu-data';
 import type {CommandEncoder} from '@luma.gl/core';
-import {NativeStyleRuntime} from '../../../examples/deck/kepler-compute/src/style-host-runtime';
+import type {KeplerArrowDataset, KeplerDatasetSnapshot} from '@luma-contributors/kepler';
+import {
+  NativeStyleRuntime,
+  type NativeStyleRuntimeProps
+} from '../../../examples/deck/kepler-compute/src/style-host-runtime';
+import * as jenksWorker from '../../../examples/deck/kepler-compute/src/native-jenks-worker-client';
+import * as integerStyleRange from '../../../examples/deck/kepler-compute/src/integer-style-range';
 import type {NativeStyleLayer} from '../../../examples/deck/kepler-compute/src/native-style-plan';
+import {getTiledJenksGPUByteLength} from '../../../examples/deck/kepler-compute/src/tiled-jenks-plan';
 import type {ResidentDatasetBinding} from '../../../examples/deck/kepler-compute/src/resident-layers';
 import type {KeplerComputeSession} from '../src/session/compute-session';
 import {KeplerResidentStyleCache} from '../src/styles/style-cache';
 import type {KeplerResidentStyle, KeplerResidentStyleLegend} from '../src/styles/resident-style';
 import type {KeplerResidentStylePlan} from '../src/styles/style-plan';
+import {enumerateJenksThresholds} from './jenks-worker-oracle';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -24,15 +32,21 @@ function makeReadableVector(format: string, values: Float32Array | Uint32Array) 
         length: values.length,
         byteOffset: 0,
         byteStride: 4,
-        buffer: {readAsync: vi.fn(async () => new Uint8Array(values.slice().buffer))}
+        buffer: {
+          readAsync: vi.fn(async (offset = 0, length = values.byteLength - offset) =>
+            new Uint8Array(values.buffer, values.byteOffset + offset, length).slice()
+          )
+        }
       }
     ]
   };
 }
 
-function setup() {
-  const reserveMemory = vi.fn(() => ({release: vi.fn()}));
-  const naturalBreaks = vi.fn((values: number[]) => [values.length]);
+function setup(jenksMethod?: NativeStyleRuntimeProps['jenksMethod']) {
+  const reserveMemory = vi.fn((_byteLength: number, _kind: string, _category: string) => ({
+    release: vi.fn()
+  }));
+  const naturalBreaks = vi.fn((values: number[], _classCount: number) => [values.length]);
   const source = new Proxy(
     {},
     {
@@ -132,7 +146,13 @@ function setup() {
   const destroy = vi.spyOn(KeplerResidentStyleCache.prototype, 'destroy').mockResolvedValue();
   const requestUpdate = vi.fn();
   const onUnsupported = vi.fn();
-  const runtime = new NativeStyleRuntime({session, requestUpdate, onUnsupported, naturalBreaks});
+  const runtime = new NativeStyleRuntime({
+    session,
+    requestUpdate,
+    onUnsupported,
+    naturalBreaks,
+    jenksMethod
+  });
   const layer: NativeStyleLayer = {
     id: 'points',
     type: 'point',
@@ -256,6 +276,318 @@ test('native Jenks requires current explicit controls without reading source row
     values: [7],
     selectionRevision: 3
   });
+  await state.runtime.destroy(Promise.resolve());
+});
+
+test('the style host opts into the tiled worker and publishes its objective with the controls', async () => {
+  expectTypeOf<Parameters<NativeStyleRuntime['resolveJenks']>[2]>().toEqualTypeOf<
+    KeplerDatasetSnapshot<KeplerArrowDataset>
+  >();
+  const state = setup('tiled-exact');
+  const computeBreaks = vi.spyOn(jenksWorker, 'computeJenksBreaksInWorker').mockResolvedValue([4]);
+  state.layer.config.colorScale = 'jenks';
+  state.runtime.resolve(state.layer, state.binding);
+  await state.runtime.readLegends();
+  expect(computeBreaks).toHaveBeenCalledExactlyOnceWith(
+    {method: 'tiled-exact', values: Float32Array.of(1, 4), classCount: 2},
+    undefined,
+    {signal: expect.any(AbortSignal), transferValues: true}
+  );
+  expect(state.naturalBreaks).not.toHaveBeenCalled();
+  expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toMatchObject({
+    source: {datasetId: 'sample', revision: 1},
+    values: [4],
+    objective: 'fisher-jenks-tiled-exhaustive-double-single'
+  });
+  state.runtime.resolve(state.layer, state.binding);
+  expect(state.set.mock.calls.at(-1)?.[0].domain).toEqual({kind: 'fixed', values: [4]});
+  await state.runtime.destroy(Promise.resolve());
+});
+
+test.each(['native', 'tiled-exact'] as const)(
+  '%s Jenks waits for submission and discards a mask generation that changes between chunks',
+  async method => {
+    const state = setup(method);
+    state.layer.config.colorScale = 'jenks';
+    state.naturalBreaks.mockImplementation((values, classCount) =>
+      enumerateJenksThresholds(Float32Array.from(values), classCount)
+    );
+    const worker = vi.spyOn(jenksWorker, 'computeJenksBreaksInWorker').mockImplementation(
+      async request => enumerateJenksThresholds(request.values, request.classCount)
+    );
+    const first = makeReadableVector('float32', Float32Array.of(0, 1));
+    const second = makeReadableVector('float32', Float32Array.of(100, 101));
+    state.dataset.value.columns.value = {...first, length: 4, data: [...first.data, ...second.data]};
+    state.dataset.value.analytics.validity.value = makeReadableVector(
+      'uint32',
+      Uint32Array.of(1, 1, 1, 1)
+    );
+    const maskRows = Uint32Array.of(1, 1, 1, 1);
+    const domainMask = makeReadableVector('uint32', maskRows) as unknown as GPUVector<'uint32'>;
+    let currentGeneration = 1;
+    let encodedGeneration = 1;
+    const isMaskCurrent = (_dataset: string, mask: GPUVector<'uint32'>, revision: number) =>
+      domainMask === mask && currentGeneration === revision && encodedGeneration === revision;
+    const resolve = (domainRevision: number) =>
+      state.runtime.resolve(state.layer, state.binding, {domainMask, domainRevision});
+    const encode = () => state.runtime.encode({} as CommandEncoder, isMaskCurrent);
+    const compute = method === 'native' ? state.naturalBreaks : worker;
+
+    resolve(1);
+    encode();
+    state.runtime.markSubmitted();
+    await state.runtime.readLegends();
+    expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')?.values).toEqual([100]);
+    expect(compute).toHaveBeenCalledOnce();
+
+    currentGeneration = 2;
+    resolve(2);
+    await state.runtime.readLegends();
+    expect(compute).toHaveBeenCalledOnce();
+    expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toBeUndefined();
+
+    encodedGeneration = 2;
+    maskRows.set([1, 1, 0, 0]);
+    encode();
+    await state.runtime.readLegends();
+    expect(compute).toHaveBeenCalledOnce();
+    state.runtime.markSubmitted();
+    let finishFirstRead!: (bytes: Uint8Array<ArrayBuffer>) => void;
+    first.data[0].buffer.readAsync.mockReturnValueOnce(
+      new Promise(resolveRead => {
+        finishFirstRead = resolveRead;
+      })
+    );
+    const oldRead = state.runtime.readLegends();
+    expect(first.data[0].buffer.readAsync).toHaveBeenCalledTimes(2);
+    currentGeneration = 3;
+    finishFirstRead(new Uint8Array(Float32Array.of(0, 1).buffer));
+    await oldRead;
+    expect(second.data[0].buffer.readAsync).toHaveBeenCalledOnce();
+    expect(compute).toHaveBeenCalledOnce();
+    expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toBeUndefined();
+
+    resolve(3);
+    encodedGeneration = 3;
+    encode();
+    state.runtime.markSubmitted();
+    await state.runtime.readLegends();
+    expect(compute).toHaveBeenCalledTimes(2);
+    expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toMatchObject({
+      selectionRevision: 3,
+      values: [1]
+    });
+    await state.runtime.destroy(Promise.resolve());
+  }
+);
+
+test('Jenks refuses the worker when the session can admit readback but cannot admit GPU scratch', async () => {
+  const state = setup('tiled-exact');
+  const rowCount = 16_384;
+  state.dataset.value.columns.value = makeReadableVector(
+    'float32',
+    Float32Array.from({length: rowCount}, (_, row) => row)
+  );
+  state.dataset.value.analytics.validity.value = makeReadableVector(
+    'uint32',
+    new Uint32Array(rowCount).fill(1)
+  );
+  const readback = {release: vi.fn()};
+  state.reserveMemory.mockImplementation((byteLength, kind) => {
+    if (byteLength > 1024 ** 2) throw new Error(`${kind} scratch exceeds remaining memory`);
+    return readback;
+  });
+  const worker = vi.spyOn(jenksWorker, 'computeJenksBreaksInWorker').mockResolvedValue([1]);
+  state.layer.config.colorScale = 'jenks';
+  state.runtime.resolve(state.layer, state.binding);
+  await state.runtime.readLegends();
+  expect(state.reserveMemory).toHaveBeenCalledWith(
+    getTiledJenksGPUByteLength(rowCount, 2),
+    'gpu',
+    'scratch'
+  );
+  expect(worker).not.toHaveBeenCalled();
+  expect(readback.release).toHaveBeenCalledOnce();
+  expect(state.runtime.resolve(state.layer, state.binding).unsupportedReason).toContain(
+    'gpu scratch exceeds remaining memory'
+  );
+  await state.runtime.destroy(Promise.resolve());
+});
+
+test('the tiled reservation survives cancellation until the worker acknowledges retirement', async () => {
+  const state = setup('tiled-exact');
+  let acknowledgeRetirement!: (breaks: number[]) => void;
+  const response = new Promise<number[]>(resolve => {
+    acknowledgeRetirement = resolve;
+  });
+  let signal: AbortSignal | undefined;
+  let started!: () => void;
+  const workerStarted = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  vi.spyOn(jenksWorker, 'computeJenksBreaksInWorker').mockImplementation(
+    (_request, _load, options) => {
+      signal = options?.signal;
+      started();
+      return response;
+    }
+  );
+  state.layer.config.colorScale = 'jenks';
+  state.runtime.resolve(state.layer, state.binding);
+  const read = state.runtime.readLegends();
+  await workerStarted;
+  expect(state.reserveMemory).toHaveBeenLastCalledWith(getTiledJenksGPUByteLength(2, 2), 'gpu', 'scratch');
+  const scratch = state.reserveMemory.mock.results[1].value;
+  const retirement = state.runtime.retireDataset('sample', Promise.resolve());
+  expect(signal?.aborted).toBe(true);
+  await Promise.resolve();
+  expect(scratch.release).not.toHaveBeenCalled();
+  acknowledgeRetirement([4]);
+  await Promise.all([read, retirement]);
+  expect(scratch.release).toHaveBeenCalledOnce();
+  await state.runtime.destroy(Promise.resolve());
+});
+
+test('a deferred Jenks worker loses ownership when its replacement needs integer widening', async () => {
+  const state = setup('tiled-exact');
+  let finishWorker!: (breaks: number[]) => void;
+  const response = new Promise<number[]>(resolve => {
+    finishWorker = resolve;
+  });
+  let signal: AbortSignal | undefined;
+  let started!: () => void;
+  const workerStarted = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  vi.spyOn(jenksWorker, 'computeJenksBreaksInWorker').mockImplementation(
+    (_request, _load, options) => {
+      signal = options?.signal;
+      started();
+      return response;
+    }
+  );
+  let failWidening!: (error: Error) => void;
+  const widening = new Promise<void>((_resolve, reject) => {
+    failWidening = reject;
+  });
+  let wideningStarted!: () => void;
+  const rangeCheckStarted = new Promise<void>(resolve => {
+    wideningStarted = resolve;
+  });
+  vi.spyOn(integerStyleRange, 'assertExactFloat32IntegerRange').mockImplementation(() => {
+    wideningStarted();
+    return widening;
+  });
+  state.dataset.value.columns.category = makeReadableVector('uint32', Uint32Array.of(1, 2, 3));
+  state.layer.config.colorScale = 'jenks';
+  state.runtime.resolve(state.layer, state.binding);
+  const read = state.runtime.readLegends();
+  await workerStarted;
+
+  state.layer.config.colorField = {name: 'category'};
+  expect(state.runtime.resolve(state.layer, state.binding).enabled).toBe(false);
+  await rangeCheckStarted;
+  expect(signal?.aborted).toBe(true);
+  finishWorker([4]);
+  await read;
+  expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toBeUndefined();
+  expect(state.runtime.getDerivedJenksThresholdsForColumn('sample', 'value')).toBeUndefined();
+  failWidening(new Error('end deferred widening fixture'));
+  await state.runtime.destroy(Promise.resolve());
+});
+
+test('the column-only editor lookup withholds thresholds when layers disagree', async () => {
+  const state = setup();
+  state.dataset.value.columns.value = makeReadableVector(
+    'float32',
+    Float32Array.of(0, 1, 10, 11, 20, 21)
+  );
+  state.dataset.value.analytics.validity.value = makeReadableVector(
+    'uint32',
+    new Uint32Array(6).fill(1)
+  );
+  state.naturalBreaks.mockImplementation((values, classCount) =>
+    enumerateJenksThresholds(Float32Array.from(values), classCount)
+  );
+  state.layer.config.colorScale = 'jenks';
+  const threeColors: NativeStyleLayer = {
+    ...state.layer,
+    id: 'three-colors',
+    config: {
+      ...state.layer.config,
+      visConfig: {colorRange: {colors: ['#000000', '#888888', '#ffffff']}}
+    }
+  };
+  state.runtime.resolve(state.layer, state.binding);
+  await state.runtime.readLegends();
+  expect(state.runtime.getDerivedJenksThresholdsForColumn('sample', 'value')?.values).toEqual([10]);
+  state.runtime.resolve(threeColors, state.binding);
+  expect(state.runtime.getDerivedJenksThresholdsForColumn('sample', 'value')).toBeUndefined();
+  await state.runtime.readLegends();
+  expect(state.runtime.getDerivedJenksThresholds('three-colors', 'fillColor')?.values).toEqual([10, 20]);
+  expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')?.values).toEqual([10]);
+  expect(state.runtime.getDerivedJenksThresholdsForColumn('sample', 'value')).toBeUndefined();
+  await state.runtime.destroy(Promise.resolve());
+});
+
+test('Jenks cancels a replaced read even when its request key becomes current again', async () => {
+  const state = setup();
+  state.layer.config.colorScale = 'jenks';
+  let finishObsoleteRead!: (bytes: Uint8Array<ArrayBuffer>) => void;
+  const obsoleteRead = new Promise<Uint8Array<ArrayBuffer>>(resolve => {
+    finishObsoleteRead = resolve;
+  });
+  state.dataset.value.columns.value.data[0].buffer.readAsync.mockReturnValueOnce(obsoleteRead);
+  state.runtime.resolve(state.layer, state.binding);
+  const obsolete = state.runtime.readLegends();
+
+  state.runtime.resolve(state.layer, state.binding, {
+    jenksThresholds: {
+      fillColor: {
+        source: {datasetId: 'sample', revision: 1},
+        column: 'value',
+        classCount: 2,
+        values: [4]
+      }
+    }
+  });
+  state.runtime.resolve(state.layer, state.binding);
+  await state.runtime.readLegends();
+  expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')?.values).toEqual([2]);
+
+  finishObsoleteRead(new Uint8Array(Float32Array.of(1, 2, 4).buffer));
+  await obsolete;
+  expect(state.naturalBreaks).toHaveBeenCalledExactlyOnceWith([1, 4], 2);
+  expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')?.values).toEqual([2]);
+  for (const result of state.reserveMemory.mock.results) {
+    expect(result.value.release).toHaveBeenCalledOnce();
+  }
+  await state.runtime.destroy(Promise.resolve());
+});
+
+test('Jenks source retirement drains a pending read before its borrowed buffers can be released', async () => {
+  const state = setup();
+  state.layer.config.colorScale = 'jenks';
+  let finishRead!: (bytes: Uint8Array<ArrayBuffer>) => void;
+  const sourceRead = new Promise<Uint8Array<ArrayBuffer>>(resolve => {
+    finishRead = resolve;
+  });
+  state.dataset.value.columns.value.data[0].buffer.readAsync.mockReturnValueOnce(sourceRead);
+  state.runtime.resolve(state.layer, state.binding);
+  const pending = state.runtime.readLegends();
+  const retired = vi.fn();
+  const retirement = state.runtime.retireDataset('sample', Promise.resolve()).then(retired);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(retired).not.toHaveBeenCalled();
+  expect(state.reserveMemory.mock.results[0].value.release).not.toHaveBeenCalled();
+
+  finishRead(new Uint8Array(Float32Array.of(1, 2, 4).buffer));
+  await Promise.all([pending, retirement]);
+  expect(retired).toHaveBeenCalledOnce();
+  expect(state.naturalBreaks).not.toHaveBeenCalled();
+  expect(state.reserveMemory.mock.results[0].value.release).toHaveBeenCalledOnce();
+  expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toBeUndefined();
   await state.runtime.destroy(Promise.resolve());
 });
 

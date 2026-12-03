@@ -57,8 +57,13 @@ export function summarizePointCloudChanges(
 export function getPointCloudHeightSupportText(status: number | undefined): string {
   return status === undefined
     ? 'support pending'
-    : (['valid height', 'invalid point', 'unsupported terrain', 'nonfinite height'][status] ??
-        'unknown height status');
+    : ([
+        'valid height',
+        'invalid point',
+        'unsupported terrain',
+        'nonfinite height',
+        'height precision limit'
+      ][status] ?? 'unknown height status');
 }
 
 export function getPointCloudICPSupportText(status: number | undefined): string {
@@ -69,7 +74,8 @@ export function getPointCloudICPSupportText(status: number | undefined): string 
         'iteration budget exhausted',
         'insufficient matches',
         'degenerate fit',
-        'eigensolve exhausted'
+        'eigensolve exhausted',
+        'invalid covariance'
       ][status] ?? 'unknown fit status');
 }
 

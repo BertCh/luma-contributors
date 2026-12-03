@@ -15,8 +15,8 @@ import {
   GPU_TERRAIN_NOISE_PARAMETER_LENGTH,
   getGPUTerrainNoisePropagationParameterValues,
   type GPUTerrainNoisePropagationProps
-} from '../../../src/gpu-terrain/noise-propagation';
-import {makeGPURasterBand, makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
+} from '../../../src/gpu-terrain/noise-propagation/index';
+import {makeGPURasterBand, makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {
   createKernelAuditContext,
   getAuditResourceCounts
@@ -244,6 +244,69 @@ it('rejects inherited unsupported status fields before reading their views', () 
   }
 });
 
+it('validates barrier band shape, encoding and disjoint output storage at construction', () => {
+  const context = createKernelAuditContext('terrain-noise-barrier-validation');
+  try {
+    const props = createProps(context);
+    const band = makeGPURasterBand(context.view('float32', 8), props.grid);
+    const check = (barrierHeight: GPUTerrainNoisePropagationProps['barrierHeight'], rule: RegExp) => {
+      expect(() => new GPUTerrainNoisePropagation({...props, barrierHeight})).toThrow(rule);
+    };
+    expect(() => new GPUTerrainNoisePropagation({...props, barrierHeight: band})).not.toThrow();
+    check(null as never, /^noise-fixture barrierHeight must supply a raster band/);
+    check(
+      {...band, storage: undefined as never},
+      /^noise-fixture barrierHeight\.storage must supply buffer or texture storage/
+    );
+    check(
+      {...band, storage: {kind: 'buffer'} as never},
+      /^noise-fixture barrierHeight\.storage\.values must supply a graph data view/
+    );
+    check(
+      {...band, storage: {kind: 'texture'} as never},
+      /^noise-fixture barrierHeight\.storage\.view must supply a graph texture view/
+    );
+    check({...band, id: ''}, /^noise-fixture barrierHeight band requires an identifier/);
+    check(
+      {...band, format: 'float32x2' as never},
+      /^noise-fixture barrierHeight format must be float32, uint32 or sint32/
+    );
+    check(
+      {...band, storage: {kind: 'buffer', values: context.view('float32', 7)}},
+      /^noise-fixture barrierHeight values must cover the raster grid/
+    );
+    check(
+      {...band, validity: context.view('uint32', 7)},
+      /^noise-fixture barrierHeight.*validity/
+    );
+    check(
+      {...band, scale: Infinity},
+      /^noise-fixture barrierHeight scale and offset must be finite/
+    );
+    check({...band, offset: 1e40}, /^noise-fixture barrierHeight\.offset must be a finite number/);
+    check(
+      {...band, noDataValue: Infinity},
+      /^noise-fixture barrierHeight .*nodata must be a float32 value or NaN/
+    );
+    check(
+      {
+        ...band,
+        storage: {
+          kind: 'texture',
+          view: context.graph.createTextureView(context.texture('r32float', 3, 2))
+        }
+      },
+      /^noise-fixture barrierHeight texture extent must match the raster grid/
+    );
+    check(
+      {...band, storage: {kind: 'buffer', values: props.output.soundPressureLevel}},
+      /^noise-fixture .*logical byte ranges must not overlap/
+    );
+  } finally {
+    context.device.destroy();
+  }
+});
+
 it('packs per-frame settings and rejects malformed acoustic coefficients', () => {
   const grid = makeGPURasterMetadata({width: 4, height: 2, cellSize: [10, 20], origin: [7, 100]});
   const atmosphericAbsorption = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -301,8 +364,10 @@ it('uses one bounded profile per pair and both public segmented reductions, with
     expect(shader).toContain('const MAXIMUM_PROFILE_SAMPLES: u32 = 3u;');
     expect(shader).toContain('const WIDTH: u32 = 4u;');
     expect(shader).toContain('const SOURCE_COUNT: u32 = 2u;');
-    expect(shader).toContain('sample <= MAXIMUM_PROFILE_SAMPLES');
-    expect(shader).toContain('rayPosition(startPixel, delta, sample, intervals)');
+    expect(shader).toContain('profileIndex <= MAXIMUM_PROFILE_SAMPLES');
+    expect(shader).toContain('rayPosition(startPixel, delta, profileIndex, intervals)');
+    expect(shader).not.toContain('profileRaster');
+    expect(shader).not.toContain('selectionPass');
     expect(shader).toContain('sampleGroundFactor');
     expect(profiles?.workload?.maximumInvocationCount).toBe(16);
     expect(getStorageBindingCount(shader)).toBe(8);
@@ -317,6 +382,78 @@ it('uses one bounded profile per pair and both public segmented reductions, with
         .filter(node => node.workload?.operation === 'GPUSegmentedReduction')
         .map(node => node.id)
     ).toEqual(['noise-fixture-receiver-peaks', 'noise-fixture-receiver-energies']);
+  } finally {
+    context.device.destroy();
+  }
+});
+
+it('captures the barrier band and packs both optional rasters within the storage binding limit', () => {
+  const context = createKernelAuditContext('terrain-noise-barrier-kernel');
+  try {
+    Object.defineProperty(context.device.limits, 'maxStorageBuffersPerShaderStage', {value: 8});
+    const props = createProps(context);
+    const texture = context.texture('r32float', 4, 2);
+    const barrierView = context.graph.createTextureView(texture);
+    const barrierHeight = {
+      id: 'barrier',
+      format: 'float32',
+      storage: {kind: 'texture', view: barrierView}
+    } as const;
+    let storageReads = 0;
+    props.barrierHeight = {
+      ...barrierHeight,
+      get storage() {
+        storageReads++;
+        return barrierHeight.storage;
+      }
+    };
+    props.groundFactor = makeGPURasterBand(context.view('float32', 8), props.grid);
+    const contributor = new GPUTerrainNoisePropagation(props);
+    props.barrierHeight = undefined;
+    const nodes = contributor.getCommandNodes(context.graph);
+    const sources = getParsedKernelSources(nodes);
+    const profile = sources.get('noise-fixture-profiles') ?? '';
+    const packing = sources.get('noise-fixture-pack-profile-raster') ?? '';
+    expect(storageReads).toBe(1);
+    expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+    const conversion = nodes.find(node => node.id === 'noise-fixture-barrier-elevation');
+    expect(conversion?.resources).toContainEqual({texture: barrierView, usage: 'sampled'});
+    expect(getStorageBindingCount(profile)).toBe(7);
+    expect(getStorageBindingCount(packing)).toBe(5);
+    expect(profile).toContain('sampleRelativeElevation(sourcePixel, datum, false)');
+    expect(profile).toContain('sampleRelativeElevation(position, datum, true)');
+    expect(profile).toContain('selectionPass < 2u');
+    expect(profile).toContain('highestClearanceScaled - (clearanceError + highestError)');
+    expect(profile).toContain('profileRasterOffset + WIDTH * HEIGHT + pixel');
+    expect(packing).toContain('profileRasterOffset + 8u + index');
+  } finally {
+    context.device.destroy();
+  }
+});
+
+it('preflights the two-plane barrier and ground binding before declaring nodes', () => {
+  const context = createKernelAuditContext('terrain-noise-barrier-binding-limit');
+  try {
+    const props = createProps(context, makeGPURasterMetadata({width: 12, height: 2}), 1);
+    props.barrierHeight = makeGPURasterBand(context.view('float32', 24), props.grid);
+    props.groundFactor = makeGPURasterBand(context.view('float32', 24), props.grid);
+    const contributor = new GPUTerrainNoisePropagation(props);
+    Object.defineProperty(context.device.limits, 'maxStorageBufferBindingSize', {value: 128});
+    const before = getAuditResourceCounts(context);
+    expect(() => context.graph.add(contributor)).toThrow(
+      /^noise-fixture barrierHeight profile raster.*192.*128/
+    );
+    expect(getAuditResourceCounts(context)).toEqual(before);
+    Object.defineProperty(context.device.limits, 'maxStorageBuffersPerShaderStage', {value: 6});
+    // Keep the byte preflight valid so this refusal isolates the profile's binding count.
+    const smallProps = createProps(context);
+    smallProps.barrierHeight = makeGPURasterBand(context.view('float32', 8), smallProps.grid);
+    const smallContributor = new GPUTerrainNoisePropagation(smallProps);
+    const beforeSmall = getAuditResourceCounts(context);
+    expect(() => context.graph.add(smallContributor)).toThrow(
+      /^noise-fixture barrierHeight profiles require maxStorageBuffersPerShaderStage of at least 7/
+    );
+    expect(getAuditResourceCounts(context)).toEqual(beforeSmall);
   } finally {
     context.device.destroy();
   }
@@ -376,6 +513,54 @@ it('distinguishes an uncapped ridge from a screened high wall and the unsampled 
   expect(
     computeTerrainNoise(flatInput({elevation: ridge, maximumProfileSamples: 0}))[2]
   ).toBeCloseTo(92 - 20 * Math.log10(20), 4);
+});
+
+it('computes the thin barrier path over sloped terrain from ground-referenced endpoints', () => {
+  const input = flatInput({elevation: Float32Array.of(50, 51, 52, 53, 54)});
+  const barrierHeight = Float32Array.of(99, 3, 80, 0, 0);
+  const direct = Math.hypot(20, 2);
+  // Source and receiver are at 51 and 53 m. Column 1 has a top at 54 m.
+  const excess = Math.hypot(10, 3) + Math.hypot(10, 1) - direct;
+  const diffraction = 10 * Math.log10(3 + (20000 / 340) * excess);
+  const freeField = computeTerrainNoise(input);
+  const screened = computeTerrainNoise({...input, barrierHeight});
+  expect(freeField[2]).toBeCloseTo(92 - 20 * Math.log10(direct), 4);
+  expect(screened[2]).toBeCloseTo(89 - 20 * Math.log10(direct) - diffraction, 4);
+  expect(screened[1]).toBe(freeField[1]);
+  expect(computeTerrainNoise({...input, barrierHeight, maximumProfileSamples: 0})).toEqual(
+    freeField
+  );
+
+  // Column 1 matters only when it contributes to an interior sample.
+  const masked = computeTerrainNoise({
+    ...input,
+    barrierHeight,
+    barrierValidity: Uint32Array.of(1, 0, 1, 1, 1)
+  });
+  expect(masked[1]).toBe(freeField[1]);
+  expect(masked[2]).toBeNaN();
+  expect(
+    computeTerrainNoise({...input, barrierHeight: Float32Array.of(0, -1, 0, 0, 0)})[2]
+  ).toBeNaN();
+});
+
+it('classifies representable grazing barriers before computing path excess', () => {
+  const input = flatInput({width: 3, elevation: new Float32Array(3)});
+  const grazing = computeTerrainNoise({
+    ...input,
+    barrierHeight: Float32Array.of(0, 1 + 2 ** -23, 0)
+  });
+  expect(grazing[2]).toBeCloseTo(92 - 20 * Math.log10(20), 4);
+  const clearance = 2 ** -12;
+  const resolved = computeTerrainNoise({
+    ...input,
+    barrierHeight: Float32Array.of(0, 1 + clearance, 0)
+  });
+  const excess = 2 * Math.hypot(10, clearance) - 20;
+  expect(resolved[2]).toBeCloseTo(
+    89 - 20 * Math.log10(20) - 10 * Math.log10(3 + (20000 / 340) * excess),
+    4
+  );
 });
 
 it('checks the raster ground mean, nodata policy, and valid silence', () => {

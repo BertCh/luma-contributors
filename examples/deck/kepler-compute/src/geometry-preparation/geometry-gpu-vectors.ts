@@ -34,6 +34,7 @@ import {
 import {convertGeoArrowVectorToInterleaved} from '@luma.gl/graph/arrow';
 import {makeKeplerPolygonPositionsLow} from './polygon-positions-low';
 import {nameKeplerCoordinateDimension} from './coordinate-dimension-names';
+import {getArrowSelectionRepresentative} from './geoarrow-selection-representative';
 import {isNativeGeoArrowEncoding, prepareNativeGeoArrowSource} from './geometry-native-geoarrow';
 import {
   allocateStorageBuffer,
@@ -1139,53 +1140,6 @@ function getJSONSelectionRepresentative(
   } catch {
     return null;
   }
-}
-
-/** Pinned loaders.gl 4.5.4 Arrow recipe: vertex-weighted XY means, with the first coordinate
- * of every polygon ring excluded unconditionally. Compute before render preparation closes rings.
- */
-function getArrowSelectionRepresentative(value: unknown): [number, number] | null {
-  if (!value || typeof value !== 'object' || !('type' in value) || !('coordinates' in value))
-    return null;
-  const geometry = value as {type: string; coordinates: unknown[]};
-  let vertices: unknown[];
-  switch (geometry.type) {
-    case 'Point':
-      vertices = [geometry.coordinates];
-      break;
-    case 'MultiPoint':
-    case 'LineString':
-      vertices = geometry.coordinates;
-      break;
-    case 'MultiLineString':
-      vertices = geometry.coordinates.flat();
-      break;
-    case 'Polygon':
-      vertices = geometry.coordinates.flatMap(ring => (Array.isArray(ring) ? ring.slice(1) : []));
-      break;
-    case 'MultiPolygon':
-      vertices = geometry.coordinates.flatMap(polygon =>
-        Array.isArray(polygon)
-          ? polygon.flatMap(ring => (Array.isArray(ring) ? ring.slice(1) : []))
-          : []
-      );
-      break;
-    default:
-      return null;
-  }
-  if (!vertices.length) return null;
-  let longitudeSum = 0;
-  let latitudeSum = 0;
-  for (const vertex of vertices) {
-    if (!Array.isArray(vertex) || !Number.isFinite(vertex[0]) || !Number.isFinite(vertex[1]))
-      return null;
-    longitudeSum += vertex[0];
-    latitudeSum += vertex[1];
-  }
-  const center: [number, number] = [longitudeSum / vertices.length, latitudeSum / vertices.length];
-  return center.every(value => Number.isFinite(value) && Number.isFinite(Math.fround(value)))
-    ? center
-    : null;
 }
 
 /** Pinned WKB GeoJsonLayer recipe averages all finite XY vertices, including ring closures. */

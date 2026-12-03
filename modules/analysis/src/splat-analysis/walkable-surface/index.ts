@@ -24,3 +24,18 @@ export {
   GPU_SPLAT_WALKABLE_SURFACE_PARAMETER_LENGTH
 } from './splat-walkable-surface-parameters';
 export type {GPUSplatWalkableSurfaceSettings} from './splat-walkable-surface-parameters';
+export {
+  GPUSplatClearanceCorridor,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_CLEARANCE_LEVEL_COUNT,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_MAXIMUM_COLLISION_PAIRS,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_MAXIMUM_WAYPOINTS,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_PARAMETER_LENGTH,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_ROW_STATUS,
+  getGPUSplatClearanceCorridorParameterValues
+} from './clearance-corridor/index';
+export type {
+  GPUSplatClearanceCorridorOutput,
+  GPUSplatClearanceCorridorProps,
+  GPUSplatClearanceCorridorSettings,
+  GPUSplatClearanceCorridorStatus
+} from './clearance-corridor/index';

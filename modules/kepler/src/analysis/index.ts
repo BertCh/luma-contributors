@@ -409,3 +409,10 @@ export type {
 } from './analysis-sensitivity';
 
 export {countCatalogCatchmentSeedCollisions} from './catalog-platform5-recipes';
+
+export {
+  MAXIMUM_CATALOG_SPLAT_ROWS,
+  runCatalogResidentSplatSelection,
+  SPLAT_SELECTION_BINDING
+} from './catalog-splat-selection/index';
+export type {CatalogResidentSplatScene, CatalogSplatSphere} from './catalog-splat-selection/index';

@@ -11,11 +11,12 @@ import {
   type GPUSpatialPanelErrorMaximumLikelihoodProps
 } from './gpu-spatial-panel-error-maximum-likelihood';
 import type {SpatialErrorMaximumLikelihoodOperationProps} from './gpu-spatial-error-maximum-likelihood-operation';
+import {validatePanelErrorClusterAxis} from './panel-error-clustered-covariance';
 
 /** Named values replace views; entityCount is the whole entity CSR row count. */
 export type SpatialPanelErrorMaximumLikelihoodOperationProps = Omit<
   SpatialErrorMaximumLikelihoodOperationProps,
-  'rowCount' | 'weights'
+  'rowCount' | 'weights' | 'output'
 > &
   Pick<GPUSpatialPanelErrorMaximumLikelihoodProps, 'periodCount' | 'effects'> & {
     entityCount: number;
@@ -32,6 +33,14 @@ export type SpatialPanelErrorMaximumLikelihoodOperationProps = Omit<
       };
     };
     diagnostics?: {tests: string; status: string};
+    output: SpatialErrorMaximumLikelihoodOperationProps['output'] & {
+      clusteredCovariance?: {
+        axis: 'entity' | 'time';
+        clusterIds?: string;
+        matrix: string;
+        validity: string;
+      };
+    };
   };
 
 /** Capture panel scalars and nested diagnostic port maps before either execution form. @internal */
@@ -63,7 +72,8 @@ export function snapshotPanelErrorOperationProps(
     'diagnostics',
     'output'
   ]);
-  const {entityCount, periodCount, effects, diagnostics} = props;
+  const {entityCount, periodCount, effects, diagnostics, output} = props;
+  const cluster = output.clusteredCovariance;
   const weights = snapshotRegressionWeights(props.weights);
   const captured = snapshotRegressionOperationProps({...props, weights});
   return Object.freeze({
@@ -72,6 +82,19 @@ export function snapshotPanelErrorOperationProps(
     entityCount,
     periodCount,
     effects,
+    output: Object.freeze({
+      ...captured.output,
+      ...(cluster
+        ? {
+            clusteredCovariance: captureConstructionFields(cluster, [
+              'axis',
+              'clusterIds',
+              'matrix',
+              'validity'
+            ])
+          }
+        : {})
+    }),
     diagnostics: diagnostics && captureConstructionFields(diagnostics, ['tests', 'status'])
   });
 }
@@ -81,6 +104,19 @@ export class GPUSpatialPanelErrorMaximumLikelihoodOperation extends GPUContribut
   constructor(props: SpatialPanelErrorMaximumLikelihoodOperationProps) {
     props = snapshotPanelErrorOperationProps(props);
     const id = props.id ?? 'spatial-panel-error-maximum-likelihood';
+    const cluster = props.output.clusteredCovariance;
+    if (cluster) {
+      validatePanelErrorClusterAxis(id, cluster.axis);
+      for (const name of ['matrix', 'validity', 'clusterIds'] as const) {
+        const value = cluster[name];
+        if (name === 'clusterIds' && value === undefined) continue;
+        validateRequirement(
+          id,
+          typeof value === 'string' && value.length > 0,
+          `output.clusteredCovariance.${name} must name a non-empty graph value`
+        );
+      }
+    }
     for (const name of ['count', 'requiredCount', 'complete'] as const) {
       const value = props.weights.status?.[name];
       if (value !== undefined)
@@ -105,6 +141,7 @@ export class GPUSpatialPanelErrorMaximumLikelihoodOperation extends GPUContribut
           : {}),
         predictors: props.predictors,
         response: props.response,
+        ...(cluster?.clusterIds !== undefined ? {clusterIds: cluster.clusterIds} : {}),
         ...(props.weights.status?.overflow !== undefined
           ? {overflow: props.weights.status.overflow}
           : {}),
@@ -122,6 +159,20 @@ export class GPUSpatialPanelErrorMaximumLikelihoodOperation extends GPUContribut
         },
         summary: {value: props.output.summary, format: 'float32', length: 22},
         code: {value: props.output.status.code, format: 'uint32', length: 1},
+        ...(cluster
+          ? {
+              covariance: {
+                value: cluster.matrix,
+                format: 'float32' as const,
+                length: props.predictorCount ** 2
+              },
+              covarianceValidity: {
+                value: cluster.validity,
+                format: 'uint32' as const,
+                length: 1
+              }
+            }
+          : {}),
         ...(props.output.status.converged !== undefined
           ? {
               converged: {
@@ -215,6 +266,19 @@ export class GPUSpatialPanelErrorMaximumLikelihoodOperation extends GPUContribut
               props.output.powerTraceStandardErrors !== undefined
                 ? getView<'float32'>('powerTraceStandardErrors')
                 : undefined,
+            ...(cluster
+              ? {
+                  clusteredCovariance: {
+                    axis: cluster.axis,
+                    clusterIds:
+                      cluster.clusterIds !== undefined
+                        ? getView('clusterIds', 'uint32')
+                        : undefined,
+                    matrix: getView<'float32'>('covariance'),
+                    validity: getView<'uint32'>('covarianceValidity')
+                  }
+                }
+              : {}),
             status: {
               code: getView<'uint32'>('code'),
               converged:

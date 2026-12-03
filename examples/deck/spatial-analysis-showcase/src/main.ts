@@ -68,6 +68,11 @@ const navLinks = [
   {name: 'home', label: 'Stories', href: '#/'},
   {name: 'reference', label: 'Reference', href: '#/reference'},
   {name: 'data', label: 'Data', href: '#/data'},
+  {
+    name: 'earth-simulator',
+    label: 'Earth Simulator',
+    href: `${import.meta.env.BASE_URL}earth-simulator/`
+  },
   {name: 'about', label: 'About', href: '#/about'}
 ] as const;
 const nav = h(

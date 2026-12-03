@@ -19,6 +19,8 @@ import {
 } from '../feature-conflation/feature-conflation-parameters';
 
 export const PREDICTION_RECONCILIATION_ID = 'GPUPredictionReconciliation';
+// Bounds conflation preparation, index sizes and feature outputs.
+export const MAXIMUM_FEATURES_PER_SIDE = 16384;
 
 export type GPUPredictionReconciliationParameters = {
   conflation?: GPUFeatureConflationParameters;

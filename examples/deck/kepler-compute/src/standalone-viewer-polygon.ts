@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {Vector} from 'apache-arrow';
+import {convertGeoArrowVectorCellToGeoJSON} from '@loaders.gl/core/geoarrow';
+import type {MultiPolygon} from '@loaders.gl/core/schema';
+import {getArrowSelectionRepresentative} from './geometry-preparation/geoarrow-selection-representative';
+import {readGroupedPolygonId} from './geometry-preparation/grouped-polygons/grouped-polygon-identity';
 import type {ViewerFilterSpec} from './standalone-viewer-config';
 
 /** Polygon filters (Kepler drawn features) evaluated on CPU positions. */
@@ -22,6 +27,33 @@ export function readGeoJsonGeometry(value: unknown): GeoJsonLike | null {
   if (!value || typeof value !== 'object') return null;
   const geoJson: GeoJsonLike = value;
   return geoJson.type === 'Feature' ? (geoJson.geometry ?? null) : geoJson;
+}
+
+export type ViewerGroupedPolygon = {
+  feature: {
+    type: 'Feature';
+    id: string;
+    geometry: MultiPolygon;
+    properties: {__row: number};
+  };
+  representative: [number, number] | null;
+};
+
+/** Decode the rendered feature and cache its resident-style, Float32 filter position. */
+export function readGroupedPolygonFeature(
+  geometryColumn: Vector,
+  idColumn: Vector,
+  row: number
+): ViewerGroupedPolygon | null {
+  const featureId = readGroupedPolygonId(idColumn, row);
+  if (featureId === null) return null;
+  const geometry = convertGeoArrowVectorCellToGeoJSON(geometryColumn, row, 'geoarrow.multipolygon');
+  if (geometry?.type !== 'MultiPolygon') return null;
+  const center = getArrowSelectionRepresentative(geometry);
+  return {
+    feature: {type: 'Feature', id: featureId, geometry, properties: {__row: row}},
+    representative: center ? [Math.fround(center[0]), Math.fround(center[1])] : null
+  };
 }
 
 function isInRing(longitude: number, latitude: number, ring: Ring): boolean {

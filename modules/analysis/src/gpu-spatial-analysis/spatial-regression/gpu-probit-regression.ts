@@ -23,7 +23,8 @@ import {
   validateCommandNodeBudget,
   validateSinglePackedView,
   validateGraphOutputsDisjointFromInputs,
-  validateGraphViewsBelongToGraph
+  validateGraphViewsBelongToGraph,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   ERFC_VALUE_WGSL,
@@ -57,9 +58,11 @@ import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-c
 
 import {
   getGPUProbitConvergenceThreshold,
-  PROBIT_STEP_VERDICT_WGSL,
-  resolveProbitConvergenceTolerance
+  MAXIMUM_PROBIT_CONVERGENCE_TOLERANCE,
+  MINIMUM_GPU_PROBIT_CONVERGENCE_THRESHOLD,
+  PROBIT_STEP_VERDICT_WGSL
 } from './probit-convergence';
+import {GPU_PROBIT_REGRESSION_PARAMETER_LENGTH} from './probit-regression-parameters';
 
 const OPERATION = 'GPUProbitRegression';
 /** Three statistic/probability pairs in the spatial diagnostic output. */
@@ -142,8 +145,14 @@ export type GPUProbitRegressionProps = {
    * Success requires min(tolerance, 1e-5). The kernel compares in float32:
    * the threshold is rounded to float32 and floored at 2^-126, and a request below about 1.2e-7
    * asks for more than a float32 step can show, so it usually ends at status 3.
+   * Use parameters to update the threshold between submissions.
    */
   tolerance?: number;
+  /**
+   * One packed float32 row from `getGPUProbitRegressionParameterValues`. Its threshold takes
+   * precedence over the scalar tolerance. Write it before each submission that changes tolerance.
+   */
+  parameters?: GraphDataView<'float32'>;
   /** One-step weighted linearized GMM for a latent spatial-lag probit, about rho = 0.
    * Complete rows induce W without renormalization; islands remain as zero spatial rows.
    * Instruments are [X, WX, W²X], including intercept lags when independent.
@@ -358,13 +367,15 @@ export type GPUProbitRegressionProps = {
  * The independent 2,000-row, 50-seed ring simulation gives mean rho 0.21738 (sample SD 0.06593)
  * at true rho 0.2 and mean 0.85474 (SD 0.08858) at rho 0.6. This variant has upward bias in
  * that experiment; a general bias towards zero or equivalence to McSpatial is not asserted.
- * Compile-time: all scalar props and port maps. Per-frame: contents of all input views.
+ * Compile-time: scalar props and port maps, including the presence of parameters. Per-frame:
+ * contents of all input views, including the effective tolerance in the optional parameters view.
  */
 export class GPUProbitRegression implements GPUCommandNodeProducer {
   readonly id: string;
   /** Number of command nodes `getCommandNodes` returns. */
   readonly estimatedCommandNodeCount: number;
   readonly props: GPUProbitRegressionProps;
+  private readonly convergenceThreshold: number;
   constructor(props: GPUProbitRegressionProps) {
     this.props = props = snapshotProbitRegressionProps(props);
     this.id = props.id ?? 'probit-regression';
@@ -411,7 +422,25 @@ export class GPUProbitRegression implements GPUCommandNodeProducer {
     validateCapacity(this.id, 'predictorCount', columns, 1, MAXIMUM_PREDICTOR_COUNT);
     const maximumIterations = props.maximumIterations ?? DEFAULT_MAXIMUM_ITERATIONS;
     validateCapacity(this.id, 'maximumIterations', maximumIterations, 1, MAXIMUM_ITERATION_COUNT);
-    resolveProbitConvergenceTolerance(this.id, props.tolerance);
+    this.convergenceThreshold = getGPUProbitConvergenceThreshold(this.id, props.tolerance);
+    if (props.parameters !== undefined) {
+      validateSinglePackedView(props.parameters, ['float32'], `${this.id} parameters`, this.id);
+      validateViewLength(
+        this.id,
+        'parameters',
+        props.parameters,
+        GPU_PROBIT_REGRESSION_PARAMETER_LENGTH
+      );
+      validateGraphOutputsDisjointFromInputs(
+        this.id,
+        [
+          ...Object.values(props.output),
+          ...Object.values(props.spatialDiagnostics?.output ?? {}),
+          ...Object.values(props.spatialLag?.output ?? {})
+        ],
+        {parameters: props.parameters}
+      );
+    }
     for (const [view, format, length] of [
       [props.predictors, 'float32', rows * columns],
       [props.response, 'float32', rows],
@@ -532,6 +561,9 @@ export class GPUProbitRegression implements GPUCommandNodeProducer {
       props.mask,
       ...Object.values(props.output)
     ]);
+    if (props.parameters) {
+      validateGraphViewsBelongToGraph(`${id} parameters`, graph, [props.parameters]);
+    }
     const binding = (
       name: string,
       view: GraphDataView,
@@ -727,7 +759,19 @@ ${
         declarations,
         body
       });
-    const tolerance = getWGSLFloatLiteral(getGPUProbitConvergenceThreshold(id, props.tolerance));
+    const tolerance = props.parameters
+      ? 'convergenceTolerance'
+      : getWGSLFloatLiteral(this.convergenceThreshold);
+    // Keep the certificate bounded even if a caller writes the buffer without the packer.
+    const readTolerance = props.parameters
+      ? `let parameterTolerance = parameters[parametersOffset];
+let minimumTolerance = ${getWGSLFloatLiteral(MINIMUM_GPU_PROBIT_CONVERGENCE_THRESHOLD)};
+var convergenceTolerance = minimumTolerance;
+if (isFiniteBits(parameterTolerance)) {
+ convergenceTolerance = clamp(parameterTolerance, minimumTolerance, ${getWGSLFloatLiteral(MAXIMUM_PROBIT_CONVERGENCE_TOLERANCE)});
+}
+`
+      : '';
 
     const nodes: GPUCommandNode<Parameters>[] = [
       // Complete-row count, successes, column sums and a nonbinary-response flag.
@@ -899,7 +943,11 @@ state[stateOffset + S_THRESHOLDS + 1u] = thresholdValue; state[stateOffset + S_T
         ),
         singleNode(
           `${prefix}-decide`,
-          [binding('state', state, 'read_write'), gate.binding],
+          [
+            binding('state', state, 'read_write'),
+            gate.binding,
+            ...(props.parameters ? [binding('parameters', props.parameters)] : [])
+          ],
           `${IS_FINITE_BITS_WGSL}\n${stateWGSL}\n${orderKeyWGSL}\n${PROBIT_STEP_VERDICT_WGSL}`,
           `if (stateAt(S_DONE) != 0.0) { return; }
 // Separation is certified by a direction that provably moves some row towards the right side and no row towards the wrong side: the candidate direction when the sign of every row's move was decided, or a single-column threshold (exact comparisons). Data that are not separated have no such direction. The certificate is kept once found, because the directions of a separated fit end as rounding (the score of the separated rows falls below the float32 noise of the score sums near a linear predictor of 6).
@@ -929,7 +977,7 @@ for (var attempt = 0u; attempt < ${LINE_SEARCH_STEP_COUNT}u; attempt++) {
  scale *= 0.5; }
 if (!accepted) { state[stateOffset + S_DONE] = 1.0; ${gate.disarmWGSL} return; }
 // Per coefficient, so that one large coefficient cannot certify an unrelated small one: the verdict is the minimum of getProbitStepVerdict over the coefficients (0 step too large, 1 step small but full direction large, 2 both small).
-var verdict = 2u;
+${readTolerance}var verdict = 2u;
 for (var column = 0u; column < P; column++) { let direction = stateAt(S_DIRECTION + column); let candidate = stateAt(S_ESTIMATE + column) + scale * direction; verdict = min(verdict, getProbitStepVerdict(scale, direction, candidate, ${tolerance})); state[stateOffset + S_ESTIMATE + column] = candidate; }
 state[stateOffset + S_CURRENT] = stateAt(S_LINE_SEARCH + chosen); state[stateOffset + S_ITERATIONS] = stateAt(S_ITERATIONS) + 1.0;
 if (verdict != 0u) {

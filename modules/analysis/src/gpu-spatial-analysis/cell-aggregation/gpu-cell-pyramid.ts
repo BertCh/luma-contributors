@@ -12,13 +12,14 @@ import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
   getGraphViewChunks,
   validateCapacity,
+  validateCommandNodeBudget,
   validateGraphOutputsDisjointFromInputs,
   validateGPUStorageBindingByteLength,
   validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createCellLevelKernelNode} from './cell-level-kernel';
-import {getCellKeyLayout} from './cell-keys';
+import {getCellKeyLayout, validateCellAggregationFamily} from './cell-keys';
 import {
   getCellTableFirstRow,
   getCellTableViews,
@@ -77,8 +78,8 @@ export type GPUCellPyramidProps = Omit<
   /** Prefix for generated node and transient IDs. Defaults to `'cell-pyramid'`. */
   id?: string;
   /**
-   * Resolution of each level, finest first and strictly decreasing. Level 0 aggregates the rows;
-   * level `i` rolls up level `i - 1`.
+   * Resolution of each table, finest first and strictly decreasing (S2 levels are 0–30).
+   * The first table aggregates the rows. Each subsequent table rolls up its predecessor.
    */
   resolutions: readonly number[];
   /** Caller-owned level tables and counts. */
@@ -108,14 +109,14 @@ const CONSTRUCTION_FIELDS = [
  * remain single packed outputs.
  *
  * Coarser levels that request sums or extremes need them on every finer level; missing
- * intermediate columns become graph transients. Every level is exact (see
- * {@link GPUCellRollup}). Each level's `overflow` describes only its own capacity;
+ * intermediate columns become graph transients. The exactness conditions of {@link GPUCellRollup}
+ * apply at every level. Each level's `overflow` describes its own capacity;
  * `candidateOverflow` propagates losses from finer levels, making its requirement a lower bound.
  * The input domain is at most MAXIMUM_CELL_PYRAMID_ROW_COUNT = 2147483648 rows.
  * Auto scratch stays packed while rowCount * 4 fits the smaller storage-binding/buffer byte limit,
  * or while rowCount <= an explicit scratchTileSize. Otherwise it uses exact tiled scratch.
  * Each tile is at most MAXIMUM_CELL_PYRAMID_TILE_ROW_COUNT = 1073741824 rows; construction
- * also enforces the aggregation command budget of 32768 nodes. Coarser level tables stay packed.
+ * enforces a total command budget of 32768 nodes. Coarser level tables stay packed.
  * Use limits and getExecutionPlan for the numeric constraints on the actual shape and device.
  */
 export class GPUCellPyramid implements GPUCommandNodeProducer {
@@ -130,6 +131,8 @@ export class GPUCellPyramid implements GPUCommandNodeProducer {
   }
   /** Construction-time numeric plan; lowering also validates the actual graph views. */
   readonly executionPlan: GPUCellPyramidExecutionPlan;
+  /** Conservative command bound for aggregation, every rollup, and optional count packing. */
+  readonly estimatedCommandNodeCount: number;
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
@@ -139,22 +142,27 @@ export class GPUCellPyramid implements GPUCommandNodeProducer {
 
   constructor(inputProps: GPUCellPyramidProps) {
     const fields = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const id = fields.id ?? 'cell-pyramid';
     const outputFields = captureConstructionFields(fields.output, ['levels', 'levelCounts']);
     const props = Object.freeze({
       ...fields,
       resolutions: Object.freeze([...fields.resolutions]),
       output: Object.freeze({
         ...outputFields,
-        levels: Object.freeze(outputFields.levels.map(snapshotCellTable))
+        levels: Object.freeze(
+          outputFields.levels.map((level, index) =>
+            snapshotCellTable(level, {id, path: `output.levels[${index}]`, access: 'write'})
+          )
+        )
       }),
       spatialContext: fields.spatialContext
         ? snapshotConstructionSpatialContext(fields.spatialContext)
         : undefined
     });
-    this.id = props.id ?? 'cell-pyramid';
+    this.id = id;
     this.props = props;
-    const id = this.id;
     const {resolutions, output} = props;
+    validateCellAggregationFamily(id, props.family);
     if (resolutions.length < 1) {
       throw new Error(`${id} needs at least one level`);
     }
@@ -162,7 +170,7 @@ export class GPUCellPyramid implements GPUCommandNodeProducer {
       throw new Error(`${id} output.levels must hold one table per resolution`);
     }
     for (const [levelIndex, resolution] of resolutions.entries()) {
-      getCellKeyLayout(props.family, resolution);
+      getCellKeyLayout(props.family, resolution, id, `resolutions[${levelIndex}]`);
       validateCellTable(id, `output.levels[${levelIndex}]`, output.levels[levelIndex]);
       validateRequirement(
         id,
@@ -224,6 +232,8 @@ export class GPUCellPyramid implements GPUCommandNodeProducer {
       },
       (chunks[0].buffer.graph as GPUCommandGraph).device.limits
     );
+    this.estimatedCommandNodeCount = this.executionPlan.commands.totalUpperBound;
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
   /**

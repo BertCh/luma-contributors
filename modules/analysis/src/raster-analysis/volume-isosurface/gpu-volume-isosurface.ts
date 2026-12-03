@@ -72,7 +72,8 @@ export type GPUVolumeIsosurfaceOutput = {
    * `count` is the triangle prefix fitting both capacities. `vertexCount` is the stored vertex
    * prefix. `requiredCount` and `requiredVertexCount` report unclamped totals. `overflow` is one
    * when either capacity drops rows. `complete` certifies all geometry over eligible cells for
-   * the current valid parameters, and is zero on overflow or invalid raw parameters.
+   * the current valid parameters. In MC33 mode it also requires resolved cell topology. It is
+   * zero on overflow, invalid raw parameters, or an uncertified topology in MC33 mode.
    */
   status: GPUVolumeIsosurfaceStatus;
 };
@@ -87,6 +88,8 @@ export type GPUVolumeIsosurfaceProps = {
   validity?: GraphDataView<'uint32'>;
   /** Initial isovalue. Defaults to zero. */
   isovalue?: number;
+  /** Compile-time interior topology mode. Defaults to 'face-decider'. */
+  topology?: 'face-decider' | 'mc33';
   /** Optional seven-word float32 view replacing origin, spacing and isovalue on each submission. */
   parameters?: GraphDataView<'float32'>;
   /** Local Cartesian coordinates, with the native metric. */
@@ -105,13 +108,19 @@ export type GPUVolumeIsosurfaceProps = {
  * used when its diagonals stay off cube faces. Other cycles use a private interior fan vertex
  * on the trilinear level, using a bracket from the contour average toward an opposite corner.
  * This avoids adding diagonals to shared faces. Edge normals interpolate finite differences.
- * Fan normals use the analytic trilinear gradient at the solved point. Interior trilinear
- * connectivity is not resolved. Equality and float32 position collapse can yield coincident
- * vertices or degenerate triangles. Grid or validity boundaries can leave open edges.
+ * Fan normals use the analytic trilinear gradient at the solved point. Set `topology: 'mc33'`
+ * to classify interior trilinear connectivity. The test uses operand-scaled rounding bounds
+ * and retries orthogonal slices if a projection is inconclusive. Connected cycles bound an annulus.
+ * A private bridge vertex keeps a strip diagonal off a shared face when necessary. If a mixed
+ * cube has an iso-equal corner, a face saddle tie, or an uncertified interior test, it uses
+ * the face-decider fill and clears `complete`. A homogeneous eligible cell with an iso-equal
+ * sample also clears `complete`. A complete mesh may still have float32 position collapse or
+ * geometric folds in the piecewise-linear approximation. Grid and validity boundaries can
+ * leave open edges.
  *
  * Per-frame: the contents of values, validity and parameters. The parameters view carries
  * grid.origin, grid.spacing and isovalue. Without it the construction settings are uploaded.
- * Compile-time: id, spatialContext, dimensions, presence of optional views, view identities and
+ * Compile-time: id, topology, spatialContext, dimensions, presence of optional views, view identities and
  * shapes (including capacity). Triangles are ordered by cell and then by the local contour walk.
  * If a triangle cannot address a stored vertex, the live triangle prefix ends at that triangle.
  * When either required count exceeds the geometry row cap or the device binding limit, extract
@@ -125,6 +134,7 @@ export class GPUVolumeIsosurface implements GPUCommandNodeProducer {
   private readonly dimensions: readonly [number, number, number];
   private readonly edgeSlotCount: number;
   private readonly cellCount: number;
+  private readonly resolveInterior: boolean;
   private readonly initialParameters: Float32Array;
   private readonly inputs: Pick<GPUVolumeIsosurfaceProps, 'values' | 'validity' | 'parameters'>;
   private readonly output: GPUVolumeIsosurfaceOutput;
@@ -138,6 +148,7 @@ export class GPUVolumeIsosurface implements GPUCommandNodeProducer {
       values,
       validity,
       isovalue = 0,
+      topology = 'face-decider',
       parameters,
       spatialContext,
       output
@@ -147,11 +158,18 @@ export class GPUVolumeIsosurface implements GPUCommandNodeProducer {
       'values',
       'validity',
       'isovalue',
+      'topology',
       'parameters',
       'spatialContext',
       'output'
     ]);
     this.id = id;
+    validateRequirement(
+      id,
+      topology === 'face-decider' || topology === 'mc33',
+      "topology must be 'face-decider' or 'mc33'"
+    );
+    this.resolveInterior = topology === 'mc33';
     this.spatialContext = resolveGPUSpatialContext(id, spatialContext, {
       coordinateSpaces: ['planar'],
       metrics: ['native']
@@ -291,6 +309,7 @@ export class GPUVolumeIsosurface implements GPUCommandNodeProducer {
       dimensions,
       edgeSlotCount,
       cellCount,
+      resolveInterior: this.resolveInterior,
       initialParameters,
       output,
       ...inputs

@@ -66,6 +66,8 @@ export const SPATIAL_ANALYSIS_OPERATOR_SUMMARIES: Readonly<Record<string, string
   GPUContiguityWeights:
     'Polygon contiguity weights (the PySAL `Queen` / `Rook` equivalent) written as a GPUSpatialWeights CSR whose rows are the polygon FEATURES.',
   GPUContinuousSpatialSample: 'Continuous random-shift probability sampling.',
+  GPUContinuousSurveyResponse:
+    'Ordered response-dependent substitution over the waves of GPUContinuousSpatialSample.',
   GPUConvexStraightSkeleton: 'Vector wavefront prototype for independent strictly convex polygons.',
   GPUCoverageDissolve:
     "Dissolves a polygon coverage by label: GeoPandas `dissolve(by=..., method='coverage')` and Shapely `coverage_union_all` per label.",
@@ -140,7 +142,7 @@ export const SPATIAL_ANALYSIS_OPERATOR_SUMMARIES: Readonly<Record<string, string
   GPUInverseDistanceWeighting:
     "Interpolates scattered samples onto a raster with inverse distance weighting, `w = 1 / d^p` (Shepard 1968), or with the optional `'modified-shepard'` taper `w = ((R - d)+ / (R d))^p` (Franke and Nielson 1980), where `R` is the search radius.",
   GPUIslandAttachment:
-    'Attach original empty CSR rows to their nearest finite planar representative (ties: lowest ID), retaining original weights and adding binary edges.',
+    'Attaches original empty CSR rows to the nearest usable representative by planar or great-circle distance, retaining original weights and adding binary edges.',
   GPUKernelDensity:
     'Planar kernel density estimate on a raster, with the bandwidth in ground units.',
   GPUKnoxTest:
@@ -412,7 +414,7 @@ export const SPATIAL_ANALYSIS_OPERATOR_SUMMARIES: Readonly<Record<string, string
   GPUVertexSnap:
     'Vertex-to-vertex snapping (`shapely.snap`, `shapely.ops.snap`, geo `snap`/Sedona `ST_Snap` subset): every vertex with a reference vertex strictly closer than `tolerance` moves onto the nearest such reference vertex, the lowest reference row winning ties; other vertices are kept bit-for-bit.',
   GPUVoronoiDiagram:
-    'Derives vector Voronoi edges from accepted Delaunay topology entirely on the GPU.',
+    'Derives clipped planar Voronoi edges and optional source-tagged Voronoi polygons from shared Delaunay topology.',
   GPUWardRegions: 'Spatially constrained Ward agglomeration with an explicit merge budget.',
   GPUZonalStatistics:
     'Choropleth aggregation: joins points to features and reduces optional per-point values and weights into per-feature statistics, all on the GPU.',

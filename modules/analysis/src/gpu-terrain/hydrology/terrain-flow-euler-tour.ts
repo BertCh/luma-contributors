@@ -5,12 +5,12 @@
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
 import {createContributorTransientView} from '../../raster-analysis/cost-distance/raster-grid-utils';
 import {
-  createRasterGatedLoopNodes,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  RASTER_GATE_INTERVAL,
-  type RasterIterationState
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  createGatedLoopNodes,
+  createIterationResetNode,
+  createIterationState,
+  ITERATION_GATE_INTERVAL,
+  type IterationState
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -42,7 +42,7 @@ export function getTerrainFlowTourRoundCount(cellCount: number): number {
   // A list of `edgeCount` edges needs ceil(log2(edgeCount)) doublings, plus one that confirms
   // that nothing changed. Groups of four rounds keep the result in the first buffer pair.
   const doublings = 32 - Math.clz32(edgeCount - 1);
-  return Math.ceil((doublings + 1) / RASTER_GATE_INTERVAL) * RASTER_GATE_INTERVAL;
+  return Math.ceil((doublings + 1) / ITERATION_GATE_INTERVAL) * ITERATION_GATE_INTERVAL;
 }
 
 /**
@@ -112,7 +112,7 @@ export type TerrainFlowEulerTour<Parameters> = {
   /** Per edge: number of edges to the terminal (`2 * cellCount` rows). */
   distance: GraphDataView<'uint32'>;
   /** Ranking-loop state: `[changed, enabled, rounds executed, converged]`. */
-  state: RasterIterationState<Parameters>;
+  state: IterationState<Parameters>;
   /**
    * Two scratch word arrays of `2 * cellCount` rows. They are free once the ranking loop has run,
    * so later passes may reuse them instead of allocating.
@@ -160,7 +160,7 @@ export function createTerrainFlowEulerTourNodes<Parameters>(
   const distance = create('distance');
   const scratchSuccessor = create('successor-scratch');
   const scratchDistance = create('distance-scratch');
-  const state = createRasterIterationState(
+  const state = createIterationState(
     graph,
     `${props.id}-tour`,
     props.operation,
@@ -196,18 +196,18 @@ export function createTerrainFlowEulerTourNodes<Parameters>(
   tourDist[tourDistOffset + 2u * index] = 1u;
   tourDist[tourDistOffset + exitEdge] = exitDistance;`
   });
-  const reset = createRasterIterationResetNode<Parameters>(graph, {
+  const reset = createIterationResetNode<Parameters>(graph, {
     id: `${props.id}-tour-reset`,
     operation: props.operation,
     state
   });
-  const rounds = createRasterGatedLoopNodes<Parameters>(graph, {
+  const rounds = createGatedLoopNodes<Parameters>(graph, {
     id: `${props.id}-tour-round`,
     gateId: `${props.id}-tour-gate`,
     operation: props.operation,
     state,
     maximumIterations: getTerrainFlowTourRoundCount(cellCount),
-    groupSize: RASTER_GATE_INTERVAL,
+    groupSize: ITERATION_GATE_INTERVAL,
     createRound: ({nodeId, iteration, slotBinding, markChangedWGSL, condition, extraResources}) => {
       // Even rounds read the primary pair and write the scratch pair; odd rounds the reverse. The
       // kernel text is the same, so both directions share one pipeline.

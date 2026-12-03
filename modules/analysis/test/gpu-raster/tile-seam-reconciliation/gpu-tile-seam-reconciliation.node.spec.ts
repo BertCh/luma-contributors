@@ -104,10 +104,12 @@ it('names invalid tile geometry, shape and solver budget', () => {
       'tiles cell count must be at most 2147483648'
     );
     invalid({...props, connectivity: 6 as 4}, 'connectivity must be 4 or 8');
+    invalid({...props, localRegionKey: 'class' as 'label'}, 'localRegionKey must be label-and-class or label');
     for (const maximumIterations of [0, 1.5, 1025]) {
       invalid({...props, maximumIterations}, 'maximumIterations must be an integer in [1, 1024]');
     }
     invalid({...props, tiles: []}, 'tiles.length must be an integer in [1, 256]');
+    invalid({...props, tiles: [42 as unknown as typeof first]}, 'tiles[0] must describe a raster tile core');
     invalid(
       {...props, tiles: new Array(257).fill(first)},
       'tiles.length must be an integer in [1, 256]'
@@ -368,7 +370,13 @@ it('snapshots nested ports and gates separated root proposals and commits', () =
       'parents[parentsOffset + firstRoot] != firstRoot'
     );
     expect(sources.get(`${ID}-iteration-0-propose`)).not.toContain('atomicMin(&parents');
-    expect(sources.get(`${ID}-iteration-0-commit`)).toContain('if (parent == index)');
+    expect(sources.get(`${ID}-iteration-0-snapshot`)).toContain(
+      'previousParents[previousParentsOffset + index] = parents[parentsOffset + index]'
+    );
+    const commit = sources.get(`${ID}-iteration-0-commit`);
+    expect(commit).toContain('if (parent == index)');
+    expect(commit).toContain('= previousParents[previousParentsOffset + parent]');
+    expect(commit).not.toContain('atomicLoad(&parents');
     expect(sources.get(`${ID}-minimum-tile-1`)).toContain('row * 4u + column');
   } finally {
     device.destroy();

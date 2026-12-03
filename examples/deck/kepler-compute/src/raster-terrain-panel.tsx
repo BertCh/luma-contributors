@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {useState} from 'react';
+import {useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import type {RasterTerrainOperation} from './analysis2-raster-terrain';
 import type {
   RasterTerrainHost,
@@ -47,9 +47,12 @@ export function RasterTerrainPanel({
   const [altitudeDegrees, setAltitudeDegrees] = useState(45);
   const [engine, setEngine] = useState<'gpu' | 'cpu'>('gpu');
   const [keepOnGpu, setKeepOnGpu] = useState(false);
-  const [isRunning, setIsRunning] = useState(false);
-  const [message, setMessage] = useState('');
-  const [result, setResult] = useState<TerrainActionResult | null>(null);
+  const [display, setDisplay] = useState<{
+    scope: symbol;
+    pending?: boolean;
+    message?: string;
+    result?: TerrainActionResult;
+  }>();
   const effectiveInput =
     inputKind === 'derived-grid' && isDerivedGridAvailable
       ? 'derived-grid'
@@ -57,8 +60,31 @@ export function RasterTerrainPanel({
         ? 'tiles'
         : 'derived-grid';
   const selectedRaster = rasterLayerId || rasterLayers[0]?.id || '';
+  const input = useMemo(
+    (): TerrainActionRequest['input'] =>
+      effectiveInput === 'tiles' ? {kind: 'tiles', rasterLayerId: selectedRaster} : {kind: 'derived-grid'},
+    [effectiveInput, selectedRaster]
+  );
+  const getInputRevision = () => terrain.getInputRevision(input);
+  const inputRevision = useSyncExternalStore(terrain.subscribe, getInputRevision, getInputRevision);
+  useSyncExternalStore(terrain.subscribe, terrain.getRequestRevision, terrain.getRequestRevision);
+  const scope = useMemo(
+    () => Symbol(),
+    [terrain, inputRevision, operation, zFactor, azimuthDegrees, altitudeDegrees, engine, keepOnGpu]
+  );
+  const committedScope = useRef<symbol | undefined>(scope);
+  const activeRequest = useRef<symbol | undefined>(undefined);
+  useLayoutEffect(() => {
+    committedScope.current = scope;
+    return () => { committedScope.current = undefined; };
+  }, [scope]);
+  const current = display?.scope === scope &&
+    (!display.result || terrain.isResultCurrent(display.result)) ? display : undefined;
+  const {result, message, pending: isRunning} = current ?? {};
   const canRun =
-    !isRunning && (effectiveInput === 'tiles' ? Boolean(selectedRaster) : isDerivedGridAvailable);
+    !isRunning && (effectiveInput === 'tiles'
+      ? rasterLayers.some(layer => layer.id === selectedRaster)
+      : isDerivedGridAvailable);
   return (
     <section aria-label="Terrain analysis" data-testid="raster-terrain-panel">
       <h2>Terrain analysis</h2>
@@ -175,14 +201,14 @@ export function RasterTerrainPanel({
         disabled={!canRun}
         data-testid="terrain-run"
         onClick={async () => {
-          setIsRunning(true);
-          setMessage('');
+          const run = Symbol();
+          activeRequest.current = run;
+          const isCurrent = () => activeRequest.current === run &&
+            committedScope.current === scope && getInputRevision() === inputRevision;
+          setDisplay({scope, pending: true});
           try {
             const request: TerrainActionRequest = {
-              input:
-                effectiveInput === 'tiles'
-                  ? {kind: 'tiles', rasterLayerId: selectedRaster}
-                  : {kind: 'derived-grid'},
+              input,
               operation,
               zFactor,
               azimuthDegrees,
@@ -196,21 +222,25 @@ export function RasterTerrainPanel({
                   : 'derived grid'
               }`
             };
-            const next = await terrain.runTerrainAction(request);
-            setResult(next);
-            setMessage(
-              `${next.engineNote ?? ''} ${
+            const next = await terrain.runTerrainAction(request, isCurrent);
+            if (!isCurrent() || !terrain.isResultCurrent(next)) return;
+            setDisplay({
+              scope,
+              result: next,
+              message: `${next.engineNote ?? ''} ${
                 next.published
                   ? next.publication === 'resident'
                     ? `Published ${next.rowCount} cells GPU-resident (${next.publicationReadbackBytes ?? 0} bytes read back).`
                     : `Published ${next.rowCount} cells as a native dataset.`
                   : (next.reason ?? 'Nothing was published.')
               }`.trim()
-            );
+            });
           } catch (error) {
-            setMessage(error instanceof Error ? error.message : 'Terrain analysis failed.');
+            if (isCurrent())
+              setDisplay({scope, message: error instanceof Error ? error.message : 'Terrain analysis failed.'});
           } finally {
-            setIsRunning(false);
+            if (activeRequest.current === run)
+              setDisplay(previous => previous?.scope === scope && previous.pending ? undefined : previous);
           }
         }}
       >
@@ -221,12 +251,18 @@ export function RasterTerrainPanel({
         disabled={!result?.exportAvailable}
         data-testid="terrain-export"
         onClick={() => {
+          if (!result?.exportAvailable || !terrain.isResultCurrent(result)) return;
+          const isCurrent = () => committedScope.current === scope && terrain.isResultCurrent(result);
           terrain
-            .exportTerrainGeoTIFF()
-            .then(({data, filename}) => downloadBytes(data, filename))
-            .catch(error =>
-              setMessage(error instanceof Error ? error.message : 'Terrain export failed.')
-            );
+            .exportTerrainGeoTIFF(result)
+            .then(({data, filename}) => {
+              if (isCurrent()) downloadBytes(data, filename);
+            })
+            .catch(error => {
+              if (isCurrent()) setDisplay({
+                scope, result, message: error instanceof Error ? error.message : 'Terrain export failed.'
+              });
+            });
         }}
       >
         Export GeoTIFF

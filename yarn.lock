@@ -11856,6 +11856,7 @@ __metadata:
     "@loaders.gl/core": "npm:5.0.3"
     "@loaders.gl/mvt": "npm:4.5.4"
     "@loaders.gl/scene": "npm:5.0.3"
+    "@loaders.gl/tables": "npm:5.0.3"
     "@luma-contributors/analysis": "workspace:*"
     "@luma-contributors/kepler": "workspace:*"
     "@luma-contributors/lenses": "workspace:*"

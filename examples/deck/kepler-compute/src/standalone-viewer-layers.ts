@@ -233,6 +233,11 @@ function parseFeatures(
 ): any[] {
   const features: any[] = [];
   for (const row of rows) {
+    const grouped = dataset.readGroupedPolygon(fieldName, row);
+    if (grouped) {
+      features.push(grouped.feature);
+      continue;
+    }
     const parsed = context.parseJson(dataset.datasetId, fieldName, row);
     if (!parsed || typeof parsed !== 'object') continue;
     const geoJson: GeoJsonLike = parsed;
@@ -851,9 +856,10 @@ function getFilterPoints(
     case 'geojson':
     case 'trip': {
       const field = spec.columns['geojson'];
-      const geometry = field
-        ? readGeoJsonGeometry(context.parseJson(dataset.datasetId, field, row))
-        : null;
+      if (!field) return [];
+      const grouped = dataset.readGroupedPolygon(field, row);
+      if (grouped) return grouped.representative ? [grouped.representative] : [];
+      const geometry = readGeoJsonGeometry(context.parseJson(dataset.datasetId, field, row));
       return geometry?.type ? [getGeometryCenter(geometry)] : [];
     }
     default:

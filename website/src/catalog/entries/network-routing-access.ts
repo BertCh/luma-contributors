@@ -1630,6 +1630,134 @@ graph.add(new GPURobustFacilityChoice({
     maturity: 'stable'
   },
   {
+    id: 'facility-scenario-evaluation',
+    symbol: 'GPUFacilityScenarioEvaluation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Facility scenario evaluation',
+    summary:
+      'Scores fixed facility plans across demand or cost scenarios and returns the winning candidate IDs.',
+    explanation:
+      'Compare up to 2,047 fixed, uncapacitated plans across 256 equally probable scenarios. Demand mode allows 32 facilities, up to 8 selected per plan, 256 demand locations, and 1,048,576 plan × scenario × demand terms. The evaluator ranks expected cost, minimax regret and upper-tail CVaR when the input and feasible set support ranking.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['urban', 'transport'],
+    params: [
+      {
+        name: 'decisionCount',
+        type: 'number',
+        required: true,
+        description: 'Number of supplied plans, from 1 to 2,047.'
+      },
+      {
+        name: 'scenarioCount',
+        type: 'number',
+        required: true,
+        description: 'Number of equally probable scenarios, from 1 to 256.'
+      },
+      {
+        name: 'candidateIds',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'One opaque ID per plan. Earlier input rows win ties.'
+      },
+      {
+        name: 'scenario',
+        type: 'GPUFacilityScenarioCostSource | GPUFacilityScenarioDemandSource',
+        required: true,
+        description: 'Demand and finite travel use zero or positive normal float32 up to 2^59.'
+      },
+      {
+        name: 'candidatesComplete',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: 'Optional one-word upstream certificate. Only a value of one certifies.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'One packed confidence level alpha in [0, 1).'
+      },
+      {
+        name: 'output',
+        type: 'GPUFacilityScenarioEvaluationOutput',
+        required: true,
+        description: 'Caller-owned views for costs, rankings, IDs and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'costs',
+        type: "GraphDataView<'float32'>",
+        description: 'Decision-major matrix. Finite costs have magnitude at most 2^118.'
+      },
+      {
+        name: 'scenarioMinimum',
+        type: "GraphDataView<'float32'>",
+        description: 'Minimum eligible cost per scenario.'
+      },
+      {
+        name: 'regrets',
+        type: "GraphDataView<'float32'>",
+        description: 'Decision-major difference from the scenario minimum.'
+      },
+      {
+        name: 'maximumRegret',
+        type: "GraphDataView<'float32'>",
+        description: 'Maximum regret per decision.'
+      },
+      {
+        name: 'conditionalValueAtRisk',
+        type: "GraphDataView<'float32'>",
+        description: 'Mean cost in the upper tail at alpha, per decision.'
+      },
+      {
+        name: 'expectedCost',
+        type: "GraphDataView<'float32'>",
+        description: 'Mean cost across scenarios per decision.'
+      },
+      {
+        name: 'selectedDecisions / selectedDecisionIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Winner rows and IDs in minimax regret, CVaR, expected cost order.'
+      },
+      {
+        name: 'status',
+        type: 'GPUFacilityScenarioEvaluationStatus',
+        description: 'One-word complete, invalidCount and inputIncomplete views.'
+      }
+    ],
+    example: `import {
+  getGPURobustFacilityChoiceParameterValues,
+  GPUFacilityScenarioEvaluation
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+// Demand and finite travel accept zero or positive normal float32 up to 2 ** 59.
+// In supplied-cost mode, allowInfeasibleCosts: true preserves +Infinity exclusions.
+alphaBuffer.write(getGPURobustFacilityChoiceParameterValues(0.625));
+graph.add(new GPUFacilityScenarioEvaluation({
+  decisionCount: 3, scenarioCount: 4, candidateIds,
+  parameters: alphaBuffer.importToGraph(graph),
+  scenario: {
+    kind: 'demand', facilityCount: 3, selectCount: 2, demandCount: 4,
+    selectedFacilities, travelCosts, demand
+  },
+  output: {
+    costs, scenarioMinimum, regrets, maximumRegret, conditionalValueAtRisk, expectedCost,
+    selectedDecisions, selectedDecisionIds,
+    status: {complete, invalidCount, inputIncomplete}
+  }
+}));`,
+    preview: {
+      kind: 'histogram',
+      caption: 'Four synthetic demand scenarios per plan. Stars mark the winning candidate IDs.',
+      seed: 4311
+    },
+    related: ['robust-facility-choice', 'bounded-facility-allocation', 'facility-scenario'],
+    reference: 'api/gpu-spatial-analysis/operators-statistics',
+    maturity: 'experimental'
+  },
+  {
     id: 'capacity-constrained-allocation',
     symbol: 'GPUCapacityConstrainedAllocation',
     kind: 'class',
@@ -2817,6 +2945,119 @@ graph.add(new GPUNetworkPointRouting({
     maturity: 'stable'
   },
   {
+    id: 'network-delta-stepping-routing',
+    symbol: 'GPUNetworkDeltaSteppingRouting',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Batched delta-stepping routing',
+    summary: 'Finds one-to-all least-cost paths independently for each source in a directed network.',
+    explanation:
+      'Light edges drain the lowest pending bucket before heavy edges are relaxed. Read the per-source status before using costs or paths.',
+    interpretation: {
+      summary: 'An incomplete row can retain tentative costs and its available tight paths.',
+      cautions: [
+        {
+          text: 'The CSR supports at most 1,073,741,823 nodes and 1,431,655,765 slots. Packed outputs allow 1,073,741,823 source-by-node rows and 2,147,483,647 source-by-slot rows. Device limits apply.'
+        },
+        {
+          text: 'A nonempty batch needs five storage bindings per stage, or seven with all status fields. Road-network throughput remains unmeasured.'
+        },
+        {
+          text: 'Negative or nonfinite weights are skipped. Tight paths prefer fewest hops, then the smallest parent and CSR slot. Predecessor 0xffffffff marks the source or a missing tight path.'
+        },
+        {
+          text: 'Routing codes are 0 for complete, 1 for invalid input or arithmetic overflow, 2 for iteration exhaustion, and 3 for bucket overflow.'
+        }
+      ]
+    },
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['route'],
+    domains: ['transport'],
+    params: [
+      {
+        name: 'topology',
+        type: "GPUNetworkDeltaSteppingRoutingProps['topology']",
+        required: true,
+        description: 'Explicitly sized directed CSR with edge weights.'
+      },
+      {
+        name: 'sources',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Up to 65,536 independent source rows, including duplicates.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed positive normal float32 delta in the edge cost unit.'
+      },
+      {
+        name: 'bucketCount',
+        type: 'number',
+        required: true,
+        description: 'Supports bucket indices from zero to bucketCount − 1. Accepts 1–16,777,216.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '64',
+        description: 'Separate budgets for distance phases and tight-path waves. Accepts 0–1,024.'
+      },
+      {
+        name: 'output',
+        type: 'GPUNetworkDeltaSteppingRoutingOutput',
+        required: true,
+        description: 'Source-major costs and predecessors, routing codes and scalar diagnostics.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'costs',
+        type: "GraphDataView<'float32'>",
+        description: 'Least-cost or tentative label per source and node. Infinity marks no label.'
+      },
+      {
+        name: 'predecessorEdges',
+        type: "GraphDataView<'uint32'>",
+        description: 'Predecessor as an original CSR slot per source and node.'
+      },
+      {
+        name: 'routingStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Per-source completion, invalidity or overflow, or iteration exhaustion.'
+      },
+      {
+        name: 'status',
+        type: 'GPUNetworkDeltaSteppingRoutingStatus',
+        description: 'Batch completion, exhaustion, overflow and optional convergence diagnostics.'
+      }
+    ],
+    example: `import {
+  GPUNetworkDeltaSteppingRouting,
+  getGPUNetworkDeltaSteppingRoutingParameterValues
+} from '@luma-contributors/analysis/gpu-network';
+
+// delta is a one-row float32 GPUParameterBuffer.
+delta.write(getGPUNetworkDeltaSteppingRoutingParameterValues(2));
+graph.add(new GPUNetworkDeltaSteppingRouting({
+  topology,
+  sources,
+  parameters: delta.importToGraph(graph),
+  bucketCount: 16,
+  maximumIterations: 64,
+  output
+}));`,
+    preview: {
+      kind: 'network',
+      caption: 'Compare costs from two sources and probe a node to trace its path.',
+      seed: 4321
+    },
+    related: ['network-point-routing', 'network-reachability', 'network-traversal-adapter'],
+    reference: 'api/gpu-network/network-movement-coverage',
+    maturity: 'experimental'
+  },
+  {
     id: 'network-time-routing',
     symbol: 'GPUNetworkTimeRouting',
     kind: 'class',
@@ -3443,6 +3684,315 @@ graph.add(new GPUStreetStatistics({
     maturity: 'experimental'
   },
   {
+    id: 'street-simplification',
+    symbol: 'GPUStreetSimplification',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Street simplification',
+    summary: 'Contracts eligible degree-two street chains and retains source-edge order, directions and terminal bearings.',
+    explanation:
+      'Supply physical links with planar XY and mark routing endpoints to preserve. Edge and chain capacities are at most 2^20, nodes at most 2^22, and each of two doubling stages uses at most ceil(log2(max(1, edge count))) rounds, subject to device bindings. Nonzero coordinate magnitudes span 2^-103 through 2^120, and costs are zero, normal positive float32 through 2^95, or infinity for one closed direction.',
+    interpretation: {
+      summary: 'Each output chain retains ordered provenance. Its directional costs are float32 tree sums.',
+      cautions: [
+        {text: 'Route on the original ordered graph and costs when per-edge rounding or ties matter. routingSource retains the original physical edge views and node count.'},
+        {text: 'Read only the published prefixes. Check complete before treating the chains as the full input network.'}
+      ]
+    },
+    dataTypes: {input: ['network', 'points', 'table'], output: ['network', 'table']},
+    useCases: ['transform', 'summarize'],
+    domains: ['transport', 'urban'],
+    params: [
+      {
+        name: 'edgeNodes',
+        type: 'GraphDataView<"uint32x2">',
+        required: true,
+        description: 'Original endpoint rows, one pair per physical link.'
+      },
+      {
+        name: 'edgeIds',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Application IDs by edge row. 0xffffffff is reserved.'
+      },
+      {
+        name: 'weights',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Forward and reverse costs. Positive infinity closes one direction.'
+      },
+      {
+        name: 'nodePositions',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Original node positions in a planar native XY frame.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Planar coordinate space and native metric.'
+      },
+      {
+        name: 'preservedNodes',
+        type: 'GraphDataView<"uint32">',
+        description: 'Nonzero by node row to keep the original node.'
+      },
+      {
+        name: 'output',
+        type: 'GPUStreetSimplificationOutput',
+        required: true,
+        description: 'Canonical chain IDs, chain columns, ordered provenance and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'chainNodes',
+        type: 'GraphDataView<"uint32x2">',
+        description: 'Original endpoints per published chain.'
+      },
+      {
+        name: 'chainCosts',
+        type: 'GraphDataView<"float32x2">',
+        description: 'Directional float32 tree sums in endpoint order.'
+      },
+      {
+        name: 'endpointBearings',
+        type: 'GraphDataView<"float32x4">',
+        description: 'Outward terminal XY displacements at both endpoints.'
+      },
+      {
+        name: 'chainOffsets',
+        type: 'GraphDataView<"uint32">',
+        description: 'Provenance offsets ending at chainOffsets[status.count].'
+      },
+      {
+        name: 'sourceEdgeIds',
+        type: 'GraphDataView<"uint32">',
+        description: 'Application edge IDs in chain traversal order.'
+      },
+      {
+        name: 'sourceEdgeRows',
+        type: 'GraphDataView<"uint32">',
+        description: 'Original physical edge rows in chain traversal order.'
+      },
+      {
+        name: 'sourceEdgeDirections',
+        type: 'GraphDataView<"uint32">',
+        description: 'Zero follows the source endpoint order and one reverses it.'
+      },
+      {
+        name: 'status',
+        type: "GPUStreetSimplificationOutput['status']",
+        description: 'Scalar count, requiredCount, overflow, invalidCount and complete.'
+      }
+    ],
+    example: `import {GPUStreetSimplification} from '@luma-contributors/analysis/gpu-network';
+
+const simplification = new GPUStreetSimplification({
+  edgeNodes, edgeIds, weights, nodePositions, preservedNodes,
+  output: {
+    ids, chainNodes, chainCosts, endpointBearings, chainOffsets,
+    sourceEdgeIds, sourceEdgeRows, sourceEdgeDirections,
+    status: {count, requiredCount, overflow, invalidCount, complete}
+  }
+});
+graph.add(simplification);
+const routingSource = simplification.routingSource;
+`,
+    preview: {
+      kind: 'network',
+      caption: 'Original streets and the chords of contracted chains at a synthetic junction.',
+      seed: 4336
+    },
+    related: ['street-turn-angles', 'street-statistics', 'network-line-graph'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
+  },
+  {
+    id: 'street-turn-angles',
+    symbol: 'GPUStreetTurnAngles',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Street turn angles',
+    summary: 'Measures requested directed street turns and summarizes absolute angles by group.',
+    explanation:
+      'Measure each requested angle in planar radians from the terminal segments rather than the endpoint chords. Pairs and groups are capped at 2^22 each and chain capacity at 2^20, subject to device bindings. Unusable pairs, including near reversals outside the exact orientation exponent span, produce NaN.',
+    interpretation: {
+      summary: 'Positive angles turn counterclockwise in XY. Exact U-turns give +π, and group means use absolute angles.',
+      cautions: [
+        {text: 'The partition must span every requested pair. Valid pairs inside a partial chain prefix may contribute while inputIncomplete is set.'}
+      ]
+    },
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['measure', 'summarize'],
+    domains: ['transport', 'urban'],
+    params: [
+      {
+        name: 'streets',
+        type: "Pick<GPUStreetSimplificationOutput, 'chainNodes' | 'chainCosts' | 'endpointBearings' | 'status'>",
+        required: true,
+        description: 'Chain nodes, costs, terminal displacements and all five status words.'
+      },
+      {
+        name: 'turnPairs',
+        type: 'GraphDataView<"uint32x2">',
+        required: true,
+        description: 'Incoming and outgoing oriented chain rows.'
+      },
+      {
+        name: 'turnOffsets',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'CSR partition from zero through the pair count, with at least one group.'
+      },
+      {
+        name: 'output',
+        type: 'GPUStreetTurnAnglesOutput',
+        required: true,
+        description: 'Signed angles, group summaries and scalar status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'signedAngles',
+        type: 'GraphDataView<"float32">',
+        description: 'Signed radians per pair or NaN for a rejected pair.'
+      },
+      {
+        name: 'validCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'Usable pair count per group.'
+      },
+      {
+        name: 'sum',
+        type: 'GraphDataView<"float32">',
+        description: 'Sum of absolute radians per group.'
+      },
+      {
+        name: 'mean',
+        type: 'GraphDataView<"float32">',
+        description: 'Mean absolute radians or NaN when the group has no usable pair.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a group with at least one usable pair.'
+      },
+      {
+        name: 'status.invalidCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'Rejected pairs in a well-formed partition.'
+      },
+      {
+        name: 'status.inputIncomplete',
+        type: 'GraphDataView<"uint32">',
+        description: 'One if chain input is incomplete.'
+      },
+      {
+        name: 'status.complete',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for complete chain input, a valid partition and all pairs usable.'
+      }
+    ],
+    example: `import {GPUStreetTurnAngles} from '@luma-contributors/analysis/gpu-network';
+
+graph.add(new GPUStreetTurnAngles({
+  streets: simplificationOutput,
+  turnPairs,
+  turnOffsets,
+  output: {
+    signedAngles, validCount, sum, mean, validity,
+    status: {complete, invalidCount, inputIncomplete}
+  }
+}));`,
+    preview: {
+      kind: 'histogram',
+      caption: 'Signed turns from terminal bearings at a synthetic junction.',
+      seed: 4337
+    },
+    related: ['street-simplification', 'street-statistics', 'network-line-graph'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
+  },
+  {
+    id: 'street-parcel-extraction',
+    symbol: 'GPUStreetParcelExtraction',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Street parcel extraction',
+    summary: 'Extracts bounded blocks as polygons with directed boundary edges from a noded street network.',
+    explanation:
+      'The network must remain planar and noded after replacing piece endpoints with snapped nodes. The reference route caps stored edge rows and positions at 4,096 each, node rows at 8,192 and the serial peel at 8,192 directed slots. Coordinates must be finite, with nonzero magnitudes from 2⁻⁴⁰ to float32(10¹²), inclusive, for exact vertex matching.',
+    dataTypes: {input: ['network'], output: ['polygons', 'table']},
+    useCases: ['transform'],
+    domains: ['urban', 'cartography'],
+    params: [
+      {
+        name: 'network',
+        type: "GPUStreetParcelExtractionProps['network']",
+        required: true,
+        description: 'Noded street geometry, endpoints, live counts and loss flags.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Native or local planar context. Use the tracer’s frame.'
+      },
+      {
+        name: 'output',
+        type: 'GPUStreetParcelExtractionOutput',
+        required: true,
+        description: 'Separate polygon, boundary provenance and scalar status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'geometry',
+        type: "GPUStreetParcelExtractionOutput['geometry']",
+        description: 'Counterclockwise shells with clockwise holes, published as whole parcels.'
+      },
+      {
+        name: 'sourceFeatureRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Noded street edge row for the first segment of each shell.'
+      },
+      {
+        name: 'boundaryHalfEdges',
+        type: "GraphDataView<'uint32'>",
+        description: 'One word per live vertex, twice the edge row plus one for reverse.'
+      },
+      {
+        name: 'status',
+        type: 'GPUStreetParcelExtractionStatus',
+        description: 'Whole-parcel counts, overflow, source loss and completeness.'
+      }
+    ],
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUTensorFieldStreetTracing,
+  GPUStreetParcelExtraction,
+  type GPUStreetParcelExtractionOutput
+} from '@luma-contributors/analysis/gpu-network';
+
+declare const graph: GPUCommandGraph;
+declare const tracer: GPUTensorFieldStreetTracing;
+declare const parcels: GPUStreetParcelExtractionOutput;
+
+graph.add(tracer);
+graph.add(new GPUStreetParcelExtraction({
+  network: tracer.props.output.network,
+  spatialContext: tracer.spatialContext,
+  output: parcels
+}));`,
+    preview: {
+      kind: 'polygons',
+      caption: 'Probe a boundary for its source street edge, or reduce the output slots.'
+    },
+    related: ['tensor-street-tracing', 'network-noding', 'street-statistics'],
+    reference: 'api/gpu-network/network-movement-coverage',
+    maturity: 'experimental'
+  },
+  {
     id: 'network-analytics-columns',
     symbol: 'GPUNetworkAnalyticsColumns',
     kind: 'class',
@@ -3895,6 +4445,202 @@ graph.add(new GPUGraphSignalFilter({
       caption: 'Band-pass response to a unit pulse on two grids joined by one edge.'
     },
     related: ['network-neighborhood', 'network-coarsening'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
+  },
+  {
+    id: 'graph-fourier',
+    symbol: 'GPUGraphFourier',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Explicit graph Fourier coefficients',
+    summary:
+      'Projects a vertex signal onto supplied orthonormal Laplacian modes of a weighted undirected graph.',
+    explanation:
+      'Each signed coefficient is a float32 inner product with one supplied mode in its original order. The caller supplies the eigenvectors of the symmetric normalized Laplacian in signal vertex order. The GPU checks individual squared norms and publishes validity and completeness.',
+    interpretation: {
+      summary:
+        'Select a vertex to edit its signal. Rotate the two eigenvalue-1 modes of the cycle to see their coefficients change while their combined energy stays fixed for the same signal.',
+      cautions: [
+        {
+          text: 'The caller guarantees graph provenance and mutual orthogonality. Each squared norm must be within 1e-4 of one in float32.'
+        },
+        {
+          text: 'Use 1–16,384 vertices, 1–vertexCount modes and at most 4,194,304 packed basis elements. Signal magnitude is limited to 2^60.'
+        },
+        {
+          text: 'Device buffer and binding limits apply. Requires 256 lanes along X and per workgroup, 3 KiB of workgroup storage and six storage bindings per shader stage, or seven with a certificate.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['transform', 'find-patterns'],
+    domains: ['spatial-statistics', 'data-engineering'],
+    params: [
+      {
+        name: 'signal',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed real values in vertex order.'
+      },
+      {
+        name: 'basis',
+        type: 'GPUGraphFourierBasis',
+        required: true,
+        description: 'Packed mode vectors and optional upstream status with a complete view.'
+      },
+      {
+        name: 'output',
+        type: 'GPUGraphFourierOutput',
+        required: true,
+        description: 'Caller-owned coefficient, squared-norm, validity and status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'coefficients',
+        type: "GraphDataView<'float32'>",
+        description: 'One signed coefficient per supplied mode. NaN when unusable.'
+      },
+      {
+        name: 'basisNormSquared',
+        type: "GraphDataView<'float32'>",
+        description: 'Squared norm for each mode passing the norm check. NaN otherwise.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a usable coefficient and zero otherwise.'
+      },
+      {
+        name: 'status',
+        type: 'GPUGraphFourierStatus',
+        description: 'One uint32 each for complete, invalidCount and inputIncomplete.'
+      }
+    ],
+    example: `import {GPUGraphFourier} from '@luma-contributors/analysis/gpu-network';
+
+graph.add(new GPUGraphFourier({
+  signal,
+  basis: {vectors},
+  output: {coefficients, basisNormSquared, validity, status}
+}));`,
+    preview: {
+      kind: 'network',
+      caption: 'Signed coefficients from a four-vertex cycle with a repeated eigenvalue.'
+    },
+    related: ['graph-signal-filter', 'graph-coarsening'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
+  },
+  {
+    id: 'graph-neural-operator',
+    symbol: 'GPUGraphNeuralOperator',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Graph neural operator',
+    summary: 'Applies one caller-weighted message-passing layer on an irregular directed graph.',
+    explanation:
+      'Aggregate a weighted mean over retained neighbors, then apply a linear message map and an affine update with optional ReLU. Retained vertices with no retained neighbors use their self features and the bias. The preview uses illustrative weights.',
+    interpretation: {
+      summary:
+        'Updated features follow the original vertex order. Use the validity view to identify usable rows and the completion word to admit the inference.',
+      cautions: [
+        {text: 'Receivers use sorted unique source indices and edge weights from 2^-40 to 2^40.'},
+        {text: 'Supports 1–1,048,576 vertices, up to 8,388,608 slots and 256 slots per row.'},
+        {text: 'Device limits and the 32,768-command budget can reduce the supported shape.'},
+        {text: 'Retained features, model matrices and bias must be finite with magnitude at most 2^32.'},
+        {text: 'Invalid CSR, an incomplete topology certificate or rejected operands suppress inference.'},
+        {text: 'Float32 operations can round or underflow. Training and checkpoint evaluation remain open.'}
+      ]
+    },
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['model', 'transform'],
+    domains: ['spatial-statistics', 'data-engineering'],
+    params: [
+      {
+        name: 'topology',
+        type: 'GPUGraphNeuralOperatorTopology',
+        required: true,
+        description: 'Receiver-major weighted CSR with optional completeness word.'
+      },
+      {
+        name: 'inputChannelCount',
+        type: 'number',
+        required: true,
+        description: 'Features per input vertex, from 1 to 64.'
+      },
+      {
+        name: 'messageChannelCount',
+        type: 'number',
+        required: true,
+        description: 'Channels per message, from 1 to 64.'
+      },
+      {
+        name: 'outputChannelCount',
+        type: 'number',
+        required: true,
+        description: 'Features per output vertex, from 1 to 64.'
+      },
+      {
+        name: 'input',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed vertex-major input features.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Nonzero retains a vertex as both a source and receiver.'
+      },
+      {
+        name: 'weights',
+        type: 'GPUGraphNeuralOperatorWeights',
+        required: true,
+        description: 'Caller-owned message and update matrices and update bias.'
+      },
+      {
+        name: 'activation',
+        type: 'GPUGraphNeuralOperatorActivation',
+        default: "'identity'",
+        description: 'Identity or ReLU after the affine update.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        description: 'Caller-owned vertex-major predictions. NaN marks suppressed rows.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One per usable vertex and zero per masked or suppressed vertex.'
+      },
+      {
+        name: 'status',
+        type: 'GPUGraphNeuralOperatorStatus',
+        description: 'One uint32 view each for complete and inputIncomplete.'
+      }
+    ],
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUGraphNeuralOperator, type GPUGraphNeuralOperatorProps}
+  from '@luma-contributors/analysis/gpu-network';
+
+declare const graph: GPUCommandGraph;
+declare const ports: Pick<GPUGraphNeuralOperatorProps, 'topology' | 'input' | 'weights' | 'output'>;
+
+graph.add(new GPUGraphNeuralOperator({
+  ...ports,
+  inputChannelCount: 1,
+  messageChannelCount: 1,
+  outputChannelCount: 1
+}));`,
+    preview: {
+      kind: 'network',
+      caption: 'Vertex predictions on a directed weighted graph with illustrative weights.'
+    },
+    related: ['graph-signal-filter', 'fourier-neural-operator'],
     reference: 'api/gpu-network/operators',
     maturity: 'experimental'
   },

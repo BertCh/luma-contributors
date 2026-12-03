@@ -99,5 +99,37 @@ export const SPLAT_COMPOSITE_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'dispatch',
     limit: 10000,
     rejects: /^Error: gpu-splat-training-step maximumIterations must be an integer in \[1, 10000\]$/
+  },
+  {
+    exportName: 'GPUSplatTrainingProjection',
+    name: 'splat count one above 256',
+    phase: 'construction',
+    kind: 'dispatch',
+    limit: 256,
+    rejects: /^Error: gpu-splat-training-projection positions\.length must be an integer in \[1, 256\]$/
+  },
+  {
+    exportName: 'GPUSplatTrainingProjection',
+    name: 'appearance one row short',
+    phase: 'construction',
+    kind: 'binding',
+    limit: 256,
+    rejects: /^Error: gpu-splat-training-projection appearance must have 256 rows$/
+  },
+  {
+    exportName: 'GPUSplatTrainingProjectionAdjoint',
+    name: 'splat count one above 256',
+    phase: 'construction',
+    kind: 'dispatch',
+    limit: 256,
+    rejects: /^Error: gpu-splat-training-projection-adjoint positions\.length must be an integer in \[1, 256\]$/
+  },
+  {
+    exportName: 'GPUSplatTrainingProjectionAdjoint',
+    name: 'projection validity one row short',
+    phase: 'construction',
+    kind: 'binding',
+    limit: 256,
+    rejects: /^Error: gpu-splat-training-projection-adjoint projectionValidity must have 256 rows$/
   }
 ];

@@ -21,3 +21,12 @@ export type {
   TerrainDepressionTileInput,
   TerrainDepressionTileOutput
 } from './terrain-depression-page';
+
+export {TerrainPagedD8Accumulation} from './d8-accumulation/index';
+export type {
+  TerrainD8AccumulationTileInput,
+  TerrainD8AccumulationTileOutput,
+  TerrainPagedD8AccumulationOutput,
+  TerrainPagedD8AccumulationProps,
+  TerrainPagedD8AccumulationStatus
+} from './d8-accumulation/index';

@@ -15,7 +15,13 @@ import {getGraphViewChunks} from '../../analysis-core/kernels/gpu-contributor-ut
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {COLUMN_ORDERED_KEY_WGSL} from './column-classification-shared';
 import {GPU_COLUMN_QUANTILES_PARAMETER_HEADER_LENGTH} from './column-quantiles-parameters';
-import {ORDER_STATISTIC_WGSL, RATIONAL_ORDER_STATISTIC_RANK_WGSL} from './order-statistic-wgsl';
+import {
+  CLASS_BREAKS_INTEGER_QUANTILE_RANK_WGSL,
+  CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS,
+  DYADIC_ORDER_STATISTIC_RANK_WGSL,
+  ORDER_STATISTIC_WGSL,
+  RATIONAL_ORDER_STATISTIC_RANK_WGSL
+} from './order-statistic-wgsl';
 
 import {
   type ClassificationRows,
@@ -56,9 +62,12 @@ export type ColumnQuantileNodesProps = {
    * Optional probabilities as exact ratios, `[numerator, denominator]` uint32 pairs per slot. When
    * present they replace the float32 probabilities of `parameters`, and the ranks and the
    * interpolation fraction come from the integer WGSL of `RATIONAL_ORDER_STATISTIC_RANK_WGSL`.
-   * The percentile filter ranks stay float32.
+   * If a filter is requested, its packed float32 bounds use integer rank arithmetic above
+   * 2^24 valid rows.
    */
   rationalProbabilities?: GraphDataView<'uint32'>;
+  /** Large quantile-only class breaks. Parameter header word 3 holds the per-frame class count. */
+  largeClassBreaksRanks?: boolean;
   /** Caller-owned outputs. */
   output: GPUColumnQuantilesOutput<ClassificationRows<'float32'>>;
   /**
@@ -106,7 +115,7 @@ export function getColumnQuantileNodes<Parameters>(
   props: ColumnQuantileNodesProps
 ): GPUCommandNode<Parameters>[] {
   const {id, operation, values, mask, parameters, quantileCount, output, gate} = props;
-  const {rationalProbabilities} = props;
+  const {rationalProbabilities, largeClassBreaksRanks} = props;
   validateClassificationBindings(id, graph, {
     values,
     mask,
@@ -121,6 +130,11 @@ export function getColumnQuantileNodes<Parameters>(
   const valueChunks = getGraphViewChunks(values);
   const maskChunks = mask ? getGraphViewChunks(mask) : undefined;
   const hasFilter = Boolean(output.outputMask || output.filterBounds);
+  const largeFilterRanks =
+    Boolean(rationalProbabilities) &&
+    hasFilter &&
+    values.length > CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS;
+  const largeRankCondition = `validCount > ${CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS}u`;
   const targetCount = 2 * quantileCount + (hasFilter ? 2 : 0);
   validateClassificationScratch(graph, id, {
     histogram: targetCount * BIN_COUNT,
@@ -163,13 +177,17 @@ const STATE_ACTIVE_PREFIX: u32 = ${3 * targetCount}u;
 const STATE_ACTIVE_COUNT: u32 = ${4 * targetCount}u;
 const STATE_VALID_COUNT: u32 = ${4 * targetCount + 1}u;
 ${COLUMN_ORDERED_KEY_WGSL}
-${ORDER_STATISTIC_WGSL}${rationalProbabilities ? `\n${UINT64_WGSL}\n${RATIONAL_ORDER_STATISTIC_RANK_WGSL}` : ''}
+${ORDER_STATISTIC_WGSL}
 
 fn isMissingValue(value: f32) -> bool {
   return (bitcast<u32>(value) & 0x7f800000u) == 0x7f800000u;
 }
 `;
   const rankDeclarations = /* wgsl */ `
+${rationalProbabilities || largeClassBreaksRanks ? `${UINT64_WGSL}\n${RATIONAL_ORDER_STATISTIC_RANK_WGSL}` : ''}
+${largeFilterRanks || largeClassBreaksRanks ? DYADIC_ORDER_STATISTIC_RANK_WGSL : ''}
+${largeClassBreaksRanks ? CLASS_BREAKS_INTEGER_QUANTILE_RANK_WGSL : ''}
+
 // Round half to even; the fraction h - floor(h) is exact in f32.
 fn roundHalfEven(h: f32) -> f32 {
   let whole = floor(h);
@@ -252,6 +270,15 @@ fn getTargetRank(targetIndex: u32, validCount: u32) -> u32 {
     if (!isOrderStatisticProbability(p)) {
       return 0u;
     }
+    ${
+      largeClassBreaksRanks
+        ? `if (${largeRankCondition}) {
+      let rank = getClassBreaksIntegerQuantileRank(validCount, targetIndex / 2u + 1u, u32(params[paramsOffset + 3u]), p);
+      let upper = min(rank.lower + 1u, validCount - 1u);
+      return select(rank.lower, upper, (targetIndex & 1u) == 1u);
+    }`
+        : ''
+    }
     let ranks = getQuantileRanks(validCount, p);`
     }
     return select(ranks.x, ranks.y, (targetIndex & 1u) == 1u);
@@ -260,10 +287,12 @@ fn getTargetRank(targetIndex: u32, validCount: u32) -> u32 {
   if (targetIndex == 2u * QUANTILE_COUNT) {
     let lowerFraction = params[paramsOffset + 1u];
     let fraction = select(clamp(lowerFraction, 0.0, 1.0), 0.0, isNanBits(lowerFraction));
+    ${largeFilterRanks ? `if (${largeRankCondition}) { return getExactPercentileFilterRank(validCount, fraction, false); }` : ''}
     return u32(clamp(floor(f32(validCount) * fraction), 0.0, lastIndex));
   }
   let upperFraction = params[paramsOffset + 2u];
   let fraction = select(clamp(upperFraction, 0.0, 1.0), 1.0, isNanBits(upperFraction));
+  ${largeFilterRanks ? `if (${largeRankCondition}) { return getExactPercentileFilterRank(validCount, fraction, true); }` : ''}
   return u32(clamp(ceil(f32(validCount) * fraction) - 1.0, 0.0, lastIndex));
 }
 `;
@@ -424,6 +453,8 @@ var<workgroup> sharedValidCount: u32;`,
     state[stateOffset + STATE_RANK + targetIndex] = remaining;
   }
   workgroupBarrier();
+  // Every lane must finish reading storage bins before their owners clear them.
+  storageBarrier();
   if (isEnabled) {
     for (var cell = targetIndex; cell < ${targetCount * BIN_COUNT}u; cell += ${WORKGROUP_SIZE}u) {
       histogram[histogramOffset + cell] = 0u;
@@ -464,6 +495,8 @@ var<workgroup> sharedValidCount: u32;`,
     ...(output.filterBounds ? [write('filterBoundsOut', output.filterBounds, 'f32')] : []),
     ...gateBindings
   ];
+  const interpolateFloatRank = `let h = getQuantileHeight(validCount, p);
+        result = interpolateOrderStatistic(first, second, h - floor(h), zero);`;
   nodes.push(
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-finish`,
@@ -491,15 +524,21 @@ ${rankDeclarations}`,
       let second = decodeOrderedKey(state[stateOffset + STATE_PREFIX + 2u * index + 1u]);
       result = first;
       let code = u32(params[paramsOffset]);
-      // validCount is below ${rationalProbabilities ? '2^31' : '2^24'}, so this is a runtime zero that blocks multiply-add fusion.
+      // validCount is below 2^31, so this is a runtime zero that blocks multiply-add fusion.
       let zero = validCount >> 31u;
       if (code == 3u) {
         ${
           rationalProbabilities
             ? `let rank = getRationalOrderStatisticRank(validCount, numerator, denominator);
         result = interpolateOrderStatistic(first, second, getRationalOrderStatisticFraction(rank.remainder, denominator), zero);`
-            : `let h = getQuantileHeight(validCount, p);
-        result = interpolateOrderStatistic(first, second, h - floor(h), zero);`
+            : largeClassBreaksRanks
+              ? `if (${largeRankCondition}) {
+          let rank = getClassBreaksIntegerQuantileRank(validCount, index + 1u, u32(params[paramsOffset + 3u]), p);
+          result = interpolateOrderStatistic(first, second, rank.fraction, zero);
+        } else {
+          ${interpolateFloatRank}
+        }`
+              : interpolateFloatRank
         }
       } else if (code == 4u) {
         result = getOrderStatisticMidpoint(first, second, zero);

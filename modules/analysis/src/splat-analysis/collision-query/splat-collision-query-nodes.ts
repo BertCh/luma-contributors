@@ -20,20 +20,27 @@ import {SPLAT_COVARIANCE_WGSL} from '../operations/splat-covariance-wgsl';
 import type {GPUSplatScene} from '../operations/splat-scene';
 import type {
   GPUSplatCollisionPoses,
-  GPUSplatCollisionQueryOutput
+  GPUSplatCollisionQueryOutput,
+  GPUSplatCollisionQueryProps
 } from './gpu-splat-collision-query';
+import {createIndexedCollisionNodes} from './splat-collision-index-nodes';
 import {
+  getShapeReaders,
   SPLAT_COLLISION_CONTACT_WGSL,
   SPLAT_COLLISION_SHAPE_BYTE_LENGTH,
   SPLAT_COLLISION_SHAPE_LAYOUT_WGSL
 } from './splat-collision-query-kernels';
-import {GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE} from './splat-collision-query-parameters';
+import {
+  getSplatCollisionIndexLayout,
+  GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE
+} from './splat-collision-query-parameters';
 
 type QueryShape = {sceneCount: number; queryCount: number};
 type QueryReduction = {
   scores: GraphDataView<'uint32'>;
   hits: GraphDataView<'uint32'>;
   unresolved: GraphDataView<'uint32'>;
+  sourceRows?: GraphDataView<'uint32'>;
 };
 
 const COLLISION_SHAPE_WORD_COUNT = SPLAT_COLLISION_SHAPE_BYTE_LENGTH / 4;
@@ -45,7 +52,9 @@ export function getSplatCollisionQueryNodes<Parameters>(
   scene: GPUSplatScene,
   queries: GPUSplatCollisionPoses,
   output: GPUSplatCollisionQueryOutput,
-  parameterValues: GraphDataView<'float32'> | Float32Array
+  parameterValues: GraphDataView<'float32'> | Float32Array,
+  search: GPUSplatCollisionQueryProps['search'],
+  sourceIds: GraphDataView<'uint32'> | undefined
 ): GPUCommandNode<Parameters>[] {
   const {sceneCount, queryCount} = shape;
   const {invalidCount, unresolvedCount, overflow} = output.status;
@@ -106,7 +115,9 @@ export function getSplatCollisionQueryNodes<Parameters>(
         sceneCount,
         preparedQueries,
         preparedScene,
-        parameters
+        parameters,
+        search,
+        Boolean(output.nearestSourceIds)
       );
       overflowFlags = createTransientView(graph, `${id}-overflow-flags`, 'uint32', queryCount);
     }
@@ -114,6 +125,18 @@ export function getSplatCollisionQueryNodes<Parameters>(
       createPublishMarginsNode(graph, id, preparedQueries, parameters, output, reductions),
       createPublishCountsNode(graph, id, parameters, output, reductions?.hits, overflowFlags)
     );
+    if (output.nearestSourceIds) {
+      nodes.push(
+        createPublishSourceIdsNode(
+          graph,
+          id,
+          output.nearestSourceIds,
+          output.validity,
+          reductions?.sourceRows,
+          sourceIds
+        )
+      );
+    }
   }
   const statusReductions = [
     ['invalid-count', invalidFlags, invalidCount, 'sum'],
@@ -229,9 +252,13 @@ function createPairReductions<Parameters>(
   sceneCount: number,
   preparedQueries: GraphDataView<'uint32'>,
   preparedScene: GraphDataView<'uint32'>,
-  parameters: GraphDataView<'float32'>
+  parameters: GraphDataView<'float32'>,
+  search: GPUSplatCollisionQueryProps['search'],
+  needsSourceRows: boolean
 ): QueryReduction {
-  const pairCount = queryCount * sceneCount;
+  const indexed = search === 'indexed';
+  const partsPerQuery = indexed ? getSplatCollisionIndexLayout(sceneCount).subtreeCount : sceneCount;
+  const pairCount = queryCount * partsPerQuery;
   const pairScores = createTransientView(graph, `${id}-pair-scores`, 'uint32', pairCount);
   const pairHits = createTransientView(graph, `${id}-pair-hits`, 'uint32', pairCount);
   const pairUnresolved = createTransientView(graph, `${id}-pair-unresolved`, 'uint32', pairCount);
@@ -244,38 +271,112 @@ function createPairReductions<Parameters>(
   const scores = createTransientView(graph, `${id}-query-scores`, 'uint32', queryCount);
   const hits = createTransientView(graph, `${id}-query-hits`, 'uint32', queryCount);
   const unresolved = createTransientView(graph, `${id}-query-unresolved`, 'uint32', queryCount);
+  const indexedRows =
+    indexed && needsSourceRows
+      ? createTransientView(graph, `${id}-subtree-source-rows`, 'uint32', pairCount)
+      : undefined;
+  const partColumns = {scores: pairScores, hits: pairHits, unresolved: pairUnresolved};
   nodes.push(
     createWGSLKernelNode(graph, {
       id: `${id}-segments`,
       operation: id,
       invocationCount: queryCount + 1,
       bindings: [getWGSLKernelBinding('segments', segmentOffsets, 'read_write')],
-      constants: {SCENE_COUNT: sceneCount},
-      declarations: 'override SCENE_COUNT: u32;',
-      body: 'segments[segmentsOffset + index] = SCENE_COUNT * index;'
-    }),
-    createWGSLKernelNode(graph, {
-      id: `${id}-test-pairs`,
-      operation: id,
-      invocationCount: pairCount,
-      workgroupSize: 64,
-      bindings: [
-        getWGSLKernelBinding('preparedQueries', preparedQueries),
-        getWGSLKernelBinding('preparedScene', preparedScene),
-        {name: 'parameters', view: parameters, type: 'u32', access: 'read'},
-        getWGSLKernelBinding('pairScores', pairScores, 'read_write'),
-        getWGSLKernelBinding('pairHits', pairHits, 'read_write'),
-        getWGSLKernelBinding('pairUnresolved', pairUnresolved, 'read_write')
-      ],
-      constants: {SCENE_COUNT: sceneCount},
-      declarations:
-        SPLAT_COLLISION_CONTACT_WGSL +
-        /* wgsl */ `
+      constants: {PARTS_PER_QUERY: partsPerQuery},
+      declarations: 'override PARTS_PER_QUERY: u32;',
+      body: 'segments[segmentsOffset + index] = PARTS_PER_QUERY * index;'
+    })
+  );
+  if (indexed) {
+    nodes.push(
+      ...createIndexedCollisionNodes(
+        graph,
+        id,
+        queryCount,
+        sceneCount,
+        preparedQueries,
+        preparedScene,
+        parameters,
+        {...partColumns, sourceRows: indexedRows}
+      )
+    );
+  } else {
+    nodes.push(
+      createExhaustivePairNode(
+        graph,
+        id,
+        pairCount,
+        sceneCount,
+        preparedQueries,
+        preparedScene,
+        parameters,
+        partColumns
+      )
+    );
+  }
+  for (const [name, input, output, operation] of [
+    ['score', pairScores, scores, 'min'],
+    ['hit', pairHits, hits, 'sum'],
+    ['unresolved', pairUnresolved, unresolved, 'sum']
+  ] as const) {
+    nodes.push(
+      ...new GPUSegmentedReduction({
+        id: `${id}-reduce-query-${name}`,
+        input,
+        output,
+        segmentOffsets,
+        operation
+      }).getCommandNodes(graph)
+    );
+  }
+  const sourceRows = needsSourceRows
+    ? createNearestSourceRows(
+        graph,
+        id,
+        nodes,
+        partsPerQuery,
+        segmentOffsets,
+        scores,
+        pairScores,
+        indexedRows
+      )
+    : undefined;
+  return {scores, hits, unresolved, sourceRows};
+}
+
+function createExhaustivePairNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  pairCount: number,
+  sceneCount: number,
+  preparedQueries: GraphDataView<'uint32'>,
+  preparedScene: GraphDataView<'uint32'>,
+  parameters: GraphDataView<'float32'>,
+  columns: QueryReduction
+) {
+  const {scores: pairScores, hits: pairHits, unresolved: pairUnresolved} = columns;
+  return createWGSLKernelNode(graph, {
+    id: `${id}-test-pairs`,
+    operation: id,
+    invocationCount: pairCount,
+    workgroupSize: 64,
+    bindings: [
+      getWGSLKernelBinding('preparedQueries', preparedQueries),
+      getWGSLKernelBinding('preparedScene', preparedScene),
+      {name: 'parameters', view: parameters, type: 'u32', access: 'read'},
+      getWGSLKernelBinding('pairScores', pairScores, 'read_write'),
+      getWGSLKernelBinding('pairHits', pairHits, 'read_write'),
+      getWGSLKernelBinding('pairUnresolved', pairUnresolved, 'read_write')
+    ],
+    constants: {SCENE_COUNT: sceneCount},
+    declarations:
+      SPLAT_COLLISION_CONTACT_WGSL +
+      /* wgsl */ `
         override SCENE_COUNT: u32;
         ${getShapeReaders('Query', 'preparedQueries')}
         ${getShapeReaders('Splat', 'preparedScene')}
       `,
-      body: /* wgsl */ `
+    body: /* wgsl */ `
         let queryBase = preparedQueriesOffset + (index / SCENE_COUNT) * COLLISION_SHAPE_WORD_COUNT;
         let sceneBase = preparedSceneOffset + (index % SCENE_COUNT) * COLLISION_SHAPE_WORD_COUNT;
         let queryCentre = readQueryGroup(queryBase);
@@ -295,39 +396,92 @@ function createPairReductions<Parameters>(
         pairHits[pairHitsOffset + index] = select(0u, 1u, collides);
         pairUnresolved[pairUnresolvedOffset + index] = select(0u, 1u, eligible && score == NO_CONTACT_SCORE);
       `
-    })
-  );
-  for (const [name, input, output, operation] of [
-    ['score', pairScores, scores, 'min'],
-    ['hit', pairHits, hits, 'sum'],
-    ['unresolved', pairUnresolved, unresolved, 'sum']
-  ] as const) {
-    nodes.push(
-      ...new GPUSegmentedReduction({
-        id: `${id}-reduce-query-${name}`,
-        input,
-        output,
-        segmentOffsets,
-        operation
-      }).getCommandNodes(graph)
-    );
-  }
-  return {scores, hits, unresolved};
+  });
 }
 
-function getShapeReaders(name: 'Query' | 'Splat', binding: 'preparedQueries' | 'preparedScene') {
-  return /* wgsl */ `
-    fn read${name}Group(base: u32) -> vec4u {
-      return vec4u(${binding}[base], ${binding}[base + 1u], ${binding}[base + 2u], ${binding}[base + 3u]);
-    }
-    fn read${name}Shape(base: u32) -> CollisionShape {
-      let first = read${name}Group(base + 4u);
-      let second = read${name}Group(base + 8u);
-      let third = read${name}Group(base + 12u);
-      let axes = mat3x3f(bitcast<vec3f>(first.xyz), bitcast<vec3f>(second.xyz), bitcast<vec3f>(third.xyz));
-      return CollisionShape(axes, vec3u(first.w, second.w, third.w));
-    }
-  `;
+function createNearestSourceRows<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  nodes: GPUCommandNode<Parameters>[],
+  partsPerQuery: number,
+  segmentOffsets: GraphDataView<'uint32'>,
+  scores: GraphDataView<'uint32'>,
+  partScores: GraphDataView<'uint32'>,
+  partRows: GraphDataView<'uint32'> | undefined
+) {
+  const matchingRows = createTransientView(graph, `${id}-matching-rows`, 'uint32', partScores.length);
+  const sourceRows = createTransientView(graph, `${id}-query-source-rows`, 'uint32', scores.length);
+  nodes.push(
+    createWGSLKernelNode(graph, {
+      id: `${id}-match-score-rows`,
+      operation: id,
+      invocationCount: partScores.length,
+      bindings: [
+        getWGSLKernelBinding('scores', scores),
+        getWGSLKernelBinding('partScores', partScores),
+        ...(partRows ? [getWGSLKernelBinding('partRows', partRows)] : []),
+        getWGSLKernelBinding('matchingRows', matchingRows, 'read_write')
+      ],
+      constants: {PARTS_PER_QUERY: partsPerQuery},
+      declarations: /* wgsl */ `
+        override PARTS_PER_QUERY: u32;
+        ${SPLAT_COLLISION_SHAPE_LAYOUT_WGSL}
+      `,
+      body: /* wgsl */ `
+        let score = partScores[partScoresOffset + index];
+        let matchScore = score != NO_CONTACT_SCORE &&
+          score == scores[scoresOffset + index / PARTS_PER_QUERY];
+        let sourceRow = ${partRows ? 'partRows[partRowsOffset + index]' : 'index % PARTS_PER_QUERY'};
+        matchingRows[matchingRowsOffset + index] = select(0xffffffffu, sourceRow, matchScore);
+      `
+    }),
+    ...new GPUSegmentedReduction({
+      id: `${id}-reduce-query-source-row`,
+      input: matchingRows,
+      output: sourceRows,
+      segmentOffsets,
+      operation: 'min'
+    }).getCommandNodes(graph)
+  );
+  return sourceRows;
+}
+
+function createPublishSourceIdsNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  output: GraphDataView<'uint32'>,
+  validity: GraphDataView<'uint32'>,
+  sourceRows: GraphDataView<'uint32'> | undefined,
+  sourceIds: GraphDataView<'uint32'> | undefined
+) {
+  if (!sourceRows) {
+    return createFillNode(graph, {
+      id: `${id}-publish-source-ids`,
+      operation: id,
+      view: output,
+      type: 'u32',
+      value: '0xffffffffu'
+    });
+  }
+  return createWGSLKernelNode(graph, {
+    id: `${id}-publish-source-ids`,
+    operation: id,
+    invocationCount: output.length,
+    bindings: [
+      getWGSLKernelBinding('validity', validity),
+      getWGSLKernelBinding('sourceRows', sourceRows),
+      ...(sourceIds ? [getWGSLKernelBinding('sourceIds', sourceIds)] : []),
+      getWGSLKernelBinding('nearestSourceIds', output, 'read_write')
+    ],
+    body: /* wgsl */ `
+      let row = sourceRows[sourceRowsOffset + index];
+      var sourceId = 0xffffffffu;
+      if (row != 0xffffffffu && validity[validityOffset + index] != 0u) {
+        sourceId = ${sourceIds ? 'sourceIds[sourceIdsOffset + row]' : 'row'};
+      }
+      nearestSourceIds[nearestSourceIdsOffset + index] = sourceId;
+    `
+  });
 }
 
 function createPublishMarginsNode<Parameters>(

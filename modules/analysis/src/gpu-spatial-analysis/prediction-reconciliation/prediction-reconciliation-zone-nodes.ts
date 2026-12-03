@@ -15,12 +15,15 @@ import {
   type WGSLKernelProps
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUPointInPolygonJoin} from '../spatial-join/gpu-point-in-polygon-join';
-import {RECONCILIATION_COMMON_WGSL} from './prediction-reconciliation-kernels';
+import {
+  getReconciliationLivePredictionWGSL,
+  RECONCILIATION_COMMON_WGSL
+} from './prediction-reconciliation-kernels';
 import {PREDICTION_RECONCILIATION_ID} from './prediction-reconciliation-parameters';
 import type {GPUPredictionReconciliationZones} from './prediction-reconciliation-types';
 import {
+  getReconciliationRasterAssignWGSL,
   RECONCILIATION_LOCAL_FRAME_WGSL,
-  RECONCILIATION_RASTER_ASSIGN_WGSL,
   RECONCILIATION_RASTER_EDGE_WGSL,
   ZONE_ISSUES_WGSL
 } from './prediction-reconciliation-zone-kernels';
@@ -44,13 +47,15 @@ export function getPredictionReconciliationZoneNodes<Parameters>(
     zones,
     spatialContext,
     centers,
-    control
+    control,
+    predictionCapacity
   }: {
     id: string;
     zones: GPUPredictionReconciliationZones;
     spatialContext: GPUSpatialContext;
     centers: GraphDataView<'float32x4'> | undefined;
     control: GraphDataView<'uint32'>;
+    predictionCapacity?: number;
   }
 ) {
   const nodes: GPUCommandNode<Parameters>[] = [];
@@ -74,6 +79,8 @@ export function getPredictionReconciliationZoneNodes<Parameters>(
   let overflow: GraphDataView<'uint32'> | undefined;
   let unresolved: GraphDataView<'uint32'> | undefined;
   const header = RECONCILIATION_COMMON_WGSL + ZONE_ISSUES_WGSL;
+  const livePrediction =
+    predictionCapacity === undefined ? '' : getReconciliationLivePredictionWGSL(predictionCapacity);
   add('initialize-zone-issues', {
     invocationCount: 2,
     bindings: [write('zoneIssues', issues)],
@@ -121,11 +128,12 @@ ${RECONCILIATION_RASTER_EDGE_WGSL}`;
         ],
         declarations:
           raster +
+          livePrediction +
           `
 fn cellIsValid(cell: u32) -> bool {
   return ${band.validity ? 'cellValidity[cellValidityOffset + cell] != 0u' : 'true'};
 }`,
-        body: RECONCILIATION_RASTER_ASSIGN_WGSL
+        body: getReconciliationRasterAssignWGSL(predictionCapacity !== undefined)
       });
     }
   } else {
@@ -193,8 +201,19 @@ fn cellIsValid(cell: u32) -> bool {
           write('positions', positions, 'f32'),
           write('zoneIssues', issues, 'atomic<u32>')
         ],
-        declarations: header + RECONCILIATION_LOCAL_FRAME_WGSL,
-        body: `let address = centersOffset + index * 4u;
+        declarations: header + livePrediction + RECONCILIATION_LOCAL_FRAME_WGSL,
+        // Both candidate passes reject this finite query at the root bound. The live-row
+        // guard runs before coordinate math and diagnostics, including for the previous replay's tail.
+        body: `${
+          livePrediction
+            ? `if (isInactivePrediction(index)) {
+    positions[positionsOffset + index * 2u] = INACTIVE_ZONE_QUERY;
+    positions[positionsOffset + index * 2u + 1u] = INACTIVE_ZONE_QUERY;
+    return;
+  }
+  `
+            : ''
+        }let address = centersOffset + index * 4u;
   let localX = translateCoordinate(centers[address], centers[address + 2u], vertices[verticesOffset]);
   let localY = translateCoordinate(centers[address + 1u], centers[address + 3u], vertices[verticesOffset + 1u]);
   positions[positionsOffset + index * 2u] = localX.value;

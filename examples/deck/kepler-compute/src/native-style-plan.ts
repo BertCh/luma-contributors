@@ -101,10 +101,9 @@ export type NativeStylePropertySource<Format extends 'unorm8x4' | 'float32'> = {
   readonly validity: GPUVector<'uint32'>;
 };
 /**
- * Declared output of the pinned native seeded Jenks oracle, never an extent or distribution.
- * This differs from exact Fisher-Jenks: [0..19] with five classes gives [4,8,11,16]
- * instead of [4,8,12,16]. Deriving native controls requires its sequential Float64
- * candidate objective; the resident exact natural-breaks analysis remains a separate method.
+ * Derived or supplied lower thresholds for a Kepler Jenks color scale. The default worker
+ * reproduces the pinned seeded search. The optional tiled worker solves the GPU contributor's
+ * double-single Fisher-Jenks recurrence and can choose different partitions.
  * Controls support 1–63 requested classes and exactly representable Float32 boundaries.
  */
 export type NativeJenksThresholds = {
@@ -112,6 +111,8 @@ export type NativeJenksThresholds = {
   column: string;
   classCount: number;
   values: readonly number[];
+  /** Present for controls derived by the opt-in GPU worker. */
+  objective?: 'fisher-jenks-tiled-exhaustive-double-single';
   /** Absent for a full source domain; otherwise must match the current DOMAIN selection. */
   selectionRevision?: number;
 };
@@ -123,7 +124,7 @@ export type NativeStylePlanContext = {
    * Selected domains use the DOMAIN mask, independently of display filtering.
    * Custom threshold scales always use their explicit native controls. */
   domains?: Partial<Record<NativeStyleChannel, KeplerResidentStyleDomain>>;
-  /** Native seeded Jenks is not Fisher-Jenks DP. Plans consume revision-matched controls, supplied explicitly or derived by the host's bounded readback (native-jenks-reader). */
+  /** Revision-matched thresholds supplied explicitly or derived by the host's bounded readback. */
   jenksThresholds?: Partial<
     Record<'fillColor' | 'strokeColor' | 'targetColor', NativeJenksThresholds>
   >;

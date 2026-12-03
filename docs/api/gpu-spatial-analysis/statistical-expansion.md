@@ -315,6 +315,60 @@ The GPU and CPU graph operations take the same nested option with graph value na
 packed `Float32Array` bounds and `Uint32Array` validity. The CPU scores in float64, so membership
 can differ near AICc ties or cumulative-weight thresholds.
 
+### Coefficient intervals from bandwidth reselection
+
+Supply `coefficientConfidenceInterval` with 2–32 caller-supplied fixed-design response draws.
+Each `responses` entry is a packed `float32` view of length `response.length`, in original row
+order. Each submission uses the original fit's complete-case sample, including its mask and
+original response eligibility. Values at excluded rows are ignored. A nonfinite response at any
+included row makes the entire draw unavailable for coefficients and budget status.
+
+Supply `bandwidthCandidates` for reselection. The draws share the original predictors, positions,
+kernel, tolerance, selection criterion and search settings. Each draw starts from its own global
+least-squares initialization, or from zero if the main fit requests full inference. Each refit
+reselects every component's bandwidth on its current partial response in every active backfit
+sweep. Both finite-grid candidates and golden-section bounds work with leave-one-out or AICc
+selection. The ordinary fit, bandwidth-history-conditioned inference and last-sweep AICc-weight
+bandwidth intervals can be requested on the same run.
+
+For `n = response.length` and `p = predictorCount`, use these exact output lengths. Coefficient
+rows are observation-major, with coefficient `column` of observation `row` at
+`row * (p + 1) + column` and the intercept at column zero.
+
+| `coefficientConfidenceInterval` output port | Length | Format and meaning |
+| --- | ---: | --- |
+| `output.bounds` | `n * (p + 1)` | `float32x2`, lower and upper coefficient percentiles |
+| `output.validity` | `n * (p + 1)` | `uint32`, one if all draws contribute and the level is valid |
+| `output.validCount` | `n * (p + 1)` | `uint32`, count of usable draws for the coefficient |
+| `output.status.iterationLimitReached` | `1` | `uint32`, one if any draw hits a backfit or component search iteration limit |
+
+A finite coefficient contributes when its refit converges and every component search finishes
+within budget. Invalid intervals publish two NaNs. The draw count and budget status also report
+partial outcomes and are recomputed on every submission. Optional `parameters` is a packed
+one-row `float32` view for the confidence level. The default is `0.95`. The level must be in
+`(0, 1]` and remain positive in float32. Pack it with
+`getGPUMGWRCoefficientConfidenceIntervalParameterValues(confidenceLevel)` from
+`@luma-contributors/analysis/gpu-spatial-analysis`.
+
+The two equal-tailed empirical percentiles linearly interpolate at the type-7 rank
+`(drawCount - 1) * (1 - level) / 2` counted inward from each end of the sorted draws. Level `1`
+returns the sample minimum and maximum. The intervals are marginal, and their coverage depends
+on how the caller generates the draws. For example, a caller holding the design fixed can supply
+responses from a residual or wild bootstrap.
+
+The GPU checks the estimate for the combined fit and refit graph against 32,768 command nodes.
+It also requires `drawCount * n^2 * (p + 1) * maximumIterations * (1 + bandwidthEvaluations)`
+to be at most 268,435,456. `bandwidthEvaluations` is the grid candidate count, or the configured
+golden-section search budget plus two. The GPU fit's coordinate and binding limits still apply.
+
+The named GPU and CPU operations take the same nested option with graph value names. The direct
+CPU function `computeMultiscaleGeographicallyWeightedRegressionOnCPU` takes
+`input.coefficientConfidenceInterval.responses` and optional `parameters` as `Float32Array`
+inputs and returns the interval arrays in `result.coefficientConfidenceInterval`. The CPU retains
+the 2–32 draw bound and its existing fit limits, and keeps float64 coefficients through percentile
+interpolation. Near-tied scores and stopping thresholds can change the selected paths across CPU
+and GPU.
+
 ## Pooled spatial panels and regimes
 
 `GPUSpatialPanelRegression` defaults to pooled spatial-lag 2SLS with a
@@ -324,6 +378,10 @@ Inputs are balanced and period-major, with a single time-invariant entity weight
 instrument-order options and solver diagnostics are those of that contributor. There are no
 cross-period edges. The default `effects: 'pooled'` retains this behavior. `effects: 'unit'` adds a GPU within transformation; see [Unit fixed effects](./panel-fixed-effects.md) for absorbed intercepts, degrees of freedom and diagnostic limits. Random effects and dynamic panels are unsupported.
 Its classical pooled covariance is not clustered by entity or robust to serial correlation.
+
+See [`GPUDynamicSpatialPanelRegression`](./operators-regression.md#gpudynamicspatialpanelregression)
+for first-difference panel 2SLS with one temporal response lag, a spatial response lag and
+caller-supplied instruments.
 
 `GPUSpatialRegimeRegression` fits a separate intercept and every slope for each caller-supplied
 spatial regime. `regimes` contains integer IDs in `[0, regimeCount)`; other IDs and masked/nonfinite

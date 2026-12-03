@@ -15,6 +15,11 @@ Open the address printed by Vite in a WebGPU-enabled Chromium browser. After the
 
 Try `?scene=small&lens=lidar&size=320` for the scanner or `?scene=worked&lens=difference&split=0.46&size=161` for the three-splat ray.
 
+Open `/resident-scene-scenario/` relative to the Lab server root to compare stored water and
+virtual camera depth after one runoff step with and without rain. Expand **Packed GPU readback**
+to inspect the fields and byte offsets in the 248-byte report. See the
+[resident scene-to-scenario worked composition](../../../docs/api/splat-analysis.md#resident-scene-to-scenario).
+
 ## Lenses
 
 | Lens ID | What it measures | Contributors |

@@ -16,6 +16,7 @@ import {
 const SOURCE = 'modules/analysis/src/analysis-core/kernels/';
 const TEST = 'modules/analysis/test/analysis-core/fitting/fitting-kernels.spec.ts';
 const DENSE_NETWORK_DETAIL = ENTRY_POINT_OPERATOR_DETAILS['GPUDenseNetwork'];
+const POSE_LEAST_SQUARES_DETAIL = ENTRY_POINT_OPERATOR_DETAILS['GPUPoseLeastSquares'];
 
 /** Shared fitting support, below every domain entry point. */
 const FITTING_KERNEL_CAPABILITY_DEFINITION: CatalogCapabilityDefinition = {
@@ -28,13 +29,14 @@ const FITTING_KERNEL_CAPABILITY_DEFINITION: CatalogCapabilityDefinition = {
     'Dense networks, fixed-order gradients, budgeted Adam steps, seeded row orders and coordinate encodings.',
   inputs: ['attributes', 'points', 'parameters'],
   outputs: ['attributes'],
-  coordinateModels: ['none', 'planar', 'spherical'],
+  coordinateModels: ['none', 'planar', 'spherical', 'local-cartesian'],
   outputBound: 'fixed-sized',
   operators: [
     'GPUFittingGradientSums',
     'GPUAdamStep',
     'GPUFittingMinibatchOrder',
     'GPUFittingCoordinateEncoder',
+    'GPUPoseLeastSquares',
     'GPUDenseNetwork'
   ]
 };
@@ -101,6 +103,23 @@ export const FITTING_KERNEL_OPERATORS: readonly GPUAnalysisOperator[] = (
           source: `${SOURCE}gpu-fitting-coordinate-encoder.ts`
         }
       ]
+    },
+    {
+      exportName: 'GPUPoseLeastSquares',
+      package: POSE_LEAST_SQUARES_DETAIL.package,
+      summary: POSE_LEAST_SQUARES_DETAIL.summary,
+      ...GPU_ANALYSIS_OPERATOR_KIND_RECORDS['GPUPoseLeastSquares'],
+      coordinateModels: ['local-cartesian'],
+      topology: POSE_LEAST_SQUARES_DETAIL.topology,
+      semantics: POSE_LEAST_SQUARES_DETAIL.semantics,
+      status: POSE_LEAST_SQUARES_DETAIL.status,
+      evidence: {
+        status: 'partial',
+        tests: POSE_LEAST_SQUARES_DETAIL.tests,
+        additionalTests: POSE_LEAST_SQUARES_DETAIL.additionalTests,
+        documentation: POSE_LEAST_SQUARES_DETAIL.documentation,
+        contract: POSE_LEAST_SQUARES_DETAIL.contract ?? 'unaudited'
+      }
     },
     {
       exportName: 'GPUDenseNetwork',

@@ -137,7 +137,16 @@ test('native Group By preserves null groups, first occurrence, all-row counts an
       expect(diagnostics[0]).toBe(4);
       expect(diagnostics[1]).toBe(0);
       expect(diagnostics[2]).toBe(variant === 'nonfinite-input' ? 1 : 0);
-      expect(diagnostics[3]).toBe(variant === 'overflow-output' ? 2 : 0);
+      if (variant === 'overflow-output') {
+        // WGSL allows a finite result word after runtime overflow. This group has accepted
+        // inputs, so any invalid sum or mean word must also be counted in result diagnostics.
+        const [sum, mean] = numerical;
+        const [sumValidity, meanValidity] = await Promise.all([
+          readUint32(sum.validity.buffer, 1),
+          readUint32(mean.validity.buffer, 1)
+        ]);
+        expect(diagnostics[3]).toBe(2 - sumValidity[0] - meanValidity[0]);
+      } else expect(diagnostics[3]).toBe(0);
       expect(Array.from(await readUint32(keys.buffer, 5)).slice(0, 4)).toEqual([2, 0, 4, 1]);
       expect(Array.from(await readUint32(keyValid.buffer, 5))).toEqual([1, 1, 0, 1, 0]);
       expect(Array.from(await readUint32(firstRows.buffer, 5))).toEqual([0, 1, 2, 4, 0xffffffff]);

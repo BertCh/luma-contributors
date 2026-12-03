@@ -512,6 +512,14 @@ export type WorkflowPlannedStep = {
   downstream: string[];
 };
 
+/** Two packed row-major buffers, float32 values and uint32 validity, one word per cell each. */
+export type WorkflowResidentRasterLayout = {
+  width: number;
+  height: number;
+  /** Total bytes retained by these two buffers, excluding graph scratch and staging. */
+  byteLength: number;
+};
+
 export type WorkflowRunRecordStep = {
   sensitivity?: AnalysisSensitivityProvenance;
   stepId: string;
@@ -526,7 +534,15 @@ export type WorkflowRunRecordStep = {
   /** Rows of each output. */
   outputRows?: Record<string, number>;
   /** Upstream edges read by this step: input port, producing step, output and its key. */
-  inputs: Array<{port: string; stepId: string; output: string; key: string; rowCount: number}>;
+  inputs: Array<{
+    port: string;
+    stepId: string;
+    output: string;
+    key: string;
+    rowCount: number;
+    /** Present when a GPU submission read the producer's resident buffers. */
+    residentRaster?: WorkflowResidentRasterLayout;
+  }>;
   error?: WorkflowIssue;
 };
 
@@ -564,6 +580,8 @@ export type WorkflowRunOptions = {
   target?: string;
   /** Ignore cached results for the steps of this run. */
   force?: boolean;
+  /** Enable adjacent resident raster handoff when compatible. Defaults to true. */
+  residentHandoff?: boolean;
 };
 
 // ---------------------------------------------------------------------------------------------

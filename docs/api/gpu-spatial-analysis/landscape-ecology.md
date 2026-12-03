@@ -2,11 +2,11 @@
 
 Related tasks: [urban morphology and visibility](./urban-morphology.md) · [workflow recipes](./recipes.md).
 
-All recipes append GPU kernels to a caller-owned command graph without hidden CPU computation or
-readback. Inputs remain caller-owned. Outputs are graph-owned transient views unless the caller passes
-an `output` prop (see below); export transient results through a graph copy when CPU readback is
-needed. The current bounded implementations prioritize explicit
-numerical definitions, provenance and failure evidence over large-domain performance claims.
+Command-graph recipes append GPU kernels to a caller-owned graph. Inputs remain caller-owned.
+Outputs are graph-owned transient views unless the caller supplies an `output` prop. Copy a
+transient result to read it back on the CPU. The deprecated resistance recipe also accepts a
+mixed `GPUGraph` and runs its named-port solve on the CPU. The bounded implementations document
+their numerical definitions, provenance and failure signals.
 
 ## Caller-owned outputs and limits
 
@@ -251,33 +251,91 @@ proximity fixture explicitly composes its direct patch area and ENN for exactly 
 
 ## `addResistanceConnectivityRecipe` — EC03 (deprecated)
 
-Deprecated: use `addSparseResistanceConnectivityRecipe`. This recipe solves the whole system in one
-GPU thread. It stays exported unchanged for existing callers.
+Use `addSparseResistanceConnectivityRecipe` for a GPU-resident solve or
+`CPUResistanceConnectivityOperation` for a mixed graph. Both overloads take an undirected
+edge list with one row per branch and one finite nonnegative conductance per edge, plus distinct
+source and sink vertices. Parallel conductances add. Zero conductance is a barrier and self edges
+carry no current. Convert positive resistance to conductance with `1 / resistance`.
 
-Supply an undirected `edges` list (each edge once), nonnegative finite `conductances`, `vertexCount`,
-and a source/sink pair. Parallel conductances add, self edges carry no net current, and zero
-conductance is a barrier. Convert resistance to conductance explicitly (`1 / resistance`); raster
-neighbor weighting and diagonal-distance conventions belong in that adapter.
+- The `GPUCommandGraph` overload takes bound `edges` and `conductances` views. It preserves the
+  original single-thread float32 shader, recursive-residual stopping rule, final current-balance
+  check and `-solve` and `-edge-currents` node IDs. Caller-supplied output views must use disjoint
+  buffers across the recipe.
+- The `GPUGraph` overload takes `ResistanceConnectivityOperationProps` with logical input names,
+  `edgeCount` and all four named output destinations. It returns the names under `outputs` and
+  `status` with solver provenance. It runs grounded conjugate gradients in float64 and recomputes
+  balance, energy and currents from the published float32 voltages using float64 arithmetic.
+  If the recursive residual allows an early stop but current balance fails, it can use the remaining
+  iterations. Iteration counts and convergence can therefore differ between overloads.
 
-The initial implementation solves at most 256 vertices and 65,536 edges with bounded grounded
-conjugate gradients. It grounds the sink, identifies its connected component on the GPU, and applies
-unit source injection/sink extraction. Vertices outside the component have NaN potentials. The
-solver independently recomputes every vertex's current balance after iteration; convergence requires
-the true maximum absolute current residual to meet `tolerance`.
+Both overloads accept 2–256 vertices, 1–65,536 edges and 1–4,096 iterations. They default to 256
+iterations and a positive finite absolute current-balance tolerance of `1e-5`. They publish the
+packed layouts below, retain reachable candidate voltages when certification fails, and mask
+signed currents and certified resistance when current balance fails.
 
-- `potentials`: raw candidate voltages (including when the iteration budget is exhausted).
-- `currents`: signed current from the first endpoint to the second; NaN unless the solve converged.
-- `diagnostics`: `[effectiveResistance, maximumTrueResidual, dissipatedEnergy, recursiveResidualNorm]`.
-- `status`: `[converged, iterations, sourceReachable, invalidEdges]`.
+## `CPUResistanceConnectivityOperation`
 
-Effective resistance is published only after true-residual convergence. A disconnected pair or invalid
-conductance produces no finite resistance certificate. Disconnected positive-conductance edges have
-undefined currents because their potentials are ungrounded. Iteration exhaustion is not evidence of
-an impossible network. Float32 conditioning remains a limit even with tight tolerances; independent
-SciPy series/parallel network fixtures check potentials, currents and resistance. The solver is
-compact and serial and is limited to 256 vertices and 65,536 edges. For larger systems use
-`addSparseResistanceConnectivityRecipe` below, and `addRasterResistanceConnectivityRecipe` for a
-resistance raster.
+Use this standalone mixed-graph stage for one source and one sink. Supply the `uint32x2` edge list
+and `float32` conductances by distinct logical names, plus `edgeCount`, `vertexCount`, `source`
+and `sink`. Supply all four logical names under `output`. The graph may supply new input values
+on each execution. `computeResistanceConnectivityOnCPU` takes packed arrays instead and derives
+`edgeCount` from the conductance array.
+
+| Output | Packed format | Meaning |
+| --- | --- | --- |
+| `potentials` | `float32` per vertex | Candidate voltages. Vertices outside the grounded component have NaN voltages. |
+| `currents` | `float32` per edge | Signed current from the first endpoint to the second. Uncertified results are masked with NaN. |
+| `diagnostics` | one `float32x4` row | Effective resistance, true maximum current residual, dissipated energy and recursive residual norm. |
+| `status` | one `uint32x4` row | Converged word, iteration count, source reachability and invalid edge count. |
+
+The standalone APIs use float64 grounded conjugate gradients and certify current balance from
+float32 voltages, including sink extraction. An empty edge list reports a disconnection with zero
+current rows. The `maximumIterations` default is 256. The absolute current-balance `tolerance`
+defaults to `1e-5` and must be positive and finite. Use 2–1,048,576 vertices and 0–2,097,152 edges,
+with `maximumIterations * (edgeCount + vertexCount) <= 2 ** 26`. The CPU vertex limit bounds live
+vertex arrays to about 48 MiB. Packed edge inputs use at most 24 MiB.
+
+Computation lens coverage is pending a mixed-graph voltage and current scenario.
+
+{/* lens:CPUResistanceConnectivityOperation */}
+
+## `CPUPairwiseResistanceOperation`
+
+Supply a caller-built undirected conductance network and 2–32 focal rows in the desired input
+order. The stage reads edge rows as `uint32x2`, conductances as `float32` and focal vertex indices
+as `uint32` from three distinct graph values. It solves grounded Laplacians on the CPU with
+float64 Jacobi-preconditioned conjugate gradients. Zero-conductance branches are barriers.
+Parallel conductances add and self branches carry no current.
+
+The stage emits `focalCount * (focalCount - 1) / 2` rows in strict upper-triangle focal-position
+order. Each `pairs` row contains the two original vertex indices. `resistance` is a float32 scalar
+in inverse-conductance units, with a `uint32` validity word per pair. Two occurrences of the same
+valid vertex yield certified zero resistance. A disconnected pair yields NaN with zero validity
+and counts as resolved. A reachable unfinished pair may have a finite candidate with zero validity.
+Use only rows with `validity = 1` as certified resistances.
+
+Supply logical output names for `pairs`, `resistance`, `validity`, and the four `uint32` scalar
+vectors under `output.status`:
+
+- `complete` is 1 when every pair is certified or proven disconnected.
+- `invalidCount` counts invalid edge rows. Any invalid edge row suppresses all solves.
+- `unresolvedCount` counts pairs with out-of-range focal indices, suppressed solves or no
+  definitive result.
+- `iterationLimitReached` is 1 when an unresolved solve reaches its iteration budget without
+  meeting the true residual tolerance.
+
+Choose `vertexCount` from 1–1,048,576 and `edgeCount` from 0–2,097,152. The per-pair
+`maximumIterations` defaults to 256 and `tolerance` defaults to `1e-5` with `0 < tolerance < 1`.
+The combined budget must satisfy
+`pairCount * maximumIterations * (edgeCount + vertexCount) <= 2 ** 26`.
+Counts, name bindings and solver settings are fixed at construction. Graph values may change
+between runs. `computePairwiseResistanceOnCPU` accepts packed arrays and derives the edge and
+focal counts. The table contains focal resistances and validity. For a one-pair raster current map,
+use `addRasterResistanceConnectivityRecipe`.
+
+Computation lens coverage is pending a focal-network scenario and recording.
+
+{/* lens:CPUPairwiseResistanceOperation */}
 
 ## `addSparseResistanceConnectivityRecipe` — EC03
 
@@ -596,8 +654,9 @@ alignment over 257 rows. Headless execution is part of the lead's verification g
 `addSegregationCounterfactualRecipe` takes aligned baseline/final tables and explicitly selects
 `composition`, `dual-composition` or `share`. It implements the PySAL empirical-CDF convention:
 average-tie percentile ranks map to linearly interpolated quantiles of the comparison distribution.
-Composition preserves each source unit's total; dual composition maps both groups; share normalizes
-mapped group shares to preserve each source regional group total. Zero-population units have zero
+Composition targets each source unit's total through subtraction, subject to rounding. Dual
+composition maps both groups independently. Share mode rescales each group when it has positive
+mapped mass. Zero-population units have zero
 composition. Both replacement-order tables are returned and passed to the existing Shapley recipe.
 The current implementation supports 2,048 units, with bounded GPU sorting/ranking; inputs are not
 silently sampled. The package's baseline-minus-final decomposition sign is reversed to this API's
@@ -613,6 +672,137 @@ the same dispatch must use **different physical buffers**: for example, `indices
 graph ownership and these alias rules are checked before declaring transient views or adding
 commands. After correcting a rejected override, the recipe can be retried with the same ID on the
 same graph.
+
+The direct recipe schedules generation before dissimilarity decomposition, including when
+used within a prepared recipe. The result exposes both stages in order, the generated tables
+and decomposition outputs, and an empty `intermediates` record. The four
+`status.stages[].status.complete` views alias the four existing dissimilarity validity words
+in baseline, composition-only, spatial-only and final order.
+
+## `GPUSegregationCounterfactualTables`
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis` and add the producer to a
+`GPUCommandGraph` to generate the two replacement tables directly. For a mixed graph, use
+the named CPU or GPU operation below.
+
+| Prop | Contract |
+| --- | --- |
+| `id` | Optional producer ID. Defaults to `'segregation-counterfactual'`. |
+| `baseline`, `final` | Packed `float32x2` views of focal and complement counts in the same unit order, each with 1–2,048 rows. |
+| `method` | Required construction-time choice of `'composition'`, `'dual-composition'` or `'share'`. |
+| `output.compositionOnly`, `output.spatialOnly` | Caller-owned packed `float32x2` views with the same row count as the inputs. |
+| `output.validity` | Optional caller-owned two-word `uint32` view in composition-only, spatial-only order. Each word is 1 when every generated count in that table is finite and nonnegative. |
+
+Each direction maps averaged percentile ranks to linearly interpolated comparison
+quantiles. Zero-size units contribute zero composition. An unusable count, including a NaN
+from a missing or ambiguous aligned row, withholds both tables. Each group needs positive
+regional mass in both periods. Inspect the alignment diagnostics when source-only IDs fall
+outside the chosen support. The producer does no coordinate transformation.
+
+Composition reconstructs the complement by subtracting the mapped focal count from the
+original unit total. Even a representable minority count can disappear if the total and focal
+count round to the same value. Identical `(2 ** 60, 1)` rows produce `(2 ** 60, 0)` in both
+the GPU and CPU paths. Dual composition maps both groups independently, so the unit total
+can change. Share mode rescales each mapped column to its original regional total, subject
+to rounding. A zero mapped mass gives that column NaNs and clears that table's validity
+word. The other column and reverse direction retain their own results.
+
+The reference GPU path uses two serial quadratic dispatches with six scratch floats per
+row per direction. Keep counts and intermediate totals within the finite float32 range.
+The caller-selected row count, method and bindings stay fixed during execution. Use disjoint
+logical output ranges and the graph-buffer and aligned-binding rules described above.
+
+{/* lens:GPUSegregationCounterfactualTables */}
+
+### `GPUSegregationCounterfactualOperation`
+
+Import the operation from the same package subpath and add it to a `GPUGraph`. Set
+`baseline` and `final` to logical values in packed `float32x2` format. Supply `unitCount`
+and `method` at construction. All three output names are required, including the two-word
+`validity` value. The 2,048-unit reference cap applies.
+
+### `CPUSegregationCounterfactualOperation`
+
+Use the same logical ports for host-held populations. The CPU operation packs multiple
+chunks and uses a float64 sort and tie scan in O(n log n), rounding each count to float32
+at output. Near ties and at float32 range limits it can differ from GPU generation. The CPU
+operation has no 2,048-unit cap. Use `computeSegregationCounterfactualOnCPU` for contiguous
+`Float32Array` inputs outside a graph. The published mixed executor handles transfers when
+CPU and GPU stages are connected.
+
+## `GPUTwoGroupSegregationChangeOperation`
+
+Pass generated or caller-supplied population tables to the deterministic two-group form of
+[`GPUSegregationChange`](#gpusegregationchange). For example, given a `GPUGraph` with
+`baseline` and `alignedFinal` population values on the same support:
+
+```ts
+import {
+  GPUSegregationCounterfactualOperation,
+  GPUTwoGroupSegregationChangeOperation
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+graph.add(new GPUSegregationCounterfactualOperation({
+  baseline: 'baseline',
+  final: 'alignedFinal',
+  unitCount,
+  method: 'composition',
+  output: {
+    compositionOnly: 'composition',
+    spatialOnly: 'spatial',
+    validity: 'counterfactualValidity'
+  }
+}));
+graph.add(new GPUTwoGroupSegregationChangeOperation({
+  populations: ['baseline', 'composition', 'spatial', 'alignedFinal'],
+  unitCount,
+  supportId: 'analysis-units',
+  counterfactualMethod: 'composition',
+  output: {
+    indices: 'indices',
+    validity: 'indexValidity',
+    decomposition: 'changeAndTerms',
+    status: {complete: 'complete'}
+  }
+}));
+```
+
+The change operation reinterprets each packed count view as scalar row-major storage over
+the same buffer and byte offset. It supports the five scopes of the direct contributor,
+up to 65,536 units and 16 scales, subject to command and device binding limits. The default
+is global and aspatial. A CSR scale can name `overflow` and `candidateOverflow` loss flags.
+The required output status name is `complete`. Unsupported resource names in the input
+and output status records are rejected. This form computes deterministic decomposition.
+
+An undefined counterfactual index withholds the corresponding Shapley terms and residual.
+The endpoint change can remain defined. Table validity certifies generated counts, while
+the change operation independently checks whether each index is defined. The four scenario
+blocks of `indices` and `validity` follow the supplied order. Each row of
+`decomposition` holds the final-minus-baseline change, composition term, spatial term and
+residual.
+
+An optional logical `parameters` name binds a live two-row `float32` value in
+`[selfWeight, atkinsonInequalityAversion]` order. With the port omitted, the operation
+uses its configured numeric settings and their defaults.
+
+{/* parameters: GPUTwoGroupSegregationChangeOperation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTwoGroupSegregationChangeOperation` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTwoGroupSegregationChangeOperation`.
+
+- Packer: `getGPUSegregationParameterValues(settings?, id?)`, writes `GPU_SEGREGATION_PARAMETER_LENGTH` (2) `float32` values.
+  - Input port: `parameters`.
+  - `id` (`unknown`)
+
+Parameter-buffer settings packed by `getGPUSegregationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `selfWeight` (optional) | `number` | Nonnegative weight of a unit in its own environment, defaulting to 1 with zero excluding it. |
+| `atkinsonInequalityAversion` (optional) | `number` | Atkinson inequality-aversion parameter in (0, 1), defaulting to 0.5. |
+
+{/* /parameters */}
 
 ## References and measured scaling
 
@@ -728,6 +918,42 @@ fit the shared command budget, and each view and temporary must fit device stora
 The distribution grows as `replicates * valueCount`, which can be large for local scopes.
 Outputs need disjoint logical byte ranges and outputs written together need disjoint aligned
 bindings. The status words can share a buffer in adjacent uint32 slots.
+
+### Fixed-margin person allocation
+
+Set `randomization: {model: 'person-allocation', seed, replicates}` when people are
+exchangeable over labelled slots within each period. The observed baseline and final tables
+declare the margins separately. Each draw uses the Philox counter stream to independently
+assign people without replacement within each period, preserving every unit's population and
+every group's total. The seed is a uint32 number or a live one-word uint32 view.
+
+This reference route supports up to 1,024 units and 1,024 people per period, including empty
+units. The existing group, scale, replicate, command and storage limits also apply. Endpoints
+require finite, nonnegative integer counts for allocation. Both signed zeros are accepted.
+Nonzero subnormal counts are rejected from their stored bits. Fractional counts can still
+produce defined observed point estimates under the ordinary scenario rules.
+
+Supply `output.randomization.personAllocation` for this model. Its four packed uint32 views
+are defined by `GPUSegregationChangePersonAllocationOutput`.
+
+| View | Length and meaning |
+| --- | --- |
+| `seed` | One word with the actual seed used for the submission, including the value read from a live view. |
+| `drawCount` | One word with the requested number of replicate pairs, including unusable draws. |
+| `marginIssues` | Two words in baseline, final order. Bit 0 flags a nonfinite, negative or fractional cell. Bit 1 flags a nonnegative integer cell or sum of accepted cells above the population cap. Zero means the margins are usable. |
+| `validity` | Two words per replicate in baseline, final order. One certifies allocation. Zero flags an unusable margin or exhaustion of the four random-word attempts for a person slot. |
+
+The `seed`, `drawCount` and `marginIssues` outputs are written together and need disjoint
+aligned bindings. All output views need disjoint logical byte ranges. Use one graph import
+handle for each native buffer that has a writable view, including buffers with several wrappers.
+
+An empty endpoint can allocate successfully while yielding undefined statistics. Unusable
+differences are NaN. For each statistic, `drawCount - validCount` gives the number of unusable
+replicate pairs. A finite observed difference and finite values in every requested draw are
+required for `(1 + extremeCount) / (1 + drawCount)`. The absolute tail includes ties in computed
+float32 magnitudes. If all labelled assignments are enumerated separately and the observed and
+enumerated differences are finite, the exact tail is the fraction of equally probable
+assignment pairs at least as extreme. Distinct assignments can yield the same count table.
 
 {/* lens:GPUSegregationChange */}
 

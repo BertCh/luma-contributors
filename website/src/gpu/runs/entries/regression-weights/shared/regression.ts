@@ -8,7 +8,7 @@
 import type {GPUSpatialWeights} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import type {RunBuffer, RunBuilder, RunLayer} from '../../../define-run';
 import {createTracts, type CsrWeights, type TractsInput} from '../../../inputs';
-import {createChartAxes, getChartRectangle, type RunText} from '../../../text';
+import {createChartAxes, getChartRectangle, mergeText, type RunText} from '../../../text/index';
 import {addTableColumn, uploadWeightsBuffers, type WeightsBuffers} from './weights';
 
 /** The coefficients the response is generated with: intercept, then one per predictor. */
@@ -357,18 +357,45 @@ export function drawCoefficientPanel(
       rectangle
     }
   ];
-  if (text) layers.push({layer: 'text', ...text});
   if (panel.standardErrors) {
+    const errorRectangle = [left, 0.08, 0.97, 0.34] as const;
+    const errorRange = [0, 0.6] as const;
+    const errorAxes =
+      options.world && panel.names
+        ? createChartAxes({
+            rectangle: getChartRectangle(options.world, errorRectangle),
+            x: {categories: panel.names},
+            y: {range: errorRange, ticks: [0.3, 0.6]}
+          })
+        : undefined;
+    if (errorAxes) layers.push({layer: 'text', ...errorAxes.grid});
     layers.push({
       layer: 'chart',
       kind: 'bars',
       values: panel.standardErrors,
       ramp: 'sequential',
-      range: [0, 0.6],
+      range: errorRange,
       color: [0.55, 0.65, 0.95, 0.9],
-      rectangle: [left, 0.08, 0.97, 0.34]
+      rectangle: errorRectangle
     });
+    if (errorAxes && options.world) {
+      const [, , right, top] = getChartRectangle(options.world, errorRectangle);
+      // The coefficient names use the gap, so set the error title just inside the lower plot.
+      const errorText: RunText = {
+        rules: errorAxes.rules,
+        labels: [
+          ...(errorAxes.labels ?? []).map(label => ({
+            ...label,
+            group: label.group ? `standard-error-${label.group}` : undefined
+          })),
+          {text: 'Std. error', at: [right, top], anchor: 'top-right', offset: [0, -2], role: 'title'}
+        ]
+      };
+      layers.push({layer: 'text', ...mergeText(text, errorText)});
+      return layers;
+    }
   }
+  if (text) layers.push({layer: 'text', ...text});
   return layers;
 }
 

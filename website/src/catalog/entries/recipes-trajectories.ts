@@ -2593,6 +2593,125 @@ ${COMPILE_AND_ENCODE}
     maturity: 'stable'
   },
   {
+    id: 'cpu-pairwise-resistance',
+    symbol: 'CPUPairwiseResistanceOperation',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Focal-pair resistance',
+    summary: 'Computes effective resistance between focal nodes of a conductance network on CPU.',
+    explanation:
+      'Use a caller-supplied network to measure connectivity across parallel routes. The CPU stage solves every pair in focal order and reports which resistances are certified.',
+    interpretation: {
+      summary: 'Each result row refers to two focal vertex IDs. Read resistance where validity is one.',
+      cautions: [
+        {text: 'A disconnected pair has NaN resistance and zero validity. An unresolved pair can have a finite candidate with zero validity.'},
+        {text: 'Uses 1–1,048,576 vertices, 0–2,097,152 edges and 2–32 focal rows. The product of pair count, iteration budget and edge-plus-vertex count is capped at 2^26.'}
+      ]
+    },
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['route', 'model'],
+    domains: ['ecology'],
+    params: [
+      {name: 'edges', type: 'string', required: true, description: 'Named undirected uint32x2 edge vector.'},
+      {name: 'conductances', type: 'string', required: true, description: 'Named float32 conductance per edge.'},
+      {name: 'focalNodes', type: 'string', required: true, description: 'Named uint32 focal vertex vector in caller order.'},
+      {name: 'edgeCount', type: 'number', required: true, description: 'Number of edge rows, up to 2,097,152.'},
+      {name: 'focalCount', type: 'number', required: true, description: 'Number of focal rows, from 2 to 32.'},
+      {name: 'vertexCount', type: 'number', required: true, description: 'Number of network vertices, from 1 to 1,048,576.'},
+      {name: 'maximumIterations', type: 'number | undefined', default: '256', description: 'Iteration budget per focal pair.'},
+      {name: 'tolerance', type: 'number | undefined', default: '1e-5', description: 'Absolute current-balance tolerance strictly between zero and one.'}
+    ],
+    outputs: [
+      {name: 'pairs', type: 'uint32x2', description: 'Vertex IDs in strict upper-triangle focal order.'},
+      {name: 'resistance', type: 'float32', description: 'Resistance in inverse conductance units.'},
+      {name: 'validity', type: 'uint32', description: 'One for a certified finite resistance.'},
+      {name: 'status', type: 'PairwiseResistanceOperationProps["output"]["status"]', description: 'Names of complete, invalid, unresolved and iteration-limit uint32 scalars.'}
+    ],
+    example: `import {CPUPairwiseResistanceOperation} from '${IMPORT_PATH}';
+
+// graph is a GPUGraph with named edge, conductance and focal inputs.
+graph.add(new CPUPairwiseResistanceOperation({
+  edges: 'edges',
+  conductances: 'conductances',
+  focalNodes: 'focalNodes',
+  edgeCount: 4,
+  focalCount: 3,
+  vertexCount: 4,
+  output: {
+    pairs: 'pairs',
+    resistance: 'resistance',
+    validity: 'validity',
+    status: {
+      complete: 'complete',
+      invalidCount: 'invalidCount',
+      unresolvedCount: 'unresolvedCount',
+      iterationLimitReached: 'iterationLimitReached'
+    }
+  }
+}));`,
+    preview: {kind: 'histogram', caption: 'Probe the certified resistance for each focal pair.'},
+    related: ['cpu-resistance-connectivity', 'sparse-resistance-connectivity-recipe'],
+    reference: 'api/gpu-spatial-analysis/landscape-ecology',
+    maturity: 'partial'
+  },
+  {
+    id: 'cpu-resistance-connectivity',
+    symbol: 'CPUResistanceConnectivityOperation',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Resistance connectivity on CPU',
+    summary: 'Computes single-pair effective resistance, vertex voltages and edge currents on CPU.',
+    explanation:
+      'Inject one unit of current at the source and ground the sink. The CPU stage solves in float64, then checks current balance using the published float32 voltages.',
+    interpretation: {
+      summary: 'Use a convergence word of one to read a certified resistance and signed currents.',
+      cautions: [
+        {text: 'Reachable solves can retain candidate voltages when precision or iteration limits withhold certification.'},
+        {text: 'Uses 2–1,048,576 vertices and 0–2,097,152 edges. Iteration budget times edge-plus-vertex count is capped at 2^26.'}
+      ]
+    },
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['route', 'model'],
+    domains: ['ecology'],
+    params: [
+      {name: 'edges', type: 'string', required: true, description: 'Named undirected uint32x2 edge vector.'},
+      {name: 'conductances', type: 'string', required: true, description: 'Named float32 conductance per edge.'},
+      {name: 'edgeCount', type: 'number', required: true, description: 'Number of edge rows, up to 2,097,152.'},
+      {name: 'vertexCount', type: 'number', required: true, description: 'Number of network vertices, from 2 to 1,048,576.'},
+      {name: 'source', type: 'number', required: true, description: 'Vertex that injects unit current.'},
+      {name: 'sink', type: 'number', required: true, description: 'Distinct grounded vertex that extracts unit current.'},
+      {name: 'maximumIterations', type: 'number | undefined', default: '256', description: 'Grounded conjugate gradient iteration budget.'},
+      {name: 'tolerance', type: 'number | undefined', default: '1e-5', description: 'Positive finite absolute current-balance tolerance.'}
+    ],
+    outputs: [
+      {name: 'potentials', type: 'float32', description: 'One candidate voltage per vertex.'},
+      {name: 'currents', type: 'float32', description: 'Signed current per edge, masked when the solve is uncertified.'},
+      {name: 'diagnostics', type: 'float32x4', description: 'Resistance, true residual, energy and recursive norm.'},
+      {name: 'status', type: 'uint32x4', description: 'Converged word, iterations, source reachability and invalid-edge count.'}
+    ],
+    example: `import {CPUResistanceConnectivityOperation} from '${IMPORT_PATH}';
+
+// graph is a GPUGraph with named edge and conductance inputs.
+graph.add(new CPUResistanceConnectivityOperation({
+  edges: 'edges',
+  conductances: 'conductances',
+  edgeCount: 4,
+  vertexCount: 4,
+  source: 0,
+  sink: 3,
+  output: {
+    potentials: 'potentials',
+    currents: 'currents',
+    diagnostics: 'diagnostics',
+    status: 'status'
+  }
+}));`,
+    preview: {kind: 'network', caption: 'Probe the grounded network to read node voltages.'},
+    related: ['cpu-pairwise-resistance', 'sparse-resistance-connectivity-recipe'],
+    reference: 'api/gpu-spatial-analysis/landscape-ecology',
+    maturity: 'partial'
+  },
+  {
     id: 'resistance-connectivity-recipe',
     symbol: 'addResistanceConnectivityRecipe',
     kind: 'recipe',
@@ -2601,92 +2720,45 @@ ${COMPILE_AND_ENCODE}
     summary:
       'Circuit-theory effective resistance and current flow between two nodes of a small network.',
     explanation:
-      'Measures how connected two habitat patches are through many paths, not just the best one. It solves a grounded Laplacian with conjugate gradients, then recomputes the true residual before reporting. Limited to 256 vertices; the sparse recipe handles larger networks.',
+      'The deprecated recipe accepts bound GPU views or named mixed-graph ports. The GPU path uses the original float32 shader and the mixed path solves on CPU in float64. Both routes are limited to 256 vertices, 65,536 edges and 4,096 iterations.',
     dataTypes: {input: ['network'], output: ['network', 'table']},
     useCases: ['route', 'model'],
     domains: ['ecology'],
     params: [
-      {
-        name: 'edges',
-        type: 'GraphDataView<"uint32x2">',
-        required: true,
-        description: 'Undirected edges, each listed once.'
-      },
-      {
-        name: 'conductances',
-        type: 'GraphDataView<"float32">',
-        required: true,
-        description: 'Conductance per edge, 1 / resistance.'
-      },
-      {
-        name: 'vertexCount',
-        type: 'number',
-        required: true,
-        description: 'Number of vertices, at most 256.'
-      },
-      {
-        name: 'source',
-        type: 'number',
-        required: true,
-        description: 'Vertex that injects unit current.'
-      },
-      {
-        name: 'sink',
-        type: 'number',
-        required: true,
-        description: 'Grounded vertex that extracts it.'
-      },
-      {
-        name: 'maximumIterations',
-        type: 'number | undefined',
-        description: 'Conjugate gradient iteration budget.'
-      },
-      {
-        name: 'tolerance',
-        type: 'number | undefined',
-        description: 'Maximum current-conservation residual.'
-      }
+      {name: 'edges', type: 'string', required: true, description: 'Named undirected uint32x2 edges, one row per branch.'},
+      {name: 'conductances', type: 'string', required: true, description: 'Named float32 conductance per edge.'},
+      {name: 'edgeCount', type: 'number', required: true, description: 'Number of edge rows, from 1 to 65,536.'},
+      {name: 'vertexCount', type: 'number', required: true, description: 'Number of vertices, from 2 to 256.'},
+      {name: 'source', type: 'number', required: true, description: 'Vertex that injects unit current.'},
+      {name: 'sink', type: 'number', required: true, description: 'Distinct grounded vertex that extracts it.'},
+      {name: 'maximumIterations', type: 'number | undefined', default: '256', description: 'Iteration budget, up to 4,096.'},
+      {name: 'tolerance', type: 'number | undefined', default: '1e-5', description: 'Positive finite absolute current-balance tolerance.'}
     ],
     outputs: [
-      {
-        name: 'outputs.potentials',
-        type: 'GraphDataView<"float32">',
-        description: 'Voltage per vertex.'
-      },
-      {
-        name: 'outputs.currents',
-        type: 'GraphDataView<"float32">',
-        description: 'Signed current per edge; NaN unless converged.'
-      },
-      {
-        name: 'outputs.diagnostics',
-        type: 'GraphDataView<"float32">',
-        description: '[effective resistance, residual, energy, norm].'
-      },
-      {
-        name: 'status',
-        type: 'GraphDataView<"uint32x4">',
-        description: 'GPU status words; zero means complete.'
-      },
-      {
-        name: 'provenance',
-        type: 'Record<string, GraphDataView>',
-        description: 'Stage ports that show how the result was built.'
-      }
+      {name: 'outputs.potentials', type: 'string', description: 'Name of the float32 voltage vector.'},
+      {name: 'outputs.currents', type: 'string', description: 'Name of the signed float32 edge-current vector.'},
+      {name: 'outputs.diagnostics', type: 'string', description: 'Name of the float32x4 resistance and residual diagnostics.'},
+      {name: 'status', type: 'string', description: 'Name of the uint32x4 status. The first word is one if converged.'},
+      {name: 'provenance', type: 'CPUResistanceConnectivityRecipeResult["provenance"]', description: 'Input names, terminals and solver settings.'}
     ],
     example: `import {addResistanceConnectivityRecipe} from '${IMPORT_PATH}';
 
-// graph: GPUCommandGraph; conductance = 1 / resistance, each undirected edge once
+// graph is a GPUGraph with named edge and conductance inputs.
 const connectivity = addResistanceConnectivityRecipe(graph, {
-  edges, conductances,
-  vertexCount: 64,
+  edges: 'edges',
+  conductances: 'conductances',
+  edgeCount: 4,
+  vertexCount: 4,
   source: 0,
-  sink: 63,
-  maximumIterations: 200,
-  tolerance: 1e-4
+  sink: 3,
+  output: {
+    potentials: 'potentials',
+    currents: 'currents',
+    diagnostics: 'diagnostics',
+    status: 'status'
+  }
 });
-${COMPILE_AND_ENCODE}
-// connectivity.outputs.diagnostics[0]: effective resistance, valid only if converged`,
+// Request connectivity.outputs.diagnostics and connectivity.status when compiling.`,
     preview: {kind: 'network', caption: 'Current spreads over every path.', seed: 425},
     related: [
       'landscape-metrics-recipe',
@@ -3127,6 +3199,86 @@ ${COMPILE_AND_ENCODE}`,
     lensScenario: 'gpu-spatial-analysis.segregation-counterfactual-recipe',
     reference: ECOLOGY_REFERENCE,
     maturity: 'stable'
+  },
+  {
+    id: 'segregation-counterfactual-tables',
+    symbol: 'GPUSegregationCounterfactualTables',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Segregation Counterfactual Tables',
+    summary: 'Builds composition-only and spatial-only tables from two aligned populations.',
+    explanation:
+      'Maps average percentile ranks to interpolated quantiles in both directions. The GPU reference path uses two serial quadratic dispatches for 1–2,048 units. The CPU graph form uses float64 sorting and arithmetic and can pack chunked host inputs.',
+    interpretation: {
+      summary: 'The tables map average percentile ranks to interpolated quantiles in both directions.',
+      cautions: [
+        {text: 'Each period must contain both groups on the same support, with counts and totals in the finite float32 range.'},
+        {
+          text: 'The GPU reference path uses two serial quadratic dispatches for 1–2,048 units. The CPU graph form uses float64 sorting and arithmetic and can pack chunked host inputs.'
+        },
+        {text: 'Share mode with zero mapped mass gives NaN for that column.'},
+        {text: 'Composition can round small complements to zero.'}
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model', 'detect-change'],
+    domains: ['urban', 'demographics', 'spatial-statistics'],
+    params: [
+      {
+        name: 'baseline',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'Baseline focal and complement counts on the chosen unit support.'
+      },
+      {
+        name: 'final',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'Final counts in the same row order.'
+      },
+      {
+        name: 'method',
+        type: 'SegregationCounterfactualMethod',
+        required: true,
+        description: 'Choose composition, dual-composition or share at construction.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'compositionOnly',
+        type: "GraphDataView<'float32x2'>",
+        description: 'Final composition mapped to the baseline unit ranks.'
+      },
+      {
+        name: 'spatialOnly',
+        type: "GraphDataView<'float32x2'>",
+        description: 'Baseline composition mapped to the final unit ranks.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional pair of words certifying finite, nonnegative counts in table order.'
+      }
+    ],
+    example: `import {GPUSegregationCounterfactualTables} from '${IMPORT_PATH}';
+
+// graph: GPUCommandGraph, with aligned input views and two caller-owned float32x2 output views.
+graph.add(new GPUSegregationCounterfactualTables({
+  baseline, final, method: 'composition',
+  output: {compositionOnly, spatialOnly, validity}
+}));`,
+    preview: {
+      kind: 'histogram',
+      seed: 426,
+      caption: 'Focal and complement counts in two generated tables for four synthetic units.'
+    },
+    related: [
+      'segregation-counterfactual-recipe',
+      'population-support-alignment-recipe',
+      'segregation-change'
+    ],
+    reference: 'api/gpu-spatial-analysis/landscape-ecology',
+    maturity: 'experimental'
   },
   {
     id: 'population-support-alignment-recipe',

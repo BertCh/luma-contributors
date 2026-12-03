@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT} from './gtwr-bandwidth-search';
+import {
+  GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT,
+  GTWR_FINISH_ADAPTIVE_BANDWIDTH_WGSL,
+  GTWR_INITIALIZE_ADAPTIVE_DISTANCES_WGSL,
+  GTWR_INSERT_ADAPTIVE_DISTANCE_WGSL
+} from './gtwr-bandwidth-search';
 
 /** Square root of the smallest normal f32: squared distances below this can flush to zero. @internal */
 export const GPU_GTWR_MINIMUM_CANDIDATE_RADIUS = 1.0842021724855044e-19;
@@ -63,10 +68,7 @@ fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> GTWRDista
   let lastColumnCell = select(0, i32(GRID_DIMENSION) - 1, maximumX > minimumX);
   let lastRowCell = select(0, i32(GRID_DIMENSION) - 1, maximumY > minimumY);
   let lastRing = max(max(lastColumnCell, lastRowCell), lastTime);
-  var distances: array<GTWRDistance, ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}>;
-  for (var neighbor = 0u; neighbor < count; neighbor++) {
-    distances[neighbor] = GTWRDistance(3.402823466e+38, GTWR_EXTENDED_DISTANCE_EXPONENT);
-  }
+  ${GTWR_INITIALIZE_ADAPTIVE_DISTANCES_WGSL}
   for (var ring = 0; ring <= lastRing; ring++) {
     let firstColumn = max(0, centerColumn - ring);
     let lastColumn = min(lastColumnCell, centerColumn + ring);
@@ -98,16 +100,7 @@ fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> GTWRDista
             let distance = getGTWRDistance(
               vec3f(records[base], records[base + 1u], records[base + 2u]),
               vec3f(originX, originY, originTime), timeScale);
-            if (gtwrDistanceLess(distance, distances[count - 1u])) {
-              var position = count - 1u;
-              loop {
-                if (position == 0u) { break; }
-                if (!gtwrDistanceLess(distance, distances[position - 1u])) { break; }
-                distances[position] = GTWRDistance(distances[position - 1u].value, distances[position - 1u].exponent);
-                position--;
-              }
-              distances[position] = distance;
-            }
+            ${GTWR_INSERT_ADAPTIVE_DISTANCE_WGSL}
           }
         }
       }
@@ -132,7 +125,6 @@ fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> GTWRDista
     gap = max(0.0, gap - ${2 * GPU_GTWR_MINIMUM_CANDIDATE_RADIUS});
     if (distances[count - 1u].exponent == 0i && distances[count - 1u].value < gap) { break; }
   }
-  let kth = distances[count - 1u];
-  return GTWRDistance(kth.value * 1.0000001, kth.exponent);
+  ${GTWR_FINISH_ADAPTIVE_BANDWIDTH_WGSL}
 }`;
 }

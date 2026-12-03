@@ -23,6 +23,7 @@ import {GPUSegregation} from '../segregation/gpu-segregation';
 import {getGPUSegregationLayout} from '../segregation/segregation-layout';
 import {GPU_SEGREGATION_PARAMETER_LENGTH} from '../segregation/segregation-parameters';
 import type {GPUSegregationChange} from './gpu-segregation-change';
+import {createPersonAllocationNodes} from './person-allocation-kernels';
 
 const OPERATION = 'GPUSegregationChange';
 const FINITE_OR_MISSING_WGSL = GET_NAN_WGSL + IS_FINITE_VALUE_WGSL;
@@ -145,11 +146,16 @@ fn getSourceCount(sourceRow: u32, member: u32) -> f32 {
   });
 }
 
-/** Builds the four observed evaluations and a bounded pair of evaluations per draw. */
+/**
+ * Builds the four observed evaluations and a bounded pair of evaluations per draw.
+ * Internal fixtures can drive specific allocation paths with a replacement random-word function.
+ * @internal
+ */
 export function getSegregationChangeNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   change: GPUSegregationChange,
-  parameterValues: GraphDataView<'float32'> | Float32Array
+  parameterValues: GraphDataView<'float32'> | Float32Array,
+  personAllocationRandomWordWGSL?: string
 ): GPUCommandNode<Parameters>[] {
   const {id, props, scope, valueCount} = change;
   const {groupCount, scales, spatialForm, populations, output, randomization} = props;
@@ -332,6 +338,18 @@ fn hasUsableParameters(valueIndex: u32) -> bool {
       'float32',
       populations[0].length
     );
+    const personAllocation =
+      randomization.model === 'person-allocation' && randomSeed && inference.personAllocation
+        ? createPersonAllocationNodes(
+            graph,
+            change,
+            randomSeed.parameters,
+            replicates,
+            inference.personAllocation,
+            personAllocationRandomWordWGSL
+          )
+        : undefined;
+    if (personAllocation) nodes.push(personAllocation.prepare);
     const lastEvaluation = createEvaluation('last-evaluation');
     const counts = createTransientView(graph, `${id}-draw-counts`, 'uint32x2', valueCount);
     nodes.push(
@@ -345,15 +363,17 @@ fn hasUsableParameters(valueIndex: u32) -> bool {
     );
     for (let replicate = 0; replicate < replicates; replicate++) {
       nodes.push(
-        createExchangeNode(
-          graph,
-          change,
-          replicate,
-          firstPopulation,
-          lastPopulation,
-          randomSeed?.parameters,
-          swaps
-        )
+        personAllocation
+          ? personAllocation.createDraw(replicate, firstPopulation, lastPopulation)
+          : createExchangeNode(
+              graph,
+              change,
+              replicate,
+              firstPopulation,
+              lastPopulation,
+              randomSeed?.parameters,
+              swaps
+            )
       );
       evaluate(`draw-${replicate}-first`, firstPopulation, firstEvaluation);
       evaluate(`draw-${replicate}-last`, lastPopulation, lastEvaluation);

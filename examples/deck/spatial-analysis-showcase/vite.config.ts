@@ -5,7 +5,9 @@
 import {createHash} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import type {Plugin} from 'vite';
+import {deliverBixiFlows} from '../../../scripts/data-cache/bixi-flow-delivery.mjs';
 import {createExampleViteConfig} from '../../vite.config.shared';
 import {prepareSentinelDisplay, readPreparedAsset} from './scripts/prepare-sentinel-display.mjs';
 import {DISPLAY_DELIVERY_PATH} from './src/data/remote/display-delivery';
@@ -110,7 +112,15 @@ export default createExampleViteConfig({
     // deck.gl imports to this example's deck.gl 9.4 rather than the root copy kepler-compute hoists.
     resolve: {dedupe: ['@deck.gl/core', '@deck.gl/layers']},
     base: websiteBaseUrl,
-    plugins: [deliverSentinelDisplay(), recordBuildEvidence()],
+    build: {
+      rolldownOptions: {
+        input: {
+          showcase: fileURLToPath(new URL('./index.html', import.meta.url)),
+          earthSimulator: fileURLToPath(new URL('./earth-simulator/index.html', import.meta.url))
+        }
+      }
+    },
+    plugins: [deliverSentinelDisplay(), deliverBixiFlows(), recordBuildEvidence()],
     server: {port: 5312, strictPort: true, open: false}
   }
 });

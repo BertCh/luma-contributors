@@ -3,8 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
-import {addHotSpotAnalysisRecipe} from '../../../src/gpu-spatial-analysis/recipes/index';
+import {expect, expectTypeOf, it} from 'vitest';
+import {
+  addHotSpotAnalysisRecipe,
+  type GPUHotSpotPointsSource
+} from '../../../src/gpu-spatial-analysis/recipes/index';
 import {GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH} from '../../../src/gpu-spatial-analysis/spatial-autocorrelation/index';
 import {
   getGPUClassBreaksParameterLength,
@@ -82,6 +85,21 @@ it('addHotSpotAnalysisRecipe validates the study-area points source', () => {
   expect(() => addHotSpotAnalysisRecipe(g4, {...createProps(g4, {neighborRings: 0})})).toThrow(
     /neighborRings/
   );
+});
+
+it('rejects S2 points before declaring a hot-spot density recipe', () => {
+  expectTypeOf<GPUHotSpotPointsSource['family']>().toEqualTypeOf<'quadbin' | 'h3'>();
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const props = createProps(graph, {family: 's2'});
+  try {
+    expect(() => addHotSpotAnalysisRecipe(graph, {...props, analyze: 'density'})).toThrow(
+      /^hot-spot-recipe source\.family must be 'quadbin' or 'h3' for points$/
+    );
+  } finally {
+    props.parameters.destroy();
+    device.destroy();
+  }
 });
 
 it('addHotSpotAnalysisRecipe states its inference and exposes the guard and study stages', () => {

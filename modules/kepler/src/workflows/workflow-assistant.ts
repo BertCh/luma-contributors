@@ -3,6 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {KeplerJSONValue} from '../recipes/sandbox-state';
+import {isPlainRecordPrototype} from '@luma-contributors/analysis/analysis-core';
+import {hasKeplerPlainArrayPrototype} from '../recipes/kepler-plain-record';
 import type {CatalogParameterValue} from '../analysis/catalog-binding-types';
 import {KEPLER_CURATED_ANALYSES, getKeplerCuratedAnalysis} from '../curated/curated-analyses';
 import {
@@ -68,8 +70,7 @@ function readObject(
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     rejectArgument(path, 'must be an object');
   }
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== null && prototype !== Object.prototype) {
+  if (!isPlainRecordPrototype(Object.getPrototypeOf(value))) {
     rejectArgument(path, 'must contain only own data fields');
   }
   const result: Record<string, unknown> = Object.create(null);
@@ -93,7 +94,7 @@ function readObject(
 function readArray(value: unknown, path: string, maximum: number, limit: string): unknown[] {
   if (!Array.isArray(value)) rejectArgument(path, 'must be an array');
   if (value.length > maximum) rejectArgument(path, `${limit} is ${maximum}; got ${value.length}`);
-  if (Object.getPrototypeOf(value) !== Array.prototype) {
+  if (!hasKeplerPlainArrayPrototype(Object.getPrototypeOf(value))) {
     rejectArgument(path, 'must contain only own data items');
   }
   for (const name of Reflect.ownKeys(value)) {

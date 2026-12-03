@@ -17,6 +17,7 @@
 //
 // Classes derived from GPUContributorOperation or GPUCPUOperation and factories returning
 // those types are attached to their owners through the catalog's qualified graph-form relationships.
+// This also covers direct GPUCommandOperation subclasses that bind graph state.
 
 import {existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
@@ -47,6 +48,7 @@ const PUBLIC_HOST_HELPERS = new Set([
 ]);
 // These qualified core helpers publish a single product instead of a record of outputs.
 const PUBLIC_CORE_HELPER_PRODUCTS = new Map([
+  [`${packageName}/gpu-terrain:createGPUTerrainRunoffCMAESModel`, 'addModelNodes'],
   [`${packageName}/raster-analysis:makeGPURasterBand`, 'band']
 ]);
 
@@ -196,6 +198,7 @@ function getOperationFormBases(program: ts.Program, checker: ts.TypeChecker) {
   const bases = new Map<ts.Symbol, OperationFormKind>();
   for (const [kind, name, file] of [
     ['gpu', 'GPUContributorOperation', coreFile],
+    ['gpu', 'GPUCommandOperation', graphCore?.resolvedFileName],
     ['cpu', 'GPUCPUOperation', graphCore?.resolvedFileName]
   ] as const) {
     const exported = getModuleExports(

@@ -15,3 +15,28 @@ export type {
   GPUPromptExtractionRecipeProps,
   GPUPromptExtractionRecipeResult
 } from './prompt-extraction-recipe';
+
+export {
+  addTinyCLIPPromptExtractionRecipe,
+  getGPUTinyCLIPSelectionParameterValues,
+  GPUTinyCLIPDetectionSelection,
+  GPUTinyCLIPEncoder,
+  TINYCLIP_LIMITS,
+  TinyCLIPTokenizer
+} from './tinyclip/index';
+export type {
+  GPUTinyCLIPDetections,
+  GPUTinyCLIPDetectionSelectionOutput,
+  GPUTinyCLIPDetectionSelectionProps,
+  GPUTinyCLIPEncoderOutput,
+  GPUTinyCLIPEncoderProps,
+  GPUTinyCLIPPromptExtractionRecipeProps,
+  GPUTinyCLIPPromptExtractionRecipeResult,
+  TinyCLIPBlockWeights,
+  TinyCLIPImageTower,
+  TinyCLIPLayerNormWeights,
+  TinyCLIPLinearWeights,
+  TinyCLIPTextTower,
+  TinyCLIPTokenizedPrompt,
+  TinyCLIPTokenizerProps
+} from './tinyclip/index';

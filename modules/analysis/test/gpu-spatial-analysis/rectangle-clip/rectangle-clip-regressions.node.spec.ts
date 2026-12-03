@@ -116,7 +116,8 @@ it.each([
     geometryType: 'lines' as const,
     positions: [-4.25, -0.2, 7.5, 2.75],
     offsets: [0, 2],
-    words: [1060320048, 1065711962, 1075000116, 1069081685]
+    // Only the two x words were outside the represented bounds in the base output.
+    words: [1060320051, 1065711962, 1075000115, 1069081685]
   },
   {
     geometryType: 'polygons' as const,
@@ -126,7 +127,7 @@ it.each([
       1075000115, 1074161254, 1075000115, 3209481421, 1060320051, 3209481421, 1060320051, 1074161254
     ]
   }
-])('preserves ordinary float32 output words for $geometryType', ({
+])('preserves ordinary in-bounds float32 output words for $geometryType', ({
   geometryType,
   positions,
   offsets,
@@ -140,21 +141,31 @@ it.each([
   );
   executeCommandNodesOnCPU(contributor.getCommandNodes(graph), memory);
   const count = memory.readUint32(output.status.vertexCount)[0];
+  expect(Array.from(memory.readUint32(output.lineOffsets))).toEqual([0, words.length / 2]);
+  expect(memory.readUint32(output.status.count)[0]).toBe(1);
+  expect(memory.readUint32(output.status.requiredCount)[0]).toBe(1);
+  expect(memory.readUint32(output.status.requiredVertexCount)[0]).toBe(words.length / 2);
+  expect(memory.readUint32(output.status.overflow)[0]).toBe(0);
   expect(Array.from(memory.readUint32(output.positions, count * 2))).toEqual(words);
 });
 
-it('pins the base float32 crossing that rounds to zero below a positive lower bound', () => {
-  const lowerBound = 2 ** -25;
+it.each([
+  {lowerBound: 2 ** -25, endpoint: 2, expectedWord: 855638016},
+  {lowerBound: -(2 ** -25), endpoint: 1, expectedWord: 0}
+])('publishes the correct word for a crossing rounded to zero at $lowerBound', ({
+  lowerBound,
+  endpoint,
+  expectedWord
+}) => {
   const {graph, memory, output, contributor} = createClip(
-    [-1, 0, 2, 0],
+    [-1, 0, endpoint, 0],
     [0, 2],
     [lowerBound, -1, 1, 1],
     'lines'
   );
   executeCommandNodesOnCPU(contributor.getCommandNodes(graph), memory);
   expect(memory.readUint32(output.status.vertexCount)[0]).toBe(2);
-  expect(Array.from(memory.readUint32(output.positions, 4))).toEqual([0, 0, 1065353216, 0]);
-  expect(new Uint32Array(Float32Array.of(lowerBound).buffer)[0]).toBe(855638016);
+  expect(Array.from(memory.readUint32(output.positions, 4))).toEqual([expectedWord, 0, 1065353216, 0]);
 });
 
 it.each([

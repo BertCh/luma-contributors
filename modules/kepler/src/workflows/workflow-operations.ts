@@ -38,8 +38,15 @@ import type {
   WorkflowOperationRegistry,
   WorkflowParameterSpec,
   WorkflowPortCompatibility,
-  WorkflowPortKind
+  WorkflowPortKind,
+  WorkflowRunContext
 } from './workflow-types';
+
+/** Workflow-only executor override. Catalog validation and result adaptation still run as usual. */
+export const WORKFLOW_CATALOG_GPU_EXECUTOR = Symbol('workflow catalog GPU executor');
+export type WorkflowCatalogRunContext = WorkflowRunContext & {
+  [WORKFLOW_CATALOG_GPU_EXECUTOR]?: NonNullable<CatalogOperationBinding['runDataGpu']>;
+};
 
 /** Coordinate lineage shared by catalog cards and workflow intermediates. */
 export function profileKeplerCatalogOutput(
@@ -300,11 +307,13 @@ export function makeWorkflowOperationFromCatalogBinding(
         );
       }
       try {
-        const result = await runCatalogOperationAsync(binding, analysis.parameters, collections, {
-          signal: context.signal,
-          device: context.device ?? undefined,
-          engine: context.engine
-        });
+        const runDataGpu = (context as WorkflowCatalogRunContext)[WORKFLOW_CATALOG_GPU_EXECUTOR];
+        const result = await runCatalogOperationAsync(
+          runDataGpu ? {...binding, runDataGpu} : binding,
+          analysis.parameters,
+          collections,
+          {signal: context.signal, device: context.device ?? undefined, engine: context.engine}
+        );
         const presentations = getKeplerBindingResultPresentations(result, descriptor);
         const preset = context.curatedAnalysisId
           ? operation.analysisPresets?.find(

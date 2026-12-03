@@ -6,6 +6,7 @@ export * from './operations/index';
 export {
   GPUSplatCollisionQuery,
   GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE,
+  GPU_SPLAT_COLLISION_QUERY_MAXIMUM_INDEX_TASKS,
   GPU_SPLAT_COLLISION_QUERY_MAXIMUM_ITERATIONS,
   GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS,
   GPU_SPLAT_COLLISION_QUERY_MAXIMUM_ROWS,
@@ -34,6 +35,21 @@ export type {
   GPUSplatTrainingStepStatus
 } from './training/index';
 export {
+  GPUSplatTrainingProjection,
+  GPUSplatTrainingProjectionAdjoint,
+  GPU_SPLAT_TRAINING_PROJECTION_CAMERA_GRADIENT_LENGTH,
+  GPU_SPLAT_TRAINING_PROJECTION_COVARIANCE_LENGTH,
+  GPU_SPLAT_TRAINING_PROJECTION_GRADIENT_LENGTH,
+  GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS
+} from './training/index';
+export type {
+  GPUSplatTrainingProjectionAdjointOutput,
+  GPUSplatTrainingProjectionAdjointProps,
+  GPUSplatTrainingProjectionOutput,
+  GPUSplatTrainingProjectionProps,
+  GPUSplatTrainingProjectionStatus
+} from './training/index';
+export {
   GPUSplatTransportMorph,
   GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ITERATIONS,
   GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ROWS,
@@ -44,6 +60,17 @@ export type {
   GPUSplatTransportMorphOutput,
   GPUSplatTransportMorphProps,
   GPUSplatTransportMorphSettings
+} from './transport-morph/index';
+export {
+  GPUSplatBlockedTransportMorph,
+  GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCK_ROWS,
+  GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCKS
+} from './transport-morph/index';
+export type {
+  GPUSplatBlockedTransportMorphOutput,
+  GPUSplatBlockedTransportMorphProps,
+  GPUSplatTransportBlock,
+  GPUSplatTransportBlockDiagnostics
 } from './transport-morph/index';
 export {
   GPUSplatFeatureLifting,
@@ -58,6 +85,35 @@ export type {
   GPUSplatFeatureLiftingProps,
   GPUSplatFeatureLiftingSettings,
   GPUSplatFeatureLiftingView
+} from './feature-lifting/index';
+export {
+  GPUSplatCodebookEncode,
+  GPUSplatCodebookQuery,
+  GPU_SPLAT_CODEBOOK_MAXIMUM_CODEBOOK_COUNT,
+  GPU_SPLAT_CODEBOOK_MISSING_INDEX
+} from './feature-lifting/index';
+export type {
+  GPUSplatCodebookEncodeInputStatus,
+  GPUSplatCodebookEncodeOutput,
+  GPUSplatCodebookEncodeProps,
+  GPUSplatCodebookQueryInputStatus,
+  GPUSplatCodebookQueryOutput,
+  GPUSplatCodebookQueryProps,
+  GPUSplatCodebookShape,
+  GPUSplatCodebookStatus
+} from './feature-lifting/index';
+export {
+  GPUSplatSemanticComponents,
+  GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ITERATIONS,
+  GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ROWS,
+  GPU_SPLAT_SEMANTIC_COMPONENTS_MISSING_ID,
+  GPU_SPLAT_SEMANTIC_COMPONENTS_PARAMETER_LENGTH,
+  getGPUSplatSemanticComponentsParameterValues
+} from './feature-lifting/index';
+export type {
+  GPUSplatSemanticComponentsOutput,
+  GPUSplatSemanticComponentsProps,
+  GPUSplatSemanticComponentsSettings
 } from './feature-lifting/index';
 export {
   GPUSplatRelight,
@@ -81,6 +137,9 @@ export {
 export type {
   GPUSplatMeasurementDistanceOutput,
   GPUSplatMeasurementOutput,
+  GPUSplatMeasurementPage,
+  GPUSplatMeasurementPagedProps,
+  GPUSplatMeasurementPagedScene,
   GPUSplatMeasurementProps,
   GPUSplatMeasurementQueries,
   GPUSplatMeasurementSettings,
@@ -105,18 +164,23 @@ export type {
 } from './view-color/index';
 export {
   GPUVolumeSplatFit,
+  GPUVolumeSplatFitSequence,
   GPU_VOLUME_SPLAT_FIT_MAXIMUM_BATCH_SIZE,
   GPU_VOLUME_SPLAT_FIT_MAXIMUM_DENSITY,
   GPU_VOLUME_SPLAT_FIT_MAXIMUM_ITERATIONS,
   GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS,
   GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS,
   GPU_VOLUME_SPLAT_FIT_PARAMETER_LENGTH,
+  GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES,
   GPU_VOLUME_SPLAT_FIT_TILE_SIZE,
   getGPUVolumeSplatFitParameterValues
 } from './volume-fit/index';
 export type {
   GPUVolumeSplatFitOutput,
   GPUVolumeSplatFitProps,
+  GPUVolumeSplatFitSequenceFrame,
+  GPUVolumeSplatFitSequenceOutput,
+  GPUVolumeSplatFitSequenceProps,
   GPUVolumeSplatFitSettings,
   GPUVolumeSplatFitStatus
 } from './volume-fit/index';
@@ -141,4 +205,19 @@ export type {
   GPUSplatWalkableSurfaceProps,
   GPUSplatWalkableSurfaceSettings,
   GPUSplatWalkableSurfaceStatus
+} from './walkable-surface/index';
+export {
+  GPUSplatClearanceCorridor,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_CLEARANCE_LEVEL_COUNT,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_MAXIMUM_COLLISION_PAIRS,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_MAXIMUM_WAYPOINTS,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_PARAMETER_LENGTH,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_ROW_STATUS,
+  getGPUSplatClearanceCorridorParameterValues
+} from './walkable-surface/index';
+export type {
+  GPUSplatClearanceCorridorOutput,
+  GPUSplatClearanceCorridorProps,
+  GPUSplatClearanceCorridorSettings,
+  GPUSplatClearanceCorridorStatus
 } from './walkable-surface/index';

@@ -108,6 +108,7 @@ const scene: GpuScene = async context => {
     kind: 'place',
     hint: 'move the query point',
     rest: [0.5, 0.5],
+    pointerState: context.pointerState,
     reportReadout: context.reportReadout,
     requestDraw: () => scheduler.request(),
     resolve(pointer) {

@@ -9,12 +9,14 @@ import type {PrepareArrowTableForGPUAnalyticsOptions} from '@luma-contributors/a
 import type {AnalysisResultPublication} from './analysis-result-publication';
 import {AnalysisResultReport} from './analysis-result-report-view';
 import {SourcePreviewPanel} from './source-preview-panel';
+import {GroupedPolygonSourcePanel} from './grouped-polygon-source-panel';
+import {GROUPED_POLYGON_GEOMETRY_COLUMN} from './geometry-preparation/grouped-polygons/index';
 import {SampleGalleryPanel} from './sample-gallery-panel';
 import {AnalysisSuggestionsPanel} from './analysis-suggestions-panel';
 import type {AnalysisSuggestionLaunch} from './analysis-suggestion-model';
 import type {CatalogResidentDataset} from './analysis-catalog-resident-input';
 import {RemoteSourceControl} from './remote-source-control';
-import {loadLocalSource, REMOTE_SOURCE_FILE_ACCEPT} from './remote-source-loader';
+import {loadLocalSource, REMOTE_SOURCE_FILE_ACCEPT, type KeplerParquetSource} from './remote-source-loader';
 import {restoreArrowSourceRoleColumns} from './source-type-routes';
 import {
   prepareSandboxTrips,
@@ -35,9 +37,13 @@ import {
 
 export type SourceCandidate = {
   table: arrow.Table;
+  /** Original Parquet bytes and GPU-capable geometry roles retained through field selection. */
+  parquetSource?: KeplerParquetSource;
   analysisResult?: AnalysisResultPublication;
   /** Decoded columns before scalar routing; explicit source roles retain these exact types. */
   originalTable?: arrow.Table;
+  /** CSV cells before inference, for roles that require preserving textual identity. */
+  readCsvTextColumn?(name: string): arrow.Vector<arrow.Utf8> | null;
   label: string;
   isCurrent(): boolean;
   suggestedCoordinates?: CoordinateRoles;
@@ -175,7 +181,10 @@ export function SourceWorkspacePanel({
   const [preserveArrowTypes, setPreserveArrowTypes] = useState(false);
   const sourceReadGeneration = useRef(0);
   const selectSource = (source: SourceCandidate | null) => {
-    setSelected(source);
+    const generation = sourceReadGeneration.current;
+    setSelected(source?.parquetSource
+      ? {...source, isCurrent: () => generation === sourceReadGeneration.current && source.isCurrent()}
+      : source);
     setLongitude(source?.suggestedH3Column ? '' : (source?.suggestedCoordinates?.longitude ?? ''));
     setLatitude(source?.suggestedH3Column ? '' : (source?.suggestedCoordinates?.latitude ?? ''));
     setAltitude(source?.suggestedH3Column ? '' : (source?.suggestedCoordinates?.altitude ?? ''));
@@ -323,6 +332,22 @@ export function SourceWorkspacePanel({
       {selected && (
         <>
           {selected.analysisResult && <AnalysisResultReport result={selected.analysisResult} />}
+          {!selected.analysisResult && (
+            <GroupedPolygonSourcePanel
+              key={sourceReadGeneration.current}
+              source={selected.originalTable ?? selected.table}
+              readCsvTextColumn={selected.readCsvTextColumn}
+              label={`${selected.label} polygons`}
+              onPublish={(table, normalization) =>
+                onPublish(
+                  {table, label: `${selected.label} polygons`, isCurrent: () => selected.isCurrent()},
+                  normalization,
+                  undefined,
+                  GROUPED_POLYGON_GEOMETRY_COLUMN
+                )
+              }
+            />
+          )}
           {selected.analysisResult?.destination === 'report' ? null : (
             <>
               <fieldset>
@@ -344,7 +369,11 @@ export function SourceWorkspacePanel({
                   >
                     <option value="">No geometry column</option>
                     {selected.table.schema.fields.map(field => (
-                      <option key={field.name} value={field.name}>
+                      <option
+                        key={field.name}
+                        value={field.name}
+                        disabled={selected.parquetSource?.blockedGeometryColumns.has(field.name)}
+                      >
                         {field.name}
                       </option>
                     ))}

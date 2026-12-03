@@ -8,7 +8,7 @@ import {type AnalysisValidationIdentity, validateRequirement} from './analysis-v
 
 const constructionSpatialContextSnapshots = new WeakSet<GPUSpatialContext>();
 
-/** @internal Recognize any realm's Object.prototype without reading a caller's constructor getter. */
+/** Recognize any realm's Object.prototype without reading a caller's constructor getter. */
 export function isRootObjectPrototype(value: object): boolean {
   if (value === Object.prototype) return true;
   if (Object.getPrototypeOf(value) !== null) return false;
@@ -21,7 +21,7 @@ export function isRootObjectPrototype(value: object): boolean {
   );
 }
 
-/** @internal True for a plain record's prototype: null or any realm's Object.prototype. */
+/** True for a plain record's prototype, which is null or any realm's Object.prototype. */
 export function isPlainRecordPrototype(prototype: object | null): boolean {
   return prototype === null || isRootObjectPrototype(prototype);
 }
@@ -33,11 +33,12 @@ export function isPlainRecordPrototype(prototype: object | null): boolean {
  */
 function copyConstructionFields<Props extends object>(
   props: Props,
-  fields: readonly (keyof Props)[]
+  fields: readonly (keyof Props)[],
+  readField: (field: keyof Props) => unknown = field => props[field]
 ): object {
   const entries: [keyof Props, unknown][] = [];
   for (const field of fields) {
-    const value = props[field];
+    const value = readField(field);
     // A proxy may supply a value without reporting membership. Only an undefined value needs
     // the presence check, so absent fields remain distinct from explicitly undefined fields.
     if (value !== undefined || field in props) entries.push([field, value]);
@@ -69,11 +70,37 @@ export function captureConstructionFieldSubset<Props extends object, Key extends
 }
 
 /**
- * What a status field's value must be to count as a declared destination: `'views'` (direct
- * contributors: a graph view or buffer) or `'resource-names'` (named graph operations, whose
- * status fields name graph resources: also any string).
+ * What counts as a declared destination. `'views'` accepts graph views and buffers.
+ * `'resource-names'` also accepts string graph resource names. `'cpu-rows'` also accepts typed
+ * array status rows for CPU HAC.
  */
-export type WritableStatusDestinations = 'views' | 'resource-names';
+export type WritableStatusDestinations = 'views' | 'resource-names' | 'cpu-rows';
+
+type PreparedStatusRecord = {
+  source: object;
+  read: (field: PropertyKey) => unknown;
+  map: (value: unknown) => unknown;
+  dataDescriptors: 'effective' | 'declared';
+  snapshots?: Map<string, object>;
+};
+
+const preparedStatusRecords = new WeakMap<object, PreparedStatusRecord>();
+
+/** @internal Keep status validation on live descriptors when a recipe uses a lazy facade. */
+export function registerPreparedStatusRecord(facade: object, record: PreparedStatusRecord): void {
+  preparedStatusRecords.set(facade, record);
+}
+
+/** @internal Retains a shared status capture and its descriptor baseline without rereading getters. */
+export type WritableStatusFieldCache = {
+  snapshot?: {fields: object; declarations: ReadonlyMap<string, unknown>};
+};
+
+type WritableStatusCaptureOptions = {
+  cache?: WritableStatusFieldCache;
+  beforeRead?: () => void;
+  afterRead?: () => void;
+};
 
 /** Result of {@link inspectProperty}: a data value, an accessor (never invoked) or absent. */
 type InspectedProperty = {kind: 'data'; value: unknown} | {kind: 'accessor'} | {kind: 'absent'};
@@ -227,6 +254,7 @@ function isWritableStatusDestination(
   destinations: WritableStatusDestinations
 ): boolean {
   if (destinations === 'resource-names' && typeof value === 'string') return true;
+  if (destinations === 'cpu-rows' && ArrayBuffer.isView(value)) return true;
   return isGPUStatusDestination(value);
 }
 
@@ -260,6 +288,25 @@ export function validateWritableStatusFields(
   path = 'output.status',
   destinations: WritableStatusDestinations = 'views'
 ): void {
+  const prepared = preparedStatusRecords.get(status);
+  validateWritableStatusDescriptors(
+    id,
+    prepared?.source ?? status,
+    supportedFields,
+    path,
+    destinations,
+    prepared?.dataDescriptors === 'effective' ? prepared.read : undefined
+  );
+}
+
+function validateWritableStatusDescriptors(
+  id: AnalysisValidationIdentity,
+  status: object,
+  supportedFields: readonly PropertyKey[],
+  path: string,
+  destinations: WritableStatusDestinations,
+  readOwnDataField?: (field: string) => unknown
+): void {
   // Property lookup stops at the first record that owns a key, so a nearer declaration (for
   // example an own `complete: undefined`) shadows any inherited one.
   const seenKeys = new Set<string>();
@@ -286,7 +333,8 @@ export function validateWritableStatusFields(
       )
         continue;
       if (!('value' in descriptor)) continue;
-      if (!isWritableStatusDestination(descriptor.value, destinations)) continue;
+      const value = record === status && readOwnDataField ? readOwnDataField(key) : descriptor.value;
+      if (!isWritableStatusDestination(value, destinations)) continue;
       validateRequirement(
         id,
         false,
@@ -323,8 +371,10 @@ function listResolvableStatusValues(status: object): Map<string, unknown> {
 /**
  * @internal Validate a writable status object with {@link validateWritableStatusFields}, capture
  * and freeze exactly the supported fields with {@link captureConstructionFields}, then reject a
- * GPU destination that a getter added or removed during the capture (supported or not) and
- * validate again.
+ * destination that a getter added or removed during the capture (supported or not) and validate
+ * again. Clearing a declared destination in place and late writes to existing fields are also
+ * checked. Recipe facades supply cached reads and keep their data-descriptor validation policy
+ * while the mutation guard checks the caller's live descriptors.
  * Callers that capture status records some other way keep the adversarial-accessor limits recorded
  * in the roadmap row "Accessor-mutating callers".
  *
@@ -340,26 +390,124 @@ export function captureWritableStatusFields<
   supportedFields: Keys & (number extends Keys['length'] ? never : unknown),
   path = 'output.status',
   destinations: WritableStatusDestinations = 'views',
-  readOrder: 'supported-order' | 'enumerable-first' = 'supported-order'
+  readOrder: 'supported-order' | 'enumerable-first' = 'supported-order',
+  options?: WritableStatusCaptureOptions
 ): Readonly<Pick<Status, Keys[number]>> {
-  validateWritableStatusFields(id, status, supportedFields, path, destinations);
-  const valuesBefore = listResolvableStatusValues(status);
-  let fieldsToRead: readonly (keyof Status)[] = supportedFields;
-  if (readOrder === 'enumerable-first') {
-    const enumerableFields = Object.keys(status).filter((key): key is Keys[number] =>
-      supportedFields.some(field => field === key)
+  const prepared = preparedStatusRecords.get(status);
+  if (!prepared) {
+    return captureStatusFields(
+      id,
+      status,
+      supportedFields,
+      path,
+      destinations,
+      readOrder,
+      options
+    ) as Readonly<Pick<Status, Keys[number]>>;
+  }
+
+  // Both declarations share the raw snapshot. Map it anew to the shadow or caller graph.
+  const snapshotKey = JSON.stringify([path, supportedFields, destinations, readOrder]);
+  const snapshots = (prepared.snapshots ??= new Map());
+  let captured = snapshots.get(snapshotKey);
+  if (!captured) {
+    captured = captureStatusFields(
+      id,
+      prepared.source,
+      supportedFields,
+      path,
+      destinations,
+      readOrder,
+      options,
+      prepared
     );
+    snapshots.set(snapshotKey, captured);
+  }
+  return Object.freeze(
+    Object.fromEntries(Object.entries(captured).map(([key, value]) => [key, prepared.map(value)]))
+  ) as Readonly<Pick<Status, Keys[number]>>;
+}
+
+function captureStatusFields(
+  id: AnalysisValidationIdentity,
+  status: object,
+  supportedFields: readonly string[],
+  path: string,
+  destinations: WritableStatusDestinations,
+  readOrder: 'supported-order' | 'enumerable-first',
+  options?: WritableStatusCaptureOptions,
+  prepared?: PreparedStatusRecord
+): object {
+  const source = status as Readonly<Record<string, unknown>>;
+  const readOwnDataField = prepared?.dataDescriptors === 'effective' ? prepared.read : undefined;
+  const previous = options?.cache?.snapshot;
+  const valuesBefore = listResolvableStatusValues(status);
+  if (previous) {
+    validateStatusDestinationChanges(
+      id,
+      path,
+      destinations,
+      supportedFields,
+      previous.declarations,
+      valuesBefore,
+      previous.fields
+    );
+    validateWritableStatusDescriptors(id, status, supportedFields, path, destinations);
+    return previous.fields;
+  }
+  options?.beforeRead?.();
+  validateWritableStatusDescriptors(id, status, supportedFields, path, destinations, readOwnDataField);
+  let fieldsToRead = supportedFields;
+  if (readOrder === 'enumerable-first') {
+    const enumerableFields = Object.keys(status).filter(key => supportedFields.includes(key));
     fieldsToRead = [
       ...enumerableFields,
       ...supportedFields.filter(field => !enumerableFields.includes(field))
     ];
   }
-  const captured = copyConstructionFields(status, fieldsToRead);
+  const captured = copyConstructionFields(source, fieldsToRead, prepared?.read);
+  options?.afterRead?.();
+  const valuesAfter = listResolvableStatusValues(status);
+  validateStatusDestinationChanges(
+    id,
+    path,
+    destinations,
+    supportedFields,
+    valuesBefore,
+    valuesAfter,
+    captured
+  );
+  validateWritableStatusDescriptors(id, status, supportedFields, path, destinations, readOwnDataField);
+  if (readOwnDataField) {
+    // The final policy check may read a Proxy's newly declared metadata. Include that read in
+    // the mutation guard as well. The recipe's get cache prevents rereads of earlier fields.
+    validateStatusDestinationChanges(
+      id,
+      path,
+      destinations,
+      supportedFields,
+      valuesBefore,
+      listResolvableStatusValues(status),
+      captured
+    );
+  }
+  if (options?.cache) options.cache.snapshot = {fields: captured, declarations: valuesAfter};
+  return captured;
+}
+
+function validateStatusDestinationChanges(
+  id: AnalysisValidationIdentity,
+  path: string,
+  destinations: WritableStatusDestinations,
+  supportedFields: readonly string[],
+  valuesBefore: ReadonlyMap<string, unknown>,
+  valuesAfter: ReadonlyMap<string, unknown>,
+  captured: object
+): void {
   // A supported getter runs during the capture and could add or remove a field (for example
   // `this.complete = view`, or install a supported `requiredCount` after it was found absent).
-  // Reject an added or removed field only when its data value is a GPU destination; a memo such
+  // Reject an added or removed field only when its data value is a destination; a memo such
   // as `this.cache = {...}` is fine.
-  const valuesAfter = listResolvableStatusValues(status);
   const changedKey = [...valuesAfter.keys(), ...valuesBefore.keys()].find(
     key =>
       valuesBefore.has(key) !== valuesAfter.has(key) &&
@@ -373,8 +521,22 @@ export function captureWritableStatusFields<
     changedKey === undefined,
     `${path}.${changedKey} was added or removed while ${path} was being read; supply status records whose getters do not change their fields`
   );
-  validateWritableStatusFields(id, status, supportedFields, path, destinations);
-  return captured as Readonly<Pick<Status, Keys[number]>>;
+  // Inspect existing unsupported fields too. An effective recipe read can cache metadata before
+  // a supported getter installs a live destination under the same key.
+  const changedDestination = [...valuesAfter.keys()].find(field => {
+    const before = valuesBefore.get(field);
+    const after = valuesAfter.get(field);
+    if (before === after) return false;
+    const supported = supportedFields.includes(field);
+    return isWritableStatusDestination(after, destinations)
+      ? !supported || getOwnDataValue(captured, field) !== after
+      : supported && isWritableStatusDestination(before, destinations);
+  });
+  validateRequirement(
+    id,
+    changedDestination === undefined,
+    `${path}.${changedDestination} changed while ${path} was being read; supply status records whose getters do not change their destinations`
+  );
 }
 
 /** @internal Copy and freeze context metadata without cloning graph views or buffers. */

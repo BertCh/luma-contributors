@@ -3,7 +3,7 @@ import {
   getPanelPreciseDiagnosticNodeCount,
   PANEL_DIAGNOSTIC_SUM_COUNT
 } from './panel-precise-diagnostics';
-import {withPanelErrorSpectrum} from './panel-error-spectrum-context';
+import {withPanelErrorContext} from './panel-error-spectrum-context';
 // luma.gl
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
@@ -49,6 +49,7 @@ import {
   validateRequirement,
   validateGPUStorageBindingByteLength,
   validateSinglePackedView,
+  validateViewLength,
   validateGraphOutputsDisjointFromInputs
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
@@ -65,8 +66,15 @@ import {
 } from '../spatial-weights/spatial-weights';
 import {
   GPUSpatialErrorMaximumLikelihood,
-  type GPUSpatialErrorMaximumLikelihoodProps
+  type GPUSpatialErrorMaximumLikelihoodProps,
+  type GPUSpatialErrorMaximumLikelihoodOutput
 } from './gpu-spatial-error-maximum-likelihood';
+import {
+  getPanelErrorClusteredCovarianceAllocationLengths,
+  getPanelErrorClusteredCovarianceNodeCount,
+  getPanelErrorClusteredCovarianceNodes,
+  validatePanelErrorClusterAxis
+} from './panel-error-clustered-covariance';
 
 /** Expanded CSR indices and float32 regression counts remain exact through 2^24 panel rows. */
 export const GPU_PANEL_ERROR_MAXIMUM_ROW_COUNT = REGRESSION_TILE_MAXIMUM_ROW_COUNT;
@@ -84,7 +92,7 @@ export const GPU_PANEL_ERROR_DIAGNOSTIC_STATUS_DEGENERATE = 2;
 
 export type GPUSpatialPanelErrorMaximumLikelihoodProps = Omit<
   GPUSpatialErrorMaximumLikelihoodProps,
-  'weights'
+  'weights' | 'output'
 > & {
   /** Whole entity-graph weights: the panel expansion kernels read one CSR, so chunked weights are not accepted. */
   weights: GPUSpatialWeights;
@@ -94,6 +102,18 @@ export type GPUSpatialPanelErrorMaximumLikelihoodProps = Omit<
   effects?: 'unit' | 'time' | 'twoWay' | 'random';
   /** Pooled-panel LM error, robust LM lag, robust LM error: statistic/p-value pairs. */
   diagnostics?: {tests: GraphDataView<'float32'>; status: GraphDataView<'uint32'>};
+  output: GPUSpatialErrorMaximumLikelihoodOutput & {
+    /** Optional slope-only CR0, conditional on the fitted spatial error parameter. */
+    clusteredCovariance?: {
+      axis: 'entity' | 'time';
+      /** Optional packed group labels, one per entity or period. Values must be below the axis length. */
+      clusterIds?: GraphDataView<'uint32'>;
+      /** Exactly predictorCount squared float32 words, row-major in predictor order. */
+      matrix: GraphDataView<'float32'>;
+      /** One uint32: 1 for a finite covariance of a usable fit; otherwise 0 with a NaN matrix. */
+      validity: GraphDataView<'uint32'>;
+    };
+  };
 };
 
 /**
@@ -116,8 +136,14 @@ export type GPUSpatialPanelErrorMaximumLikelihoodProps = Omit<
  * An original-input affine witness y=a+b*x_j (including a constant response) rejects a zero-
  * variance likelihood with status 3, and pooled diagnostics with status 2. Integer collinearity
  * certification avoids a small-variance cutoff; unsupported coordinates are not a witness.
- * The absorbed intercept row and information criteria are NaN. No random effects,
- * serial correlation, clustered inference, Hausman tests or missing panels are supported. Optional pooled-panel LM error and robust LM lag/error diagnostics use the untransformed complete panel.
+ * The absorbed intercept row and information criteria are NaN. Optional clustered CR0 uses scores
+ * from the spatially filtered within design, including its nuisance columns. The matrix covers
+ * slopes conditional on lambda, with one chosen cluster axis and no small-sample correction.
+ * GPU covariance requires the unscaled slope rows of the inverse filtered Gram to fit in
+ * float32. It publishes validity = 0 and NaN when this intermediate overflows.
+ * Labels may pool complete entities or periods into clusters of different sizes. The axis and
+ * presence of each view are compile-time options; view contents (including labels) are per-frame.
+ * Optional pooled-panel LM error and robust LM lag/error diagnostics use the untransformed complete panel.
  * Those LM tests use the pooled OLS variance `RSS / (n - p)` with `n = N*T` and
  * `p = predictorCount + 1` (spreg `panel_LMerror`, `panel_rLMlag` and `panel_rLMerror` use
  * `ols.sig2`), where the cross-section tests of `GPUSpatialRegressionDiagnostics` use `RSS / n`
@@ -157,11 +183,20 @@ export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProd
         'diagnostics',
         'output'
       ],
-      ['table', 'summary', 'residuals', 'status', 'powerTraceStandardErrors'],
+      ['table', 'summary', 'residuals', 'status', 'powerTraceStandardErrors', 'clusteredCovariance'],
       'spatial-panel-error-maximum-likelihood'
     );
+    const cluster = props.output.clusteredCovariance
+      ? captureConstructionFields(props.output.clusteredCovariance, [
+          'axis',
+          'matrix',
+          'validity',
+          'clusterIds'
+        ])
+      : undefined;
     props = Object.freeze({
       ...props,
+      output: Object.freeze({...props.output, ...(cluster ? {clusteredCovariance: cluster} : {})}),
       diagnostics:
         props.diagnostics && captureConstructionFields(props.diagnostics, ['tests', 'status'])
     });
@@ -263,6 +298,18 @@ export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProd
     this.estimatedCommandNodeCount += props.diagnostics
       ? getPanelPreciseDiagnosticNodeCount(rows)
       : 0;
+    if (cluster) {
+      validatePanelErrorClusterAxis(this.id, cluster.axis);
+      const periodContrastCount =
+        props.effects === 'time' || props.effects === 'twoWay' ? props.periodCount - 1 : 0;
+      // The nested fit publishes one private residual view with the profile correction.
+      this.estimatedCommandNodeCount +=
+        1 +
+        getPanelErrorClusteredCovarianceNodeCount(
+          1 + props.predictorCount + periodContrastCount,
+          cluster.clusterIds !== undefined
+        );
+    }
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
     validateCapacity(
       this.id,
@@ -290,6 +337,26 @@ export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProd
       validateSinglePackedView(props.diagnostics.status, ['uint32'], this.id);
       if (props.diagnostics.tests.length !== 6 || props.diagnostics.status.length !== 1)
         throw new Error(`${this.id}: diagnostic shape mismatch`);
+    }
+    if (cluster) {
+      for (const [name, view, format, length] of [
+        ['matrix', cluster.matrix, 'float32', props.predictorCount ** 2],
+        ['validity', cluster.validity, 'uint32', 1],
+        ...(cluster.clusterIds !== undefined
+          ? [
+              [
+                'clusterIds',
+                cluster.clusterIds,
+                'uint32',
+                cluster.axis === 'entity' ? entities : props.periodCount
+              ] as const
+            ]
+          : [])
+      ] as const) {
+        const path = `output.clusteredCovariance.${name}`;
+        validateViewLength(this.id, path, view, length);
+        validateSinglePackedView(view, [format], `${this.id} ${path}`, this.id);
+      }
     }
     for (const [name, view, format, minimum] of [
       [
@@ -322,45 +389,38 @@ export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProd
         `${name} must hold at least ${minimum} rows`
       );
     }
-    validateRegressionOutputDispatches(
-      this.id,
-      {
-        table: props.output.table,
-        summary: props.output.summary,
-        residuals: props.output.residuals,
-        code: props.output.status.code,
-        converged: props.output.status.converged,
-        powerTraceStandardErrors: props.output.powerTraceStandardErrors,
-        diagnosticTests: props.diagnostics?.tests,
-        diagnosticStatus: props.diagnostics?.status
-      },
-      [
-        ['table', 'summary', 'code', 'converged'],
-        ['diagnosticTests', 'diagnosticStatus']
-      ]
-    );
-    validateGraphOutputsDisjointFromInputs(
-      this.id,
-      [
-        props.output.table,
-        props.output.summary,
-        props.output.residuals,
-        props.output.status.code,
-        props.output.status.converged,
-        props.output.powerTraceStandardErrors,
-        ...Object.values(props.diagnostics ?? {})
-      ],
-      [
-        props.predictors,
-        props.response,
-        props.eigenvalues,
-        props.traceParameters,
-        props.weights.offsets,
-        props.weights.neighbors,
-        props.weights.weights,
-        ...getRegressionCompletenessViews(props.weights)
-      ]
-    );
+    const outputs = {
+      table: props.output.table,
+      summary: props.output.summary,
+      residuals: props.output.residuals,
+      code: props.output.status.code,
+      converged: props.output.status.converged,
+      powerTraceStandardErrors: props.output.powerTraceStandardErrors,
+      diagnosticTests: props.diagnostics?.tests,
+      diagnosticStatus: props.diagnostics?.status,
+      'output.clusteredCovariance.matrix': cluster?.matrix,
+      'output.clusteredCovariance.validity': cluster?.validity
+    };
+    validateRegressionOutputDispatches(this.id, outputs, [
+      ['table', 'summary', 'code', 'converged'],
+      ['diagnosticTests', 'diagnosticStatus'],
+      ['output.clusteredCovariance.matrix', 'output.clusteredCovariance.validity']
+    ]);
+    validateGraphOutputsDisjointFromInputs(this.id, outputs, {
+      predictors: props.predictors,
+      response: props.response,
+      eigenvalues: props.eigenvalues,
+      traceParameters: props.traceParameters,
+      offsets: props.weights.offsets,
+      neighbors: props.weights.neighbors,
+      weights: props.weights.weights,
+      ...Object.fromEntries(
+        getRegressionCompletenessViews(props.weights).map((view, index) => [
+          `weights completeness ${index}`, view
+        ])
+      ),
+      'output.clusteredCovariance.clusterIds': cluster?.clusterIds
+    });
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
@@ -372,6 +432,25 @@ export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProd
     const capacity = props.weights.neighbors.length;
     const periodEffects = props.effects === 'time' || props.effects === 'twoWay';
     const nestedPredictorCount = props.predictorCount + (periodEffects ? props.periodCount - 1 : 0);
+    const cluster = props.output.clusteredCovariance;
+    if (cluster) {
+      validateGraphViewsBelongToGraph(id, graph, [
+        cluster.matrix,
+        cluster.validity,
+        cluster.clusterIds
+      ]);
+      validateRegressionAllocations(
+        graph.device,
+        id,
+        getPanelErrorClusteredCovarianceAllocationLengths(
+          entities,
+          props.periodCount,
+          nestedPredictorCount + 1,
+          props.predictorCount,
+          cluster.axis
+        )
+      );
+    }
     validateRegressionAllocations(
       graph.device,
       id,
@@ -400,7 +479,10 @@ export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProd
       converged: props.output.status.converged,
       powerTraceStandardErrors: props.output.powerTraceStandardErrors,
       diagnosticTests: props.diagnostics?.tests,
-      diagnosticStatus: props.diagnostics?.status
+      diagnosticStatus: props.diagnostics?.status,
+      'output.clusteredCovariance.matrix': cluster?.matrix,
+      'output.clusteredCovariance.validity': cluster?.validity,
+      'output.clusteredCovariance.clusterIds': cluster?.clusterIds
     });
     const meanScratch = getPanelWithinScratchLengths(
       entities,
@@ -516,6 +598,9 @@ export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProd
           (nestedPredictorCount + 2) * GPU_SPATIAL_MAXIMUM_LIKELIHOOD_TABLE_STRIDE
         )
       : props.output.table;
+    const profileResiduals = cluster
+      ? createTransientView(graph, `${id}-clustered-covariance-residuals`, 'float32', rows)
+      : undefined;
     return [
       ...completeness.nodes,
       ...(props.diagnostics ? getPanelDiagnosticNodes(graph, this, completeness.loss) : []),
@@ -584,7 +669,7 @@ for (var slot = begin; slot < end; slot++) { let destination = period * edges + 
           ]
         : []),
       ...new GPUSpatialErrorMaximumLikelihood(
-        withPanelErrorSpectrum(
+        withPanelErrorContext(
           {
             ...props,
             id: `${id}-error`,
@@ -599,7 +684,8 @@ for (var slot = begin; slot < end; slot++) { let destination = period * edges + 
               status: completeness.loss ? {overflow: completeness.loss} : undefined
             }
           },
-          props.eigenvalues?.length === entities ? props.periodCount : 1
+          props.eigenvalues?.length === entities ? props.periodCount : 1,
+          profileResiduals
         )
       ).getCommandNodes(graph),
       createWGSLKernelNode<Parameters>(graph, {
@@ -627,6 +713,23 @@ table[tableOffset + index] = profileTable[profileTableOffset + source];
 if (index == 0u) { summary[summaryOffset + 4u] = getNaN(); summary[summaryOffset + 5u] = getNaN(); }`
       }),
       ...getPanelAffineFitNodes(graph, id, props),
+      ...(cluster && profileResiduals
+        ? getPanelErrorClusteredCovarianceNodes(graph, {
+            ...cluster,
+            id,
+            entityCount: entities,
+            periodCount: props.periodCount,
+            predictorCount: props.predictorCount,
+            designWidth: nestedPredictorCount + 1,
+            offsets,
+            neighbors,
+            weights,
+            predictors: profiledPredictors,
+            profileResiduals,
+            summary: props.output.summary,
+            code: props.output.status.code
+          })
+        : []),
       ...(completeness.loss && props.diagnostics
         ? [
             createWGSLKernelNode<Parameters>(graph, {

@@ -2,18 +2,82 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
-  validateRequirement
+  validateRequirement,
+  validateStatusFields
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateRasterGridAxisAligned} from '../raster-band-utils';
 import type {GPURasterFractionalZonalDistributionOutput} from '../gpu-raster-fractional-zonal-distribution';
 
-/** Capture all required destinations/views, including missing fields and inherited getters. @internal */
+/** Optional zone-major uint32 diagnostics. Each requested column contains only 0 or 1. */
+export type RasterFractionalZonalDistributionZoneStatus<Destination = GraphDataView<'uint32'>> = {
+  /** Coverage evidence is incomplete, or the effective ground-area frame is unsupported. */
+  incompleteCoverage?: Destination;
+  /** Invalid tuple, duplicate source cell, or out-of-range zone ID. */
+  invalidInput?: Destination;
+  /** No finite observation with positive combined weight. */
+  noValidSupport?: Destination;
+  /** The reliability-weighted sample variance has insufficient support. */
+  insufficientSampleSupport?: Destination;
+  /** A nonfinite result, or a variance residual lost at the GPU precision limit. */
+  nonFiniteResult?: Destination;
+};
+
+/** Legacy masks, shared by packed status and the optional zone columns. @internal */
+export const FRACTIONAL_DISTRIBUTION_ZONE_STATUS_MASKS = {
+  incompleteCoverage: 1,
+  invalidInput: 2,
+  noValidSupport: 4,
+  insufficientSampleSupport: 8,
+  nonFiniteResult: 16
+} as const satisfies Record<keyof RasterFractionalZonalDistributionZoneStatus, number>;
+
+const ZONE_STATUS_FIELDS = [
+  'incompleteCoverage',
+  'invalidInput',
+  'noValidSupport',
+  'insufficientSampleSupport',
+  'nonFiniteResult'
+] as const satisfies readonly (keyof RasterFractionalZonalDistributionZoneStatus)[];
+
+/** Entries for requested destinations in stable publication order. @internal */
+export function getRasterFractionalDistributionZoneStatusEntries<Destination>(
+  zoneStatus?: RasterFractionalZonalDistributionZoneStatus<Destination>
+) {
+  return ZONE_STATUS_FIELDS.flatMap(field => {
+    const destination = zoneStatus?.[field];
+    return destination === undefined ? [] : [[field, destination] as const];
+  });
+}
+
+type PackedOutputField = Exclude<keyof GPURasterFractionalZonalDistributionOutput, 'zoneStatus'>;
+
+/** Capture all destinations, including inherited getters. @internal */
 export function snapshotRasterFractionalDistributionOutput<
-  Output extends Record<keyof GPURasterFractionalZonalDistributionOutput, unknown>
->(output: Output): Output {
-  return Object.freeze({
+  PackedOutput extends Record<PackedOutputField, unknown>,
+  Destination
+>(
+  id: string,
+  output: PackedOutput & {zoneStatus?: RasterFractionalZonalDistributionZoneStatus<Destination>}
+) {
+  const zoneStatus = output.zoneStatus;
+  if (zoneStatus !== undefined) {
+    validateRequirement(
+      id,
+      zoneStatus !== null && typeof zoneStatus === 'object',
+      'output.zoneStatus must be a map of named diagnostic destinations'
+    );
+    validateStatusFields(
+      id,
+      zoneStatus,
+      ZONE_STATUS_FIELDS,
+      field => `output.zoneStatus.${String(field)} must be one of ${ZONE_STATUS_FIELDS.join(', ')}`
+    );
+  }
+  const packedOutput = {
     mean: output.mean,
     populationVariance: output.populationVariance,
     sampleVariance: output.sampleVariance,
@@ -26,7 +90,13 @@ export function snapshotRasterFractionalDistributionOutput<
     quantileValidity: output.quantileValidity,
     validity: output.validity,
     status: output.status
-  }) as Output;
+  } as Pick<PackedOutput, PackedOutputField>;
+  return Object.freeze({
+    ...packedOutput,
+    ...(zoneStatus !== undefined
+      ? {zoneStatus: captureConstructionFields(zoneStatus, ZONE_STATUS_FIELDS)}
+      : {})
+  });
 }
 
 /** Capture the coverage evidence used by both declaration and dispatch. @internal */

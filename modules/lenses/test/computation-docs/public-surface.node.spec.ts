@@ -13,6 +13,21 @@ import {
   getDefaultViewPacks
 } from '../../src/computation-views/registry/default-registry';
 
+const RASTER_PACK_ADDITIONAL_EXPORTS = {
+  values: [
+    'FewShotMapCorrectionLens',
+    'RASTER_RECONSTRUCTION_ERROR_SCENARIO_ID',
+    'mountFewShotMapCorrectionLens'
+  ],
+  types: [
+    'FewShotMapCorrectionCommit',
+    'FewShotMapCorrectionEdit',
+    'FewShotMapCorrectionFrame',
+    'FewShotMapCorrectionImport',
+    'FewShotMapCorrectionLensProps'
+  ]
+};
+
 // Public dataset binding/run options were added for caller-owned scenario inputs. Retain the
 // historical snapshot while pinning this reviewed additive contract with explicit type names.
 const RUN_OPTION_TYPES = [
@@ -38,7 +53,8 @@ describe('lens public surface', () => {
     ] as const;
     for (const [id, load] of packs) {
       const entry = await load();
-      expect(Object.keys(entry), id).toEqual(['createViewPack']);
+      const additionalExports = id === 'gpu-raster' ? RASTER_PACK_ADDITIONAL_EXPORTS.values : [];
+      expect(Object.keys(entry).sort(), id).toEqual(['createViewPack', ...additionalExports].sort());
       const defaultRegistration = getDefaultViewPacks().find(pack => pack.id === id);
       expect(defaultRegistration).toBeDefined();
       const registration = (
@@ -57,7 +73,7 @@ describe('lens public surface', () => {
     allowed['./computation-lenses'] = [
       ...new Set([...allowed['./computation-lenses'], ...RUN_OPTION_TYPES])
     ].sort();
-    // gate:E1 adds exactly one reviewed registration factory to each public pack entry.
+    // Each public pack exposes its factory and any reviewed family-specific exports.
     for (const family of [
       'gpu-dataframe',
       'gpu-network',
@@ -65,7 +81,11 @@ describe('lens public surface', () => {
       'gpu-spatial-analysis',
       'gpu-terrain'
     ]) {
-      allowed[`./${family}/computation-pack/index`] = ['createViewPack'];
+      const additionalExports =
+        family === 'gpu-raster'
+          ? [...RASTER_PACK_ADDITIONAL_EXPORTS.values, ...RASTER_PACK_ADDITIONAL_EXPORTS.types]
+          : [];
+      allowed[`./${family}/computation-pack/index`] = ['createViewPack', ...additionalExports].sort();
     }
     const unsupported = Object.fromEntries(
       Object.entries(createPublicSurfaceCensus())

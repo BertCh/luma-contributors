@@ -65,6 +65,13 @@ export const GEOMETRY_REJECTIONS: readonly KernelAuditRejection[] = [
   },
   {
     exportName: 'GPUPredictionReconciliation',
+    name: 'live prediction count above one row',
+    kind: 'binding',
+    limit: 1,
+    rejects: /^Error: GPUPredictionReconciliation predictionCount must have 1 rows$/
+  },
+  {
+    exportName: 'GPUPredictionReconciliation',
     name: 'candidate capacity above the maximum',
     kind: 'binding',
     limit: 262144,

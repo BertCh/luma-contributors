@@ -539,6 +539,8 @@ overlap and are expressed in reference pixel indices.
 | `tiles.validity` | `uint32`, one per tile | One when the tile has sufficient phase confidence and nonwrapped paired support. |
 | `status.approximation` | `uint32`, 1 | One when a sampled global fit is published. |
 | `status.unresolvedCount` | `uint32`, 1 | Number of tiles without an accepted displacement. |
+| `status.converged` | `uint32`, 1, required for the Gaussian route | One for a valid fit if the finest level met tolerance and no level exhausted its budget without meeting tolerance. |
+| `status.iterationLimitReached` | `uint32`, 1, required for the Gaussian route | One for a valid fit if any level used its full refinement budget without meeting tolerance. The fit remains available. |
 
 An indexed moving pixel center `p` maps to `C + scale * R(rotation) * (p - C) + shift` in the
 reference, where `C = ((width - 1) / 2, (height - 1) / 2)`. The output affine composes that map
@@ -547,7 +549,8 @@ input affine must remain finite and nonsingular after float32 packing. Publicati
 rounded output affine and clears global validity if it is singular or nonfinite. Retain the relative
 `transform` for subpixel precision at large world origins.
 
-The pipeline windows the rasters with a raised cosine that has a positive floor, in normalized
+With `maximumPyramidLevels` omitted or set to one, the pipeline applies a positive-floor raised
+cosine in normalized
 raster coordinates. Published `GPUFFT2D` supplies the spectra for a high-pass-weighted 128 × 256
 log-polar annulus covering a half turn. Periodic `GPURasterRegistration` fits the polar shift
 and then the translation after each candidate derotation. If the direct fit has insufficient
@@ -586,6 +589,40 @@ covers known rotation and scale, pure translation, half-turn ambiguity, tile dis
 radiometric change, masks and calibrated nodata, scale endpoints, coarse recovery, and
 float32 affine validity. See [Reddy and Chatterji](https://pubmed.ncbi.nlm.nih.gov/18285214/)
 and [scikit-image's log-polar registration example](https://scikit-image.org/docs/stable/auto_examples/registration/plot_register_rotation.html).
+
+### Optional Gaussian pyramid
+
+Set the construction prop `maximumPyramidLevels` above one to enable coarse-to-fine fitting.
+The integer range is 1 through `1 + log2(min(grid.width, grid.height) / 32)`, capped at
+`MAXIMUM_SIMILARITY_REGISTRATION_PYRAMID_LEVELS` (5), including the input grid. Supply one packed
+`uint32` row each for `output.status.converged` and `output.status.iterationLimitReached`.
+Omitting the prop or setting it to one selects the full-resolution route with a half-resolution
+box fallback.
+
+The Gaussian route normalizes each calibrated float32 band by its finite contrast before the
+first blur. Contrast lost during float32 calibration is unavailable to the solver. The pyramid
+shares its blur, decimation and valid finite-difference stencil with dense Lucas–Kanade. Each
+reduction uses a separable Gaussian with radius three, sigma two-thirds of a source pixel and
+reflection excluding the edge pixel. The blur requires a valid center and renormalizes over
+available taps. Center-aligned bilinear decimation requires every corner with positive weight
+to be valid.
+
+The coarsest level initializes from a Fourier–Mellin estimate. The graph also schedules seed
+searches at finer levels so a finer estimate can initialize the fit when the previous fit is
+unusable. Each level makes up to six damped Gauss–Newton corrections to translation, rotation
+and log scale, fitting intensity gain and offset. The stopping check measures the bounded
+update actually applied. An insufficient or ill-conditioned local system carries its current
+fit to the next stage. Translation is carried in input-grid pixels.
+
+The final full-resolution phase pass composes the residual shift with the seed before scoring
+period-equivalent shifts whose projected footprints can overlap. The Gaussian route schedules
+at most 72 candidate slots. A winner needs positive, distinguishable correlation and sufficient
+nonwrapped support. Global confidence is the refined full-resolution phase peak. Repeated or
+symmetric texture, missing overlap and a poor seed can leave the fit unresolved or inaccurate.
+
+An unresolved result writes zero to both iteration words. A valid result with both words zero
+means the finest level could not establish convergence, for example when a checkerboard mask
+leaves too few valid gradients for the local system.
 
 {/* lens:GPURasterSimilarityRegistration */}
 
@@ -1080,3 +1117,21 @@ partition zero. A partial checkpoint exposes blended logits at cells with positi
 probabilities. The caller owns all public buffers.
 
 {/* lens:GPURasterCloudMask */}
+
+### Cloud-mask tile blending
+
+In the synthetic V4 fixture, column 16 receives thick-cloud logits of −1 and +12 with weights
+1 and 1/9. Their weighted mean is +0.3 and selects thick cloud after stitching. The left tile
+alone selects clear, as does a weighted mean of the two tiles' softmax probabilities. The
+regression compares the stitched mosaic with independently evaluated tiles and checks probability,
+class and validity words at cells covered by only one tile. The fixture uses illustrative
+weights. Large-image memory qualification and trained-checkpoint comparisons remain open.
+
+To assemble a cloud mosaic from cached artifacts, retain each full tile's four pre-softmax logit
+planes and validity. Use the same global tile lattice, exclude invalid predictions when
+replaying through `GPUTiledInference`, and apply softmax once to the stitched logits. The
+WebGPU regression captures standalone tile logits at a progressive checkpoint before
+`GPURasterCloudMask` softmax-normalizes `output.probabilities` in place. It compares a mosaic
+stitched from one resident and one newly evaluated tile with a fully recomputed mosaic.
+A dedicated production logit output and cache-serving integration remain open.
+[Viewport cache API](./raster-embeddings.md#tiledinferenceviewportcache) · [Node spec](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/test/gpu-raster/tiled-inference/cloud-mask-tiled-adapter.node.spec.ts) · [WebGPU spec](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/test/gpu-raster/tiled-inference/cloud-mask-tiled-adapter.spec.ts)

@@ -113,11 +113,11 @@ it('GPUColumnQuantiles validates rationalProbabilities and the row limits of the
   expect(() => construct(2 ** 24 + 1, () => ({}))).toThrow(
     /^column-quantiles values length must be at most 16777216 \(2\^24\): .*float32 and are exact only up to 2\^24$/
   );
-  // The rational path lifts it, unless a filter output is requested.
+  // The rational path lifts it, including when a filter output is requested.
   expect(
     construct(2 ** 24 + 1, view => ({rationalProbabilities: view('uint32', 6)})).props.values.length
   ).toBe(2 ** 24 + 1);
-  expect(() =>
+  expect(
     construct(2 ** 24 + 1, view => ({
       rationalProbabilities: view('uint32', 6),
       output: {
@@ -125,10 +125,8 @@ it('GPUColumnQuantiles validates rationalProbabilities and the row limits of the
         validCount: view('uint32', 1),
         filterBounds: view('float32', 2)
       }
-    }))
-  ).toThrow(
-    /^column-quantiles values length must be at most 16777216 \(2\^24\) when output\.outputMask or output\.filterBounds is requested/
-  );
+    })).props.values.length
+  ).toBe(2 ** 24 + 1);
   expect(() => construct(2 ** 31, view => ({rationalProbabilities: view('uint32', 6)}))).toThrow(
     /^column-quantiles values length must be at most 2147483647 \(2\^31 - 1\) with rationalProbabilities/
   );
@@ -157,19 +155,21 @@ it.each([
   'outputMask',
   'filterBounds'
 ] as const)('ROAD-113 %s separately pins the rational filter boundary', port => {
-  const overrides: Parameters<typeof createProps>[2] = view => ({
-    rationalProbabilities: view('uint32', 6),
-    output: {
-      quantiles: view('float32', 3),
-      validCount: view('uint32', 1),
-      ...(port === 'outputMask'
-        ? {outputMask: view('uint32', 2 ** 24)}
-        : {filterBounds: view('float32', 2)})
-    }
-  });
-  expect(construct(2 ** 24, overrides).props.values.length).toBe(2 ** 24);
-  expect(() => construct(2 ** 24 + 1, overrides)).toThrow(
-    /^column-quantiles values length must be at most 16777216 \(2\^24\) when output\.outputMask or output\.filterBounds is requested/
+  const overrides = (rowCount: number): Parameters<typeof createProps>[2] =>
+    view => ({
+      rationalProbabilities: view('uint32', 6),
+      output: {
+        quantiles: view('float32', 3),
+        validCount: view('uint32', 1),
+        ...(port === 'outputMask'
+          ? {outputMask: view('uint32', rowCount)}
+          : {filterBounds: view('float32', 2)})
+      }
+    });
+  const maximum = 2 ** 31 - 1;
+  expect(construct(maximum, overrides(maximum)).props.values.length).toBe(maximum);
+  expect(() => construct(maximum + 1, overrides(maximum + 1))).toThrow(
+    /^column-quantiles values length must be at most 2147483647 \(2\^31 - 1\) with rationalProbabilities/
   );
 });
 

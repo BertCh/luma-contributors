@@ -24,12 +24,15 @@ struct LocalCoordinate {
   value: f32,
   exact: bool,
 }
+const MAXIMUM_LOCAL_COORDINATE: f32 = 1e20;
+// An inactive centroid is outside every admitted zone bound, even under finite-math rules.
+const INACTIVE_ZONE_QUERY: f32 = 2.0 * MAXIMUM_LOCAL_COORDINATE;
 
 // The shared rounding-error routine deliberately declines corrections below this scale.
 fn supportedLocalOperand(value: f32) -> bool {
   return isFiniteValue(value) &&
     ((bitcast<u32>(value) & 0x7fffffffu) == 0u ||
-      (abs(value) >= 9.860761315262648e-32 && abs(value) <= 1e20));
+      (abs(value) >= 9.860761315262648e-32 && abs(value) <= MAXIMUM_LOCAL_COORDINATE));
 }
 fn translateCoordinate(high: f32, low: f32, origin: f32) -> LocalCoordinate {
   let shiftedHigh = high - origin;
@@ -151,9 +154,10 @@ fn rasterCell(numerator: vec2f, positiveDeterminant: vec2f, size: u32) -> i32 {
 }
 `;
 
-export const RECONCILIATION_RASTER_ASSIGN_WGSL = /* wgsl */ `
+export function getReconciliationRasterAssignWGSL(residentCount: boolean): string {
+  return /* wgsl */ `
   rawZones[rawZonesOffset + index] = NO_ROW;
-  if (control[controlOffset + GLOBAL_VALID] == 0u ||
+  if (${residentCount ? 'isInactivePrediction(index) || ' : ''}control[controlOffset + GLOBAL_VALID] == 0u ||
       atomicLoad(&zoneIssues[zoneIssuesOffset + BAD_ZONE_LAYOUT]) != 0u) { return; }
   let address = centersOffset + index * 4u;
   let differenceX = addIntervals(addIntervals(splitWord(centers[address]),
@@ -184,3 +188,4 @@ export const RECONCILIATION_RASTER_ASSIGN_WGSL = /* wgsl */ `
     rawZones[rawZonesOffset + index] = zone;
   }
 `;
+}

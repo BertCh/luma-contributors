@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateMaximumCount, validateRequirement} from '@luma-contributors/analysis/analysis-core';
+import {
+  getCertifiedOrientationDecisionOnCPU,
+  validateMaximumCount,
+  validateRequirement
+} from '@luma-contributors/analysis/analysis-core';
 import {KeplerAllocationError} from '../runtime/dataset-registry';
 import {makeLocalFrame} from './catalog-local-frame';
+import {normalizeLongitude} from './catalog-geodesy';
 import {
   addCatalogDiagnostic,
   appendCatalogRow,
@@ -326,70 +331,224 @@ export type SnappedPoint = {
   position: CatalogPosition;
 };
 
+export type NetworkSnapSegment = {
+  edgeIndex: number;
+  endIndex: number;
+  start: CatalogPosition;
+  end: CatalogPosition;
+};
+
+/** Lower bound on the distance from a point to a projected segment. */
+export function getNetworkSnapSegmentLowerBound(
+  segment: NetworkSnapSegment,
+  point: CatalogPosition
+): number {
+  const {start, end} = segment;
+  return Math.max(
+    Math.min(start[0], end[0]) - point[0],
+    point[0] - Math.max(start[0], end[0]),
+    Math.min(start[1], end[1]) - point[1],
+    point[1] - Math.max(start[1], end[1])
+  );
+}
+
+export function* getNetworkSnapSegments(
+  graph: NetworkGraph,
+  project: Projector
+): IterableIterator<NetworkSnapSegment> {
+  for (const [edgeIndex, edge] of graph.edges.entries()) {
+    for (let endIndex = 1; endIndex < edge.coordinates.length; endIndex++) {
+      yield {
+        edgeIndex,
+        endIndex,
+        start: project(edge.coordinates[endIndex - 1]),
+        end: project(edge.coordinates[endIndex])
+      };
+    }
+  }
+}
+
+/** Project onto one closed segment in the same local frame as the search. */
+export function getNetworkSegmentProjection(
+  point: CatalogPosition,
+  start: CatalogPosition,
+  end: CatalogPosition
+): {fraction: number; distance: number} {
+  const horizontal = end[0] - start[0];
+  const vertical = end[1] - start[1];
+  const lengthSquared = horizontal ** 2 + vertical ** 2;
+  const fromStartX = point[0] - start[0];
+  const fromStartY = point[1] - start[1];
+  const fromEndX = point[0] - end[0];
+  const fromEndY = point[1] - end[1];
+  const startDot = fromStartX * horizontal + fromStartY * vertical;
+  const endDot = fromEndX * horizontal + fromEndY * vertical;
+  if (lengthSquared === 0 || startDot <= 0)
+    return {fraction: 0, distance: Math.hypot(fromStartX, fromStartY)};
+  if (endDot >= 0) return {fraction: 1, distance: Math.hypot(fromEndX, fromEndY)};
+
+  const fraction = Math.min(1, startDot / lengthSquared);
+  if (vertical === 0) return {fraction, distance: Math.abs(fromStartY)};
+  if (horizontal === 0) return {fraction, distance: Math.abs(fromStartX)};
+
+  // Measure perpendicular distance from a consistent endpoint in either segment direction.
+  // Do not reconstruct the foot and subtract it from the query to decide an on-road match.
+  const reverse = start[0] > end[0];
+  const firstProduct = (reverse ? fromEndX : fromStartX) * vertical;
+  const secondProduct = (reverse ? fromEndY : fromStartY) * horizontal;
+  const determinant = Math.abs(firstProduct - secondProduct);
+  const distance = determinant / Math.hypot(horizontal, vertical);
+  if (determinant <= 16 * Number.EPSILON * (Math.abs(firstProduct) + Math.abs(secondProduct))) {
+    if (getCertifiedOrientationDecisionOnCPU(start, end, point) === 0)
+      return {fraction, distance: 0};
+    // Preserve the distinction from a certified on-segment point if the determinant cancels.
+    return {fraction, distance: Math.max(Number.MIN_VALUE, distance)};
+  }
+  return {fraction, distance};
+}
+
+/** Map a segment-local projection to the catalog's whole-edge fraction and source coordinates. */
+export function makeSnappedNetworkPoint(
+  graph: NetworkGraph,
+  segment: NetworkSnapSegment,
+  segmentFraction: number,
+  distance: number,
+  projectedPoint: CatalogPosition
+): SnappedPoint {
+  const {edgeIndex, endIndex} = segment;
+  const edge = graph.edges[edgeIndex];
+  const startIndex = endIndex - 1;
+  const along =
+    edge.cumulative[startIndex] +
+    segmentFraction * (edge.cumulative[endIndex] - edge.cumulative[startIndex]);
+  const fraction = edge.length > 0 ? along / edge.length : 0;
+  // Keep the exact planar witness for interior on-road points. Geographic output follows
+  // the source polyline at the published fraction, as route and service-area slices do.
+  let position: CatalogPosition;
+  if (graph.coordinateSystem === 'EPSG:4326') {
+    position = getNetworkEdgePosition(edge, fraction * edge.length, graph.coordinateSystem);
+  } else if (distance === 0 && segmentFraction > 0 && segmentFraction < 1) {
+    position = [...projectedPoint];
+  } else {
+    position = interpolateNetworkSegment(
+      edge.coordinates[startIndex],
+      edge.coordinates[endIndex],
+      segmentFraction,
+      graph.coordinateSystem
+    );
+  }
+  return {
+    edge: edgeIndex,
+    fraction,
+    distance,
+    position
+  };
+}
+
+/** Recheck candidates whose bounding boxes can beat the current best host distance. */
+export function snapProjectedNetworkPoint(
+  graph: NetworkGraph,
+  segments: Iterable<NetworkSnapSegment>,
+  point: CatalogPosition,
+  maximumDistance: number,
+  seed?: NetworkSnapSegment
+): SnappedPoint | null {
+  if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) return null;
+  const readCandidate = (segment: NetworkSnapSegment, limit: number) => {
+    const {start, end} = segment;
+    if (!(getNetworkSnapSegmentLowerBound(segment, point) <= limit)) return;
+    // A zero-radius hit must lie in the closed segment box and be exactly collinear.
+    if (limit === 0 && getCertifiedOrientationDecisionOnCPU(start, end, point) !== 0) return;
+    const {fraction, distance} = getNetworkSegmentProjection(point, start, end);
+    const candidateDistance = limit === 0 ? 0 : distance;
+    return candidateDistance <= limit ? {segment, fraction, distance: candidateDistance} : undefined;
+  };
+  let best = seed ? readCandidate(seed, maximumDistance) : undefined;
+  for (const segment of segments) {
+    if (segment === seed) continue;
+    const candidate = readCandidate(segment, best?.distance ?? maximumDistance);
+    if (!candidate) continue;
+    if (
+      best &&
+      candidate.distance === best.distance &&
+      (segment.edgeIndex > best.segment.edgeIndex ||
+        (segment.edgeIndex === best.segment.edgeIndex && segment.endIndex >= best.segment.endIndex))
+    )
+      continue;
+    best = candidate;
+  }
+  return best
+    ? makeSnappedNetworkPoint(graph, best.segment, best.fraction, best.distance, point)
+    : null;
+}
+
 /** Nearest edge point by planar distance in local meters; null beyond the maximum distance. */
 export function snapPointToNetwork(
   graph: NetworkGraph,
   point: CatalogPosition,
   maximumDistance: number
 ): SnappedPoint | null {
-  const project = makeProjector(graph.coordinateSystem, graph.nodes);
-  const [px, py] = project(point);
-  let best: SnappedPoint | null = null;
-  graph.edges.forEach((edge, edgeIndex) => {
-    for (let index = 1; index < edge.coordinates.length; index++) {
-      const [ax, ay] = project(edge.coordinates[index - 1]);
-      const [bx, by] = project(edge.coordinates[index]);
-      const lengthSquared = (bx - ax) ** 2 + (by - ay) ** 2;
-      const u =
-        lengthSquared === 0
-          ? 0
-          : Math.max(
-              0,
-              Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / lengthSquared)
-            );
-      const distance = Math.hypot(px - (ax + u * (bx - ax)), py - (ay + u * (by - ay)));
-      if (distance <= maximumDistance && (!best || distance < best.distance)) {
-        const along =
-          edge.cumulative[index - 1] + u * (edge.cumulative[index] - edge.cumulative[index - 1]);
-        const start = edge.coordinates[index - 1];
-        const end = edge.coordinates[index];
-        best = {
-          edge: edgeIndex,
-          fraction: edge.length > 0 ? along / edge.length : 0,
-          distance,
-          position: [start[0] + (end[0] - start[0]) * u, start[1] + (end[1] - start[1]) * u]
-        };
-      }
-    }
-  });
-  return best;
+  const frame = makeLocalFrame(graph.coordinateSystem, graph.nodes);
+  return snapProjectedNetworkPoint(
+    graph,
+    getNetworkSnapSegments(graph, frame.forward),
+    frame.forward(point),
+    maximumDistance
+  );
 }
 
-/** Coordinates between two fractions of an edge (start <= end), interpolated linearly. */
+/** Interpolate source coordinates, wrapping longitude only when a segment crosses the dateline. */
+function interpolateNetworkSegment(
+  start: CatalogPosition,
+  end: CatalogPosition,
+  fraction: number,
+  coordinateSystem: CatalogCoordinateSystem
+): CatalogPosition {
+  if (fraction === 0) return [...start];
+  if (fraction === 1) return [...end];
+  const horizontalDelta = end[0] - start[0];
+  const wraps = coordinateSystem === 'EPSG:4326' && Math.abs(horizontalDelta) > 180;
+  const horizontal = wraps
+    ? normalizeLongitude(start[0] + normalizeLongitude(horizontalDelta) * fraction)
+    : start[0] + horizontalDelta * fraction;
+  return [horizontal, start[1] + (end[1] - start[1]) * fraction];
+}
+
+/** Locate a measure on the source polyline. */
+function getNetworkEdgePosition(
+  edge: NetworkEdge,
+  distance: number,
+  coordinateSystem: CatalogCoordinateSystem
+): CatalogPosition {
+  for (let index = 1; index < edge.cumulative.length; index++) {
+    if (!(distance <= edge.cumulative[index]) && index < edge.cumulative.length - 1) continue;
+    const span = edge.cumulative[index] - edge.cumulative[index - 1];
+    const fraction =
+      span > 0 ? Math.max(0, Math.min(1, (distance - edge.cumulative[index - 1]) / span)) : 0;
+    return interpolateNetworkSegment(
+      edge.coordinates[index - 1],
+      edge.coordinates[index],
+      fraction,
+      coordinateSystem
+    );
+  }
+  return edge.coordinates[0];
+}
+
+/** Coordinates between two fractions of an edge (start <= end) on the source polyline. */
 export function sliceEdge(
   edge: NetworkEdge,
   startFraction: number,
-  endFraction: number
+  endFraction: number,
+  coordinateSystem: CatalogCoordinateSystem
 ): CatalogPosition[] {
   const startDistance = startFraction * edge.length;
   const endDistance = endFraction * edge.length;
-  const interpolate = (distance: number): CatalogPosition => {
-    for (let index = 1; index < edge.cumulative.length; index++)
-      if (distance <= edge.cumulative[index] || index === edge.cumulative.length - 1) {
-        const span = edge.cumulative[index] - edge.cumulative[index - 1];
-        const u =
-          span > 0 ? Math.max(0, Math.min(1, (distance - edge.cumulative[index - 1]) / span)) : 0;
-        const a = edge.coordinates[index - 1];
-        const b = edge.coordinates[index];
-        return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
-      }
-    return edge.coordinates[0];
-  };
-  const result: CatalogPosition[] = [interpolate(startDistance)];
+  const result: CatalogPosition[] = [getNetworkEdgePosition(edge, startDistance, coordinateSystem)];
   for (let index = 1; index < edge.cumulative.length - 1; index++)
     if (edge.cumulative[index] > startDistance && edge.cumulative[index] < endDistance)
       result.push(edge.coordinates[index]);
-  result.push(interpolate(endDistance));
+  result.push(getNetworkEdgePosition(edge, endDistance, coordinateSystem));
   return result;
 }
 
@@ -724,7 +883,8 @@ export function runNetworkShortestPaths(
       const slice = sliceEdge(
         usedEdge,
         Math.min(startFraction, endFraction),
-        Math.max(startFraction, endFraction)
+        Math.max(startFraction, endFraction),
+        graph.coordinateSystem
       );
       appendPath(coordinates, forward ? slice : slice.reverse());
       edgeIds.push(usedEdge.edgeId);
@@ -908,7 +1068,7 @@ export function runNetworkServiceArea(
     if (isFull) counts.full++;
     else counts.partial++;
     const bandIndex = budgets.findIndex(budget => firstReach <= budget);
-    const pieces = merged.map(([low, high]) => sliceEdge(edge, low, high));
+    const pieces = merged.map(([low, high]) => sliceEdge(edge, low, high, graph.coordinateSystem));
     appendCatalogRow(table, {
       ...base,
       status: isFull ? 'reached-full' : 'reached-partial',

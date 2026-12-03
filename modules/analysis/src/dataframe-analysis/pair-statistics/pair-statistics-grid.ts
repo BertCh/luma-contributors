@@ -12,9 +12,14 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createFillNode,
+  createWGSLKernelNode,
+  isRecordingWGSLKernelNodes
+} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {Device} from '@luma.gl/core';
 import {createPointNeighborGridIndexNodes} from '../../analysis-core/kernels/point-neighbor-grid-index';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
   getStorageBindingElementLimit,
   validateCapacity,
@@ -92,6 +97,8 @@ export type PairStatisticsInputProps = {
   legacyIndex?: boolean;
   /** Optional values: rows with a non-finite value are excluded and moments are computed. */
   values?: GraphDataView<'float32'>;
+  /** Private moments for a contributor with a public statistics port. */
+  statisticsScratch?: {ownerId: string; recordedGraphId?: string};
   /** Optional row selection: nonzero includes the row. */
   mask?: GraphDataView<'uint32'>;
   /** Polygon inclusion filter; parameters must come from getPairStatisticsWindowParameterNodes. */
@@ -534,12 +541,25 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
   const squarePartials = createTransientView(graph, `${id}-square-partials`, 'float32', blockCount);
   const squareTotal = createTransientView(graph, `${id}-square-total`, 'float32', 1);
   const extremes = createTransientView(graph, `${id}-extremes`, 'uint32', 2);
-  const statistics = createTransientView(
-    graph,
-    `${id}-statistics`,
-    'float32',
-    rows + PAIR_STATISTICS_MOMENT_LENGTH
-  );
+  const statisticsLength = rows + PAIR_STATISTICS_MOMENT_LENGTH;
+  const {statisticsScratch} = props;
+  const statistics =
+    statisticsScratch === undefined
+      ? createTransientView(graph, `${id}-statistics`, 'float32', statisticsLength)
+      : createContributorTransientView(
+          graph,
+          operation,
+          statisticsScratch.ownerId,
+          `${statisticsScratch.ownerId}-internal-statistics`,
+          'float32',
+          statisticsLength,
+          {
+            recordedId:
+              graph.id === statisticsScratch.recordedGraphId && isRecordingWGSLKernelNodes(graph)
+                ? `${statisticsScratch.ownerId}-statistics`
+                : undefined
+          }
+        );
   const momentsWGSL = `const MOMENTS: u32 = ${rows}u;
 const CELL_COUNT: u32 = ${cellCount}u;`;
 

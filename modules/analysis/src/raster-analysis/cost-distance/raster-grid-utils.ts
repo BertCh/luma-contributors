@@ -3,11 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  createTransientView,
-  type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {
   getRasterGroundCellSize,
   getRasterGroundScaleWGSL,
   writeRasterGridParameterValues,
@@ -17,42 +12,7 @@ import {
 } from '../../analysis-core/contracts/raster-grid';
 import {GET_QUIET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 
-/**
- * Creates a contributor-owned transient view and attributes an ID collision to the contributor.
- *
- * Contributors derive transient IDs as `${id}-<suffix>`. When the caller already uses such an ID the
- * graph reports only that the resource ID is taken; this rethrows an error naming the contributor class
- * and ID, keeping the graph's error as `cause`.
- *
- * @param operation Contributor class name, such as `'GPUCostDistance'`.
- * @param contributorId The contributor's `id` prop.
- * @param transientId The generated resource ID to create.
- * @internal
- */
-export function createContributorTransientView<
-  Format extends 'uint32' | 'float32',
-  Parameters = unknown
->(
-  graph: GPUCommandGraph<Parameters>,
-  operation: string,
-  contributorId: string,
-  transientId: string,
-  format: Format,
-  length: number,
-  usage?: number
-): GraphDataView<Format> {
-  try {
-    return createTransientView(graph, transientId, format, length, usage);
-  } catch (error) {
-    if (error instanceof Error && /resource id ".*" is already in use/.test(error.message)) {
-      throw new Error(
-        `${operation} "${contributorId}": internal transient resource "${transientId}" (generated from the contributor id) collides with an existing graph resource; choose a different contributor id or rename the resource`,
-        {cause: error}
-      );
-    }
-    throw error;
-  }
-}
+export {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 
 /**
  * One of the eight D8 grid moves, ordered clockwise from east.

@@ -239,7 +239,7 @@ it('validates packed views, lengths, budgets, row order and disjoint output rang
         new RegExp(`^${ID} ${message.source}`)
       );
     }
-    expect(() => new GPUPointCloudNormalOrientation(props)).not.toThrow();
+    expect(new GPUPointCloudNormalOrientation(props).props.neighbors.capacity).toBe(2);
   });
 });
 

@@ -18,3 +18,23 @@ export {
   MAXIMUM_ENSEMBLE_KALMAN_OBSERVATION_COUNT
 } from './ensemble-kalman-parameters';
 export type {GPUEnsembleKalmanFilterParameters} from './ensemble-kalman-parameters';
+
+export {
+  GPUParticleFilterLocalization,
+  getGPUParticleFilterLocalizationParameterValues,
+  getGPUParticleFilterLocalizationRandomKeyValues,
+  getGPUParticleFilterLocalizationRangeValues,
+  MAXIMUM_PARTICLE_LOCALIZATION_COUNT,
+  MAXIMUM_PARTICLE_LOCALIZATION_GRID_CELL_COUNT,
+  MAXIMUM_PARTICLE_LOCALIZATION_LENGTH,
+  MINIMUM_PARTICLE_LOCALIZATION_RANGE_STANDARD_DEVIATION
+} from './particle-localization/index';
+export type {
+  GPUParticleFilterLocalizationObservation,
+  GPUParticleFilterLocalizationOutput,
+  GPUParticleFilterLocalizationParameters,
+  GPUParticleFilterLocalizationProps,
+  GPUParticleFilterLocalizationRandomKey,
+  GPUParticleFilterLocalizationRange,
+  GPUParticleFilterLocalizationStatus
+} from './particle-localization/index';

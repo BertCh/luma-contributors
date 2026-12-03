@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type CommandEncoder, type Device} from '@luma.gl/core';
+import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {resolveBufferBindingSource} from '@luma.gl/core/dynamic';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {MeteredCommandGraph} from '../session/metered-command-graph';
@@ -31,6 +32,7 @@ import {
   type GPUKeplerTimeWindow
 } from './gpu-time-selection';
 import {normalizeKeplerScalarRange} from './scalar-range';
+import {KeplerPredicateSubmissions} from './kepler-predicate-submissions';
 
 export type GPUKeplerScalarFilter =
   | {filterId: string; kind: 'range'; column: string; exclusiveMaximum?: boolean}
@@ -48,6 +50,8 @@ export type GPUKeplerScalarSelectionProps = {
   validity?: Readonly<Record<string, GPUVector<'uint32'> | undefined>>;
   filters: readonly GPUKeplerScalarFilter[];
   datasetRevision?: number;
+  /** Enable guarded predicate reuse in submitFrame and acknowledgement for caller-owned encoders. */
+  submissionAware?: boolean;
   /** Optional application admission. Supplying a registry requires datasetId and a budget. */
   registry?: KeplerDatasetRegistry;
   datasetId?: string;
@@ -105,6 +109,8 @@ export type GPUKeplerScalarFilterSources = {
  * addFilter/removeFilter change a single filter slot in place (identical to a full rebuild of the
  * final filter set); replacing source chunks still requires a new adapter. The caller retains
  * source leases and supplies a completion fence to close after the final dependent submission.
+ * Submission-aware `submitFrame` can reuse masks while it owns the encoder. Caller-owned encoders
+ * always record predicates so their dependent commands remain valid when submitted out of order.
  */
 export class GPUKeplerScalarSelection {
   readonly rowCount: number;
@@ -118,6 +124,7 @@ export class GPUKeplerScalarSelection {
   private readonly datasetId?: string;
   private readonly deviceEpoch?: number;
   private readonly reservation?: KeplerMemoryReservation;
+  private readonly submissions?: KeplerPredicateSubmissions;
   private workingMemoryBudgetBytes?: number;
   private revision = 0;
   private encodedRevision = -1;
@@ -128,6 +135,7 @@ export class GPUKeplerScalarSelection {
   constructor(props: GPUKeplerScalarSelectionProps) {
     const sources = validateProps(props);
     this.device = props.device;
+    this.submissions = props.submissionAware ? new KeplerPredicateSubmissions() : undefined;
     this.rowCount = sources[0].length;
     this.registry = props.registry;
     this.datasetId = props.datasetId;
@@ -188,14 +196,15 @@ export class GPUKeplerScalarSelection {
     return {datasetRevision: this.datasetRevision, revision: this.revision};
   }
 
-  /** Only publish a consumer result if its acquired revision is still encoded and current. */
+  /** Only publish a current revision, and in submission-aware mode require its submission. */
   isCurrent(snapshot: GPUKeplerScalarRevision): boolean {
     return (
       !this.closing &&
+      !this.device.isLost &&
       this.isDatasetCurrent() &&
       snapshot.datasetRevision === this.datasetRevision &&
       snapshot.revision === this.revision &&
-      this.encodedRevision === this.revision
+      (this.submissions?.isSubmitted(this.revision) ?? this.encodedRevision === this.revision)
     );
   }
 
@@ -393,6 +402,22 @@ export class GPUKeplerScalarSelection {
   }
 
   encode(commandEncoder: CommandEncoder): number {
+    return this.encodeFrame(commandEncoder, false);
+  }
+
+  /** The callback records commands synchronously. This method checks, submits and acknowledges. */
+  submitFrame(encodeDependent?: (commandEncoder: CommandEncoder) => void): number {
+    this.assertActive();
+    if (!this.submissions) throw new Error('Scalar submitFrame requires submissionAware');
+    return this.submissions.submitFrame(
+      this.device,
+      commandEncoder => this.encodeFrame(commandEncoder, true),
+      revision => !this.closing && this.isDatasetCurrent() && this.revision === revision,
+      encodeDependent
+    );
+  }
+
+  private encodeFrame(commandEncoder: CommandEncoder, allowReuse: boolean): number {
     this.assertActive();
     if (commandEncoder.device !== this.device) throw new Error('Scalar encoder device mismatch');
     for (const state of this.states.values())
@@ -410,28 +435,46 @@ export class GPUKeplerScalarSelection {
           throw new Error('Scalar source topology changed; recreate the adapter');
       }
     this.encodedRevision = -1;
-    for (const state of this.states.values()) {
-      state.time?.encode(commandEncoder);
-      state.query.encode(commandEncoder, state.parameters);
-      // Query masks are storage outputs. The public copies additionally support layer attributes.
-      for (const [index, source] of state.query.selectionMask.data.entries()) {
-        if (!source.length) continue;
-        const destination = state.mask.data[index];
-        commandEncoder.copyBufferToBuffer({
-          sourceBuffer: resolveBufferBindingSource(source.buffer),
-          sourceOffset: source.byteOffset,
-          destinationBuffer: resolveBufferBindingSource(destination.buffer),
-          destinationOffset: destination.byteOffset,
-          size: source.length * 4
-        });
+    const revision = this.revision;
+    const writesPredicates = !allowReuse || !this.submissions?.canReuse(revision);
+    try {
+      if (writesPredicates) {
+        for (const state of this.states.values()) {
+          state.time?.encode(commandEncoder);
+          state.query.encode(commandEncoder, state.parameters);
+          // Query masks are storage outputs. The copies additionally support layer attributes.
+          for (const [index, source] of state.query.selectionMask.data.entries()) {
+            if (!source.length) continue;
+            const destination = state.mask.data[index];
+            commandEncoder.copyBufferToBuffer({
+              sourceBuffer: resolveBufferBindingSource(source.buffer),
+              sourceOffset: source.byteOffset,
+              destinationBuffer: resolveBufferBindingSource(destination.buffer),
+              destinationOffset: destination.byteOffset,
+              size: source.length * 4
+            });
+          }
+        }
       }
+      this.submissions?.record(commandEncoder, revision, writesPredicates);
+      this.encodedRevision = revision;
+      return revision;
+    } catch (error) {
+      this.submissions?.record(commandEncoder, -1, writesPredicates);
+      throw error;
     }
-    this.encodedRevision = this.revision;
-    return this.encodedRevision;
   }
 
-  discardEncoding(): void {
-    this.encodedRevision = -1;
+  /** Acknowledge this exact encoder immediately after successful submission, in queue order. */
+  acknowledgeSubmission(commandEncoder: CommandEncoder): boolean {
+    if (this.closing || this.device.isLost || !this.isDatasetCurrent()) return false;
+    return this.submissions?.acknowledgeSubmission(commandEncoder) ?? false;
+  }
+
+  /** Pass the exact encoder when abandoning tracked work. It must never be submitted afterward. */
+  discardEncoding(commandEncoder?: CommandEncoder): void {
+    this.submissions?.discard(commandEncoder);
+    if (!commandEncoder || !this.submissions) this.encodedRevision = -1;
   }
 
   /**
@@ -662,6 +705,7 @@ export class GPUKeplerScalarSelection {
   }
 
   private assertActive(): void {
+    if (this.device.isLost) throw new Error('Scalar selection device is lost');
     if (this.closing || !this.isDatasetCurrent())
       throw new Error('Scalar selection is closed or stale');
   }
@@ -773,6 +817,11 @@ function validateScalar(value: number, format: ScalarFormat): void {
 }
 
 function validateProps(props: GPUKeplerScalarSelectionProps): GPUVector[] {
+  validateRequirement(
+    'kepler-scalar-selection',
+    props.submissionAware === undefined || typeof props.submissionAware === 'boolean',
+    'submissionAware must be a boolean'
+  );
   if (props.device.type !== 'webgpu') throw new Error('Scalar selection requires WebGPU');
   if (
     props.datasetRevision !== undefined &&

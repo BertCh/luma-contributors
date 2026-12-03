@@ -9,3 +9,10 @@ export type {
 } from './gpu-raster-wavelet-transform';
 export {getGPURasterWaveletLayout} from './wavelet-transform-parameters';
 export type {GPURasterWaveletLayout, GPURasterWaveletLevel} from './wavelet-transform-parameters';
+
+export {GPURasterTemporalWaveletTransform} from './temporal/index';
+export type {
+  GPURasterTemporalWaveletLayout,
+  GPURasterTemporalWaveletTransformOutput,
+  GPURasterTemporalWaveletTransformProps
+} from './temporal/index';

@@ -4,6 +4,8 @@
 
 import {MeteredCommandGraph} from '../session/metered-command-graph';
 import {KeplerAllocationError} from '../runtime/dataset-registry';
+import {KeplerPredicateSubmissions} from '../selection/kepler-predicate-submissions';
+import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {Buffer, type CommandEncoder, type Device} from '@luma.gl/core';
 import {resolveBufferBindingSource} from '@luma.gl/core/dynamic';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
@@ -81,6 +83,8 @@ export type GPUResidentExplorerProps = {
   domains?: readonly GPUResidentDomain[];
   liveMask?: GPUVector<'uint32'>;
   datasetRevision?: number;
+  /** Enable guarded predicate reuse in submitFrame and acknowledgement for caller-owned encoders. */
+  submissionAware?: boolean;
   /** Maximum rows returned by an explicit inspection request. Defaults to 256. */
   maximumPageSize?: number;
   /** Concurrent summary/inspection requests; additional requests return null. Defaults to 2. */
@@ -105,6 +109,8 @@ export type GPUResidentPage = {
   validity: Record<string, Uint32Array>;
 };
 
+export type GPUResidentSubmission = {revision: number; submission: number};
+
 type PredicateState = {
   query: CompiledGPUDataFrameQuery<Record<string, GPUResidentScalarFormat>>;
   parameters: Record<string, number | boolean | null>;
@@ -118,6 +124,8 @@ type PredicateState = {
  *
  * The caller submits encode() before requesting summaries/pages and keeps sources alive until
  * destroy(). Explicit inspection submits its own bounded gather; normal frame encoding never submits.
+ * In submission-aware mode, inspections require acknowledgement of the current revision. Use
+ * `submitFrame` to reuse predicates. Caller-owned encoders always record predicates.
  */
 export class GPUResidentExplorer {
   readonly selectionMask: GPUVector<'uint32'>;
@@ -144,6 +152,7 @@ export class GPUResidentExplorer {
   private readonly selectedCount: Buffer;
   private readonly filter: GPUCrossfilter;
   private readonly compiled: CompiledGPUCommandGraph;
+  private readonly submissions?: KeplerPredicateSubmissions;
   private revision = 0;
   private encodedRevision = -1;
   private destroyed = false;
@@ -158,6 +167,7 @@ export class GPUResidentExplorer {
   constructor(props: GPUResidentExplorerProps) {
     validateExplorerProps(props);
     this.device = props.device;
+    this.submissions = props.submissionAware ? new KeplerPredicateSubmissions() : undefined;
     this.columns = Object.fromEntries(
       Object.entries(props.columns).map(([name, vector]) => [
         name,
@@ -511,35 +521,65 @@ export class GPUResidentExplorer {
 
   /** Encode before Deck draws; the caller retains submission ownership. */
   encode(commandEncoder: CommandEncoder): number {
+    return this.encodeFrame(commandEncoder, false);
+  }
+
+  /** The callback records commands synchronously. This method checks, submits and acknowledges. */
+  submitFrame(encodeDependent?: (commandEncoder: CommandEncoder) => void): number {
     this.assertActive();
+    if (!this.submissions) throw new Error('Explorer submitFrame requires submissionAware');
+    return this.submissions.submitFrame(
+      this.device,
+      commandEncoder => this.encodeFrame(commandEncoder, true),
+      revision => !this.destroyed && this.revision === revision,
+      encodeDependent
+    );
+  }
+
+  private encodeFrame(commandEncoder: CommandEncoder, allowReuse: boolean): number {
+    this.assertActive();
+    let writesPredicates = false;
     try {
       for (const dimension of this.dimensions) {
         if (dimension.kind === 'external') dimension.encode?.(commandEncoder);
       }
-      for (const predicate of [...this.predicates.values(), ...this.domainPredicates.values()])
-        predicate.query.encode(commandEncoder, predicate.parameters);
+      const revision = this.revision;
+      writesPredicates = !allowReuse || !this.submissions?.canReuse(revision);
+      if (writesPredicates) {
+        for (const predicate of [...this.predicates.values(), ...this.domainPredicates.values()])
+          predicate.query.encode(commandEncoder, predicate.parameters);
+      }
       this.compiled.encode(commandEncoder, {parameters: undefined});
-      this.encodedRevision = this.revision;
-      return this.revision;
+      this.submissions?.record(commandEncoder, revision, writesPredicates);
+      this.encodedRevision = revision;
+      return revision;
     } catch (error) {
+      this.submissions?.record(commandEncoder, -1, writesPredicates);
       this.encodedRevision = -1;
       throw error;
     }
   }
 
-  /** Call if a recorded frame is abandoned or submission fails. */
-  discardEncoding(): void {
-    this.assertActive();
-    this.encodedRevision = -1;
+  /** Acknowledge this exact encoder immediately after successful submission, in queue order. */
+  acknowledgeSubmission(commandEncoder: CommandEncoder): boolean {
+    if (this.destroyed || this.device.isLost) return false;
+    return this.submissions?.acknowledgeSubmission(commandEncoder) ?? false;
   }
 
-  /** Returns the encoded revision if an inspection read could be admitted. @internal */
+  /** Pass the exact encoder if a tracked frame is abandoned. It must never be submitted afterward. */
+  discardEncoding(commandEncoder?: CommandEncoder): void {
+    this.assertActive();
+    this.submissions?.discard(commandEncoder);
+    if (!commandEncoder || !this.submissions) this.encodedRevision = -1;
+  }
+
+  /** Returns the current revision if an inspection read could be admitted. @internal */
   async readReadyRevision(): Promise<number | null> {
-    const revision = this.beginRead();
-    if (revision === null) return null;
+    const snapshot = this.beginRead();
+    if (!snapshot) return null;
     try {
       await Promise.resolve();
-      return this.isCurrent(revision) ? revision : null;
+      return this.isSelectionCurrent(snapshot) ? snapshot.revision : null;
     } finally {
       this.endRead();
     }
@@ -550,14 +590,23 @@ export class GPUResidentExplorer {
     GPUResidentSummary,
     'revision' | 'datasetRevision' | 'selectedCount'
   > | null> {
-    const revision = this.beginRead();
-    if (revision === null) return null;
+    const snapshot = await this.readSelectionSnapshot();
+    if (!snapshot || !this.isSelectionCurrent(snapshot)) return null;
+    const {revision, datasetRevision, selectedCount} = snapshot;
+    return {revision, datasetRevision, selectedCount};
+  }
+
+  /** Reads the count with the identity of the resident selection it describes. @internal */
+  async readSelectionSnapshot(): Promise<
+    (GPUResidentSubmission & Pick<GPUResidentSummary, 'datasetRevision' | 'selectedCount'>) | null
+  > {
+    const snapshot = this.beginRead();
+    if (!snapshot) return null;
     try {
-      this.transferredBytes += 4;
       const selectedCount = await this.readSelectedCountValue();
-      if (!this.isCurrent(revision)) return null;
+      if (!this.isSelectionCurrent(snapshot)) return null;
       return {
-        revision,
+        ...snapshot,
         datasetRevision: this.datasetRevision,
         selectedCount
       };
@@ -577,21 +626,20 @@ export class GPUResidentExplorer {
   }
 
   async readSummary(): Promise<GPUResidentSummary | null> {
-    const revision = this.beginRead();
-    if (revision === null) return null;
+    const snapshot = this.beginRead();
+    if (!snapshot) return null;
     try {
       const buffers = [
         this.selectedCount,
         ...this.histogramBuffers.values(),
         ...[...this.domainBuffers.values()].map(value => value.buffer)
       ];
-      this.transferredBytes += buffers.reduce((total, buffer) => total + buffer.byteLength, 0);
       const results = await this.readThroughRing(
         buffers.map(buffer => ({buffer, byteLength: buffer.byteLength}))
       );
-      if (!this.isCurrent(revision)) return null;
+      if (!this.isSelectionCurrent(snapshot)) return null;
       return {
-        revision,
+        revision: snapshot.revision,
         datasetRevision: this.datasetRevision,
         selectedCount: new Uint32Array(results[0].buffer, results[0].byteOffset, 1)[0],
         domains: Object.fromEntries(
@@ -640,14 +688,15 @@ export class GPUResidentExplorer {
       throw new Error('Unknown or duplicate inspection column');
     this.validateInspectionBudget(limit, columns);
     const inspectionColumns = [...columns];
-    const revision = this.beginRead();
-    if (revision === null) return null;
+    const snapshot = this.beginRead();
+    if (!snapshot) return null;
     try {
-      this.transferredBytes += 4;
       const count = await this.readSelectedCountValue();
-      if (!this.isCurrent(revision)) return null;
+      if (!this.isSelectionCurrent(snapshot)) return null;
       const length = Math.min(limit, Math.max(0, count - offset));
-      return await this.gatherPage(offset, length, inspectionColumns, revision);
+      return await this.gatherPage(length, inspectionColumns, snapshot, (encoder, indices) =>
+        copyVectorRange(encoder, this.selectedRows, offset, length, indices)
+      );
     } finally {
       this.endRead();
     }
@@ -669,10 +718,86 @@ export class GPUResidentExplorer {
     this.validateInspectionBudget(sourceRows.length, columns);
     const rows = [...sourceRows];
     const inspectionColumns = [...columns];
-    const revision = this.beginRead();
-    if (revision === null) return null;
+    const snapshot = this.beginRead();
+    if (!snapshot) return null;
     try {
-      return await this.gatherPage(0, rows.length, inspectionColumns, revision, rows);
+      return await this.gatherPage(rows.length, inspectionColumns, snapshot, (_encoder, indices) =>
+        indices.write(new Uint32Array(rows))
+      );
+    } finally {
+      this.endRead();
+    }
+  }
+
+  /** Gather from a borrowed, packed global sort permutation for this revision. @internal */
+  async readPermutationPage(request: {
+    permutation: GPUData<'uint32'>;
+    offset: number;
+    length: number;
+    snapshot: GPUResidentSubmission;
+    columns: readonly string[];
+    additional?: Pick<GPUResidentExplorerProps, 'columns' | 'validity'>;
+    isCurrent?(): boolean;
+  }): Promise<GPUResidentPage | null> {
+    this.assertActive();
+    const {permutation, offset, length, snapshot, isCurrent} = request;
+    if (isCurrent?.() === false || !this.isSelectionCurrent(snapshot)) return null;
+    validateRequirement(
+      'resident-explorer',
+      Number.isSafeInteger(offset) &&
+        offset >= 0 &&
+        Number.isInteger(length) &&
+        length >= 0 &&
+        length <= this.maximumPageSize &&
+        length <= permutation.length - offset,
+      `offset and length must select at most ${this.maximumPageSize} rows inside the permutation`
+    );
+    const buffer = resolveBufferBindingSource(permutation.buffer);
+    const byteOffset = permutation.byteOffset + offset * 4;
+    validateRequirement(
+      'resident-explorer',
+      permutation.format === 'uint32' &&
+        permutation.byteStride === 4 &&
+        permutation.rowByteLength === 4 &&
+        permutation.byteOffset >= 0 &&
+        permutation.byteOffset % 4 === 0 &&
+        byteOffset + length * 4 <= buffer.byteLength &&
+        buffer.device === this.device &&
+        Boolean(buffer.usage & Buffer.COPY_SRC),
+      'permutation must be packed, aligned uint32 data in a COPY_SRC buffer on the explorer device'
+    );
+    const names = [...request.columns];
+    const additional = request.additional && {
+      columns: {...request.additional.columns},
+      validity: {...request.additional.validity}
+    };
+    if (
+      new Set(names).size !== names.length ||
+      names.some(
+        name =>
+          !Object.hasOwn(this.columns, name) &&
+          !(additional && Object.hasOwn(additional.columns, name))
+      )
+    )
+      throw new Error('Unknown or duplicate inspection column');
+    this.validateInspectionBudget(length, names, additional);
+    if (this.beginRead() === null) return null;
+    try {
+      return await this.gatherPage(
+        length,
+        names,
+        snapshot,
+        (encoder, indices) => {
+          encoder.copyBufferToBuffer({
+            sourceBuffer: buffer,
+            sourceOffset: byteOffset,
+            destinationBuffer: indices,
+            size: length * 4
+          });
+        },
+        additional,
+        isCurrent
+      );
     } finally {
       this.endRead();
     }
@@ -746,8 +871,17 @@ export class GPUResidentExplorer {
     return this.maximumConcurrentReads * this.maximumReadbackBytes * 2;
   }
 
-  private validateInspectionBudget(rows: number, names: readonly string[]): void {
-    const valuesPerRow = 1 + names.length + names.filter(name => this.validity[name]).length;
+  private validateInspectionBudget(
+    rows: number,
+    names: readonly string[],
+    additional?: Pick<GPUResidentExplorerProps, 'columns' | 'validity'>
+  ): void {
+    const validityCount = names.filter(name =>
+      additional && Object.hasOwn(additional.columns, name)
+        ? additional.validity?.[name]
+        : this.validity[name]
+    ).length;
+    const valuesPerRow = 1 + names.length + validityCount;
     if (rows * valuesPerRow * 4 + 4 > this.maximumReadbackBytes)
       throw new KeplerAllocationError('memory-budget', {
         message: 'Inspection exceeds readback byte budget'
@@ -755,21 +889,27 @@ export class GPUResidentExplorer {
   }
 
   private async gatherPage(
-    offset: number,
     length: number,
     names: readonly string[],
-    revision: number,
-    sourceRows?: readonly number[]
+    snapshot: GPUResidentSubmission,
+    recordIndices: (encoder: CommandEncoder, indices: Buffer) => void,
+    additional?: Pick<GPUResidentExplorerProps, 'columns' | 'validity'>,
+    isRequestCurrent?: () => boolean
   ): Promise<GPUResidentPage | null> {
+    const isCurrent = () => isRequestCurrent?.() !== false && this.isSelectionCurrent(snapshot);
+    const fields = names.map(name => {
+      const source = additional && Object.hasOwn(additional.columns, name) ? additional : this;
+      return {name, column: source.columns[name], validity: source.validity?.[name]};
+    });
     if (!length)
       return {
-        revision,
+        revision: snapshot.revision,
         datasetRevision: this.datasetRevision,
         sourceRowIndices: new Uint32Array(),
         columns: Object.fromEntries(
-          names.map(name => [
+          fields.map(({name, column}) => [
             name,
-            decodeColumn(getScalarFormat(this.columns[name]), new Uint8Array())
+            decodeColumn(getScalarFormat(column), new Uint8Array())
           ])
         ),
         validity: {}
@@ -794,10 +934,10 @@ export class GPUResidentExplorer {
         format: GPUResidentScalarFormat;
         buffer: Buffer;
       }[] = [];
-      for (const name of names) {
+      for (const {name, column, validity} of fields) {
         for (const [isValidity, source] of [
-          [false, this.columns[name]],
-          [true, this.validity[name]]
+          [false, column],
+          [true, validity]
         ] as const) {
           if (!source) continue;
           const output = this.device.createBuffer({
@@ -827,19 +967,19 @@ export class GPUResidentExplorer {
       }
       const gather = await graph.compileAsync();
       compiled = gather;
-      this.transferredBytes += buffers.length * length * 4;
+      if (!isCurrent()) return null;
       // Index copy, gather and staging copies share one encoder and one submission.
       const bytes = await this.readThroughRing(
         buffers.map(buffer => ({buffer, byteLength: length * 4})),
         encoder => {
-          if (sourceRows) indices.write(new Uint32Array(sourceRows));
-          else copyVectorRange(encoder, this.selectedRows, offset, length, indices);
+          recordIndices(encoder, indices);
           gather.encode(encoder, {parameters: undefined});
-        }
+        },
+        isCurrent
       );
-      if (!this.isCurrent(revision)) return null;
+      if (!bytes || !isCurrent()) return null;
       const page: GPUResidentPage = {
-        revision,
+        revision: snapshot.revision,
         datasetRevision: this.datasetRevision,
         sourceRowIndices: new Uint32Array(bytes[0].buffer, bytes[0].byteOffset, length),
         columns: Object.create(null),
@@ -869,17 +1009,31 @@ export class GPUResidentExplorer {
   /**
    * Records `recordWork` and then copies each source range, back to back, into one staging slot
    * on a single encoder; submits once and maps once. Returns one independent copy per source.
+   * A guarded read returns null if the request becomes stale before encoding or submission.
    * Admission (beginRead) caps reads at the slot count. Each read holds at most one slot at a
    * time and remains admitted until its mapping, including error cleanup, has settled.
    */
-  private async readThroughRing(
+  private readThroughRing(
     sources: readonly {buffer: Buffer; byteLength: number}[],
     recordWork?: (commandEncoder: CommandEncoder) => void
-  ): Promise<Uint8Array[]> {
-    const ticket = await this.acquireReadbackTicket();
+  ): Promise<Uint8Array[]>;
+  private readThroughRing(
+    sources: readonly {buffer: Buffer; byteLength: number}[],
+    recordWork: (commandEncoder: CommandEncoder) => void,
+    isCurrent: () => boolean
+  ): Promise<Uint8Array[] | null>;
+  private async readThroughRing(
+    sources: readonly {buffer: Buffer; byteLength: number}[],
+    recordWork?: (commandEncoder: CommandEncoder) => void,
+    isCurrent?: () => boolean
+  ): Promise<Uint8Array[] | null> {
+    const requestedByteLength = sources.reduce((total, source) => total + source.byteLength, 0);
+    const ticket = this.acquireReadbackTicket(requestedByteLength);
+    let commandEncoder: CommandEncoder | undefined;
     let state: 'reserved' | 'encoded' | 'submitted' = 'reserved';
     try {
-      const commandEncoder = this.device.createCommandEncoder();
+      commandEncoder = this.device.createCommandEncoder();
+      if (isCurrent?.() === false) return null;
       recordWork?.(commandEncoder);
       let byteLength = 0;
       for (const source of sources) {
@@ -891,10 +1045,12 @@ export class GPUResidentExplorer {
         });
         byteLength += source.byteLength;
       }
+      if (isCurrent?.() === false) return null;
       ticket.markEncoded({byteOffset: 0, byteLength});
       state = 'encoded';
       this.device.submit(commandEncoder.finish());
       state = 'submitted';
+      this.transferredBytes += byteLength;
       const bytes = await ticket.read();
       let byteOffset = 0;
       return sources.map(source => {
@@ -903,16 +1059,24 @@ export class GPUResidentExplorer {
         return part;
       });
     } finally {
+      commandEncoder?.destroy();
       // The ring's rule: an unused slot is cancelled; an encoded one is read before it is reused.
       if (state === 'reserved') ticket.cancel();
       else if (state === 'encoded') await ticket.read().catch(() => undefined);
     }
   }
 
-  private acquireReadbackTicket(): GPUReadbackTicket {
+  private acquireReadbackTicket(requestedByteLength: number): GPUReadbackTicket {
     for (const ring of this.readbackRings) {
+      if (ring.byteLength < requestedByteLength) continue;
       const ticket = ring.tryAcquire();
       if (ticket) return ticket;
+    }
+    // A sorted page may include borrowed derived columns beyond the usual source-only slot size.
+    const undersizedSlot = this.readbackRings.findIndex(ring => ring.availableSlotCount > 0);
+    if (undersizedSlot >= 0) {
+      const [ring] = this.readbackRings.splice(undersizedSlot, 1);
+      ring.destroy();
     }
     // Admission limits concurrent tickets; an unavailable full pool cannot serve this read.
     if (this.readbackRings.length >= this.maximumConcurrentReads)
@@ -924,7 +1088,7 @@ export class GPUResidentExplorer {
       // A one-slot constructor cannot leave earlier allocations behind if allocation fails.
       ring = new GPUReadbackRing(this.device, {
         id: `kepler-explorer-readback-${this.readbackRings.length}`,
-        byteLength: this.getReadbackSlotByteLength(),
+        byteLength: Math.max(requestedByteLength, this.getReadbackSlotByteLength()),
         slotCount: 1
       });
     } catch (cause) {
@@ -935,9 +1099,8 @@ export class GPUResidentExplorer {
   }
 
   /**
-   * Largest payload one admitted read copies: a summary, or a full page of row IDs, every column
-   * and every validity mask. Both are validated against maximumReadbackBytes, so a slot never
-   * exceeds the readback reservation.
+   * Initial slot size for summaries and source-only pages. Sorted pages with additional columns
+   * can grow a slot within the same maximumReadbackBytes reservation.
    */
   private getReadbackSlotByteLength(): number {
     const summaryByteLength = [
@@ -1008,15 +1171,23 @@ export class GPUResidentExplorer {
   private assertActive(): void {
     if (this.destroyed) throw new Error('Explorer is destroyed');
   }
-  private isCurrent(revision: number): boolean {
-    return !this.destroyed && this.revision === revision && this.encodedRevision === revision;
+  /** Synchronous check for work that reads or derives data from the resident mask. @internal */
+  isSelectionCurrent(snapshot: GPUResidentSubmission): boolean {
+    return this.getSubmission(snapshot.revision) === snapshot.submission;
   }
-  private beginRead(): number | null {
+
+  private getSubmission(revision: number): number | null {
+    if (this.destroyed || this.revision !== revision) return null;
+    if (this.submissions) return this.device.isLost ? null : this.submissions.getSubmission(revision);
+    return this.encodedRevision === revision ? 0 : null;
+  }
+
+  private beginRead(): GPUResidentSubmission | null {
     this.assertActive();
-    if (this.encodedRevision !== this.revision || this.activeReads >= this.maximumConcurrentReads)
-      return null;
+    const submission = this.getSubmission(this.revision);
+    if (submission === null || this.activeReads >= this.maximumConcurrentReads) return null;
     this.activeReads++;
-    return this.revision;
+    return {revision: this.revision, submission};
   }
   private endRead(): void {
     this.activeReads--;
@@ -1081,6 +1252,11 @@ function combineCategories(expressions: GPUExpression<boolean>[]): GPUExpression
 }
 
 function validateExplorerProps(props: GPUResidentExplorerProps): void {
+  validateRequirement(
+    'resident-explorer',
+    props.submissionAware === undefined || typeof props.submissionAware === 'boolean',
+    'submissionAware must be a boolean'
+  );
   if (!Number.isSafeInteger(props.datasetRevision ?? 1) || (props.datasetRevision ?? 1) < 1)
     throw new Error('Dataset revision must be positive');
   const maximumReads = props.maximumConcurrentReads ?? 2;

@@ -84,7 +84,9 @@ const scene: GpuScene = async context => {
   // One compiled graph per iteration count, built on first use.
   const runners = new Map<number, GraphRunner>();
   const pending = new Set<number>();
-  for (const maximumIterations of ITERATION_STEPS) {
+  let isManual = context.controlsEdited ?? false;
+  const startupIterations = isManual ? [Math.round(values.iterations)] : ITERATION_STEPS;
+  for (const maximumIterations of startupIterations) {
     runners.set(maximumIterations, await createRunner(maximumIterations));
   }
   let isDestroyed = false;
@@ -116,7 +118,6 @@ const scene: GpuScene = async context => {
   };
   const cycleMilliseconds = ITERATION_STEPS.length * STEP_MILLISECONDS + HOLD_MILLISECONDS;
   let lastKey = '';
-  let isManual = false;
 
   const draw = (timeMilliseconds: number) => {
     let iterations = Math.round(values.iterations);
@@ -174,6 +175,7 @@ const scene: GpuScene = async context => {
     kind: 'probe',
     hint: 'hover an epicenter',
     rest: [0.5, 0.5],
+    pointerState: context.pointerState,
     reportReadout: context.reportReadout,
     requestDraw: () => scheduler.request(),
     resolve(pointer, pointerContext) {

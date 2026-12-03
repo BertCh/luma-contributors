@@ -24,12 +24,16 @@ import {
 import type {
   GPUCardinalityPort,
   GPUCellTablePort,
+  GPUCompletenessStatusPort,
   GPUOverflowStatusPort
 } from '../../analysis-core/contracts/index';
-import {CELL_KEY_WGSL, type CellKeyLayout} from './cell-keys';
+import {CELL_KEY_WGSL, S2_CELL_KEY_WGSL, type CellKeyLayout} from './cell-keys';
 import {createCellLevelKernelNode} from './cell-level-kernel';
 import {getFixedPointWGSL, ORDERED_KEY_WGSL} from '../../analysis-core/kernels/cell-key-wgsl';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 
 /** Key word written to every word of an unused cell table row. */
@@ -55,7 +59,8 @@ export type GPUCellTable = GPUCellTablePort & {
   /**
    * Fixed-point sums: signed 64-bit two's-complement integers as little-endian words, equal
    * to the sum over rows of `roundHalfEven(fround(value * sumScale))`. Integer sums are
-   * associative, so a roll-up equals a direct aggregation bit for bit. The integer sum is exact;
+   * associative, so a roll-up equals a direct aggregation bit for bit when all contributions
+   * are retained and no intermediate published sum saturates. The integer sum is exact;
    * each row is first rounded to a multiple of `1 / sumScale` (an error of up to `2^-17` per row
    * at the default 65536), so choose `sumScale` for the data (`getGPUCellSumScale`). Required on a
    * source table to roll sums up to a coarser level.
@@ -90,7 +95,8 @@ export type GPUCellTable = GPUCellTablePort & {
    * `candidateOverflow` is required on rollup outputs and coarser pyramid levels; raw aggregation
    * accepts it optionally and writes zero each submission. Missing source flags mean no prior loss.
    * `sumOverflow` receives 1 when a retained cell's scaled row or sum saturated (see `fixedPointSum`), or when a
-   * source table reported it; the saturated sums are written either way.
+   * source table reported it; the saturated sums are written either way. Count and overflow
+   * are required. Table outputs support only the listed status destinations.
    */
   status: GPUCardinalityPort &
     GPUOverflowStatusPort & {
@@ -99,19 +105,19 @@ export type GPUCellTable = GPUCellTablePort & {
     };
 };
 
-/** Capture declared status ports once, including inherited getters, without metadata. @internal */
-export function snapshotCellTableStatus<Status extends GPUCellTable['status']>(status: Status) {
-  return captureConstructionFields(status, [
-    'count',
-    'overflow',
-    'candidateOverflow',
-    'requiredCount',
-    'sumOverflow'
-  ]);
-}
+const CELL_TABLE_STATUS_FIELDS = [
+  'count',
+  'overflow',
+  'candidateOverflow',
+  'requiredCount',
+  'sumOverflow'
+] as const;
 
 /** Capture table topology once; graph views remain borrowed and their contents remain dynamic. @internal */
-export function snapshotCellTable(table: GPUCellTable) {
+export function snapshotCellTable(
+  table: GPUCellTable,
+  {id, path, access}: {id: string; path: string; access: 'read' | 'write'}
+) {
   const fields = captureConstructionFields(table, [
     'cells',
     'rowCount',
@@ -121,7 +127,35 @@ export function snapshotCellTable(table: GPUCellTable) {
     'maximum',
     'status'
   ]);
-  return Object.freeze({...fields, status: snapshotCellTableStatus(fields.status)});
+  validateRequirement(
+    id,
+    fields.status !== null && typeof fields.status === 'object',
+    `${path}.status must supply count and overflow`
+  );
+  const status = fields.status as GPUCellTable['status'] & GPUCompletenessStatusPort;
+  if (access === 'write') {
+    const capturedStatus = captureWritableStatusFields(
+      id,
+      status,
+      CELL_TABLE_STATUS_FIELDS,
+      `${path}.status`
+    );
+    validateRequirement(
+      id,
+      status.complete === undefined,
+      `${path}.status.complete has no writer`
+    );
+    return Object.freeze({...fields, status: capturedStatus});
+  }
+  validateRequirement(
+    id,
+    status.complete === undefined,
+    `${path}.status.complete is unsupported. Report source loss with overflow and candidateOverflow`
+  );
+  return Object.freeze({
+    ...fields,
+    status: captureConstructionFields(fields.status, CELL_TABLE_STATUS_FIELDS)
+  });
 }
 
 /** Returns every view of a cell table, for graph membership and aliasing checks. @internal */
@@ -157,7 +191,12 @@ export function getCellTableFirstRow(table: GPUCellTable): number {
   return firstRow;
 }
 
-/** Validates formats, packing and row counts of a cell table. @internal */
+/**
+ * Validates formats, packing and row counts of a cell table. The table requires
+ * `status.count` and `status.overflow`. Each supplied cell-table status field must
+ * be a packed `uint32` view with exactly one row.
+ * @internal
+ */
 export function validateCellTable(id: string, name: string, table: GPUCellTable): void {
   validateSinglePackedView(table.cells, ['uint32x2'], `${id} ${name}.cells`);
   const capacity = table.cells.length;
@@ -180,21 +219,15 @@ export function validateCellTable(id: string, name: string, table: GPUCellTable)
       throw new Error(`${id} ${name}.${column} must have the same length as ${name}.cells`);
     }
   }
-  for (const column of [
-    'count',
-    'overflow',
-    'candidateOverflow',
-    'requiredCount',
-    'sumOverflow'
-  ] as const) {
+  for (const column of CELL_TABLE_STATUS_FIELDS) {
     const view = table.status[column];
-    if (!view) {
+    const path = `${name}.status.${column}`;
+    if (view === undefined && column !== 'count' && column !== 'overflow') {
       continue;
     }
-    validatePackedUint32View(view, `${id} ${name}.status.${column}`);
-    if (view.length < 1) {
-      throw new Error(`${id} ${name}.status.${column} must contain one uint32 row`);
-    }
+    validateRequirement(id, view !== undefined && view !== null, `${path} must supply one uint32 row`);
+    validatePackedUint32View(view, `${id} ${path}`);
+    validateRequirement(id, view.length === 1, `${path} must contain exactly one uint32 row`);
   }
 }
 
@@ -491,6 +524,11 @@ export function getCellTableNodes<Parameters>(
 
   // 5. Keys, and counts of raw rows, one invocation per table row.
   const childTable = source.kind === 'cells' ? source.table : undefined;
+  const compactKey = keyAt('begin');
+  const outputKey =
+    layout.family === 's2'
+      ? `cellGetS2Key(${compactKey}, CELL_LOW_BIT, CELL_RESOLUTION)`
+      : `cellGetKey(${compactKey}, CELL_HEADER, CELL_RESOLUTION, CELL_LOW_BIT)`;
   nodes.push(
     createTableKernel({
       id: `${id}-cells`,
@@ -505,7 +543,7 @@ export function getCellTableNodes<Parameters>(
       ],
       invocationCount: capacity,
       declarations: `${offsetsDeclarations}
-${CELL_KEY_WGSL}`,
+${layout.family === 's2' ? S2_CELL_KEY_WGSL : CELL_KEY_WGSL}`,
       body: `if (index >= getCellCount()) {
     cellsOut[cellsOutOffset + 2u * index] = 0xffffffffu;
     cellsOut[cellsOutOffset + 2u * index + 1u] = 0xffffffffu;
@@ -513,7 +551,7 @@ ${CELL_KEY_WGSL}`,
     return;
   }
   let begin = offsets[offsetsOffset + index];
-  let key = cellGetKey(${keyAt('begin')}, CELL_HEADER, CELL_RESOLUTION, CELL_LOW_BIT);
+  let key = ${outputKey};
   cellsOut[cellsOutOffset + 2u * index] = key.y;
   cellsOut[cellsOutOffset + 2u * index + 1u] = key.x;
   // Roll-ups sum the child counts in the accumulation pass.

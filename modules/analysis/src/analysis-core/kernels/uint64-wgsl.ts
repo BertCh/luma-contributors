@@ -2,6 +2,20 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {ShaderModule} from '@luma.gl/shaders';
+
+const UINT64_LESS_WGSL = /* wgsl */ `
+fn isLessUint64(left: vec2<u32>, right: vec2<u32>) -> bool {
+  return left.x < right.x || (left.x == right.x && left.y < right.y);
+}
+`;
+
+/** Unsigned comparison of `(high, low)` words, with no bindings. @internal */
+export const UINT64_LESS_SHADER_MODULE: ShaderModule = {
+  name: 'analysis-uint64-less',
+  source: UINT64_LESS_WGSL
+};
+
 /**
  * 64-bit integers as two `u32` words for WGSL, which has no 64-bit integer type (contributor
  * contract rule 11). A value is `vec2<u32>(high, low)`: `.x` holds bits 32 to 63 and `.y` bits 0 to
@@ -56,11 +70,7 @@ fn compareUint64(left: vec2<u32>, right: vec2<u32>) -> i32 {
   }
   return 0i;
 }
-
-fn isLessUint64(left: vec2<u32>, right: vec2<u32>) -> bool {
-  return left.x < right.x || (left.x == right.x && left.y < right.y);
-}
-
+${UINT64_LESS_WGSL}
 fn isLessOrEqualUint64(left: vec2<u32>, right: vec2<u32>) -> bool {
   return left.x < right.x || (left.x == right.x && left.y <= right.y);
 }

@@ -20,6 +20,7 @@ import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-
 import {
   getAnalyticDiffusionVariance,
   getGaussianRaster,
+  getNeumannCosineRaster,
   getRasterHorizontalVariance,
   getRasterMass,
   stepBackwardEuler,
@@ -45,6 +46,7 @@ type FixtureOptions = Pick<
   parameters: GPURasterDiffusionParameterOptions;
   diffusivityCodes?: readonly number[];
   diffusivityScale?: number;
+  diffusivityOffset?: number;
   source?: readonly number[];
   validity?: readonly number[];
   stateNoDataValue?: number;
@@ -86,7 +88,7 @@ function createFixture(device: Device, options: FixtureOptions) {
   const status = {
     converged: createPort('converged', 'uint32', [99]),
     complete: createPort('complete', 'uint32', [99]),
-    iterationCount: createPort('iteration-count', 'uint32', [99]),
+    iterationCount: createPort('iteration-count', 'uint32', [0xffffffff]),
     iterationLimitReached: createPort('iteration-limit', 'uint32', [99]),
     approximation: createPort('approximation', 'uint32', [99]),
     invalidCount: createPort('invalid-count', 'uint32', [99])
@@ -113,7 +115,8 @@ function createFixture(device: Device, options: FixtureOptions) {
         id: 'diffusivity',
         format: 'uint32',
         storage: {kind: 'buffer', values: diffusivity.view},
-        scale: options.diffusivityScale
+        scale: options.diffusivityScale,
+        offset: options.diffusivityOffset
       },
       source: source && {
         id: 'source',
@@ -353,6 +356,106 @@ it('matches dense backward Euler on multiple stiff steps and skips unused Jacobi
   }
 });
 
+it('decays a two-axis Neumann cosine mode by the discrete backward-Euler factor', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const options = {
+    width: 4,
+    height: 3,
+    columnMode: 1,
+    rowMode: 1,
+    mean: 3,
+    amplitude: 2,
+    timeStep: 1,
+    cellSize: 2,
+    diffusivity: 3,
+    stepCount: 2
+  };
+  const initial = getNeumannCosineRaster({...options, stepCount: 0}).map(Math.fround);
+  const analytic = getNeumannCosineRaster(options);
+  const dense = stepBackwardEuler(stepBackwardEuler(initial, options), options);
+  // The mode's amplification is 1 / (1 + 0.75 * (3 - sqrt(2))). Odd row mode detects wrapping.
+  const maximumIterations = 96;
+  const fixture = createFixture(device, {
+    width: options.width,
+    height: options.height,
+    cellSize: options.cellSize,
+    initial,
+    method: 'implicit-jacobi',
+    stepCount: options.stepCount,
+    maximumTimeStep: options.timeStep,
+    maximumDiffusivity: options.diffusivity,
+    maximumIterations,
+    parameters: {timeStep: options.timeStep, uniformDiffusivity: options.diffusivity}
+  });
+  try {
+    const actual = await fixture.run();
+    expectRaster(actual.state, analytic, 1.2e-5);
+    expectRaster(actual.state, dense, 1.2e-5);
+    expect(actual.status).toMatchObject({
+      converged: 1,
+      complete: 1,
+      iterationLimitReached: 0,
+      approximation: 0,
+      invalidCount: 0
+    });
+    expect(actual.status.iterationCount).toBeGreaterThan(0);
+    expect(actual.status.iterationCount).toBeLessThanOrEqual(options.stepCount * maximumIterations);
+    expect(actual.massConserved).toBe(1);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('matches the dense implicit solve across harmonic faces while closing masked and zero faces', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const width = 4;
+  const height = 2;
+  const initial = [14, 0, 99, 8, NaN, 5, 0, 1];
+  const validity = [1, 1, 0, 1, 1, 1, 1, 1];
+  const diffusivityCodes = [3, 1, 999, 2, 999, 0, 2, 2];
+  const fixture = createFixture(device, {
+    width,
+    height,
+    initial,
+    validity,
+    diffusivityCodes,
+    method: 'implicit-jacobi',
+    stepCount: 1,
+    maximumTimeStep: 1,
+    maximumDiffusivity: 3,
+    maximumIterations: 96,
+    parameters: {timeStep: 1}
+  });
+  try {
+    const actual = await fixture.run();
+    const dense = stepBackwardEuler(initial, {
+      width,
+      height,
+      timeStep: 1,
+      diffusivity: diffusivityCodes,
+      validity
+    });
+    // The open faces are 0–1 (weight 1.5) and 3–7 and 6–7 (weight 2 each).
+    expectRaster(dense, [8.75, 5.25, 99, 94 / 21, NaN, 5, 38 / 21, 19 / 7], 1e-12);
+    expectRaster(actual.state, dense, 6e-6);
+    expect(actual.state[2]).toBe(99);
+    expect(actual.state[5]).toBe(5);
+    expect(actual.status).toMatchObject({
+      converged: 1,
+      complete: 1,
+      iterationLimitReached: 0,
+      approximation: 0,
+      invalidCount: 0
+    });
+    expect(actual.massConserved).toBe(1);
+    expectRaster(actual.mass ?? [], [28, 28, 0, 0], 2e-5);
+  } finally {
+    fixture.destroy();
+  }
+});
+
 it('publishes the accepted Jacobi iterate, including zero budget, and reports limit or convergence', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -398,6 +501,78 @@ it('publishes the accepted Jacobi iterate, including zero budget, and reports li
     } finally {
       fixture.destroy();
     }
+  }
+});
+
+it('reports zero-budget exhaustion when large opposing flux and source hide a center residual', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const smallValue = 3 * 2 ** -19;
+  const initial = [192, 0, smallValue];
+  // Endpoints balance exactly. At the center, the scaled terms are 64, 2^-19 and -64.
+  const fixture = createFixture(device, {
+    width: 3,
+    height: 1,
+    initial,
+    source: [192, -192, smallValue],
+    method: 'implicit-jacobi',
+    stepCount: 1,
+    maximumTimeStep: 1,
+    maximumDiffusivity: 1,
+    maximumIterations: 0,
+    parameters: {timeStep: 1, uniformDiffusivity: 1}
+  });
+  try {
+    const actual = await fixture.run();
+    expect(actual.state).toEqual(initial);
+    expect(actual.status).toEqual({
+      converged: 0,
+      complete: 0,
+      iterationCount: 0,
+      iterationLimitReached: 1,
+      approximation: 1,
+      invalidCount: 0
+    });
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('rejects a positive open face that rounds to zero after implicit diagonal scaling', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const timeStep = 2 ** -20;
+  const maximumDiffusivity = 2 ** 30;
+  const initial = [0, 0, 2 ** 120];
+  // Calibration yields [2^30, 2^30, 2^-125]. Only the center scales weight 2^-144 by 1/1025.
+  const fixture = createFixture(device, {
+    width: 3,
+    height: 1,
+    initial,
+    diffusivityCodes: [1, 1, 0],
+    diffusivityScale: maximumDiffusivity,
+    diffusivityOffset: 2 ** -125,
+    method: 'implicit-jacobi',
+    stepCount: 1,
+    maximumTimeStep: timeStep,
+    maximumDiffusivity,
+    maximumIterations: 1,
+    parameters: {timeStep, solverTolerance: 0}
+  });
+  try {
+    const actual = await fixture.run();
+    expect(actual.state).toEqual(initial);
+    expect(actual.status).toEqual({
+      converged: 0,
+      complete: 0,
+      iterationCount: 0,
+      iterationLimitReached: 0,
+      approximation: 0,
+      invalidCount: 1
+    });
+    expect(actual.massConserved).toBe(0);
+  } finally {
+    fixture.destroy();
   }
 });
 

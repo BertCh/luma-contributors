@@ -1,19 +1,68 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createWGSLKernelNode, validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {
   getGPUSpectralUnmixingParameterValues,
   GPURasterSpectralISRA
 } from '@luma-contributors/analysis/raster-analysis';
-import {defineOperationRun} from '../../define-run';
+import {defineOperationRun, type RunBuffer, type RunBuilder} from '../../define-run';
 import {formatNumber} from '../../interaction';
 import {parameters} from './raster-spectral-isra.parameters';
 import {getCellAt, getCellBox} from './support/gestures';
-import {readFloat32} from './support/labels';
 
 const COLUMNS = 24;
 const ROWS = 16;
 const CELL_COUNT = COLUMNS * ROWS;
+
+/** Convert two resident abundances per cell to the premultiplied display image. */
+export function addSpectralIsraDisplayColors(
+  builder: RunBuilder,
+  abundances: RunBuffer<'float32'>,
+  colors: RunBuffer<'float32x4'>
+): void {
+  validateRequirement(
+    'spectral-isra-display',
+    abundances.format === 'float32' && abundances.length === colors.length * 2,
+    'abundances must contain two float32 words per color row'
+  );
+  validateRequirement(
+    'spectral-isra-display',
+    colors.format === 'float32x4',
+    'colors must be float32x4'
+  );
+  validateRequirement(
+    'spectral-isra-display',
+    colors.buffer !== abundances.buffer,
+    'colors must use a different buffer from abundances'
+  );
+  builder.graph.add(
+    createWGSLKernelNode(builder.graph, {
+      id: 'abundance-colors',
+      operation: 'SpectralIsraDisplayColors',
+      invocationCount: colors.length,
+      bindings: [
+        {name: 'abundances', view: abundances.view, type: 'f32', access: 'read'},
+        {name: 'colors', view: colors.view, type: 'f32', access: 'read_write'}
+      ],
+      body: /* wgsl */ `
+let source = abundancesOffset + 2u * index;
+let destination = colorsOffset + 4u * index;
+let warm = abundances[source];
+let cool = abundances[source + 1u];
+let exponents = bitcast<vec2u>(vec2f(warm, cool)) & vec2u(0x7f800000u);
+let finite = all(exponents != vec2u(0x7f800000u));
+var color = vec4f(0.0);
+if (finite) {
+  color = vec4f(min(1.0, warm), min(1.0, 0.34 * warm + 0.56 * cool), min(1.0, cool), 1.0);
+}
+colors[destination] = color.r;
+colors[destination + 1u] = color.g;
+colors[destination + 2u] = color.b;
+colors[destination + 3u] = color.a;`
+    })
+  );
+}
 
 export default defineOperationRun({
   parameters,
@@ -66,9 +115,12 @@ export default defineOperationRun({
         }
       })
     );
+    const colors = builder.allocate('abundance-colors', 'float32x4', CELL_COUNT);
+    addSpectralIsraDisplayColors(builder, abundances, colors);
     return {
       outputs: {
         abundances,
+        colors,
         residual,
         iterationCount,
         firstBand: builder.upload('first-band', 'float32', inputs.firstBand)
@@ -76,21 +128,6 @@ export default defineOperationRun({
       update: values =>
         words.write(getGPUSpectralUnmixingParameterValues({tolerance: values.tolerance}))
     };
-  },
-  async afterRun({outputs, upload}) {
-    const abundances = await readFloat32(outputs.abundances);
-    const colors = new Float32Array(CELL_COUNT * 4);
-    for (let cell = 0; cell < CELL_COUNT; cell++) {
-      const warm = abundances[2 * cell];
-      const cool = abundances[2 * cell + 1];
-      if (Number.isFinite(warm + cool)) {
-        colors.set(
-          [Math.min(1, warm), Math.min(1, 0.34 * warm + 0.56 * cool), Math.min(1, cool), 1],
-          4 * cell
-        );
-      }
-    }
-    return upload('abundance-colors', 'float32x4', colors);
   },
   interaction: {
     kind: 'probe',
@@ -109,7 +146,7 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({outputs, extra}) => [
+  draw: ({outputs}) => [
     {
       layer: 'raster',
       context: true,
@@ -118,6 +155,6 @@ export default defineOperationRun({
       rows: ROWS,
       range: [0, 1.2]
     },
-    ...(extra ? [{layer: 'image' as const, colors: extra, columns: COLUMNS, rows: ROWS}] : [])
+    {layer: 'image', colors: outputs.colors, columns: COLUMNS, rows: ROWS}
   ]
 });

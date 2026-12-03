@@ -1,0 +1,40 @@
+{
+  "attribution": "BIXI Montréal open data, trip history 2024",
+  "license": "Creative Commons Attribution (BIXI Montreal trip history, as listed on the Montreal open data portal)",
+  "stationNames": {
+    "0": "Basile-Routhier / Chabanel",
+    "1": "Bibliothèque d'Ahuntsic (Lajeunesse / Fleury)",
+    "904": "de la Côte St-Antoine / Argyle"
+  },
+  "properties": {
+    "stationCount": 905,
+    "sentinelZone": 905,
+    "totalRides": 1928401,
+    "sameStationRides": 54555,
+    "droppedShortRides": 32216,
+    "pairMin": 3,
+    "hourlyMin": 10,
+    "monthStart": "2024-08-01T00:00:00-04:00",
+    "timezone": "America/Montreal"
+  },
+  "columns": {
+    "locations": {"0": "c2934b9c", "1": "4236330b", "2": "c2935313", "3": "423636af", "1808": "c2933103", "1809": "4235f1e9"},
+    "stationBorough": {"0": 0, "1": 0, "904": 24},
+    "stationDepartures": {"0": 1277, "1": 872, "904": 988},
+    "stationArrivals": {"0": 1372, "1": 933, "904": 973},
+    "origin": {"0": 237, "1": 229, "6": 667, "7": 428, "139292": 503, "139293": 503, "139294": 503},
+    "destination": {"0": 229, "1": 237, "6": 668, "7": 407, "139292": 480, "139293": 676, "139294": 837},
+    "count": {"0": 1162, "1": 983, "6": 581, "7": 581, "139292": 3, "139293": 3, "139294": 3},
+    "hourlyOrigin": {"8": 0, "9": 0, "10": 0, "11": 0, "12": 0},
+    "hourlyDestination": {"8": 1, "9": 1, "10": 1, "11": 3, "12": 3},
+    "hourlyDaytype": {"8": 0, "9": 1, "10": 1, "11": 0, "12": 0},
+    "hourlyHour": {"8": 22, "9": 4, "10": 11, "11": 7, "12": 8},
+    "hourlyCount": {"8": 2, "9": 1, "10": 1, "11": 4, "12": 10},
+    "residualOrigin": {"0": 0, "22": 0, "23": 0, "75015": 905, "75018": 905},
+    "residualDestination": {"0": 905, "22": 905, "23": 905, "75015": 904, "75018": 904},
+    "residualDaytype": {"0": 0, "22": 0, "23": 1, "75015": 1, "75018": 1},
+    "residualHour": {"0": 0, "22": 23, "23": 0, "75015": 20, "75018": 23},
+    "residualCount": {"0": 2, "22": 16, "23": 4, "75015": 3, "75018": 5},
+    "monthHourly": {"0": 1064, "1": 631, "2": 332, "3": 225, "740": 1812, "741": 1778, "742": 1824, "743": 1764}
+  }
+}

@@ -40,8 +40,29 @@ export type {
   NetworkScheduledRoutingOperationProps,
   NetworkTimeRoutingSchedule
 } from './time-routing-schedule/index';
+export {prepareGPUNetworkTransitFeed} from './time-routing-schedule/feed/index';
+export type {
+  NetworkTransitCalendarException,
+  NetworkTransitFeedProps,
+  NetworkTransitFeedResult,
+  NetworkTransitFrequency,
+  NetworkTransitServiceCalendar,
+  NetworkTransitServiceDay,
+  NetworkTransitStopTime,
+  NetworkTransitTrip
+} from './time-routing-schedule/feed/index';
 export {GPUNetworkPointRouting} from './gpu-network-point-routing';
 export type {GPUNetworkPointRoutingProps} from './gpu-network-point-routing';
+export {
+  GPUNetworkDeltaSteppingRouting,
+  getGPUNetworkDeltaSteppingRoutingParameterValues,
+  GPU_NETWORK_DELTA_STEPPING_ROUTING_STATUS_CODE
+} from './delta-stepping-routing/index';
+export type {
+  GPUNetworkDeltaSteppingRoutingProps,
+  GPUNetworkDeltaSteppingRoutingOutput,
+  GPUNetworkDeltaSteppingRoutingStatus
+} from './delta-stepping-routing/index';
 export {GPUNetworkFacilityOptimization} from './gpu-network-facility-optimization';
 export type {
   GPUNetworkFacilityOptimizationProps,

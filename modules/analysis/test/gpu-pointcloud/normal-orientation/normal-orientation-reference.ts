@@ -22,7 +22,7 @@ type ReferenceResult = {
   inputIncomplete: number;
 };
 
-function getInputDotSign(words: Uint32Array, source: number, neighbor: number): number {
+export function getInputDotSign(words: Uint32Array, source: number, neighbor: number): number {
   // Express all products in units of 2^-298, then sum them with arbitrary-precision integers.
   // This uses neither the GPU comparison-and-difference algorithm nor rounded unit axes.
   let sum = 0n;

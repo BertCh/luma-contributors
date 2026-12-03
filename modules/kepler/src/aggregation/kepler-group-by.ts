@@ -15,9 +15,14 @@ import {
   type GPUGroupAggregationOperation,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {getGraphViewChunks} from '@luma-contributors/analysis/analysis-core';
+import {getGraphViewChunks, validateCapacity} from '@luma-contributors/analysis/analysis-core';
+import {
+  createKeplerGroupByDataFrame,
+  type KeplerGroupByDataFrame
+} from './kepler-group-by-dataframe';
 import {zipKeplerVectorChunks} from './kepler-vector-chunks';
 import type {KeplerDatasetReference} from '../recipes/analysis-recipe';
+import {copyKeplerOwnRecord, isKeplerPlainRecord} from '../recipes/kepler-plain-record';
 
 /** Per-graph limits. Larger group-bys run as several passes (see kepler-group-by-passes.ts). */
 export const MAXIMUM_KEPLER_GROUP_BY_SOURCE_ROWS = 67_108_864;
@@ -54,7 +59,11 @@ export type KeplerGroupByOutputs = {
       }
     >
   >;
-  /** [groupCount, invalidKeyCount, nonfiniteInputCount, nonfiniteOutputCount]. Last three must be zero. */
+  /**
+   * [groupCount, invalidKeyCount, nonfiniteInputCount, nonfiniteOutputCount]. Last three must be
+   * zero for publication. The fourth word counts observed nonfinite result words. WGSL float32
+   * overflow in sum or mean can produce a finite word and escape that diagnostic.
+   */
   status: GraphDataView<'uint32'>;
 };
 export type KeplerGroupByProps = {
@@ -66,11 +75,13 @@ export type KeplerGroupByProps = {
   /** Prepared, globally reconciled string-dictionary codes, preserving original source chunks. */
   key: ScalarColumn<'uint32'>;
   keyValidity?: ScalarColumn<'uint32'>;
+  /** Global dictionary size as a uint32. A supplied window can cover only part of its slots. */
   dictionaryCount: number;
   /**
    * Restricts this pass to dictionary slots [start, start + capacity), where slot dictionaryCount
    * is the null group. Output keys are then window-local (add start for the dictionary slot).
-   * Rows outside the window are skipped without diagnostics. Defaults to every slot.
+   * Other slots do not contribute to aggregates. Invalid dictionary codes and nonfinite numeric
+   * inputs are still diagnosed across the source. Defaults to every slot.
    */
   keyWindow?: Readonly<{start: number; capacity: number}>;
   /** Only non-count measure fields are accessed. Nulls do not trigger nonfinite diagnostics. */
@@ -160,8 +171,8 @@ export function getKeplerGroupByMemoryEstimate(props: {
  * groups follow first source occurrence, not dictionary order. Count counts EVERY row regardless
  * of the named measure's nullness/type. Numeric measures ignore source nulls, but any non-null
  * NaN/Infinity rejects publication through status. Nonfinite aggregated results also reject it.
- * Sum/mean use the existing Float32 atomic reductions; no fixed-point substitute or Float64 parity
- * is implied. All-null numeric groups produce NaN plus validity zero; count remains valid.
+ * Sum/mean use the published primitive with the original source chunking and Float32 reduction
+ * order. All-null numeric groups produce NaN plus validity zero; count remains valid.
  *
  * Inputs are borrowed and their chunks are preserved. Outputs are a new group-row table with a
  * valid prefix status[0], not source-row fields. This function never submits, reads back, publishes,
@@ -172,18 +183,67 @@ export function addKeplerGroupBy<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: KeplerGroupByProps
 ) {
+  return addKeplerGroupByPass(graph, props);
+}
+
+/**
+ * Compiles a Kepler Group By pass with an allowance for the published dataframe query's allocations.
+ * Reserve maximumDataFrameBytes in addition to the ordinary pass estimate before calling. Use
+ * dataFrameByteLength plus compiled.stats.physicalTransientResourceBytes and caller allocations
+ * when admitting the compiled pass. The dataframe route is considered only when the allowance
+ * covers an upper bound on its GPU buffer capacity before allocation.
+ * The compiled graph owns the nested query and staging buffers. It borrows all supplied views.
+ */
+export function compileKeplerGroupBy<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: KeplerGroupByProps,
+  maximumDataFrameBytes: number
+) {
+  const id = props.id ?? 'kepler-group-by';
+  validateCapacity(id, 'maximumDataFrameBytes', maximumDataFrameBytes, 0, Number.MAX_SAFE_INTEGER);
+  const resources: {dataFrame?: KeplerGroupByDataFrame} = {};
+  try {
+    const result = addKeplerGroupByPass(graph, props, (settings, capacity) => {
+      resources.dataFrame = createKeplerGroupByDataFrame(
+        graph,
+        id,
+        props,
+        settings,
+        capacity,
+        maximumDataFrameBytes
+      );
+      return resources.dataFrame;
+    });
+    const compiled = graph.compile();
+    return {...result, compiled, dataFrameByteLength: resources.dataFrame?.byteLength ?? 0};
+  } catch (error) {
+    resources.dataFrame?.destroy();
+    throw error;
+  }
+}
+
+function addKeplerGroupByPass<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: KeplerGroupByProps,
+  createDataFrame?: (
+    settings: KeplerGroupBySettings,
+    capacity: number
+  ) => KeplerGroupByDataFrame | undefined
+) {
   const settings = parseKeplerGroupBySettings(props.settings);
   const id = props.id ?? 'kepler-group-by';
   const rowCount = props.key.length;
-  const keyWindow = props.keyWindow ?? {start: 0, capacity: props.dictionaryCount + 1};
-  // The window must lie inside the dictionary slots plus the null slot.
-  if (
-    !Number.isSafeInteger(keyWindow.start) ||
-    keyWindow.start < 0 ||
-    keyWindow.capacity < 1 ||
-    keyWindow.start + keyWindow.capacity > props.dictionaryCount + 1
-  )
-    throw new Error('Group By key window is outside the dictionary');
+  const {dictionaryCount} = props;
+  validateCapacity(id, 'dictionaryCount', dictionaryCount, 0, 0xffffffff);
+  const keyWindow = props.keyWindow ?? {start: 0, capacity: dictionaryCount + 1};
+  validateCapacity(id, 'keyWindow.start', keyWindow.start, 0, dictionaryCount);
+  validateCapacity(
+    id,
+    'keyWindow.capacity',
+    keyWindow.capacity,
+    1,
+    Math.min(MAXIMUM_KEPLER_GROUP_BY_GROUPS, dictionaryCount - keyWindow.start + 1)
+  );
   const sourceFields = new Set(props.sourceFields);
   if (
     !props.source.datasetId ||
@@ -230,7 +290,8 @@ export function addKeplerGroupBy<Parameters>(
   });
   const {capacity} = memoryEstimate;
   const windowStart = keyWindow.start;
-  const windowEnd = keyWindow.start + keyWindow.capacity;
+  // Inclusive so a window ending at the largest uint32 slot still emits a valid WGSL literal.
+  const windowLast = keyWindow.start + keyWindow.capacity - 1;
   const outputs = props.outputs;
   if (Object.keys(outputs.measures).length !== settings.aggregations.length)
     throw new Error('Group By output measures must match settings');
@@ -255,7 +316,9 @@ export function addKeplerGroupBy<Parameters>(
       throw new Error('Group By outputs require separate matching current-graph buffers');
     buffers.add(view.buffer);
   }
-  const normalizedKeys = createUint32Scratch(graph, `${id}-normalized-keys`, props.key);
+  const dataFrame = createDataFrame?.(settings, capacity);
+  const normalizedKeys =
+    dataFrame?.keys ?? createUint32Scratch(graph, `${id}-normalized-keys`, props.key);
   const firstRows = createTransientView(graph, `${id}-first-rows`, 'uint32', capacity);
   const denseKeys = createTransientView(graph, `${id}-dense-keys`, 'uint32', capacity);
   const diagnostics = createTransientView(graph, `${id}-diagnostics`, 'uint32', 4);
@@ -294,9 +357,9 @@ if (index == 0u) { diagnostics[diagnosticsOffset] = 0u; diagnostics[diagnosticsO
       ],
       `let sourceKey = key[keyOffset + index];
 let valid = ${props.keyValidity ? 'validity[validityOffset + index] != 0u' : 'true'};
-let slot = select(${props.dictionaryCount}u, sourceKey, valid);
-let admitted = !valid || sourceKey < ${props.dictionaryCount}u;
-let inWindow = admitted && slot >= ${windowStart}u && slot < ${windowEnd}u;
+let slot = select(${dictionaryCount}u, sourceKey, valid);
+let admitted = !valid || sourceKey < ${dictionaryCount}u;
+let inWindow = admitted && slot >= ${windowStart}u && slot <= ${windowLast}u;
 let group = select(0u, slot - ${windowStart}u, inWindow);
 destination[destinationOffset + index] = select(0xffffffffu, group, inWindow);
 if (inWindow) { atomicMin(&firstRows[firstRowsOffset + group], ${offset}u + index); }
@@ -326,40 +389,73 @@ else if (!admitted) { atomicAdd(&diagnostics[diagnosticsOffset], 1u); }`
     ],
     // Slot 3 counts occupied groups in parallel so the status kernel needs no serial loop.
     `let occupied = firstRows[firstRowsOffset + index] != 0xffffffffu;
-validity[validityOffset + index] = select(0u, 1u, occupied && keys[keysOffset + index] + ${windowStart}u < ${props.dictionaryCount}u);
+validity[validityOffset + index] = select(0u, 1u, occupied && keys[keysOffset + index] + ${windowStart}u < ${dictionaryCount}u);
 if (occupied) { atomicAdd(&diagnostics[diagnosticsOffset + 3u], 1u); }`
   );
-  const groupCounts = createTransientView(graph, `${id}-group-counts`, 'uint32', capacity);
-  graph.add(
-    new GPUGroupAggregation({id: `${id}-count`, keys: normalizedKeys, output: groupCounts})
-  );
+  const groupCounts =
+    dataFrame?.count ?? createTransientView(graph, `${id}-group-counts`, 'uint32', capacity);
+  if (!dataFrame?.count) {
+    graph.add(
+      new GPUGroupAggregation({id: `${id}-count`, keys: normalizedKeys, output: groupCounts})
+    );
+  }
   const numericStates = new Map<
     string,
     {mask: GraphVectorView<'uint32'>; counts: GraphDataView<'uint32'>}
   >();
   for (const [fieldIndex, field] of numericFields.entries()) {
     const column = props.columns[field];
-    const mask = createUint32Scratch(graph, `${id}-numeric-mask-${fieldIndex}`, column.values);
+    const staged = dataFrame?.columns.get(field);
+    const mask =
+      staged?.validity ??
+      createUint32Scratch(graph, `${id}-numeric-mask-${fieldIndex}`, column.values);
     const counts = createTransientView(
       graph,
       `${id}-numeric-counts-${fieldIndex}`,
       'uint32',
       capacity
     );
-    const spans = zipKeplerVectorChunks([column.values, column.validity ?? normalizedKeys, mask]);
-    for (const [spanIndex, [values, validity, destination]] of spans.entries()) {
+    const spans = zipKeplerVectorChunks([
+      column.values,
+      column.validity ?? column.values,
+      mask,
+      staged?.values ?? column.values
+    ]);
+    for (const [spanIndex, [values, validity, destination, stagedValues]] of spans.entries()) {
+      // Copy float words as integers so the staged extrema see the original signed zeros and
+      // subnormals. The existing primitive still reads the original float view for sum and mean.
+      const source = staged
+        ? graph.createDataView(values.buffer, {
+            format: 'uint32',
+            byteOffset: values.byteOffset,
+            length: values.length
+          })
+        : values;
+      const stagedWords =
+        staged &&
+        graph.createDataView(stagedValues.buffer, {
+          format: 'uint32',
+          byteOffset: stagedValues.byteOffset,
+          length: stagedValues.length
+        });
+      const prepareValue = stagedWords
+        ? `let sourceWord = values[valuesOffset + index];
+let finite = (sourceWord & 0x7f800000u) != 0x7f800000u;
+stagedWords[stagedWordsOffset + index] = sourceWord;`
+        : 'let finite = isFiniteValue(values[valuesOffset + index]);';
       addKernel(
         graph,
         `${id}-numeric-validity-${fieldIndex}-${spanIndex}`,
         values.length,
         [
-          {name: 'values', view: values},
+          {name: 'values', view: source},
           ...(column.validity ? [{name: 'validity', view: validity}] : []),
           {name: 'destination', view: destination, write: true},
+          ...(stagedWords ? [{name: 'stagedWords', view: stagedWords, write: true}] : []),
           {name: 'diagnostics', view: diagnostics, atomic: true}
         ],
         `let included = ${column.validity ? 'validity[validityOffset + index] != 0u' : 'true'};
-let finite = isFiniteValue(values[valuesOffset + index]);
+${prepareValue}
 destination[destinationOffset + index] = select(0u, 1u, included && finite);
 if (included && !finite) { atomicAdd(&diagnostics[diagnosticsOffset + 1u], 1u); }`
       );
@@ -374,6 +470,7 @@ if (included && !finite) { atomicAdd(&diagnostics[diagnosticsOffset + 1u], 1u); 
     );
     numericStates.set(field, {mask, counts});
   }
+  dataFrame?.addToGraph();
   for (const [measureIndex, aggregation] of settings.aggregations.entries()) {
     const output = outputs.measures[aggregation.name];
     if (aggregation.operation === 'count') {
@@ -400,22 +497,22 @@ if (included && !finite) { atomicAdd(&diagnostics[diagnosticsOffset + 1u], 1u); 
     }
     if (output.values.format !== 'float32') throw new Error('Numerical output must be Float32');
     const state = numericStates.get(aggregation.column)!;
-    const denseValues = createTransientView(
-      graph,
-      `${id}-measure-${measureIndex}`,
-      'float32',
-      capacity
-    );
-    graph.add(
-      new GPUGroupAggregation({
-        id: `${id}-aggregate-${measureIndex}`,
-        keys: normalizedKeys,
-        values: props.columns[aggregation.column].values,
-        mask: state.mask,
-        operation: aggregation.operation,
-        output: denseValues
-      })
-    );
+    const publishedValues = dataFrame?.measures.get(measureIndex);
+    const denseValues =
+      publishedValues ??
+      createTransientView(graph, `${id}-measure-${measureIndex}`, 'float32', capacity);
+    if (!publishedValues) {
+      graph.add(
+        new GPUGroupAggregation({
+          id: `${id}-aggregate-${measureIndex}`,
+          keys: normalizedKeys,
+          values: props.columns[aggregation.column].values,
+          mask: state.mask,
+          operation: aggregation.operation,
+          output: denseValues
+        })
+      );
+    }
     graph.add(
       new GPUGather({
         id: `${id}-measure-gather-${measureIndex}`,
@@ -491,14 +588,8 @@ function createUint32Scratch<Parameters>(
   });
 }
 function readObject(value: unknown): Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    Object.getPrototypeOf(value) !== Object.prototype
-  )
-    throw new Error('Expected a plain Group By settings object');
-  return value as Record<string, unknown>;
+  if (!isKeplerPlainRecord(value)) throw new Error('Expected a plain Group By settings object');
+  return copyKeplerOwnRecord(value);
 }
 function checkKeys(value: Record<string, unknown>, keys: readonly string[]): void {
   if (Object.keys(value).some(key => !keys.includes(key)))

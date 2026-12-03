@@ -38,7 +38,7 @@ function createScene() {
 it('rejects an unsupported rollup family from JavaScript configuration', () => {
   const {device, table} = createScene();
   try {
-    const family = JSON.parse('"s2"') as GPUCellRollupProps['family'];
+    const family = JSON.parse('"geohash"') as GPUCellRollupProps['family'];
     expect(
       () =>
         new GPUCellRollup({
@@ -49,7 +49,7 @@ it('rejects an unsupported rollup family from JavaScript configuration', () => {
           source: table(false),
           output: table(false)
         })
-    ).toThrow(/^checked-rollup family must be 'quadbin' or 'h3'/);
+    ).toThrow(/^checked-rollup family must be 'quadbin', 'h3' or 's2'$/);
   } finally {
     device.destroy();
   }

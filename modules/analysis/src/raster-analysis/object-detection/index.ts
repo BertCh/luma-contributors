@@ -18,3 +18,16 @@ export type {
   ImageObjectDetectionModel,
   ImageObjectDetectionWeightLayout
 } from './object-detection-parameters';
+
+export {
+  getDFineObjectDetectionHeadWeightLayout,
+  GPUDFineObjectDetectionHead,
+  GPUDFineObjectDetectionHeadOperation
+} from './dfine/index';
+export type {
+  DFineObjectDetectionHeadModel,
+  DFineObjectDetectionHeadOperationProps,
+  DFineObjectDetectionHeadWeightLayout,
+  GPUDFineObjectDetectionHeadOutput,
+  GPUDFineObjectDetectionHeadProps
+} from './dfine/index';

@@ -901,6 +901,17 @@ export class AnalysisRuntime {
       ? (this.interpolation?.summary ?? null)
       : this.currentSummary;
   }
+  get tooltipResultRevision(): string {
+    const summary = this.summary;
+    return JSON.stringify([
+      this.revision,
+      this.encodedRevision,
+      this.encodedSelectionRevision,
+      summary?.revision,
+      summary?.selectionRevision,
+      this.weightsStaleReason
+    ]);
+  }
   get error(): string {
     if (this.weightsStaleReason) return this.weightsStaleReason;
     if (this.requestedSettings.mode === 'dorling-cartogram')

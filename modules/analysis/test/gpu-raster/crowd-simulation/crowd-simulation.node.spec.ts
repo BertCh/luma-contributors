@@ -3,7 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPURaster} from '@luma.gl/graph/gpu-raster';
 import {expect, it} from 'vitest';
+import {
+  GPU_CROWD_SIMULATION_MAXIMUM_DESTINATION_COUNT,
+  GPU_CROWD_SIMULATION_MAXIMUM_NAVIGATION_CELL_COUNT
+} from '../../../src/raster-analysis/crowd-simulation/crowd-simulation-parameters';
+import {GPUCrowdSimulationOperation} from '../../../src/raster-analysis/crowd-simulation/gpu-crowd-simulation-operation';
 import {
   getGPUCrowdSimulationParameterValues,
   GPU_CROWD_SIMULATION_MAXIMUM_AGENT_COUNT,
@@ -17,14 +23,19 @@ import {
   getStorageBindingCount
 } from '../../utils/gpu-contributor-test-utils';
 import {
+  CAPPED_COINCIDENT_DESTINATIONS_FIXTURE,
+  DESTINATION_VALIDITY_FIXTURE,
   FLOW_FIXTURE,
   GOAL_FIXTURE,
   HALO_FIXTURE,
+  INTERSECTING_DESTINATIONS_FIXTURE,
   JAM_FIXTURE,
   OVERFLOW_FIXTURE,
   POINT_GRID_FIXTURE,
   REPRESENTABLE_POSITION_FIXTURE,
+  SEPARATE_EXITS_FIXTURE,
   SPEED_CAP_FIXTURE,
+  THREE_DESTINATIONS_FIXTURE,
   WALL_FIXTURE
 } from './crowd-simulation-fixtures';
 import {makeCrowdSimulationProps} from './crowd-simulation-kernel-audit';
@@ -344,6 +355,240 @@ it('derives signed-row flow, missing cells, and density per square unit', () => 
   const point = simulateCrowdOnCPU(POINT_GRID_FIXTURE);
   expect(point.positions).toEqual([10.25, 20.25]);
   expect(point.density[0]).toBe(0.25);
+});
+
+it('uses a published raster band for the shared route and a separate packed stack for destinations', () => {
+  const {device, props, view} = makeConstructionFixture();
+  try {
+    const raster = new GPURaster({metadata: props.grid, bands: [props.navigation]});
+    expect(raster.getBand(props.navigation.id).storage.kind).toBe('buffer');
+    expect(() => new GPUCrowdSimulation({...props, grid: raster.metadata})).not.toThrow();
+
+    const navigation = {
+      kind: 'destination-stack' as const,
+      count: 2,
+      agentDestinationRows: view('uint32', 3),
+      values: view('float32', 24),
+      validity: view('uint32', 24)
+    };
+    expect(() => new GPUCrowdSimulation({...props, navigation})).not.toThrow();
+    expect(() => new GPUCrowdSimulation({
+      ...props,
+      navigation: {...props.navigation, storage: {kind: 'buffer', values: navigation.values}}
+    })).toThrow(/^crowd-simulation navigation\.storage\.values must have 12 rows/);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('validates destination count, packed fields, mapping shape and output aliases', () => {
+  const {device, props, view} = makeConstructionFixture();
+  try {
+    const navigation = {
+      kind: 'destination-stack' as const,
+      count: 2,
+      agentDestinationRows: view('uint32', 3),
+      values: view('float32', 24),
+      validity: view('uint32', 24)
+    };
+    const maximumDestinations = GPU_CROWD_SIMULATION_MAXIMUM_DESTINATION_COUNT;
+    const maximumNavigationCells = GPU_CROWD_SIMULATION_MAXIMUM_NAVIGATION_CELL_COUNT;
+    const build = (overrides: Partial<typeof navigation>) =>
+      new GPUCrowdSimulation({...props, navigation: {...navigation, ...overrides}});
+    expect(() => build({kind: 'unknown' as typeof navigation.kind})).toThrow(
+      /^crowd-simulation navigation\.kind must be 'destination-stack'/
+    );
+    for (const count of [0, 1.5, maximumDestinations + 1]) {
+      expect(() => build({count})).toThrow(
+        /^crowd-simulation navigation\.count must be an integer in \[1, 16\]/
+      );
+    }
+    expect(() => build({count: maximumDestinations + 1})).toThrow(
+      expect.objectContaining({
+        code: 'INTEGER_RANGE',
+        path: 'navigation.count',
+        received: 17,
+        expected: {minimum: 1, maximum: maximumDestinations}
+      })
+    );
+    const buildOversizedStack = () =>
+      new GPUCrowdSimulation({
+        ...props,
+        grid: {...props.grid, width: 1024, height: 257},
+        navigation: {...navigation, count: maximumDestinations}
+      });
+    expect(buildOversizedStack).toThrow(
+      `crowd-simulation navigation.count * grid cell count must be at most ${maximumNavigationCells}`
+    );
+    expect(buildOversizedStack).toThrow(
+      expect.objectContaining({
+        code: 'INTEGER_RANGE',
+        path: 'navigation.count * grid cell count',
+        received: 4_210_688,
+        expected: {maximum: maximumNavigationCells}
+      })
+    );
+    expect(() => build({agentDestinationRows: undefined!})).toThrow(
+      /^crowd-simulation navigation\.agentDestinationRows must be one packed view/
+    );
+    expect(() => build({
+      agentDestinationRows: view('float32', 3) as unknown as typeof navigation.agentDestinationRows
+    })).toThrow(/^crowd-simulation navigation\.agentDestinationRows must be packed, uint32-aligned uint32/);
+    expect(() => build({agentDestinationRows: view('uint32', 2)})).toThrow(
+      /^crowd-simulation navigation\.agentDestinationRows must have 3 rows/
+    );
+    expect(() => build({values: view('float32', 12)})).toThrow(
+      /^crowd-simulation navigation\.values must have 24 rows/
+    );
+    expect(() => build({validity: view('uint32', 12)})).toThrow(
+      /^crowd-simulation navigation\.validity must have 24 rows/
+    );
+    expect(() => new GPUCrowdSimulation({
+      ...props,
+      navigation,
+      output: {...props.output, arrived: navigation.agentDestinationRows}
+    })).toThrow(/^crowd-simulation output\.arrived must use a distinct buffer from an input/);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('captures destination mapping and emits checked field addressing with a shared neighbor index', () => {
+  const {device, graph, props, view} = makeConstructionFixture();
+  try {
+    const originalMapping = view('uint32', 3);
+    const navigation = {
+      kind: 'destination-stack' as const,
+      count: 2,
+      agentDestinationRows: originalMapping,
+      values: view('float32', 24),
+      validity: view('uint32', 24)
+    };
+    const contributor = new GPUCrowdSimulation({...props, navigation});
+    navigation.count = 1;
+    navigation.agentDestinationRows = view('uint32', 3);
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+    const initialization = nodes.find(node => node.id.endsWith('-initial-agents'))!;
+    const bindings = initialization.resources?.flatMap(resource =>
+      'buffer' in resource ? [resource.buffer] : []
+    );
+    expect(bindings).toContain(originalMapping);
+    expect(bindings).not.toContain(navigation.agentDestinationRows);
+    const sources = getParsedKernelSources(nodes);
+    expect(sources.get('crowd-simulation-field')).toContain('index % 12u');
+    expect(sources.get(initialization.id)).toContain('destinationRow < 2u');
+    expect(sources.get(initialization.id)).toContain('const AGENT_STATE_STRIDE: u32 = 8u');
+    expect(sources.get('crowd-simulation-step-0-advance')).toContain(
+      'fieldOffset + destinationFieldOffset + rasterIndex(cell)'
+    );
+    expect(sources.get('crowd-simulation-density')).toContain('destinationRow < 2u');
+    expect(nodes.filter(node => node.id.endsWith('-index-positions'))).toHaveLength(2);
+    expect(nodes.filter(node => node.id.endsWith('-order-neighbors'))).toHaveLength(2);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('validates destination options on the logical operation before lowering', () => {
+  const navigation = {
+    kind: 'destination-stack' as const,
+    count: 2,
+    agentDestinationRows: 'destinationRows',
+    values: 'cost'
+  };
+  const options: ConstructorParameters<typeof GPUCrowdSimulationOperation>[0] = {
+    grid: FLOW_FIXTURE.grid,
+    maximumSteps: 1,
+    agentCount: 3,
+    positions: 'initialPositions',
+    velocities: 'initialVelocities',
+    goals: 'goals',
+    parameters: 'parameters',
+    navigation,
+    passability: {id: 'walls', format: 'uint32', storage: {kind: 'buffer', values: 'walls'}},
+    output: {
+      positions: 'positions',
+      velocities: 'velocities',
+      validity: 'validity',
+      arrived: 'arrived',
+      arrivalCount: 'arrivalCount',
+      density: {values: 'density', validity: 'densityValidity'},
+      status: {
+        stepCount: 'stepCount',
+        invalidCount: 'invalidCount',
+        unresolvedCount: 'unresolvedCount',
+        candidateOverflow: 'candidateOverflow',
+        complete: 'complete',
+        approximation: 'approximation'
+      }
+    }
+  };
+  expect(() => new GPUCrowdSimulationOperation({
+    ...options, navigation: {...navigation, kind: 'unknown' as typeof navigation.kind}
+  })).toThrow(
+    /^crowd-simulation navigation\.kind must be 'destination-stack'/
+  );
+  expect(() => new GPUCrowdSimulationOperation({
+    ...options, navigation: {...navigation, count: 0}
+  })).toThrow(/^crowd-simulation navigation\.count must be an integer in \[1, 16\]/);
+  expect(() => new GPUCrowdSimulationOperation({
+    ...options, navigation: {...navigation, agentDestinationRows: ''}
+  })).toThrow(/^crowd-simulation inputs\.agentDestinationRows must be a non-empty graph value name/);
+});
+
+it('shares density feedback and repulsion across intersecting routes', () => {
+  const crossing = simulateCrowdOnCPU(INTERSECTING_DESTINATIONS_FIXTURE);
+  // Two agents in one cell halve the preferred 0.5 speed. Separation of 0.5 at radius 1
+  // adds opposite row-axis corrections of 0.125 * (1 - 0.5).
+  expect(crossing.velocities).toEqual([0.25, 0.0625, 0, 0.1875]);
+  expect(crossing.positions).toEqual([1.5, 1.6875, 1.25, 1.3125]);
+  expect(crossing.density[4]).toBe(2);
+  expect(crossing.unresolvedCount).toBe(2);
+  expect(crossing.complete).toBe(1);
+});
+
+it('reaches separate exits and stops after the last arrival', () => {
+  const result = simulateCrowdOnCPU(SEPARATE_EXITS_FIXTURE);
+  // Each route covers 1.75: 0.375 alone, four moves of 0.25 in the shared cell, then 0.375 alone.
+  expect(result.positions).toEqual([2.5, 1.5, 1.5, 2.5]);
+  expect(result.velocities).toEqual([0, 0, 0, 0]);
+  expect(result.arrived).toEqual([1, 1]);
+  expect(result.stepCount).toBe(6);
+  expect(result.arrivalCount).toBe(2);
+  expect(result.unresolvedCount).toBe(0);
+  expect(result.density).toEqual(Array<number>(9).fill(0));
+});
+
+it('bins both capped coincident agents below the next cell boundary', () => {
+  const result = simulateCrowdOnCPU(CAPPED_COINCIDENT_DESTINATIONS_FIXTURE);
+  // Opposite corrections of 0.75 are capped at 0.5 - 2^-23 in the axial directions.
+  expect(result.positions).toEqual([1 + 2 ** -23, 0.5, 2 - 2 ** -23, 0.5]);
+  expect(result.density).toEqual([0, 2, 0, 0]);
+});
+
+it('predicts the direction of the second and third packed fields independently', () => {
+  const fixture = THREE_DESTINATIONS_FIXTURE;
+  // Each axis-aligned route advances 0.5 * (1 - 1/4) = 0.375 in one step.
+  expect(simulateCrowdOnCPU(fixture).positions).toEqual([1.875, 1.5]);
+  expect(simulateCrowdOnCPU({
+    ...fixture, destinations: {count: 3, agentDestinationRows: [2]}
+  }).positions).toEqual([1.5, 1.875]);
+});
+
+it('respects selected costs for walls, initial and goal cells, and rejects missing destination rows', () => {
+  const result = simulateCrowdOnCPU(DESTINATION_VALIDITY_FIXTURE);
+  // Relaxation halves 0.25 velocity on the flat field. Only field 1 lets the agent enter cell 1.
+  expect(result.positions.slice(0, 2)).toEqual([1, 0.5]);
+  expect(result.positions[2]).toBeLessThan(1);
+  expect(result.positions[2]).toBeGreaterThan(0.99999);
+  expect(result.velocities.slice(0, 4)).toEqual([0.125, 0, 0, 0]);
+  expect(result.validity).toEqual([1, 1, 0, 0, 0, 0]);
+  expect(result.arrived).toEqual([0, 0, 0, 0, 0, 0]);
+  expect(result.densityValidity).toEqual([1, 1, 1, 0]);
+  expect(result.density).toEqual([1, 1, 0, NaN]);
+  expect(result.invalidCount).toBe(4);
+  expect(result.complete).toBe(0);
 });
 
 it('derives force across the bucket halo and an exact stop at jam density', () => {

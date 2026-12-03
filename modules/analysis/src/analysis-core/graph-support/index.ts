@@ -22,10 +22,13 @@ export {
 } from './arrow-analytics-normalization';
 export {
   getGPUTemporalContextFromPreparedArrowColumn,
+  makeGPUTimeSpanVectorFromPreparedArrowColumn,
   makeGPUTimeVectorFromPreparedArrowColumn,
+  type GPUTimeSpanVectorFromPreparedArrowColumn,
   type GPUTimeVectorFromPreparedArrowColumn,
   type GPUTimeVectorWithTemporalContext
 } from './arrow-analytics-time-upload';
+export type {PreparedArrowAnalyticsTimeSpanColumn} from './arrow-analytics-time-spans';
 export {
   convertWideNumericValue,
   convertWideNumericVector,

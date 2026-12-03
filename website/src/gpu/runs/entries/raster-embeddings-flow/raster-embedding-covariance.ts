@@ -9,7 +9,7 @@
 
 import {GPURasterEmbeddingCovariance} from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createInsetBacking, getInsetBackingLayer} from '../space-time-models/_lib/inset';
+import {createInsetBacking, getInsetBackingLayer} from '../_shared/run-helpers/inset';
 import {
   BAND_NAMES,
   createEmbeddingRaster,

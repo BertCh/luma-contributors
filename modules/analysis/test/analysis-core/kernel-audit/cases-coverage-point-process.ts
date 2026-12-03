@@ -6,6 +6,7 @@ import {GPUInhomogeneousPointPattern} from '../../../src/gpu-spatial-analysis/po
 import {GPUPointPatternEnvelope} from '../../../src/gpu-spatial-analysis/point-process/gpu-point-pattern-envelope';
 import {GPUSpatialBalancedSample} from '../../../src/gpu-spatial-analysis/point-process/gpu-spatial-balanced-sample';
 import {GPUSpatialSampleLocalVariance} from '../../../src/gpu-spatial-analysis/point-process/survey-sample/index';
+import {GPUContinuousSurveyResponse} from '../../../src/gpu-spatial-analysis/point-process/survey-response/index';
 import {GPUOPTICS} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-optics';
 import {GPUStudyWindowPreparation} from '../../../src/gpu-spatial-analysis/study-window/gpu-study-window-preparation';
 import {GPUNetworkKernelDensity} from '../../../src/gpu-network/gpu-network-kernel-density';
@@ -132,6 +133,7 @@ cases.push({
         positions: view('float32x2', 32),
         values: view('float32', 32),
         inclusionProbabilities: view('float32', 32),
+        parameters: view('uint32', 1),
         output: {
           variance: view('float32', 1),
           validity: view('uint32', 1),
@@ -141,6 +143,43 @@ cases.push({
     );
   }
 });
+
+for (const waves of [1, 2]) {
+  const capacity = 1024 / waves;
+  cases.push({
+    exportName: 'GPUContinuousSurveyResponse',
+    name: `1024 ordered slots in ${waves} waves with finite identities and probabilities`,
+    build({graph, view}) {
+      graph.add(
+        new GPUContinuousSurveyResponse({
+          waves,
+          capacity,
+          stratumCount: 64,
+          provenance: view('uint32x4', 1024),
+          waveStatus: view('uint32x4', waves),
+          strata: view('uint32', 1024),
+          mask: view('uint32', 1024),
+          frameIds: view('uint32', 1024),
+          inclusionProbabilities: view('float32', 1024),
+          output: {
+            sourceRows: view('uint32', capacity),
+            strata: view('uint32', capacity),
+            inclusionProbabilities: view('float32', capacity),
+            status: {
+              count: view('uint32', 1),
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1),
+              complete: view('uint32', 1),
+              unresolvedCount: view('uint32', 1),
+              inputIncomplete: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  });
+}
+
 cases.push({
   exportName: 'GPUOPTICS',
   name: '4096 rows,256 minimum samples,4096 visits,all extraction outputs',

@@ -100,6 +100,10 @@
 .iteration-gated__count { color: var(--color-muted); text-align: right; }
 .iteration-gated__count b { color: var(--color-text); font-weight: 500; }
 @media (max-width: 640px) {
+  .iteration-bars__tick, .iteration-bars__value { font-size: 16px; }
+  .iteration-bars__tick[text-anchor='end'] { transform: translateX(6px); }
+  .iteration-loop { width: max(100%, 680px); }
+  .iteration-gate { width: max(100%, 800px); }
   .iteration-gated__row { grid-template-columns: minmax(0, 1fr) auto; }
   .iteration-gated__track { grid-column: 1 / -1; grid-row: 2; }
 }

@@ -2,6 +2,9 @@
 
 Import from `@luma-contributors/analysis/gpu-spatial-analysis`.
 
+The `knndm` row and four-word kNNDM diagnostics below cover the discrete candidate routes. See
+[Continuous-range kNNDM](#continuous-range-knndm) for the square-block search and its outputs.
+
 `GPUSpatialCrossValidation` deals blocks to folds in a seeded random order (rank of a per-block Philox draw, modulo the fold count) when `design` is omitted. The optional design consumes resident covariates and prediction locations; outcomes are never an input to fold construction. All coordinates and exclusion distances use native planar units; an optional `spatialContext` accepts only the default planar context. Reference tier: fold designs are one serial invocation (256 rows; 64 for NNDM) and buffered masks cost O(folds * rows^2) at up to 65,536 rows and 64 folds. `bufferDistance` is finite and in [0, 1e18] native planar units on every GPU route. Fold-major training/testing masks remain the estimator boundary. Supplied `design.mode` accepts only `groups`, `environmental`, `nndm` or `knndm`; omit `design` for seeded block folds.
 
 | Design | Executed contract | Bounds and distinctions |
@@ -89,6 +92,90 @@ input and diagnostic is included in the recipe's input/output alias checks.
 Held-out R² uses the variance of scored observations, accumulated as deviations from the first
 scored observation. Translating representable outcomes and predictions together therefore retains
 the same centered variance and metrics, including when the raw mean loses a half-step in float32.
+
+## Continuous-range kNNDM
+
+`GPUSpatialCrossValidation` can choose a square block side length over caller-supplied
+effective ranges from a separate variogram analysis. Supply packed planar sample and prediction
+positions in the same native units as the range. Use this `design` with the existing fold,
+training and testing outputs.
+
+```ts
+import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUSpatialValidationDesign} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+declare const predictionPositions: GraphDataView<'float32x2'>;
+
+export const design = {
+  mode: 'knndm',
+  candidateMethod: 'continuous-range',
+  predictionPositions,
+  rangeSearch: {minimumRange: 20, maximumRange: 100}
+} satisfies GPUSpatialValidationDesign;
+```
+
+Omit `design.candidates` and `design.candidateCount`. The default `rangeTolerance` is one
+thirty-second of the encoded span with a floor of `2^-100`. The default
+`rangeSearch.maximumIterations` is 33 evaluations, including the endpoints. Equal encoded bounds
+require one evaluation when the search runs. `maximumFoldFraction` defaults to 0.8 and must lie
+in `(1 / foldCount, 1)`. The default maximum fold load is `floor(rowCount * maximumFoldFraction)`.
+
+The one-sided Kolmogorov–Smirnov gate compares the leave-one-out sample nearest-neighbor
+empirical CDF with the prediction-to-sample nearest-neighbor empirical CDF using
+`D+ = max(F_loo - F_pred)`. It computes the conditional upper tail under uniform relabelling of
+the pooled observations and advances each CDF through complete groups of equal distances. For
+`p >= 0.05`, including equality by exact permutation counts, the route ranks rows by seeded
+Philox keys with ties by row index and cycles them through the folds. This assignment also
+honors the maximum fold load.
+
+For `p < 0.05`, the search evaluates the endpoints and then midpoint levels from lower to higher
+range within each level. It anchors half-open square cells at the componentwise sample minimum.
+It visits occupied cells in descending row count with ties by x then y cell ordinal, assigning
+each whole cell to the lightest fold with ties by fold ID. A candidate with an empty fold or a
+fold over the load cap is ineligible. Among eligible evaluated candidates, it minimizes the
+empirical Wasserstein-1 distance between test-to-training and prediction-to-sample nearest
+distances before buffering. Equal scores select the smallest evaluated range. The route leaves
+the supplied block IDs intact and derives the partition from positions. The selected folds feed
+the existing inclusive buffer and per-fold empty-set reporting, including in
+`GPUSpatialCrossValidatedOLS`.
+
+Use `getGPUSpatialBlockRangeParameterValues(rangeSearch, rowCount, seed, maximumFoldFraction)`
+to pack a `design.parameters` view of `GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH` (five) uint32
+words. The words hold the minimum range, maximum range and tolerance as float32 bit patterns,
+followed by the uint32 seed and maximum fold load. Buffer updates override the defaults on each
+execution. The evaluation budget, row counts, fold count and optional view presence are fixed at
+construction. `GPUSpatialCrossValidationOperation` and `CPUSpatialCrossValidationOperation`
+use graph-value names for `design.parameters`, `design.diagnostics` and the individual
+`design.status` destinations. `computeSpatialCrossValidationOnCPU` accepts the same packed words
+in `input.rangeParameters` and returns `searchStatus` as one-word arrays alongside its per-fold
+`status` array.
+
+The optional `design.diagnostics` view holds six float32 words
+`[status, iterationCount, objective, range, ksStatistic, ksPValue]`. Status 0 publishes a
+partition, 1 indicates invalid input or arithmetic failure, and 2 indicates that no eligible
+partition was found. Failure publishes `0xffffffff` folds, empty masks and NaN objective and
+range. A successful random assignment publishes its own pre-buffer objective and a NaN range.
+The published p-value is a floating-point diagnostic.
+
+| `design.status` field | Meaning |
+| --- | --- |
+| `iterationCount` | Range evaluations attempted, including ineligible candidates. Zero on the random branch. |
+| `converged` | One when the nominal spacing is reached or a feasible random assignment completes. Check diagnostic status for feasibility. |
+| `iterationLimitReached` | One when the evaluation budget ends before the nominal spacing is reached. A feasible design can still be published. |
+| `approximation` | One when the search samples a nonzero span. The reported spacing applies to the sampled grid and the score can be flat between changes in cell membership. |
+
+Each optional status destination is a one-row uint32 view. All sample and prediction positions
+must be finite, and a masked sample invalidates the design. Positive distances below the
+smallest normal float32 or distances outside the finite float32 range can invalidate scoring.
+The GPU route accepts 2–64 samples, 1–256 predictions, 2–16 folds up to the sample count and
+2–129 range evaluations. Encoded ranges and spacing are in `[2^-100, Math.fround(1e18)]`.
+The grid search requires each sample offset divided by the minimum range to be below `2^24`
+on the GPU. A parallel pass builds at most 20,480 float32 distances in query-major order,
+with sample queries first. The serial search uses nine float32 state words and five packed
+parameter words. The CPU route uses float64 geometry, checks cell ratios against the safe-integer
+limit, caps its square sample-distance table at 4,294,967,295 entries, and accepts up to
+16,777,216 evaluations. Float32 geometry and summation can change decisions near cell, distance
+or objective ties.
 
 ## Nested variogram and bandwidth selection
 

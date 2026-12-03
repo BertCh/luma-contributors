@@ -272,9 +272,8 @@ for (var row = 0u; row < DEMAND_COUNT; row++) {
   let bit = 1u << facility;
   ${fixed ? 'if ((state[stateOffset + CURRENT_MASK] & bit) == 0u) { return; }' : ''}
   let cost = costs[costsOffset + row * FACILITY_COUNT + facility];
-  if (cost == MISSING) { return; }
+  if (!acceptsUnsplitDemand(cost, loads[facility], amount, capacities[capacitiesOffset + facility])) { return; }
   loads[facility] += amount;
-  if (loads[facility] > capacities[capacitiesOffset + facility]) { return; }
   mask |= bit;
   objective += amount * cost;
 }
@@ -291,6 +290,7 @@ for (var facility = 0u; facility < FACILITY_COUNT && countOneBits(mask) < SELECT
 }
 `
 }
+state[stateOffset + UNSPLIT_MASK] = mask;
 state[stateOffset + BEST_MASK] = mask;
 for (var pair = 0u; pair < PAIR_COUNT; pair++) {
   let row = pair / FACILITY_COUNT;

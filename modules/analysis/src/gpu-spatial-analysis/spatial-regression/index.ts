@@ -241,6 +241,11 @@ export type {
   GPUSpatialLagImpactsProps
 } from './gpu-spatial-lag-impacts';
 export {
+  getGPUSpatialLagImpactsParameterValues,
+  GPU_SPATIAL_LAG_IMPACTS_PARAMETER_LENGTH
+} from './spatial-lag-impacts-parameters';
+export type {GPUSpatialLagImpactsSettings} from './spatial-lag-impacts-parameters';
+export {
   GPU_SPATIAL_WEIGHTS_TRACES_DEFAULT_PROBE_COUNT,
   GPU_SPATIAL_WEIGHTS_TRACES_GRAM_TRACE_COLUMN_SQUARES,
   GPU_SPATIAL_WEIGHTS_TRACES_GRAM_TRACE_LENGTH,
@@ -347,8 +352,36 @@ export type {
   GPUMGWRBandwidthConfidenceInterval,
   GPUMGWRBandwidthConfidenceIntervalOutput
 } from './mgwr-bandwidth-confidence-intervals/index';
+export {getGPUMGWRCoefficientConfidenceIntervalParameterValues} from './mgwr-coefficient-confidence-intervals/index';
+export type {
+  GPUMGWRCoefficientConfidenceInterval,
+  GPUMGWRCoefficientConfidenceIntervalOutput
+} from './mgwr-coefficient-confidence-intervals/index';
 export {GPUSpatialPanelRegression} from './gpu-spatial-panel-regression';
 export type {GPUSpatialPanelRegressionProps} from './gpu-spatial-panel-regression';
+export {
+  CPUDynamicSpatialPanelRegressionOperation,
+  GPUDynamicSpatialPanelRegression,
+  GPUDynamicSpatialPanelRegressionOperation,
+  computeDynamicSpatialPanelRegressionOnCPU,
+  DYNAMIC_PANEL_GPU_MAXIMUM_INPUT_MAGNITUDE,
+  DYNAMIC_PANEL_GPU_MINIMUM_COLUMN_NORM,
+  DYNAMIC_PANEL_MAXIMUM_EDGE_CAPACITY,
+  DYNAMIC_PANEL_MAXIMUM_INSTRUMENT_COUNT,
+  DYNAMIC_PANEL_MAXIMUM_PERIOD_COUNT,
+  DYNAMIC_PANEL_MAXIMUM_PREDICTOR_COUNT,
+  DYNAMIC_PANEL_MAXIMUM_ROW_COUNT,
+  DYNAMIC_PANEL_MINIMUM_PIVOT_RATIO,
+  DYNAMIC_PANEL_STATUS
+} from './dynamic-panel/index';
+export type {
+  CPUDynamicSpatialPanelRegressionInput,
+  CPUDynamicSpatialPanelRegressionResult,
+  DynamicPanelOptions,
+  DynamicSpatialPanelRegressionOperationProps,
+  GPUDynamicSpatialPanelRegressionOutput,
+  GPUDynamicSpatialPanelRegressionProps
+} from './dynamic-panel/index';
 export {GPUSpatialRegimeRegression} from './gpu-spatial-regime-regression';
 export type {GPUSpatialRegimeRegressionProps} from './gpu-spatial-regime-regression';
 export {
@@ -393,6 +426,11 @@ export type {GPUSeeminglyUnrelatedRegressionProps} from './gpu-seemingly-unrelat
 export {GPUProbitRegression} from './gpu-probit-regression';
 export {GPU_PROBIT_SPATIAL_LAG_STATUS} from './probit-spatial-lag-nodes';
 export type {GPUProbitRegressionProps} from './gpu-probit-regression';
+export {
+  getGPUProbitRegressionParameterValues,
+  GPU_PROBIT_REGRESSION_PARAMETER_LENGTH
+} from './probit-regression-parameters';
+export type {GPUProbitRegressionSettings} from './probit-regression-parameters';
 export {GPULocalCollinearity} from './gpu-local-collinearity';
 export type {GPULocalCollinearityProps} from './gpu-local-collinearity';
 

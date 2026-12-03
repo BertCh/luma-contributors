@@ -6,23 +6,33 @@ import {expect, it} from 'vitest';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {
   getGPUSplatCameraParameterValues,
-  getGPUSplatCrossSectionParameterValues,
-  getGPUSplatCrossSectionPosition,
   getSplatSliceCamera,
   getSplatTileLayout,
   getSplatVerticalSectionCamera,
   GPU_SPLAT_FRAME_RECORD_STRIDE,
-  GPUSplatAttributeRaster,
   GPUSplatCoverage,
-  GPUSplatCrossSection,
   GPUSplatFrame,
   GPUSplatToVoxelGrid,
-  type GPUSplatCrossSectionSettings,
   type GPUSplatSliceCamera
 } from '@luma-contributors/analysis/splat-analysis';
+import {GPUSplatAttributeRaster} from '../../src/splat-analysis/operations/gpu-splat-attribute-raster';
+import {
+  getGPUSplatCrossSectionParameterValues,
+  getGPUSplatCrossSectionPosition,
+  GPUSplatCrossSection,
+  type GPUSplatCrossSectionSettings
+} from '../../src/splat-analysis/operations/gpu-splat-cross-section';
+import {
+  getSplatCompositeNodes,
+  prepareSplatComposite
+} from '../../src/splat-analysis/operations/splat-composite-nodes';
 import {requireTestDevice} from '../../src/testing/require-test-device';
 import {makeSpatialFixture, readFloats, readIntegers} from '../spatial-test-utils';
 import fieldOracle from './gpu-splat-cross-section-oracle.json';
+import {
+  LEGACY_ATTRIBUTE_SUM_WGSL,
+  LEGACY_SECTION_COLOR_SUM_WGSL
+} from './reference/legacy-splat-weighted-sum-wgsl';
 import {
   compositeSplatImageOnCPU,
   computeSplatFrameOnCPU,
@@ -36,6 +46,11 @@ import {
   SPLAT_TEST_TERRAIN_BOX,
   SPLAT_TEST_TERRAIN_SCENE
 } from './reference/splat-test-scenes';
+import {
+  CROSS_SECTION_CANCELLATION,
+  CROSS_SECTION_OPPOSITE_WORD_CANCELLATION,
+  ROUNDED_PRODUCT_CANCELLATION
+} from './reference/splat-weighted-sum-oracle';
 
 const FLOAT_TOLERANCE = 3e-5;
 const MISSING = 0xffffffff;
@@ -959,6 +974,233 @@ it('preserves the visit-order color residual after cancelling large weighted ter
     expect(colors[2]).toBe(0);
   }));
 
+it.each([
+  {
+    name: 'two zero words',
+    ...CROSS_SECTION_CANCELLATION,
+    blue: [...CROSS_SECTION_CANCELLATION.colors.slice(0, 4), 2 ** -78, 2 ** -103, -(2 ** -78)]
+  },
+  {
+    name: 'opposite nonzero words',
+    ...CROSS_SECTION_OPPOSITE_WORD_CANCELLATION,
+    blue: CROSS_SECTION_OPPOSITE_WORD_CANCELLATION.colors
+  }
+])(
+  'returns to unscaled color when the overflowing prefix leaves $name',
+  ({colors, mean, density, blue}) =>
+    withFixture(async fixture => {
+      const section = addSection(
+        fixture,
+        {
+          positions: colors.flatMap(() => [0, 0, 0]),
+          scales: colors.flatMap(() => [1, 1, 1]),
+          rotations: colors.flatMap(() => [1, 0, 0, 0]),
+          opacities: colors.map(() => 1),
+          colors: colors.flatMap((value, row) => [value, -value, blue[row], 0])
+        },
+        centeredSlice(1, 1),
+        {width: 1, height: 1}
+      );
+      await fixture.run();
+      // Keeping blue scaled after either cancelling prefix would put its residual below
+      // the rounding-correction cutoff for a 25-bit exponent gap.
+      const occupancy = Math.fround(1 - (1 / 100) ** colors.length);
+      expect(await readFloats(section.colorWords.buffer, 8)).toEqual([
+        mean,
+        -mean,
+        Math.fround(2 ** -103 / density),
+        occupancy
+      ]);
+      expect(await readFloats(section.fieldDensity.buffer, 12)).toEqual([density]);
+      expect(await readFloats(section.occupancy.buffer, 4)).toEqual([occupancy]);
+      expect(await readIntegers(section.validity.buffer)).toEqual([1]);
+      expect(await readIntegers(section.contributingCount.buffer)).toEqual([density]);
+      expect(await readIntegers(section.candidateOverflow.buffer, 4)).toEqual([0]);
+    })
+);
+
+it('matches the same-device legacy float32 words for ordinary product cancellation', () =>
+  withFixture(async fixture => {
+    const {alpha, value} = ROUNDED_PRODUCT_CANCELLATION;
+    const section = addSection(
+      fixture,
+      {
+        positions: [0, 0, 0, 0, 0, 0],
+        scales: [1, 1, 1, 1, 1, 1],
+        rotations: [1, 0, 0, 0, 1, 0, 0, 0],
+        opacities: [alpha, alpha],
+        colors: [value, -value, 1, 1, -value, value, 1, 1]
+      },
+      centeredSlice(1, 1),
+      {width: 1, height: 1}
+    );
+    const {graph, view} = fixture;
+    const legacyColors = view('float32', new Float32Array(4).fill(NaN), 8);
+    const legacyDensity = view('float32', Float32Array.of(NaN), 12);
+    const legacySectionStatus = view('uint32', Uint32Array.of(123), 4);
+    const legacySection = prepareSplatComposite({
+      id: 'legacy-section-products',
+      operation: 'GPUSplatCrossSection',
+      frame: section.frame.port,
+      parameters: section.parameters.view,
+      inputs: {colorValues: section.scene.colors!},
+      outputs: {
+        fieldDensity: legacyDensity.view,
+        colors: graph.createDataView(legacyColors.view.buffer, {
+          format: 'float32x4',
+          length: 1,
+          byteOffset: 8
+        })
+      },
+      candidateOverflow: legacySectionStatus.view,
+      includePreciseCompositing: true,
+      declarations: LEGACY_SECTION_COLOR_SUM_WGSL,
+      initialize: /* wgsl */ `
+var densitySum = vec2f(0.0);
+let emptyColorSum = SplatSectionColorAccumulator(
+  vec2f(0.0), false, 0x1.fffffep127f, -0x1.fffffep127f);
+var redSum = emptyColorSum;
+var greenSum = emptyColorSum;
+var blueSum = emptyColorSum;`,
+      visit: /* wgsl */ `
+addSplatCompensated(&densitySum, rawAlpha);
+if (rawAlpha > 0.0) {
+  let sourceColor = readColorValues(row).rgb;
+  let finite = vec3<bool>(
+    isSplatFinite(sourceColor.r), isSplatFinite(sourceColor.g), isSplatFinite(sourceColor.b)
+  );
+  let color = select(vec3f(0.0), sourceColor, finite);
+  let weightedColor = rawAlpha * color;
+  redSum = addSplatSectionColor(redSum, color.r, weightedColor.r);
+  greenSum = addSplatSectionColor(greenSum, color.g, weightedColor.g);
+  blueSum = addSplatSectionColor(blueSum, color.b, weightedColor.b);
+}`,
+      finish: /* wgsl */ `
+let valid = hasPositiveWeight && splatReachesOpacity(remainingTransparency, readParameters(1u), roundingMask);
+let totalDensity = getSplatCompensated(densitySum);
+writeFieldDensity(index, select(0.0, totalDensity, valid));
+var rgb = vec3f(0.0);
+if (valid && totalDensity >= 0x1p-126f) {
+  let red = finishSplatSectionColorSum(redSum, totalDensity);
+  let green = finishSplatSectionColorSum(greenSum, totalDensity);
+  let blue = finishSplatSectionColorSum(blueSum, totalDensity);
+  let colorSum = vec3f(red.x, green.x, blue.x);
+  let mean = colorSum / totalDensity;
+  rgb = vec3f(
+    restoreSplatSectionColor(redSum, mean.r, red.y),
+    restoreSplatSectionColor(greenSum, mean.g, green.y),
+    restoreSplatSectionColor(blueSum, mean.b, blue.y)
+  );
+}
+writeColors(index, vec4f(rgb, select(0.0, opacity, valid)));`
+    });
+    for (const node of getSplatCompositeNodes(graph, legacySection)) graph.add(node);
+
+    const attribute = fixture.view('float32', Float32Array.of(value, -value)).view;
+    const rasters = (['none', 'opacity'] as const).map(normalization => {
+      const values = fixture.view('float32', Float32Array.of(NaN));
+      const validity = fixture.view('uint32', Uint32Array.of(0));
+      const candidateOverflow = fixture.view('uint32', Uint32Array.of(123));
+      fixture.graph.add(
+        new GPUSplatAttributeRaster({
+          id: `rounded-products-${normalization}`,
+          frame: section.frame.port,
+          attribute,
+          normalization,
+          parameters: section.parameters.view,
+          output: {
+            values: values.view,
+            validity: validity.view,
+            status: {candidateOverflow: candidateOverflow.view}
+          }
+        })
+      );
+      const legacyValues = view('float32', Float32Array.of(NaN));
+      const legacyValidity = view('uint32', Uint32Array.of(123));
+      const legacyStatus = view('uint32', Uint32Array.of(123));
+      const normalize = normalization === 'opacity';
+      const legacyRaster = prepareSplatComposite({
+        id: `legacy-attribute-products-${normalization}`,
+        operation: 'GPUSplatAttributeRaster',
+        frame: section.frame.port,
+        parameters: section.parameters.view,
+        inputs: {attributeValues: attribute},
+        outputs: {values: legacyValues.view, validity: legacyValidity.view},
+        candidateOverflow: legacyStatus.view,
+        includePreciseCompositing: true,
+        declarations: LEGACY_ATTRIBUTE_SUM_WGSL,
+        initialize: /* wgsl */ `
+var attributeSum0 = SplatAttributeAccumulator(
+  vec2f(0.0), vec2f(0.0), 0x1.fffffep127f, -0x1.fffffep127f);
+var attributeWeights = vec2f(0.0);
+var skippedAttribute = false;`,
+        visit: /* wgsl */ `
+let positiveWeight = isSplatWeightGreater(visitWeight, vec2f(0.0));
+if (positiveWeight) {
+  let value = readAttributeValues(row);
+  if (isSplatFinite(value)) {
+    addSplatAttributeValue(&attributeSum0, value, weight);
+    addSplatCompensated(&attributeWeights, weight);
+  } else {
+    skippedAttribute = true;
+  }
+}`,
+        finish: /* wgsl */ `
+let minimumOpacity = readParameters(1u);
+let valid = hasPositiveWeight && splatReachesOpacity(remainingTransparency, minimumOpacity, roundingMask);
+var validityWord = select(0u, 1u, valid);
+var result = 0.0;
+if (valid) {
+  validityWord |= select(0u, 2u, skippedAttribute);
+  let attributeWeight = getSplatCompensated(attributeWeights);
+  if (attributeWeight >= 0x1p-126f) {
+    let value = getSplatAttributeResult(attributeSum0, ${normalize ? 'attributeWeight' : '1.0'}, ${normalize});
+    if (isSplatFinite(value)) {
+      result = value;
+    } else {
+      validityWord |= 4u;
+    }
+  } else {
+    validityWord |= 8u;
+  }
+}
+writeValues(index, result);
+writeValidity(index, validityWord);`
+      });
+      for (const node of getSplatCompositeNodes(graph, legacyRaster)) graph.add(node);
+      return {values, validity, candidateOverflow, legacyValues, legacyValidity, legacyStatus};
+    });
+    await fixture.run();
+
+    // Compare raw words because fusing can leave a residual and zero has two encodings.
+    expect(await readIntegers(section.colorWords.buffer, 8)).toEqual(
+      await readIntegers(legacyColors.buffer, 8)
+    );
+    expect(await readIntegers(section.fieldDensity.buffer, 12)).toEqual(
+      await readIntegers(legacyDensity.buffer, 12)
+    );
+    expect(await readIntegers(section.candidateOverflow.buffer, 4)).toEqual(
+      await readIntegers(legacySectionStatus.buffer, 4)
+    );
+    const [, , , occupancy] = await readFloats(section.colorWords.buffer, 8);
+    expect(occupancy).toBe(Math.fround(1 - (1 - alpha) ** 2));
+    expect(await readFloats(section.fieldDensity.buffer, 12)).toEqual([2 * alpha]);
+    expect(await readIntegers(section.validity.buffer)).toEqual([1]);
+    expect(await readIntegers(section.contributingCount.buffer)).toEqual([2]);
+    expect(await readIntegers(section.candidateOverflow.buffer, 4)).toEqual([0]);
+    for (const raster of rasters) {
+      expect(await readIntegers(raster.values.buffer)).toEqual(
+        await readIntegers(raster.legacyValues.buffer)
+      );
+      expect(await readIntegers(raster.validity.buffer)).toEqual(
+        await readIntegers(raster.legacyValidity.buffer)
+      );
+      expect(await readIntegers(raster.candidateOverflow.buffer)).toEqual(
+        await readIntegers(raster.legacyStatus.buffer)
+      );
+    }
+  }));
+
 it('preserves a large color times a tiny normal alpha in both slice products', () =>
   withFixture(async fixture => {
     const large = 2 ** 127;
@@ -1024,17 +1266,21 @@ it('preserves the ordinary weighted RGB words across signed colour and weight co
 
       // The old expression is the compensated sum of float32 products, divided by
       // the raw density. These dyadic products and sums are exact in any visit order.
-      const previous = Float32Array.from([0, 1, 2], channel => {
+      const previous = Float32Array.from([0, 1, 2, 3], channel => {
+        if (channel === 3) return 1 - (1 / 100) * 0.5 * 0.75 * 0.75;
         const numerator = opacities.reduce(
           (sum, weight, row) => sum + Math.fround(weight * colors[4 * row + channel]),
           0
         );
         return numerator / 2;
       });
-      expect(
-        (await readIntegers(section.colorWords.buffer, 8)).slice(0, 3),
-        `sample ${sample}`
-      ).toEqual(Array.from(new Uint32Array(previous.buffer)));
+      expect(await readIntegers(section.colorWords.buffer, 8), `sample ${sample}`).toEqual(
+        Array.from(new Uint32Array(previous.buffer))
+      );
+      expect(await readFloats(section.fieldDensity.buffer, 12)).toEqual([2]);
+      expect(await readFloats(section.occupancy.buffer, 4)).toEqual([previous[3]]);
+      expect(await readIntegers(section.validity.buffer)).toEqual([1]);
+      expect(await readIntegers(section.candidateOverflow.buffer, 4)).toEqual([0]);
     }
   }));
 

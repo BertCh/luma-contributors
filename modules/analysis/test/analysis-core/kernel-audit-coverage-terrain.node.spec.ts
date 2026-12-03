@@ -5,6 +5,8 @@
 import {expect, it} from 'vitest';
 import {GPUTerrainDepressionFillPage} from '../../src/gpu-terrain/paged-depression-fill/gpu-terrain-depression-fill-page';
 import {TERRAIN_DEPRESSION_MAXIMUM_TILE_SIZE} from '../../src/gpu-terrain/paged-depression-fill/terrain-paged-depression-fill';
+import {TERRAIN_BRANCHING_MAXIMUM_TILE_SIZE} from '../../src/gpu-terrain/terrain-processing/branching-flow-paging/index';
+import {createTerrainBranchingFlowNodes} from '../../src/gpu-terrain/terrain-processing/gpu-terrain-branching-flow';
 
 import {COVERAGE_TERRAIN_CASES} from './kernel-audit/cases-coverage-terrain';
 import {
@@ -51,4 +53,42 @@ it('audits the internal depression-fill page at maximum size with offset views',
   const failures = getKernelAuditResultFailures(result);
   expect(failures, formatKernelAuditFindings(failures)).toEqual([]);
   expect(result.nodeCount).toBe(1);
+});
+
+it('audits the internal branching-flow page with its maximum padded grid', () => {
+  const result = auditKernelCase({
+    exportName: 'TerrainPagedBranchingFlow',
+    name: 'maximum page with fixed halo state and publication token',
+    build: ({graph, view}) => {
+      const tileSize = TERRAIN_BRANCHING_MAXIMUM_TILE_SIZE;
+      const paddedSize = tileSize + 2;
+      const count = paddedSize * paddedSize;
+      const {nodes} = createTerrainBranchingFlowNodes(
+        graph,
+        {
+          id: 'paged-branching-flow-audit',
+          grid: {
+            width: paddedSize,
+            height: paddedSize,
+            affine: [1, 0, 0, 0, -1, 0],
+            pixelInterpretation: 'area'
+          },
+          mode: 'transport',
+          maximumIterations: tileSize * tileSize,
+          fractions: view('float32', count * 8),
+          values: view('float32', count),
+          validity: view('uint32', count),
+          output: {
+            values: view('float32', count),
+            status: view('uint32', count),
+            unresolvedCount: view('uint32', 1)
+          }
+        },
+        {state: view('uint32', count), token: view('uint32', 1), completion: view('uint32', 1)}
+      );
+      for (const node of nodes) graph.add(node);
+    }
+  });
+  const failures = getKernelAuditResultFailures(result);
+  expect(failures, formatKernelAuditFindings(failures)).toEqual([]);
 });

@@ -8,7 +8,9 @@ import {
   S2_PREDICATE_INVALID,
   S2_PREDICATE_UNCERTAIN,
   validateAdaptiveS2PredicateOptions,
-  type AdaptiveS2PredicateKind
+  validateAdaptiveS2SignConvention,
+  type AdaptiveS2PredicateKind,
+  type AdaptiveS2SignConvention
 } from './s2-predicate-parameters';
 
 export type AdaptiveS2PredicateInput = {
@@ -19,12 +21,12 @@ export type AdaptiveS2PredicateInput = {
 };
 
 export type AdaptiveS2PredicateResult = {
-  /** Geometric orientation sign or Boolean proper crossing. Invalid rows have relation 0. */
+  /** Orientation sign or Boolean interior crossing. Invalid rows have relation 0. */
   relation: Int32Array;
   /** 1 for valid directions (including exact degeneracies), 0 for invalid directions. */
   validity: Uint32Array;
   status: {
-    /** Number of valid rows resolved by the float64/exact fallback. */
+    /** Number of valid rows resolved by the CPU fallback, including exact degeneracies. */
     uncertainCount: Uint32Array;
     /** Number of rows with an invalid direction. */
     invalidCount: Uint32Array;
@@ -94,6 +96,53 @@ function getExactSign(first: Direction, second: Direction, third: Direction): nu
   return exact > 0n ? 1 : exact < 0n ? -1 : 0;
 }
 
+function compareDirections(left: Direction, right: Direction): number {
+  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+}
+
+function getS2Sign(first: Direction, second: Direction, third: Direction): number {
+  const exactSign = getExactSign(first, second, third);
+  if (exactSign !== 0) return exactSign;
+
+  let [smallest, middle, largest] = [first, second, third];
+  let parity = 1;
+  if (compareDirections(smallest, middle) > 0) {
+    [smallest, middle] = [middle, smallest];
+    parity = -parity;
+  }
+  if (compareDirections(middle, largest) > 0) {
+    [middle, largest] = [largest, middle];
+    parity = -parity;
+  }
+  if (compareDirections(smallest, middle) > 0) {
+    [smallest, middle] = [middle, smallest];
+    parity = -parity;
+  }
+  if (!compareDirections(smallest, middle) || !compareDirections(middle, largest)) return 0;
+
+  // Expand the determinant using S2's positive infinitesimals in the sorted rows:
+  // (x, y, z) exponents (4, 2, 1), (32, 16, 8), (256, 128, 64).
+  // Each determinant term uses distinct rows and columns. With the constant
+  // coefficient zero, the first nonzero coefficient in increasing exponent
+  // order determines the sign. Float32 products are exact in float64 and their
+  // differences preserve the sign, including subnormals.
+  // After exponent 12, the largest point must be on the z axis. The exponent
+  // 20 coefficient then guarantees a sign because that point is nonzero.
+  const [smallestX, smallestY] = smallest;
+  const [middleX, middleY, middleZ] = middle;
+  const [largestX, largestY, largestZ] = largest;
+  const leadingSign =
+    Math.sign(middleX * largestY - middleY * largestX) || // exponent 1
+    Math.sign(middleZ * largestX - middleX * largestZ) || // exponent 2
+    Math.sign(middleY * largestZ - middleZ * largestY) || // exponent 4
+    Math.sign(smallestY * largestX - smallestX * largestY) || // exponent 8
+    Math.sign(largestX) || // exponent 10
+    Math.sign(-largestY) || // exponent 12
+    Math.sign(smallestX * largestZ) || // exponent 16 (largestX is zero)
+    Math.sign(largestZ); // exponent 20
+  return parity * leadingSign;
+}
+
 function classifyRow(
   input: AdaptiveS2PredicateInput,
   offset: number,
@@ -116,8 +165,8 @@ function classifyRow(
   const secondSide = getSign(first, second, fourth);
   const thirdSide = getSign(third, fourth, first);
   const fourthSide = getSign(third, fourth, second);
-  // A proper crossing needs two straddles that select the same antipode. After
-  // aligning the signs, any two certified opposite signs disprove a crossing.
+  // A proper crossing needs two straddles that select the same antipode. The
+  // same test applies to perturbed signs. A zero then means duplicate points.
   const sides = [firstSide, -secondSide, -thirdSide, fourthSide];
   if (sides.includes(0) || (sides.includes(1) && sides.includes(-1))) return 0;
   return sides.some(side => Math.abs(side) === S2_PREDICATE_UNCERTAIN) ? S2_PREDICATE_UNCERTAIN : 1;
@@ -127,7 +176,8 @@ export function classifyAdaptiveS2PredicateRows(
   id: string,
   rowCount: number,
   input: AdaptiveS2PredicateInput,
-  band?: Int32Array
+  band?: Int32Array,
+  signConvention: AdaptiveS2SignConvention = 'geometric'
 ): AdaptiveS2PredicateResult {
   for (const name of ['first', 'second', 'third', 'fourth'] as const) {
     if (name === 'fourth' && input.fourth === undefined) continue;
@@ -142,13 +192,14 @@ export function classifyAdaptiveS2PredicateRows(
   }
   const relation = new Int32Array(rowCount);
   const validity = new Uint32Array(rowCount);
+  const getRefinedSign = signConvention === 's2-symbolic' ? getS2Sign : getExactSign;
   let uncertainCount = 0;
   let invalidCount = 0;
   for (let row = 0; row < rowCount; row++) {
     const offset = 3 * row;
     let classification = band ? band[row] : classifyRow(input, offset, getBandSign);
     const uncertain = classification === S2_PREDICATE_UNCERTAIN;
-    if (uncertain) classification = classifyRow(input, offset, getExactSign);
+    if (uncertain) classification = classifyRow(input, offset, getRefinedSign);
     if (classification === S2_PREDICATE_INVALID) {
       invalidCount++;
       continue;
@@ -168,9 +219,12 @@ export function classifyAdaptiveS2PredicateRows(
 }
 
 /**
- * Runs the adaptive geometric predicate on packed float32 directions without a GPU. Coplanar
- * directions return zero, including distinct points. S2's symbolic tie-breaking is outside this
- * API. Crossing is strict and excludes touches, overlaps and antipodal endpoints.
+ * Runs the adaptive predicate on packed float32 directions without a GPU.
+ * The geometric default returns zero for coplanar orientations and tests strict
+ * minor-arc crossings. The S2 symbolic convention breaks exact ties between distinct
+ * input triples and tests crossing in the resulting perturbed geometry, including for
+ * distinct antipodal endpoints. Shared vertices and duplicate edge endpoints return zero
+ * in both conventions. Equality and lexicographic order use the supplied xyz values.
  *
  * What differs from mixed execution:
  * - CPU float32 emulation can choose a different side of the error band near its cutoff.
@@ -178,10 +232,17 @@ export function classifyAdaptiveS2PredicateRows(
  */
 export function computeAdaptiveS2PredicatesOnCPU(
   predicate: AdaptiveS2PredicateKind,
-  input: AdaptiveS2PredicateInput
+  input: AdaptiveS2PredicateInput,
+  signConvention: AdaptiveS2SignConvention = 'geometric'
 ): AdaptiveS2PredicateResult {
   const id = 'adaptive-s2-predicate';
   const rowCount = input.first.length / 3;
   validateAdaptiveS2PredicateOptions(id, rowCount, predicate, input.fourth !== undefined);
-  return classifyAdaptiveS2PredicateRows(id, rowCount, input);
+  return classifyAdaptiveS2PredicateRows(
+    id,
+    rowCount,
+    input,
+    undefined,
+    validateAdaptiveS2SignConvention(id, signConvention)
+  );
 }

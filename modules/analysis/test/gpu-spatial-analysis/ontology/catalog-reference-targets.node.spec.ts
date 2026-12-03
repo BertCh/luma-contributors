@@ -390,12 +390,17 @@ const ANALYSIS_CORE_REFERENCES = [
   ['GPUCertifiedDecision', './analysis-core/certified-decision.md#gpucertifieddecision'],
   ['GPUCounterRandomStream', './analysis-core/fitting-kernels.md#gpucounterrandomstream'],
   ['GPUEnsembleKalmanFilter', './analysis-core/ensemble-kalman-filter.md#gpuensemblekalmanfilter'],
+  [
+    'GPUParticleFilterLocalization',
+    './analysis-core/ensemble-kalman-filter.md#gpuparticlefilterlocalization'
+  ],
   ['GPUAdaptiveTimeStep', './analysis-core/fitting-kernels.md#gpuadaptivetimestep'],
   ['GPUScenarioEnsemble', './analysis-core/fitting-kernels.md#gpuscenarioensemble'],
   ['GPUDenseNetwork', './analysis-core/fitting-kernels.md#gpudensenetwork'],
   ['GPUMultilevelMonteCarlo', './analysis-core/fitting-kernels.md#gpumultilevelmontecarlo'],
   ['GPUEnsembleCMAES', './analysis-core/fitting-kernels.md#gpuensemblecmaes'],
   ['GPUEnsembleCMAESBatch', './analysis-core/fitting-kernels.md#gpuensemblecmaesbatch'],
+  ['GPUPoseLeastSquares', './analysis-core/fitting-kernels.md#gpuposeleastsquares'],
   ['GPUNeuralKernelSet', './analysis-core/neural-kernels.md#gpuneuralkernelset'],
   ['GPUNeuralActivation', './analysis-core/neural-kernels.md#gpuneuralactivation'],
   ['GPUNeuralConvolution', './analysis-core/neural-kernels.md#gpuneuralconvolution'],

@@ -12,6 +12,7 @@ import {
   type GPUContributorOperationOutput
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import type {NetworkTravelTimePercentilesOperationProps} from './gpu-network-travel-time-percentiles-operation';
+import {snapshotNetworkTimeRoutingSchedule} from '../network-optimization/network-time-routing-parameters';
 
 const KNOWN_OUTPUTS = ['travelTimes', 'reachedCounts', 'status', 'unrepresentable'] as const;
 
@@ -54,6 +55,7 @@ export function getNetworkTravelTimePercentilesOperationPorts(
     'departureCount',
     'percentiles',
     'costModel',
+    'schedule',
     'maximumRelaxations',
     'samplesPerTransition',
     'waitingPolicy'
@@ -61,6 +63,10 @@ export function getNetworkTravelTimePercentilesOperationPorts(
   const props = Object.freeze({
     ...settings,
     id: inputId,
+    schedule:
+      settings.schedule === undefined
+        ? undefined
+        : snapshotNetworkTimeRoutingSchedule(id, settings.schedule),
     percentiles: Object.freeze(Array.from(settings.percentiles)),
     // The two lists together attempt every known key, including the required travelTimes port.
     output: captureConstructionFieldSubset(inputOutput, [

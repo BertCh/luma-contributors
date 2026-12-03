@@ -788,10 +788,12 @@ export type SceneContext<O> = {
  */
 export type SceneInstance<O = OptionState> = {
   /**
-   * Compiled graphs this scene encodes. The shell reports node counts and counts new graph objects
-   * as rebuilds (the "compile once, rewrite parameters" proof in the "Under the hood" drawer).
+   * Live execution graphs. The shell reports their node counts and counts new graph objects
+   * as rebuilds. Include background graphs while they are available for scene execution.
    */
   getCompiledGraphs: () => readonly CompiledGPUCommandGraph<never>[];
+  /** Graphs safe to replay for timing. Omit to use the execution graphs or return [] to decline. */
+  getTimingGraphs?: () => readonly CompiledGPUCommandGraph<never>[];
   /**
    * Writes per-frame parameter buffers and encodes compiled graphs into Deck's frame encoder.
    * Deck owns queue submission. Never compile, submit, or synchronously read back here.

@@ -5,7 +5,7 @@
 // dev-docs/contributor-contract.md section 14: a CPU twin is exported from its family entry point
 // together with the operation form of its contributor and the function that does the computation.
 
-import {GPUCPUOperation} from '@luma.gl/graph/gpu-core';
+import {GPUCommandOperation, GPUCPUOperation} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import * as analysisCore from '../../../src/analysis-core/index';
 import * as dataframeAnalysis from '../../../src/dataframe-analysis/index';
@@ -33,7 +33,7 @@ const FAMILIES: Record<string, Record<string, unknown>> = {
 // the merged SpatialPanelErrorMaximumLikelihood family. Do not derive this list from exports:
 // deleting every form of a subject must still fail. Case is part of each public name.
 const COMPLETE_FORMS: Record<string, readonly string[]> = {
-  'analysis-core': ['EnsembleCMAESBatch'],
+  'analysis-core': ['EnsembleCMAESBatch', 'PoseLeastSquares'],
   'geospatial-analysis': [],
   'pointcloud-analysis': [],
   'splat-analysis': [],
@@ -55,19 +55,23 @@ const COMPLETE_FORMS: Record<string, readonly string[]> = {
   'gpu-spatial-analysis': `
     AZPRegions BrownianBridgeUtilization CellMeasures ConditionalGaussianSimulation
     ConstrainedDelaunayTriangulation ContiguityWeights ContinuousSpatialSample
+    ContinuousSurveyResponse
     ConvexStraightSkeleton DelaunayTessellation EnsembleScores GeodesicPairs HealpixPointToCell
+    KrigingMutualInformation
     KrigingVarianceReduction
     LabelPoint LineLoopRemoval LineSimplification LocalFrameProjection LocalRegressionPrediction LocationAllocation
     LocationChangePoints MantelTest MapColoring MaxPRegions MaximumInscribedCircle MinimumBounds
-    MobilityIndicators ModalSplit MultipleTestingAdjustment
+    MobilityIndicators ModalSplit MultimodalAnalogueSearch MultipleTestingAdjustment
     MultiscaleGeographicallyWeightedRegression NeighborhoodSummary NestedInterpolationValidation
     NormalizeGeometry NormalizePolygons OPTICS OffsetCurveComponents OrdinaryLeastSquares
-    PettittTest PointPatternEnvelope PointToCell PolygonTriangulation PopulationSupportAlignment
+    PettittTest PointPatternEnvelope PointToCell PoissonDiskSampleElimination PolygonTriangulation PopulationSupportAlignment
     ProbitRegression RankMarkov RatioConcaveHull RestrictedRegimeRegression S2CapCovering
     S2PolygonCovering SeeminglyUnrelatedRegression SegmentSnap ShapeDescriptors SinkhornDivergence
     SkaterRegions SpaceTimeHawkes SpatialBalancedSample SpatialCrossValidation SpatialErrorGM
-    SpatialErrorMaximumLikelihood SpatialInteraction SpatialLagImpacts SpatialLagMaximumLikelihood
+    SpatialErrorMaximumLikelihood SpatialInteraction SpatialInterferenceSensitivity
+    SpatialLagImpacts SpatialLagMaximumLikelihood
     SpatialPanelErrorMaximumLikelihood SpatialPanelErrorRandomEffectsMaximumLikelihood
+    DynamicSpatialPanelRegression
     SpatialPanelLagMaximumLikelihood SpatialRegressionDiagnostics
     SpatialSampleLocalVariance
     SpatialSyntheticControl
@@ -120,24 +124,37 @@ const PREPARED_ONLY_FORMS = [
 // Public graph adapters for GPU workloads without a supported CPU operation. Keep these
 // independent of the live exports so either a missing adapter or an unreviewed twin fails.
 const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
-  'geospatial-analysis': ['A5CellAggregation'],
-  'gpu-spatial-analysis': ['FlowCartogram', 'MeshDifferentialOperators', 'PoissonDiskSample'],
+  'geospatial-analysis': ['A5CellAggregation', 'A5PointToCell'],
+  'gpu-spatial-analysis': [
+    'FlowCartogram',
+    'LocalKriging',
+    'MeshDifferentialOperators',
+    'MeshHelmholtzHodge',
+    'PoissonDiskSample'
+  ],
+  'splat-analysis': ['SplatDepthCamera'],
   'raster-analysis': [
     'CrowdSimulation',
+    'DFineObjectDetectionHead',
     'ImageDenseFeatures',
     'ImageFeatureMatch',
     'ImageGeometryEstimate',
     'ImageObjectDetection',
     'ImageMultiviewDepth',
+    'ImagePlaneSweepDepth',
     'ImageSegmentAnything',
     'ImageSegmentAnything2',
+    'MPPIController',
+    'MeshSignedDistanceField',
     'RasterBlockCodec',
     'RasterGalileoEncoder',
     'RasterBlockCompressedStatistics',
     'RasterEmbeddingChangeClassifier',
+    'RasterMaskWarp',
     'RasterMonocularDepth',
     'RasterOpticalFlow',
     'RasterPrithviEncoder',
+    'RasterSceneFlow',
     'RasterStructureTensor',
     'RasterTravelTime',
     'RepresentationErrorReport',
@@ -146,7 +163,9 @@ const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
     'SignedDistanceField',
     'TensorFieldEigen',
     'TesseraNanoEncoder',
+    'TwoViewTriangulation',
     'VideoPointTracking',
+    'VideoSegmentAnything',
     'VariationalHyperbolicLCS'
   ]
 };
@@ -176,6 +195,24 @@ function getExpectedForms(): Set<string> {
     expected.add(qualifyForm('gpu-spatial-analysis', name));
   }
   expected.add(qualifyForm('gpu-spatial-analysis', 'computeSpatialDifferenceInDifferencesOnCPU'));
+  for (const name of [
+    'GPUSegregationCounterfactualTables',
+    'GPUSegregationCounterfactualOperation',
+    'CPUSegregationCounterfactualOperation',
+    'computeSegregationCounterfactualOnCPU',
+    'GPUSegregationChange',
+    'GPUTwoGroupSegregationChangeOperation'
+  ]) {
+    expected.add(qualifyForm('gpu-spatial-analysis', name));
+  }
+  for (const name of [
+    'CPUPairwiseResistanceOperation',
+    'computePairwiseResistanceOnCPU',
+    'CPUResistanceConnectivityOperation',
+    'computeResistanceConnectivityOnCPU'
+  ]) {
+    expected.add(qualifyForm('gpu-spatial-analysis', name));
+  }
   for (const [family, stems] of Object.entries(GPU_ONLY_FORMS)) {
     for (const stem of stems) {
       expected.add(qualifyForm(family, `GPU${stem}`));
@@ -196,6 +233,8 @@ function getExpectedForms(): Set<string> {
     'CPUAdaptiveS2PredicateOperation',
     'computeAdaptiveS2PredicatesOnCPU',
     'CPUS2CoveringMinimizationOperation',
+    'GPUS2CoveringMinimization',
+    'GPUS2CoveringMinimizationOperation',
     'computeS2CoveringMinimizationOnCPU'
   ]) {
     expected.add(qualifyForm('geospatial-analysis', name));
@@ -226,7 +265,8 @@ function assertOperationForms(families = FAMILIES): void {
       const qualified = qualifyForm(family, name);
       const isGPUOperation =
         typeof value === 'function' &&
-        value.prototype instanceof analysisCore.GPUContributorOperation;
+        name !== 'GPUContributorOperation' &&
+        value.prototype instanceof GPUCommandOperation;
       if (
         expected.has(qualified) ||
         /^CPU\w+Operation$/.test(name) ||

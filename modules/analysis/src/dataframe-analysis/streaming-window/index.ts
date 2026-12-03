@@ -4,6 +4,7 @@
 
 export {GPUStreamingWindowAggregation} from './gpu-streaming-window-aggregation';
 export type {
+  GPUStreamingWindowAggregationFloatStatus,
   GPUStreamingWindowAggregationOutput,
   GPUStreamingWindowAggregationProps,
   GPUStreamingWindowAggregationState,
@@ -11,6 +12,7 @@ export type {
 } from './gpu-streaming-window-aggregation';
 export {
   getGPUStreamingWindowAggregationParameterValues,
+  GPU_STREAMING_WINDOW_AGGREGATION_FLOAT_SUMMARY_WORD_COUNT,
   GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH,
   GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT
 } from './streaming-window-parameters';

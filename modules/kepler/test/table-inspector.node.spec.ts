@@ -5,6 +5,7 @@
 import * as arrow from 'apache-arrow';
 import {Buffer} from '@luma.gl/core';
 import {NullDevice} from '@luma.gl/core/test-utils';
+import {GPUData} from '@luma.gl/graph/gpu-data';
 import {describe, expect, onTestFinished, test, vi} from 'vitest';
 import * as columnStatistics from '../src/exploration/gpu-column-statistics';
 import {
@@ -72,6 +73,10 @@ function createInspector(maximumInspectionReadbackBytes: number, selectedCount =
     })
   });
   const revision = 1;
+  const submission = 0;
+  const permutationRows = Uint32Array.of(1, 0);
+  const permutation = device.createBuffer({data: permutationRows, usage: Buffer.COPY_SRC});
+  const permutationView = new GPUData({buffer: permutation, format: 'uint32', length: 2});
   const derived: KeplerTableDerivedSnapshot = {
     revision: 'derived',
     columns: Object.fromEntries(
@@ -89,7 +94,7 @@ function createInspector(maximumInspectionReadbackBytes: number, selectedCount =
       datasetRevision: dataset.revision,
       sourceRowIndices: Uint32Array.from(rows),
       columns: Object.fromEntries(
-        columns.map(name => [name, Float32Array.from(rows, () => (name === 'first' ? 7 : 2))])
+        columns.map(name => [name, Float32Array.from(rows, row => (name === 'first' ? 7 : 2 + row))])
       ),
       validity: Object.fromEntries(masked.map(name => [name, Uint32Array.from(rows, () => 1)]))
     };
@@ -102,9 +107,12 @@ function createInspector(maximumInspectionReadbackBytes: number, selectedCount =
     isCurrent: true,
     currentRevision: revision,
     selectionMask: dataset.value.analytics.validity['first'],
-    readSelectedCount: vi.fn<KeplerSessionExplorer['readSelectedCount']>(async () => {
+    isSelectionCurrent: vi.fn<KeplerSessionExplorer['isSelectionCurrent']>(snapshot =>
+      snapshot.revision === revision && snapshot.submission === submission
+    ),
+    readSelectionSnapshot: vi.fn<KeplerSessionExplorer['readSelectionSnapshot']>(async () => {
       transfers.push(4);
-      return {revision, datasetRevision: dataset.revision, selectedCount};
+      return {revision, submission, datasetRevision: dataset.revision, selectedCount};
     }),
     readPage: vi.fn<KeplerSessionExplorer['readPage']>(async (offset, limit, columns = []) => {
       transfers.push(4);
@@ -116,6 +124,25 @@ function createInspector(maximumInspectionReadbackBytes: number, selectedCount =
     }),
     readRows: vi.fn<KeplerSessionExplorer['readRows']>(async (rows, columns = []) => {
       return gatherPage(rows, columns);
+    }),
+    readPermutationPage: vi.fn<KeplerSessionExplorer['readPermutationPage']>(async request => {
+      const {offset, length, columns, additional} = request;
+      expect(request.permutation).toBe(permutationView);
+      const rows = Array.from(permutationRows.subarray(offset, offset + length));
+      const sourceNames = columns.filter(name => !additional?.columns[name]);
+      const derivedNames = columns.filter(name => additional?.columns[name]);
+      const page = gatherPage(rows, sourceNames);
+      for (const name of derivedNames) {
+        page.columns[name] = Float32Array.from(rows, () =>
+          additional?.columns[name] === dataset.value.columns['first'] ? 7 : 2
+        );
+        transfers[transfers.length - 1] += length * 4;
+        if (additional?.validity?.[name]) {
+          page.validity[name] = Uint32Array.from(rows, () => 1);
+          transfers[transfers.length - 1] += length * 4;
+        }
+      }
+      return page;
     })
   };
   const inspector = new GPUKeplerTableInspector({
@@ -141,16 +168,10 @@ function createInspector(maximumInspectionReadbackBytes: number, selectedCount =
       };
     }
   );
-  const permutation = device.createBuffer({byteLength: 4, usage: Buffer.COPY_SRC});
-  const readPermutation = vi
-    .spyOn(permutation, 'readAsync')
-    .mockImplementation(async (_offset, length) => {
-      transfers.push(length!);
-      return new Uint8Array(length!);
-    });
+  const readPermutation = vi.spyOn(permutation, 'readAsync');
   const getSortProgram = vi.fn().mockResolvedValue({
-    revision,
-    query: {globalRowIndices: {data: [{buffer: permutation, byteOffset: 0}]}}
+    snapshot: {revision, submission},
+    query: {globalRowIndices: {data: [permutationView]}}
   });
   Object.assign(inspector, {readDerivedPage, getSortProgram});
   onTestFinished(async () => {
@@ -165,6 +186,7 @@ function createInspector(maximumInspectionReadbackBytes: number, selectedCount =
     derived,
     readDerivedPage,
     readPermutation,
+    permutationView,
     getSortProgram,
     transfers
   };
@@ -215,8 +237,8 @@ test.each([
   {
     population: 'selected',
     sort: {column: 'second', direction: 'ascending'},
-    budget: 16,
-    expectedTransfers: [4, 4, 8]
+    budget: 12,
+    expectedTransfers: [4, 8]
   },
   {population: 'all', budget: 12, expectedTransfers: [4, 8]}
 ] as const)('$population page accepts exactly $budget bytes with sort $sort', async scenario => {
@@ -225,15 +247,22 @@ test.each([
   const pageRequest = {offset: 0, limit: 1, columns: ['second'], population, sort};
   const accepted = createInspector(budget);
   expect(await accepted.inspector.readPage(pageRequest)).toMatchObject({
-    sourceRowIndices: Uint32Array.of(0),
-    columns: {second: Float32Array.of(2)}
+    sourceRowIndices: Uint32Array.of(sort ? 1 : 0),
+    columns: {second: Float32Array.of(sort ? 3 : 2)}
   });
   expect(accepted.transfers).toEqual(expectedTransfers);
-  expect(accepted.readPermutation).toHaveBeenCalledTimes(sort ? 1 : 0);
+  expect(accepted.explorer.readPermutationPage).toHaveBeenCalledTimes(sort ? 1 : 0);
+  if (sort) {
+    expect(accepted.explorer.readPermutationPage).toHaveBeenCalledWith(
+      expect.objectContaining({permutation: accepted.permutationView, offset: 0, length: 1})
+    );
+  }
+  expect(accepted.readPermutation).not.toHaveBeenCalled();
 
   const rejected = createInspector(budget - 1);
   await expectOverBudget(rejected.inspector.readPage(pageRequest));
   expect(rejected.transfers).toEqual([]);
+  expect(rejected.explorer.readPermutationPage).not.toHaveBeenCalled();
   expect(rejected.readPermutation).not.toHaveBeenCalled();
 });
 
@@ -250,6 +279,7 @@ test('a sorted selected page beyond the source only transfers the initial count'
   ).toMatchObject({sourceRowIndices: new Uint32Array(), totalCount: 1});
   expect(transfers).toEqual([4]);
   expect(explorer.readPage).not.toHaveBeenCalled();
+  expect(explorer.readPermutationPage).not.toHaveBeenCalled();
   expect(readPermutation).not.toHaveBeenCalled();
 });
 
@@ -262,7 +292,7 @@ test('explicit rows at the inspection budget include source and derived values a
     columns: {first: Float32Array.of(7), 'derived-0': Float32Array.of(7)},
     validity: {first: Uint32Array.of(1), 'derived-0': Uint32Array.of(1)}
   });
-  expect(explorer.readSelectedCount).toHaveBeenCalledOnce();
+  expect(explorer.readSelectionSnapshot).toHaveBeenCalledOnce();
   expect(explorer.readRows).toHaveBeenCalledExactlyOnceWith([0], ['first']);
   expect(readDerivedPage).toHaveBeenCalledExactlyOnceWith(
     Uint32Array.of(0),
@@ -277,7 +307,7 @@ test('explicit rows at the inspection budget include source and derived values a
 test.each([
   {route: 'rows', budget: 12},
   {route: 'selected page', budget: 16},
-  {route: 'sorted page', budget: 16}
+  {route: 'sorted page', budget: 12}
 ])('queued $route use the derived views admitted at $budget bytes', async ({route, budget}) => {
   const {inspector, explorer, derived, getSortProgram, transfers} = createInspector(budget);
   const columns = ['derived-1'];
@@ -323,7 +353,7 @@ test.each([
   await expect(
     inspector.readColumnStatistics({...statisticsRequest, column: 'missing'})
   ).rejects.toThrow('Unknown table column');
-  expect(explorer.readSelectedCount).not.toHaveBeenCalled();
+  expect(explorer.readSelectionSnapshot).not.toHaveBeenCalled();
 });
 
 test('queued statistics retain the column, population and bin count given at entry', async () => {
@@ -366,16 +396,16 @@ test('queued statistics retain the column, population and bin count given at ent
 test('empty statistics are not published for a derived column retired during the count read', async () => {
   const {inspector, explorer, derived} = createInspector(32, 0);
   let resolveCount: (
-    value: Awaited<ReturnType<KeplerSessionExplorer['readSelectedCount']>>
+    value: Awaited<ReturnType<KeplerSessionExplorer['readSelectionSnapshot']>>
   ) => void = () => {};
-  explorer.readSelectedCount.mockReturnValueOnce(
+  explorer.readSelectionSnapshot.mockReturnValueOnce(
     new Promise(resolve => {
       resolveCount = resolve;
     })
   );
   const pending = inspector.readColumnStatistics({column: 'derived-0', population: 'selected'});
-  await vi.waitFor(() => expect(explorer.readSelectedCount).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(explorer.readSelectionSnapshot).toHaveBeenCalledOnce());
   Object.assign(derived, {isCurrent: () => false});
-  resolveCount({revision: 1, datasetRevision: explorer.dataset.revision, selectedCount: 0});
+  resolveCount({revision: 1, submission: 0, datasetRevision: explorer.dataset.revision, selectedCount: 0});
   expect(await pending).toBeNull();
 });

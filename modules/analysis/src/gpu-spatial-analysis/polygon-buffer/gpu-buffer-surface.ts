@@ -25,6 +25,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {CONVEX_BUFFER_INSET_WGSL} from './convex-buffer-inset-wgsl';
 import {
   validateCapacity,
   validateGraphViewsBelongToGraph,
@@ -187,6 +188,16 @@ export class GPUBufferSurface implements GPUCommandNodeProducer {
   readonly capStyle: GPUBufferCapStyle;
   readonly quadSegments: number;
   readonly rowsPerVertex: number;
+
+  /** @internal Existing independent-buffer opt-in, now also checks convex rings. */
+  protected get collapseErodedTriangles(): boolean {
+    return false;
+  }
+
+  /** @internal Detect empty inward offsets of small convex shells and holes. */
+  protected get collapseErodedConvexRings(): boolean {
+    return this.collapseErodedTriangles;
+  }
 
   constructor(inputProps: GPUBufferSurfaceProps) {
     const snapshot = captureConstructionFields(inputProps, [
@@ -461,6 +472,7 @@ export class GPUBufferSurface implements GPUCommandNodeProducer {
     polygons: GPUPackedGeometryPort<GPUPolygonGeometryPort>
   ): GPUCommandNode<Parameters>[] {
     const {id, props, rowsPerVertex} = this;
+    const collapseErodedConvexRings = this.collapseErodedConvexRings;
     const prepared = this._getCompactionNodes(
       graph,
       'ring',
@@ -573,7 +585,7 @@ fn findPolygonOfRing(ring: u32) -> u32 {
         declarations: `${layoutWGSL}
 fn readNormalized(row: u32) -> vec2f {
   return vec2f(normalized[normalizedOffset + 2u * row], normalized[normalizedOffset + 2u * row + 1u]);
-}`,
+}${collapseErodedConvexRings ? CONVEX_BUFFER_INSET_WGSL : ''}`,
         body: `if (index >= RING_COUNT) { return; }
   let begin = ringOffsets[ringOffsetsOffset + index];
   let end = ringOffsets[ringOffsetsOffset + index + 1u];
@@ -587,7 +599,10 @@ fn readNormalized(row: u32) -> vec2f {
     high = max(high, current);
   }
   let extent = high - low;
-  if (min(extent.x, extent.y) >= 2.0 * abs(parameters[parametersOffset])) { return; }
+  ${collapseErodedConvexRings
+    ? `let distance = parameters[parametersOffset];
+  let envelopeCollapses = min(extent.x, extent.y) < 2.0 * abs(distance);`
+    : 'if (min(extent.x, extent.y) >= 2.0 * abs(parameters[parametersOffset])) { return; }'}
   // The interior side is left of a counter-clockwise ring and right of a clockwise one. The
   // rings were wound by the exact GPUGeometryOrientation above (shells counter-clockwise, holes
   // clockwise), so the winding is the ring's role. A second, f32 shoelace sum read a sliver whose
@@ -597,6 +612,10 @@ fn readNormalized(row: u32) -> vec2f {
       index < polygonOffsets[polygonOffsetsOffset + POLYGON_COUNT]) {
     isShell = polygonOffsets[polygonOffsetsOffset + findPolygonOfRing(index)] == index;
   }
+  ${collapseErodedConvexRings ? `if (!envelopeCollapses) {
+    let shrinks = (isShell && distance < 0.0) || (!isShell && distance > 0.0);
+    if (!shrinks || !hasEmptyConvexInset(begin, end, origin, extent, distance, isShell)) { return; }
+  }` : ''}
   let rowBegin = begin * ROWS_PER_VERTEX;
   let rowEnd = end * ROWS_PER_VERTEX;
   if (isShell) {
@@ -630,8 +649,10 @@ fn readNormalized(row: u32) -> vec2f {
   }
   if (index > 3u * RING_COUNT) { return; }
   var start = 0u;
-  if (index == 3u * RING_COUNT) {
-    start = (1u + 2u * ROWS_PER_VERTEX) * ringOffsets[ringOffsetsOffset + RING_COUNT];
+  // Empty capacity slots follow the last owned ring and share its terminal vertex offset.
+  let liveRingCount = polygonOffsets[polygonOffsetsOffset + POLYGON_COUNT];
+  if (index >= 3u * liveRingCount) {
+    start = (1u + 2u * ROWS_PER_VERTEX) * ringOffsets[ringOffsetsOffset + liveRingCount];
   } else {
     let polygon = findPolygonOfRing(index / 3u);
     let firstRing = polygonOffsets[polygonOffsetsOffset + polygon];
@@ -1054,7 +1075,11 @@ fn isSame(first: u32, second: u32) -> bool {
         ],
         invocationCount: offsets.length,
         body: `let begin = offsets[offsetsOffset + index];
-  output[outputOffset + index] = select(kept[keptOffset + begin - 1u], 0u, begin == 0u);`
+  var compactBegin = 0u;
+  if (begin != 0u) {
+    compactBegin = kept[keptOffset + begin - 1u];
+  }
+  output[outputOffset + index] = compactBegin;`
       }),
       createWGSLKernelNode<Parameters>(graph, {
         id: `${prefix}-scatter`,

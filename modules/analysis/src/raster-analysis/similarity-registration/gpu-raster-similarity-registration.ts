@@ -12,6 +12,7 @@ import {
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {
   GPUApproximationStatusPort,
+  GPUIterationStatusPort,
   GPUUncertaintyStatusPort
 } from '../../analysis-core/contracts/status';
 import {
@@ -38,6 +39,7 @@ import {
 } from '../remote-sensing/raster-binding-validation';
 import {
   MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION,
+  MAXIMUM_SIMILARITY_REGISTRATION_PYRAMID_LEVELS,
   MAXIMUM_SIMILARITY_REGISTRATION_TILE_COUNT,
   MINIMUM_SIMILARITY_REGISTRATION_DIMENSION,
   MINIMUM_SIMILARITY_REGISTRATION_TILE_DIMENSION,
@@ -47,17 +49,29 @@ import {
   SIMILARITY_REGISTRATION_PARAMETER_COUNT
 } from './similarity-registration-parameters';
 import {createSimilarityRegistrationNodes} from './similarity-registration-nodes';
-import {PERIODIC_SHIFT_CANDIDATE_COUNT} from './similarity-shift-resolution';
+import {
+  REGISTRATION_PYRAMID_PAIR_NODE_COUNT,
+  REGISTRATION_PYRAMID_RADIUS
+} from './registration-pyramid-nodes';
+import {SIMILARITY_REFINEMENT_WORD_COUNT} from './similarity-pyramid-refinement-kernels';
+import {SIMILARITY_LEVEL_REFINEMENT_NODE_COUNT} from './similarity-pyramid-refinement-nodes';
+import {
+  PERIODIC_SHIFT_CANDIDATE_COUNT,
+  getGaussianShiftCandidateShape
+} from './similarity-shift-resolution';
 
-const STATUS_FIELDS = ['approximation', 'unresolvedCount'] as const;
+const LEGACY_STATUS_FIELDS = ['approximation', 'unresolvedCount'] as const;
+const PYRAMID_STATUS_FIELDS = ['converged', 'iterationLimitReached'] as const;
+const STATUS_FIELDS = [...LEGACY_STATUS_FIELDS, ...PYRAMID_STATUS_FIELDS] as const;
 const MAXIMUM_FLOAT32 = 3.4028234663852886e38;
 // Each contiguous GPUReduction over at most 512² columns adds at most three 256-way levels
 // and one finalize pass. Raster phase correlation adds at most 24 non-FFT nodes per call.
 const REDUCTION_NODE_ALLOWANCE = 4;
 const PHASE_NON_FFT_NODE_ALLOWANCE = 24;
 // Each equivalent shift measures and reduces four fields, computes fallback moments, and scores.
+const SHIFT_CANDIDATE_NODE_ALLOWANCE = 4 + 4 * REDUCTION_NODE_ALLOWANCE;
 const SHIFT_RESOLUTION_NODE_ALLOWANCE =
-  1 + PERIODIC_SHIFT_CANDIDATE_COUNT * (4 + 4 * REDUCTION_NODE_ALLOWANCE);
+  1 + PERIODIC_SHIFT_CANDIDATE_COUNT * SHIFT_CANDIDATE_NODE_ALLOWANCE;
 
 export type GPURasterSimilarityRegistrationTile = {
   /** Unique caller-assigned name. Output rows follow the supplied tile order. */
@@ -89,10 +103,14 @@ export type GPURasterSimilarityRegistrationOutput = {
     /** Zero means displacement, confidence and residualError are NaN. */
     validity: GraphDataView<'uint32'>;
   };
-  /** approximation is one for a valid sampled fit; unresolvedCount counts tiles without a displacement. */
   status: Required<
-    Pick<GPUApproximationStatusPort & GPUUncertaintyStatusPort, (typeof STATUS_FIELDS)[number]>
-  >;
+    Pick<GPUApproximationStatusPort & GPUUncertaintyStatusPort, (typeof LEGACY_STATUS_FIELDS)[number]>
+  > & {
+    /** Required for the Gaussian route. One for a valid fit that converged at the finest level without exhausting any level. */
+    converged?: GPUIterationStatusPort['converged'];
+    /** Required for the Gaussian route. One for a valid fit that exhausted refinement at any level. */
+    iterationLimitReached?: GPUIterationStatusPort['iterationLimitReached'];
+  };
 };
 
 export type GPURasterSimilarityRegistrationProps = {
@@ -103,6 +121,8 @@ export type GPURasterSimilarityRegistrationProps = {
   moving: GPURasterBufferBand<'float32'>;
   /** Bounds in reference pixel indices. Tiles may overlap, and their IDs must be unique. */
   tiles: readonly GPURasterSimilarityRegistrationTile[];
+  /** Gaussian pyramid levels including the input grid. Omit or pass 1 for the established fit. Greater depths require both iteration status views. */
+  maximumPyramidLevels?: number;
   /** Three per-frame words from getGPURasterSimilarityRegistrationParameterValues. */
   parameters?: GraphDataView<'float32'>;
   output: GPURasterSimilarityRegistrationOutput;
@@ -113,8 +133,10 @@ export type GPURasterSimilarityRegistrationProps = {
  * similarity maps moving to reference about the raster center, then adds the published translation.
  * A pair of spatial phase tests distinguishes rotations separated by a half turn. A half-resolution
  * fit seeds full-resolution translation refinement on low-pass fields when the direct fit fails.
+ * Setting maximumPyramidLevels above one starts at the coarsest Gaussian level and locally refines
+ * translation, rotation and scale through the input grid. Translation is carried in input pixels.
  *
- * Compile-time: grid, tile bounds and order, view layouts and band calibration metadata.
+ * Compile-time: grid, maximumPyramidLevels, tile bounds and order, view layouts and band calibration metadata.
  * Per-frame: observations, band validity and the optional parameter view. This fit operates in
  * pixels. The reference affine converts the final map to world coordinates in the same CRS.
  */
@@ -130,6 +152,7 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
       'reference',
       'moving',
       'tiles',
+      'maximumPyramidLevels',
       'parameters',
       'output'
     ]);
@@ -150,6 +173,12 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
         MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION
       );
     }
+    const levelCount = captured.maximumPyramidLevels === undefined ? 1 : captured.maximumPyramidLevels;
+    const maximumPyramidLevels = Math.min(
+      MAXIMUM_SIMILARITY_REGISTRATION_PYRAMID_LEVELS,
+      1 + Math.log2(Math.min(grid.width, grid.height) / MINIMUM_SIMILARITY_REGISTRATION_DIMENSION)
+    );
+    validateCapacity(id, 'maximumPyramidLevels', levelCount, 1, maximumPyramidLevels);
     validateOption(id, 'grid.pixelInterpretation', grid.pixelInterpretation, ['area', 'point']);
     const [columnX, rowX, , columnY, rowY] = grid.affine.map(Math.fround);
     validateRequirement(
@@ -230,7 +259,7 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
       !!outputFields.status,
       'output.status must contain approximation and unresolvedCount'
     );
-    const output = {
+    const output: GPURasterSimilarityRegistrationOutput = {
       ...outputFields,
       tiles: captureConstructionFields(outputFields.tiles, [
         'displacement',
@@ -239,7 +268,10 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
         'overlap',
         'validity'
       ]),
-      status: captureWritableStatusFields(id, outputFields.status, STATUS_FIELDS)
+      status:
+        levelCount > 1
+          ? captureWritableStatusFields(id, outputFields.status, STATUS_FIELDS)
+          : captureWritableStatusFields(id, outputFields.status, LEGACY_STATUS_FIELDS)
     };
     for (const [path, view, format, length] of [
       ['output.transform', output.transform, 'float32x4', 1],
@@ -255,6 +287,20 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
       ['output.status.unresolvedCount', output.status.unresolvedCount, 'uint32', 1]
     ] as const) {
       validatePackedLength(id, path, view, format, length);
+    }
+    const refinementOutputs: GraphDataView<'uint32'>[] = [];
+    if (levelCount > 1) {
+      for (const field of PYRAMID_STATUS_FIELDS) {
+        const path = `output.status.${field}`;
+        const view = output.status[field];
+        validateRequirement(
+          id,
+          view !== undefined,
+          `${path} must be a one-row uint32 view for the Gaussian pyramid`
+        );
+        validatePackedLength(id, path, view, 'uint32', 1);
+        refinementOutputs.push(view);
+      }
     }
     if (captured.parameters !== undefined) {
       validatePackedLength(
@@ -273,13 +319,14 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
     validateRasterWritableDispatches(
       id,
       Object.values(inputs).filter(view => view !== undefined),
-      Object.values(outputs),
+      Object.values(outputs).filter(view => view !== undefined),
       [
         {
           inputs: [],
           outputs: [output.transform, output.affine, output.confidence, output.validity]
         },
         {inputs: [output.validity], outputs: [output.status.approximation]},
+        {inputs: [output.validity], outputs: refinementOutputs},
         {
           inputs: [],
           outputs: [
@@ -294,14 +341,29 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
       ]
     );
 
-    this.estimatedCommandNodeCount =
-      8 +
-      5 * REDUCTION_NODE_ALLOWANCE +
+    const [shiftColumns, shiftRows] = getGaussianShiftCandidateShape(grid.width, grid.height);
+    const pyramidSearchAllowance = Array.from({length: levelCount}, (_, level) => {
+      const spacing = 2 ** level;
+      return getGlobalSearchNodeAllowance(grid.width / spacing, grid.height / spacing);
+    }).reduce((total, level) => total + level, 0);
+    const pyramidNodeAllowance =
+      2 * (REDUCTION_NODE_ALLOWANCE + 1) +
+      (levelCount - 1) * REGISTRATION_PYRAMID_PAIR_NODE_COUNT +
+      pyramidSearchAllowance +
+      levelCount * SIMILARITY_LEVEL_REFINEMENT_NODE_COUNT +
+      4 +
+      getPhaseNodeAllowance(grid.width, grid.height) +
+      shiftColumns * shiftRows * SHIFT_CANDIDATE_NODE_ALLOWANCE;
+    const legacyNodeAllowance =
       getGlobalSearchNodeAllowance(grid.width, grid.height) +
       getGlobalSearchNodeAllowance(grid.width / 2, grid.height / 2) +
       1 +
       getPhaseNodeAllowance(grid.width, grid.height) +
-      SHIFT_RESOLUTION_NODE_ALLOWANCE +
+      SHIFT_RESOLUTION_NODE_ALLOWANCE;
+    this.estimatedCommandNodeCount =
+      8 +
+      5 * REDUCTION_NODE_ALLOWANCE +
+      (levelCount > 1 ? pyramidNodeAllowance : legacyNodeAllowance) +
       tiles.reduce(
         (total, tile) =>
           total +
@@ -324,11 +386,29 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
       props.grid.width * props.grid.height,
       SIMILARITY_RADIAL_BINS * SIMILARITY_ANGULAR_BINS
     );
+    const levelCount = props.maximumPyramidLevels ?? 1;
     validateRasterStorageBindings(graph, id, [], {
-      'grid and log-polar complex scratch': count * 8
+      'grid and log-polar complex scratch': count * 8,
+      ...(levelCount > 1
+        ? {
+            'grid similarity linearization scratch':
+              props.grid.width *
+              props.grid.height *
+              SIMILARITY_REFINEMENT_WORD_COUNT *
+              Float32Array.BYTES_PER_ELEMENT
+          }
+        : {})
     });
     validateRasterRegistrationFFT(graph, id, props.grid.width, props.grid.height);
-    validateRasterRegistrationFFT(graph, id, props.grid.width / 2, props.grid.height / 2);
+    for (let level = 1; level < Math.max(2, levelCount); level++) {
+      const spacing = 2 ** level;
+      validateRasterRegistrationFFT(
+        graph,
+        id,
+        props.grid.width / spacing,
+        props.grid.height / spacing
+      );
+    }
     validateRasterRegistrationFFT(graph, id, SIMILARITY_RADIAL_BINS, SIMILARITY_ANGULAR_BINS);
     for (const tile of props.tiles)
       validateRasterRegistrationFFT(graph, `${id} tile ${tile.id}`, tile.width, tile.height);
@@ -341,6 +421,18 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
         limits.maxComputeWorkgroupStorageSize >= 4096,
       'grid registration requires 8 storage bindings, 256 threads and 4096 workgroup bytes'
     );
+    if (levelCount > 1) {
+      const stencilDimension = 8;
+      const stencilBytes = (stencilDimension + 2 * REGISTRATION_PYRAMID_RADIUS) * stencilDimension * 8;
+      validateRequirement(
+        id,
+        limits.maxComputeWorkgroupSizeY >= stencilDimension &&
+          limits.maxComputeWorkgroupStorageSize >= stencilBytes &&
+          Math.ceil(Math.max(props.grid.width, props.grid.height) / stencilDimension) <=
+            limits.maxComputeWorkgroupsPerDimension,
+        'grid Gaussian pyramid requires 8 threads along Y and a supported raster stencil dispatch'
+      );
+    }
     return createSimilarityRegistrationNodes(graph, id, props);
   }
 }
@@ -437,7 +529,9 @@ function getNamedViews({
       'output.tiles.overlap': output.tiles.overlap,
       'output.tiles.validity': output.tiles.validity,
       'output.status.approximation': output.status.approximation,
-      'output.status.unresolvedCount': output.status.unresolvedCount
+      'output.status.unresolvedCount': output.status.unresolvedCount,
+      'output.status.converged': output.status.converged,
+      'output.status.iterationLimitReached': output.status.iterationLimitReached
     }
   };
 }

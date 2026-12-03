@@ -4,6 +4,8 @@
 
 import {
   GPUPopulationSupportAlignment,
+  GPUSegregationCounterfactualTables,
+  SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT,
   addSegregationCounterfactualRecipe,
   addPopulationSupportAlignmentRecipe,
   addStreetProfilesRecipe,
@@ -42,6 +44,25 @@ export const COVERAGE_URBAN_ECOLOGY_CASES: readonly KernelAuditCase[] = [
       );
     }
   },
+  ...(['composition', 'dual-composition', 'share'] as const).map(method => ({
+    exportName: 'GPUSegregationCounterfactualTables',
+    name: `2048 units with ${method} quantile mapping and both validity words`,
+    build({graph, view}: Parameters<KernelAuditCase['build']>[0]) {
+      const unitCount = SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT;
+      graph.add(
+        new GPUSegregationCounterfactualTables({
+          baseline: view('float32x2', unitCount),
+          final: view('float32x2', unitCount),
+          method,
+          output: {
+            compositionOnly: view('float32x2', unitCount),
+            spatialOnly: view('float32x2', unitCount),
+            validity: view('uint32', 2)
+          }
+        })
+      );
+    }
+  })),
   ...(['composition', 'dual-composition', 'share'] as const).map(method => ({
     exportName: 'addSegregationCounterfactualRecipe',
     name: `2048 units with ${method} quantile mapping`,

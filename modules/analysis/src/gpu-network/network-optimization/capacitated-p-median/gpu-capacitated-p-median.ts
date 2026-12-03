@@ -42,6 +42,11 @@ import {
   DEFAULT_MAXIMUM_TRANSPORT_ITERATIONS,
   GPU_CAPACITATED_P_MEDIAN_LIMITS
 } from './capacitated-p-median-parameters';
+import {
+  DEFAULT_MAXIMUM_UNSPLIT_ITERATIONS,
+  MAXIMUM_UNSPLIT_ITERATIONS,
+  getUnsplitSearchWordCount
+} from './capacitated-p-median-unsplit';
 
 const STATUS_FIELDS = [
   'complete',
@@ -51,6 +56,14 @@ const STATUS_FIELDS = [
   'iterationLimitReached',
   'approximation',
   'inputIncomplete'
+] as const;
+
+const UNSPLIT_SEARCH_STATUS_FIELDS = [
+  'complete',
+  'iterationCount',
+  'converged',
+  'iterationLimitReached',
+  'approximation'
 ] as const;
 
 export type GPUCapacitatedPMedianOutput = {
@@ -64,10 +77,24 @@ export type GPUCapacitatedPMedianOutput = {
   lowerBound: GraphDataView<'uint32'>;
   /** One absolute gap for the fractional model. 0xffffffff means no incumbent. */
   optimalityGap: GraphDataView<'uint32'>;
-  /** Required with unsplitAssignments. Both scalars are 0xffffffff without a feasible assignment. */
+  /** Required with unsplitAssignments or unsplitSearch. Both scalars are missing without a witness. */
   unsplit?: {
     objective: GraphDataView<'uint32'>;
+    /** Difference from the fractional lowerBound, even when the unsplit optimum is proved. */
     optimalityGap: GraphDataView<'uint32'>;
+    /** Required with unsplitSearch. */
+    search?: {
+      /** One facility index per demand row. 0xffffffff for zero demand or without a witness. */
+      assignments: GraphDataView<'uint32'>;
+      /** One 0/1 flag per facility. All zero without a witness. */
+      selectedFacilities: GraphDataView<'uint32'>;
+      /** Distinct one-row uint32 views. Check the top-level status for invalid or incomplete inputs. */
+      status: Required<
+        Pick<GPUCompletenessStatusPort, 'complete'> &
+          Pick<GPUApproximationStatusPort, 'approximation'> &
+          Pick<GPUIterationStatusPort, 'iterationCount' | 'converged' | 'iterationLimitReached'>
+      >;
+    };
   };
   /** Every field is a distinct one-row uint32 view. */
   status: Required<
@@ -91,6 +118,8 @@ export type GPUCapacitatedPMedianProps = {
   fixedFacilities?: GraphDataView<'uint32'>;
   /** Optional unsplit incumbent with one facility index per positive-demand row. */
   unsplitAssignments?: GraphDataView<'uint32'>;
+  /** Opt-in reference search. Budget in search steps, default 4096, range 0–16384. */
+  unsplitSearch?: {maximumIterations?: number};
   /** Optional prior cost completeness witness. Zero suppresses both incumbents and bounds. */
   costsComplete?: GraphDataView<'uint32'>;
   /** Optional travel horizon witness. A globally certified result requires +Infinity. */
@@ -111,10 +140,12 @@ export type GPUCapacitatedPMedianProps = {
  * Every dual value is a lower bound, including when the subgradient budget runs out. The best
  * feasible transportation plan, demand-balanced relaxed allocation or verified unsplit assignment
  * supplies the fractional upper bound. An optional verified unsplit assignment also reports its
- * own objective and gap against the same lower bound.
+ * own objective and gap against the same lower bound. Opt-in unsplitSearch uses the fractional
+ * trial's preferred site set and lower bound to start a bounded depth-first search. Its witness
+ * and status are published separately from the fractional result.
  *
  * Choose the quantity and cost quanta upstream. The certificate applies to the encoded model.
- * Compile-time controls are view shapes, selectCount, the two budgets and optional port presence.
+ * Compile-time controls are view shapes, selectCount, the iteration budgets and optional port presence.
  * All input view contents are per-frame. The graph owns scratch and rewrites all caller outputs.
  *
  * complete and converged certify a zero fractional gap or a fully solved fixed-set LP
@@ -123,6 +154,9 @@ export type GPUCapacitatedPMedianProps = {
  * invalidCount is one for invalid problem contents. An infeasible supplied unsplit assignment
  * withholds only its own scalars. A supplied incomplete cost witness sets inputIncomplete and
  * withholds all results, including the lower bound.
+ * Unsplit search complete and converged certify optimality with a witness, or infeasibility
+ * without one. Infeasibility requires exhaustion of all facility sets and assignment branches.
+ * An unsplit budget exit sets iterationLimitReached and publishes the best witness, if any.
  */
 export class GPUCapacitatedPMedian implements GPUCommandNodeProducer {
   readonly id: string;
@@ -130,6 +164,7 @@ export class GPUCapacitatedPMedian implements GPUCommandNodeProducer {
   private readonly props: GPUCapacitatedPMedianProps;
   private readonly roundCount: number;
   private readonly transportIterationLimit: number;
+  private readonly unsplitIterationLimit: number | undefined;
 
   constructor(originalProps: GPUCapacitatedPMedianProps) {
     const snapshot = captureConstructionFields(originalProps, [
@@ -140,6 +175,7 @@ export class GPUCapacitatedPMedian implements GPUCommandNodeProducer {
       'capacities',
       'fixedFacilities',
       'unsplitAssignments',
+      'unsplitSearch',
       'costsComplete',
       'costLimit',
       'maximumIterations',
@@ -148,6 +184,13 @@ export class GPUCapacitatedPMedian implements GPUCommandNodeProducer {
     ]);
     const id = snapshot.id ?? 'capacitated-p-median';
     this.id = id;
+    const {unsplitSearch} = snapshot;
+    validateRequirement(
+      id,
+      unsplitSearch === undefined ||
+        (typeof unsplitSearch === 'object' && unsplitSearch !== null && !Array.isArray(unsplitSearch)),
+      'unsplitSearch must be an options object with optional maximumIterations'
+    );
     validateRequirement(id, Boolean(snapshot.output), 'output must supply the result views');
     const output = captureConstructionFields(snapshot.output, [
       'selectedFacilities',
@@ -163,24 +206,57 @@ export class GPUCapacitatedPMedian implements GPUCommandNodeProducer {
       Boolean(output.status),
       'output.status must supply all seven scalar views'
     );
+    const unsplit =
+      output.unsplit &&
+      captureConstructionFields(output.unsplit, ['objective', 'optimalityGap', 'search']);
+    const search =
+      unsplit?.search &&
+      captureConstructionFields(unsplit.search, ['assignments', 'selectedFacilities', 'status']);
+    if (search) {
+      validateRequirement(
+        id,
+        Boolean(search.status),
+        'output.unsplit.search.status must supply all five scalar views'
+      );
+    }
     const props = Object.freeze({
       ...snapshot,
       transport:
         snapshot.transport && captureConstructionFields(snapshot.transport, ['maximumIterations']),
+      unsplitSearch:
+        unsplitSearch && captureConstructionFields(unsplitSearch, ['maximumIterations']),
       output: Object.freeze({
         ...output,
         status: captureWritableStatusFields(id, output.status, STATUS_FIELDS),
         unsplit:
-          output.unsplit &&
-          captureConstructionFields(output.unsplit, ['objective', 'optimalityGap'])
+          unsplit &&
+          Object.freeze({
+            ...unsplit,
+            search:
+              search &&
+              Object.freeze({
+                ...search,
+                status: captureWritableStatusFields(
+                  id,
+                  search.status,
+                  UNSPLIT_SEARCH_STATUS_FIELDS,
+                  'output.unsplit.search.status'
+                )
+              })
+          })
       })
     });
     this.props = props;
 
     validateRequirement(
       id,
-      Boolean(props.unsplitAssignments) === Boolean(props.output.unsplit),
-      'unsplitAssignments and output.unsplit must be supplied together'
+      Boolean(props.unsplitSearch) === Boolean(props.output.unsplit?.search),
+      'unsplitSearch and output.unsplit.search must be supplied together'
+    );
+    validateRequirement(
+      id,
+      Boolean(props.unsplitAssignments || props.unsplitSearch) === Boolean(props.output.unsplit),
+      'unsplitAssignments and output.unsplit must be supplied together unless unsplitSearch is enabled'
     );
 
     // Check formats and existence before deriving shape-dependent lengths.
@@ -225,7 +301,9 @@ export class GPUCapacitatedPMedian implements GPUCommandNodeProducer {
     }
     const outputLengths: Readonly<Record<string, number | undefined>> = {
       'output.selectedFacilities': facilityCount,
-      'output.allocation': pairCount
+      'output.allocation': pairCount,
+      'output.unsplit.search.assignments': demandCount,
+      'output.unsplit.search.selectedFacilities': facilityCount
     };
     for (const [name, view] of Object.entries(outputs)) {
       const length = outputLengths[name] ?? 1;
@@ -249,11 +327,25 @@ export class GPUCapacitatedPMedian implements GPUCommandNodeProducer {
       0,
       limits.maximumTransportIterations
     );
+    if (props.unsplitSearch) {
+      this.unsplitIterationLimit =
+        props.unsplitSearch.maximumIterations ?? DEFAULT_MAXIMUM_UNSPLIT_ITERATIONS;
+      validateCapacity(
+        id,
+        'unsplitSearch.maximumIterations',
+        this.unsplitIterationLimit,
+        0,
+        MAXIMUM_UNSPLIT_ITERATIONS
+      );
+    }
     this.roundCount =
       props.fixedFacilities || props.selectCount === facilityCount ? 1 : maximumIterations;
     // Initialize the problem and dispatches, then publish the allocation and status.
-    // Optional unsplit ports add a seed and a final certificate publication.
-    this.estimatedCommandNodeCount = 4 + 5 * this.roundCount + (props.output.unsplit ? 2 : 0);
+    this.estimatedCommandNodeCount =
+      4 +
+      5 * this.roundCount +
+      Number(Boolean(props.unsplitAssignments)) +
+      (props.unsplitSearch ? 3 : Number(Boolean(props.output.unsplit)));
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -277,12 +369,22 @@ export class GPUCapacitatedPMedian implements GPUCommandNodeProducer {
         'reduce demand or facility rows'
       );
     }
+    if (this.unsplitIterationLimit !== undefined) {
+      validateGPUStorageBindingByteLength(
+        graph.device,
+        id,
+        'unsplit search scratch',
+        getUnsplitSearchWordCount(props.demand.length) * Uint32Array.BYTES_PER_ELEMENT,
+        'reduce demand rows'
+      );
+    }
     return createCapacitatedPMedianNodes(
       graph,
       id,
       props,
       this.roundCount,
       this.transportIterationLimit,
+      this.unsplitIterationLimit,
       lengths
     );
   }
@@ -290,6 +392,7 @@ export class GPUCapacitatedPMedian implements GPUCommandNodeProducer {
 
 function getCallerViews(props: GPUCapacitatedPMedianProps) {
   const {output} = props;
+  const search = output.unsplit?.search;
   return {
     inputs: {
       costs: props.costs,
@@ -309,6 +412,15 @@ function getCallerViews(props: GPUCapacitatedPMedianProps) {
       ...(output.unsplit && {
         'output.unsplit.objective': output.unsplit.objective,
         'output.unsplit.optimalityGap': output.unsplit.optimalityGap
+      }),
+      ...(search && {
+        'output.unsplit.search.assignments': search.assignments,
+        'output.unsplit.search.selectedFacilities': search.selectedFacilities,
+        'output.unsplit.search.status.complete': search.status.complete,
+        'output.unsplit.search.status.iterationCount': search.status.iterationCount,
+        'output.unsplit.search.status.converged': search.status.converged,
+        'output.unsplit.search.status.iterationLimitReached': search.status.iterationLimitReached,
+        'output.unsplit.search.status.approximation': search.status.approximation
       }),
       'output.status.complete': output.status.complete,
       'output.status.invalidCount': output.status.invalidCount,

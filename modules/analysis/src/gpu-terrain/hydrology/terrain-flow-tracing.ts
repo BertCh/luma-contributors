@@ -17,12 +17,12 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  createRasterIterationFinalizeNode,
-  createRasterGatedLoopNodes,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  type RasterIterationState
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  createIterationFinalizeNode,
+  createGatedLoopNodes,
+  createIterationResetNode,
+  createIterationState,
+  type IterationState
+} from '../../analysis-core/kernels/iteration-gate/index';
 
 /**
  * How a caller-supplied D8 direction grid numbers its eight directions. Compile-time.
@@ -220,7 +220,7 @@ export function createTerrainFlowPointerNodes<Parameters>(
   }
 ): GPUCommandNode<Parameters>[] {
   const cellCount = props.width * props.height;
-  const state = createRasterIterationState(
+  const state = createIterationState(
     graph,
     `${props.id}-pointer`,
     props.operation,
@@ -260,7 +260,7 @@ export function createTerrainFlowPointerNodes<Parameters>(
   }
   pointer[pointerOffset + index] = jumpTarget;`
     }),
-    createRasterIterationResetNode<Parameters>(graph, {
+    createIterationResetNode<Parameters>(graph, {
       id: `${props.id}-pointer-reset`,
       operation: props.operation,
       state
@@ -289,7 +289,7 @@ export function createTerrainFlowPointerNodes<Parameters>(
     ${markChangedWGSL}
   }`;
   const snapshots = new Map<string, GPUCommandNode<Parameters>>();
-  const roundNodes = createRasterGatedLoopNodes<Parameters>(graph, {
+  const roundNodes = createGatedLoopNodes<Parameters>(graph, {
     id: `${props.id}-pointer-round`,
     gateId: `${props.id}-pointer-gate`,
     operation: props.operation,
@@ -332,7 +332,7 @@ export function createTerrainFlowPointerNodes<Parameters>(
   }
   if (props.converged || props.iterationCount) {
     nodes.push(
-      createRasterIterationFinalizeNode<Parameters>(graph, {
+      createIterationFinalizeNode<Parameters>(graph, {
         id: `${props.id}-pointer-finalize`,
         operation: props.operation,
         state,
@@ -363,7 +363,7 @@ export function createTerrainIterationLimitNode<Parameters>(
   props: {
     id: string;
     operation: string;
-    state: RasterIterationState<Parameters>;
+    state: IterationState<Parameters>;
     iterationLimitReached: GraphDataView<'uint32'>;
   }
 ): GPUCommandNode<Parameters> {

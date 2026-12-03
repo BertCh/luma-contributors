@@ -19,6 +19,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {dggs} from '@luma.gl/shaders';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {getUint64LowerBoundShaderModule} from '../../analysis-core/kernels/binary-search-wgsl';
 import {
   createPublishNode,
   createWGSLKernelNode,
@@ -55,6 +56,7 @@ import type {
 } from '../../analysis-core/ring-assembly/index';
 
 const OPERATION = 'GPUCellSetOutline';
+const CELL_OUTLINE_SEARCH_MODULE = getUint64LowerBoundShaderModule('cells', 'OutlineCells');
 /** Candidate endpoint and output scalar indices use uint32 arithmetic. */
 const MAXIMUM_OUTLINE_COMPONENT_COUNT = 0xffffffff;
 
@@ -523,6 +525,7 @@ export class GPUCellSetOutline implements GPUCommandNodeProducer {
       variant: family,
       bindings: classifyBindings,
       invocationCount: rows,
+      modules: [CELL_OUTLINE_SEARCH_MODULE],
       declarations: `const ROWS: u32 = ${rows}u;
 const EDGE_SLOTS: u32 = ${edgeSlots}u;
 const CELL_TOPOLOGY_K: u32 = 0u;
@@ -754,25 +757,12 @@ fn outlineGetKey(row: u32) -> vec2u {
   return vec2u(cells[cellsOffset + 2u * row + 1u], cells[cellsOffset + 2u * row]);
 }
 
-fn outlineIsKeyLess(left: vec2u, right: vec2u) -> bool {
-  return left.x < right.x || (left.x == right.x && left.y < right.y);
-}
-
 /** Row of \`key\` in the sorted set, or OUTLINE_NO_ROW. */
 fn outlineFindRow(key: vec2u, validRows: u32) -> u32 {
   if (key.x == 0u && key.y == 0u) {
     return OUTLINE_NO_ROW;
   }
-  var low = 0u;
-  var high = validRows;
-  while (low < high) {
-    let middle = low + (high - low) / 2u;
-    if (outlineIsKeyLess(outlineGetKey(middle), key)) {
-      low = middle + 1u;
-    } else {
-      high = middle;
-    }
-  }
+  let low = lowerBoundOutlineCells(0u, validRows, key);
   if (low < validRows && all(outlineGetKey(low) == key)) {
     return low;
   }

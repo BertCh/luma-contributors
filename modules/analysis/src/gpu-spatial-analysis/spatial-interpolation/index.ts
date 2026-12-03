@@ -11,6 +11,7 @@ export type {
   GPULocalKrigingSolver,
   GPUPredictionCovariance
 } from './gpu-local-kriging';
+export type {LocalKrigingCoregionalizationFit} from './local-kriging-fit-parameters';
 export {
   getGPULocalKrigingParameterLength,
   getGPULocalKrigingParameterValues,
@@ -123,6 +124,21 @@ export type {
   GPUGlobalRBFParameters,
   GPUGlobalRBFProps
 } from './global-rbf/index';
+export {
+  GPUGlobalKriging,
+  getGPUGlobalKrigingParameterValues,
+  GPU_GLOBAL_KRIGING_MAXIMUM_ITERATIONS,
+  GPU_GLOBAL_KRIGING_MAXIMUM_PAIR_CAPACITY,
+  GPU_GLOBAL_KRIGING_MAXIMUM_QUERY_COUNT,
+  GPU_GLOBAL_KRIGING_MAXIMUM_SAMPLE_COUNT,
+  GPU_GLOBAL_KRIGING_PARAMETER_LENGTH,
+  GPU_GLOBAL_KRIGING_STATUS
+} from './global-kriging/index';
+export type {
+  GPUGlobalKrigingCovariance,
+  GPUGlobalKrigingOutput,
+  GPUGlobalKrigingProps
+} from './global-kriging/index';
 export {GPUNaturalNeighbor} from './gpu-natural-neighbor';
 export type {GPUNaturalNeighborProps} from './gpu-natural-neighbor';
 export {GPUConditionalGaussianSimulation} from './gpu-conditional-gaussian-simulation';
@@ -202,6 +218,8 @@ export type {
 } from './cpu-vecchia-space-time-log-likelihood-operation';
 export {GPUConditionalGaussianSimulationOperation} from './gpu-conditional-gaussian-simulation-operation';
 export type {ConditionalGaussianSimulationOperationProps} from './gpu-conditional-gaussian-simulation-operation';
+export {GPULocalKrigingOperation} from './gpu-local-kriging-operation';
+export type {LocalKrigingOperationProps} from './gpu-local-kriging-operation';
 export {GPUVecchiaFisherScoringOperation} from './gpu-vecchia-fisher-scoring-operation';
 export type {VecchiaFisherScoringOperationProps} from './gpu-vecchia-fisher-scoring-operation';
 export {GPUVecchiaLogLikelihoodOperation} from './gpu-vecchia-log-likelihood-operation';

@@ -15,9 +15,11 @@ import {
 import type {GPURasterBlockCodecLayout} from '../block-codec/index';
 import type {GPUAnalysisAwareCodecCandidate} from './gpu-analysis-aware-codec-selection';
 
+type Complete = GraphDataView<'uint32'>;
+
 export type AnalysisAwareCodecCandidatePlan = {id: string; encodedByteLength: number} & (
-  | {kind: 'bc4'; layout: GPURasterBlockCodecLayout}
-  | {kind: 'decoded'; band: GPURasterBufferBand<'float32'>; complete: GraphDataView<'uint32'>}
+  | {kind: 'bc4'; layout: GPURasterBlockCodecLayout; complete?: Complete}
+  | {kind: 'decoded'; band: GPURasterBufferBand<'float32'>; complete: Complete}
   | {kind: 'uncompressed'}
 );
 
@@ -28,6 +30,7 @@ export function planAnalysisAwareCodecCandidate({
   hasSourceValidity,
   layout,
   copyRaster,
+  requiresBlockComplete,
   inputs
 }: {
   id: string;
@@ -36,6 +39,7 @@ export function planAnalysisAwareCodecCandidate({
   hasSourceValidity: boolean;
   layout: GPURasterBlockCodecLayout;
   copyRaster: boolean;
+  requiresBlockComplete: boolean;
   inputs: Record<string, GraphDataView | undefined>;
 }): AnalysisAwareCodecCandidatePlan {
   const path = `candidates[${index}]`;
@@ -48,7 +52,21 @@ export function planAnalysisAwareCodecCandidate({
     `${path}.kind must be bc4, decoded or uncompressed`
   );
   if (kind === 'bc4') {
-    return {kind, id: candidateId, layout, encodedByteLength: 4 * layout.compressedWordCount};
+    const {status} = captureConstructionFields(candidate, ['status']);
+    validateRequirement(
+      id,
+      !requiresBlockComplete || status !== undefined,
+      `${path}.status.complete is required when task.compressedFocal is supplied`
+    );
+    const complete =
+      status === undefined ? undefined : snapshotCandidateComplete(id, path, status, inputs);
+    return {
+      kind,
+      id: candidateId,
+      layout,
+      encodedByteLength: 4 * layout.compressedWordCount,
+      complete
+    };
   }
   if (kind === 'uncompressed') {
     return {
@@ -61,11 +79,7 @@ export function planAnalysisAwareCodecCandidate({
   const captured = captureConstructionFields(candidate, ['band', 'encodedByteLength', 'status']);
   const {encodedByteLength} = captured;
   validateCapacity(id, `${path}.encodedByteLength`, encodedByteLength, 1);
-  validateRequirement(id, Boolean(captured.status), `${path}.status must supply complete`);
-  const {complete} = captureConstructionFields(captured.status, ['complete']);
-  const completePath = `${path}.status.complete`;
-  validateSinglePackedView(complete, ['uint32'], `${id} ${completePath}`, id);
-  validateViewLength(id, completePath, complete, 1);
+  const complete = snapshotCandidateComplete(id, path, captured.status, inputs);
   const band = snapshotAnalysisAwareCodecBand(
     id,
     `${path}.band`,
@@ -75,8 +89,26 @@ export function planAnalysisAwareCodecCandidate({
   );
   inputs[`${path}.band.storage.values`] = band.storage.values;
   inputs[`${path}.band.validity`] = band.validity;
-  inputs[completePath] = complete;
   return {kind, id: candidateId, encodedByteLength, band, complete};
+}
+
+function snapshotCandidateComplete(
+  id: string,
+  path: string,
+  status: {complete: Complete},
+  inputs: Record<string, GraphDataView | undefined>
+): Complete {
+  validateRequirement(
+    id,
+    status !== null && typeof status === 'object' && !Array.isArray(status),
+    `${path}.status must supply complete`
+  );
+  const {complete} = captureConstructionFields(status, ['complete']);
+  const completePath = `${path}.status.complete`;
+  validateSinglePackedView(complete, ['uint32'], `${id} ${completePath}`, id);
+  validateViewLength(id, completePath, complete, 1);
+  inputs[completePath] = complete;
+  return complete;
 }
 
 export function snapshotAnalysisAwareCodecBand(

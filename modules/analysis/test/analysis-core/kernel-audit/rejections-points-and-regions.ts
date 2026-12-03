@@ -7,6 +7,20 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the points-and-regions cases. */
 export const POINTS_AND_REGIONS_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPUProgressiveDensity',
+    name: 'grid cells above the maximum',
+    kind: 'binding',
+    limit: 16777216,
+    rejects: /^Error: progressive-density gridSize\[0\] \* gridSize\[1\] must be at most 16777216$/
+  },
+  {
+    exportName: 'GPUProgressiveDensity',
+    name: 'parameter view shorter than three words',
+    kind: 'binding',
+    limit: 3,
+    rejects: /^Error: progressive-density parameters must have 3 rows$/
+  },
+  {
     exportName: 'GPUAccessibilityInverse',
     name: 'facilities above the maximum',
     kind: 'dispatch',

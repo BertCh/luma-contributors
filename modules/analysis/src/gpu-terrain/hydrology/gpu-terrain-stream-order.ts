@@ -15,12 +15,12 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {
-  createRasterIterationFinalizeNode,
-  createRasterGatedLoopNodes,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  validateRasterIterations
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  createIterationFinalizeNode,
+  createGatedLoopNodes,
+  createIterationResetNode,
+  createIterationState,
+  validateIterationBudget
+} from '../../analysis-core/kernels/iteration-gate/index';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLDispatchGate,
@@ -169,14 +169,16 @@ export class GPUTerrainStreamOrder implements GPUCommandNodeProducer {
   readonly id: string;
   /** Validated properties. */
   readonly props: GPUTerrainStreamOrderProps;
+  private readonly maximumIterations: number;
 
   constructor(props: GPUTerrainStreamOrderProps) {
     this.id = props.id ?? 'terrain-stream-order';
     this.props = props;
+    this.maximumIterations = props.maximumIterations ?? 64;
     const {id} = this;
     const {output} = props;
     const cellCount = validateRasterGrid(id, props.grid);
-    validateRasterIterations(id, 'maximumIterations', props.maximumIterations ?? 64);
+    validateIterationBudget(id, 'maximumIterations', this.maximumIterations);
     validateTerrainFlowDirectionEncoding(id, props.directionEncoding);
     validateTerrainTracingCellView(id, 'flowDirections', props.flowDirections, 'uint32', cellCount);
     validateTerrainTracingCellView(id, 'streams', props.streams, 'uint32', cellCount);
@@ -212,7 +214,7 @@ export class GPUTerrainStreamOrder implements GPUCommandNodeProducer {
         graph.device.limits.maxStorageBufferBindingSize
           ? 8 * this.props.grid.width * this.props.grid.height
           : 4 * this.props.grid.width * this.props.grid.height,
-      'gate table': getTerrainGateScratchByteLength(Math.max(this.props.maximumIterations ?? 64, 4))
+      'gate table': getTerrainGateScratchByteLength(Math.max(this.maximumIterations, 4))
     });
     const {width, height} = this.props.grid;
     return 8 * width * height <= graph.device.limits.maxStorageBufferBindingSize
@@ -542,7 +544,7 @@ ${TERRAIN_FLOW_TOUR_RESOLVED_WGSL}`;
     );
     if (output.status?.converged || output.status?.iterationCount) {
       nodes.push(
-        createRasterIterationFinalizeNode<Parameters>(graph, {
+        createIterationFinalizeNode<Parameters>(graph, {
           id: `${id}-order-finalize`,
           operation: OPERATION,
           state: tour.state,
@@ -570,8 +572,7 @@ ${TERRAIN_FLOW_TOUR_RESOLVED_WGSL}`;
       output.status?.iterationCount
     ]);
     const cellCount = width * height;
-    const maximumIterations = props.maximumIterations ?? 64;
-    const state = createRasterIterationState(graph, `${id}-order`, OPERATION, cellCount, id);
+    const state = createIterationState(graph, `${id}-order`, OPERATION, cellCount, id);
     const tracing = getTerrainFlowTracingWGSL(width, height, props.directionEncoding);
     const nodes: GPUCommandNode<Parameters>[] = [
       createWGSLKernelNode<Parameters>(graph, {
@@ -590,7 +591,7 @@ ${TERRAIN_FLOW_TOUR_RESOLVED_WGSL}`;
     flowDirections[flowDirectionsOffset + index] != NO_CELL;
   order[orderOffset + index] = select(0u, NO_CELL, isStream);`
       }),
-      createRasterIterationResetNode<Parameters>(graph, {
+      createIterationResetNode<Parameters>(graph, {
         id: `${id}-order-reset`,
         operation: OPERATION,
         state
@@ -662,12 +663,12 @@ fn tryFinalize(cell: u32) -> bool {
     ${markChangedWGSL}
   }`;
     nodes.push(
-      ...createRasterGatedLoopNodes<Parameters>(graph, {
+      ...createGatedLoopNodes<Parameters>(graph, {
         id: `${id}-order-round`,
         gateId: `${id}-order-gate`,
         operation: OPERATION,
         state,
-        maximumIterations,
+        maximumIterations: this.maximumIterations,
         createRound: ({nodeId, slotBinding, markChangedWGSL, condition, extraResources}) =>
           createWGSLKernelNode<Parameters>(graph, {
             id: nodeId,
@@ -684,7 +685,7 @@ fn tryFinalize(cell: u32) -> bool {
     );
     if (output.status?.converged || output.status?.iterationCount) {
       nodes.push(
-        createRasterIterationFinalizeNode<Parameters>(graph, {
+        createIterationFinalizeNode<Parameters>(graph, {
           id: `${id}-order-finalize`,
           operation: OPERATION,
           state,

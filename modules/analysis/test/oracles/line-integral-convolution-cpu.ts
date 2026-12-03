@@ -19,6 +19,17 @@ export type LineIntegralConvolutionCPUResult = {
   noise: Float32Array;
 };
 
+/** Represent a finite binary32 value as an exact integer in units of 2^-149. */
+export function getLICBinary32Units(value: number): bigint {
+  const [bits] = new Uint32Array(Float32Array.of(value).buffer);
+  const exponent = (bits >>> 23) & 0xff;
+  const fraction = bits & 0x007fffff;
+  const magnitude =
+    BigInt(exponent ? fraction + 0x00800000 : fraction) <<
+    BigInt(Math.max(0, exponent - 1));
+  return bits >>> 31 ? -magnitude : magnitude;
+}
+
 /** White noise of output pixel `(column, row)`: Philox `((column, row, 0, 0), (seed, 1)).x`. */
 export function getLineIntegralConvolutionNoise(column: number, row: number, seed: number): number {
   return getPhiloxUnitFloat(
@@ -41,7 +52,8 @@ export function getLineIntegralConvolutionWeight(
 /**
  * CPU oracle of `GPULineIntegralConvolution`.
  *
- * Mirrors the WGSL control flow exactly; values differ from the GPU by transcendental and
+ * Mirrors the WGSL control flow with BigInt differences of products on cancellation-sensitive
+ * steps. Values differ from the GPU by transcendental and
  * normalisation rounding, which can occasionally move a streamline sample into a neighbouring
  * pixel near a pixel edge. RK2 state stays in output-cell coordinates; velocity samples map
  * those cells into the field grid, and noise lookup floors the output-cell landing.
@@ -92,57 +104,101 @@ export function convolveLineIntegralOnCPU(
     getDirectionComponent(fround(flow.fraction / axis.fraction), flow.exponent - axis.exponent);
   const scaleDirectionComponent = (component: DirectionComponent, exponent: number) =>
     fround(component.fraction * 2 ** (component.exponent - exponent));
+  const hasDirectionCancellation = (first: number, second: number) =>
+    first !== 0 &&
+    second !== 0 &&
+    (first < 0) === (second < 0) &&
+    Math.abs(first - second) <= Math.abs(first) * 2 ** -20;
   const getAdjugateComponent = (
-    firstFlow: DirectionComponent,
-    firstAxis: DirectionComponent,
-    secondFlow: DirectionComponent,
-    secondAxis: DirectionComponent
+    firstFlow: number,
+    firstAxis: number,
+    secondFlow: number,
+    secondAxis: number
   ) => {
+    const firstFlowParts = getDirectionComponent(firstFlow);
+    const firstAxisParts = getDirectionComponent(firstAxis);
+    const secondFlowParts = getDirectionComponent(secondFlow);
+    const secondAxisParts = getDirectionComponent(secondAxis);
     const first = getDirectionComponent(
-      fround(firstFlow.fraction * firstAxis.fraction),
-      firstFlow.exponent + firstAxis.exponent
+      fround(firstFlowParts.fraction * firstAxisParts.fraction),
+      firstFlowParts.exponent + firstAxisParts.exponent
     );
     const second = getDirectionComponent(
-      fround(secondFlow.fraction * secondAxis.fraction),
-      secondFlow.exponent + secondAxis.exponent
+      fround(secondFlowParts.fraction * secondAxisParts.fraction),
+      secondFlowParts.exponent + secondAxisParts.exponent
     );
     const exponent = Math.max(first.exponent, second.exponent);
-    return getDirectionComponent(
-      fround(scaleDirectionComponent(first, exponent) - scaleDirectionComponent(second, exponent)),
-      exponent
-    );
-  };
-  // Convert the world direction to output cells, then normalize to stepLength pixels.
-  const getStepVector = (direction: [number, number]): [number, number] => {
-    if (scaledInverse) {
-      const flowX = getDirectionComponent(direction[0]);
-      const flowY = getDirectionComponent(direction[1]);
-      const columnAxis = getDirectionComponent(columnX);
-      const rowAxis = getDirectionComponent(rowY);
-      const column = axisAligned
-        ? divideDirectionComponent(flowX, columnAxis)
-        : getAdjugateComponent(flowX, rowAxis, flowY, getDirectionComponent(rowX));
-      const row = axisAligned
-        ? divideDirectionComponent(flowY, rowAxis)
-        : getAdjugateComponent(flowY, columnAxis, flowX, getDirectionComponent(columnY));
-      if (column.fraction === 0 && row.fraction === 0) return [0, 0];
-      const exponent = Math.max(column.exponent, row.exponent);
-      const determinantSign = axisAligned ? 1 : determinant;
-      const pixelX = determinantSign * scaleDirectionComponent(column, exponent);
-      const pixelY = determinantSign * scaleDirectionComponent(row, exponent);
-      const stepScale = fround(stepLength / getSpeed([pixelX, pixelY]));
-      return [fround(stepScale * pixelX), fround(stepScale * pixelY)];
+    const alignedFirst = scaleDirectionComponent(first, exponent);
+    const alignedSecond = scaleDirectionComponent(second, exponent);
+    if (hasDirectionCancellation(alignedFirst, alignedSecond)) {
+      // Use a single fixed radix point for both products, independent of shader word alignment.
+      const exact =
+        getLICBinary32Units(firstFlow) * getLICBinary32Units(firstAxis) -
+        getLICBinary32Units(secondFlow) * getLICBinary32Units(secondAxis);
+      const component = getDirectionComponent(Number(exact) * 2 ** -298);
+      return getDirectionComponent(fround(component.fraction), component.exponent);
     }
-    const pixelX = axisAligned
-      ? fround(direction[0] / columnX)
-      : fround(fround(fround(direction[0] * rowY) - fround(direction[1] * rowX)) / determinant);
-    const pixelY = axisAligned
-      ? fround(direction[1] / rowY)
-      : fround(
-          fround(fround(direction[1] * columnX) - fround(direction[0] * columnY)) / determinant
-        );
+    return getDirectionComponent(fround(alignedFirst - alignedSecond), exponent);
+  };
+  const normalizeStep = (pixelX: number, pixelY: number): [number, number] => {
     const scale = fround(stepLength / getSpeed([pixelX, pixelY]));
     return [fround(scale * pixelX), fround(scale * pixelY)];
+  };
+  const normalizeScaledStep = (
+    column: DirectionComponent,
+    row: DirectionComponent,
+    orientation: number
+  ): [number, number] => {
+    if (column.fraction === 0 && row.fraction === 0) return [0, 0];
+    const exponent = Math.max(column.exponent, row.exponent);
+    return normalizeStep(
+      orientation * scaleDirectionComponent(column, exponent),
+      orientation * scaleDirectionComponent(row, exponent)
+    );
+  };
+  // Convert the signed world velocity to output cells and normalize to stepLength pixels.
+  const getStepVector = ([flowX, flowY, speed]: [number, number, number]): [number, number] => {
+    if (scaledInverse) {
+      if (axisAligned) {
+        return normalizeScaledStep(
+          divideDirectionComponent(getDirectionComponent(flowX), getDirectionComponent(columnX)),
+          divideDirectionComponent(getDirectionComponent(flowY), getDirectionComponent(rowY)),
+          1
+        );
+      }
+      return normalizeScaledStep(
+        getAdjugateComponent(flowX, rowY, flowY, rowX),
+        getAdjugateComponent(flowY, columnX, flowX, columnY),
+        determinant
+      );
+    }
+    const directionX = fround(flowX / speed);
+    const directionY = fround(flowY / speed);
+    if (axisAligned) {
+      return normalizeStep(fround(directionX / columnX), fround(directionY / rowY));
+    }
+    const firstColumn = fround(directionX * rowY);
+    const secondColumn = fround(directionY * rowX);
+    const firstRow = fround(directionY * columnX);
+    const secondRow = fround(directionX * columnY);
+    const columnNumerator = fround(firstColumn - secondColumn);
+    const rowNumerator = fround(firstRow - secondRow);
+    const columnSuspect = hasDirectionCancellation(firstColumn, secondColumn);
+    const rowSuspect = hasDirectionCancellation(firstRow, secondRow);
+    if (columnSuspect || rowSuspect) {
+      const column = getAdjugateComponent(flowX, rowY, flowY, rowX);
+      const row = getAdjugateComponent(flowY, columnX, flowX, columnY);
+      if (
+        (columnSuspect && (columnNumerator !== 0 || column.fraction !== 0)) ||
+        (rowSuspect && (rowNumerator !== 0 || row.fraction !== 0))
+      ) {
+        return normalizeScaledStep(column, row, Math.sign(determinant));
+      }
+    }
+    return normalizeStep(
+      fround(columnNumerator / determinant),
+      fround(rowNumerator / determinant)
+    );
   };
   const minimumSpeed = fround(parameters[9]);
   const phase = fround(parameters[10]);
@@ -169,7 +225,7 @@ export function convolveLineIntegralOnCPU(
       fieldExtent
     );
   };
-  const getDirection = (x: number, y: number, sign: number): [number, number] | undefined => {
+  const getDirection = (x: number, y: number, sign: number): [number, number, number] | undefined => {
     const sample = samplePixel(x, y);
     if (!sample) {
       return undefined;
@@ -180,9 +236,7 @@ export function convolveLineIntegralOnCPU(
     if (!(speed > 0) || speed < minimumSpeed) {
       return undefined;
     }
-    return scaledInverse
-      ? [sign * sample[0], sign * sample[1]]
-      : [fround((sign * sample[0]) / speed), fround((sign * sample[1]) / speed)];
+    return [sign * sample[0], sign * sample[1], speed];
   };
   for (let row = 0; row < height; row++) {
     for (let column = 0; column < width; column++) {

@@ -1305,9 +1305,23 @@ graph.add(new GPUChunkedSpatialWeightsAlgebra({operation: 'union', left, right, 
 
 {/* lens:GPUChunkedSpatialWeightsAlgebra */}
 
-Lens coverage is pending for a supported row-local algebra scenario. The named whole-CSR
-`spatial-weights-algebra` scenario demonstrates `higherOrder` with order 2, which this class cannot
-run, so that scenario does not establish coverage for this chunked variant.
+The `subgraph` example applies one packed `uint32` mask in global row order to five rows stored as
+two CSR chunks of two and three rows, with five input slots in each chunk. An edge survives when
+both endpoint mask entries are nonzero. Surviving links keep their input weights and global
+neighbor IDs. Each output chunk preserves its input row range, starts its offsets at zero, and has
+its own slot capacity. Each chunk's buffer views must fit their storage bindings. The example captures
+the required slot count and overflow for each CSR, along with aggregate chunked capacity diagnostics.
+
+Row 1 is masked and row 2 has no input neighbors. Both remain empty rows. The stored zero weight on
+the link from row 0 to row 4 occupies a slot. The single-CSR comparison has expected offsets
+`[0, 2, 2, 2, 4, 5]`. The corresponding chunk offsets are `[0, 2, 2]` and `[0, 0, 2, 3]`.
+
+::lens{scenario=gpu-spatial-analysis.chunked-spatial-weights-algebra rung=result caption="Inspect the surviving weights for rows 2–4."}
+::lens{scenario=gpu-spatial-analysis.chunked-spatial-weights-algebra rung=datum bind=page datum=1 caption="Inspect the global mask for row 1, which drops its outgoing and incoming links."}
+::lens{scenario=gpu-spatial-analysis.chunked-spatial-weights-algebra rung=formula caption="Keep a stored weight when both global row IDs pass the mask."}
+::lens{scenario=gpu-spatial-analysis.chunked-spatial-weights-algebra rung=kernel caption="Inspect how the emit kernels use local offsets and global neighbor IDs."}
+::lens{scenario=gpu-spatial-analysis.chunked-spatial-weights-algebra rung=graph caption="Follow two per-chunk count, scan and emit routes beside the whole-CSR route."}
+::lens{scenario=gpu-spatial-analysis.chunked-spatial-weights-algebra rung=table caption="Inspect the CSR offsets, neighbors, weights and capacity counters."}
 
 ### `GPUMapColoring`
 

@@ -21,6 +21,11 @@ shared typecheck ownership and oracle execution requirements.
 - A contributor is a class that declares `implements GPUCommandNodeProducer`. One class per file; the file is named after the class (`GPUTerrainBreach` in `gpu-terrain-breach.ts`). Props are a `GPU<Name>Props` type; outputs are a `GPU<Name>Output` type.
 - A recipe is an `add<Name>Recipe` function that composes contributors through `RecipeBuilder`, takes caller-owned outputs and returns a `GPURecipeResult` with per-stage status. A function made of raw kernels is a contributor and is written as a class.
 - Package roots hold only `index.ts`. Helpers shared inside a family live in that family's directory; helpers shared across families live in `analysis-core`.
+- Use distinct contributor IDs within a graph and derive new scratch resource IDs under
+  `<contributor-id>-internal-`. When luma.gl rejects a scratch ID already in use, report the
+  contributor and the conflicting resource. For a matching archived lens declaration with kernel
+  recording enabled, the allocator may try its recorded ID first and fall back to the regular ID
+  on collision. An occupied regular ID fails graph construction.
 
 See [script gates](./script-gates.md#architecture-and-contributor-departures) for entry resolution,
 root-file coverage and infrastructure exceptions.
@@ -59,6 +64,10 @@ allowances and citations of enforced bounds.
 - Row counts, capacities, slice counts, and which optional views exist are compile-time. The class documentation lists each prop under "per-frame" or "compile-time".
 - Snapshot compile-time scalars, options and nested port maps before validating them at construction. Keep the identities of GPU views and buffers so their contents remain per-frame inputs; later mutation of the caller's props must not change validated shapes or bindings. The chunk-contributor authoring fixture in `modules/analysis/test/analysis-core/graph-chunk-dispatch.test-utils.ts` demonstrates this for options.
 - Pass a literal tuple of keys (or a key constant declared `as const`) to the internal `captureConstructionFields` helper. The inferred return type exposes only the selected keys. When the key list is genuinely computed at run time, use `captureConstructionFieldSubset`, whose result types every selected field as optional. Never cast a selection back to the whole props type. Keep that type through validation and deferred graph factories. Select and copy nested option and output maps explicitly. Retain graph views and buffers by identity.
+
+Mesh heat geodesics and `GPUMeshHelmholtzHodge` (including its named graph operation) capture
+`toleranceSquared` at construction. Published luma.gl 10.0.0 `GPUJacobiPCG` takes a host scalar
+tolerance. Revisit both exceptions when published PCG accepts a GPU scalar tolerance.
 
 ## 6. Declared context
 

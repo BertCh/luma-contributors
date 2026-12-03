@@ -927,6 +927,89 @@ orientation omits the affected candidate. Both conditions clear `complete` and o
 `unresolvedCount` counts affected target features once. Disjoint or abutting intervals can
 exceed 32 in total because the limit applies to the local overlap window.
 
+#### Topology-consistent correspondence
+
+Supply both `topology` and `output.paths` to refine the corridor assignment. Import
+`GPULinearNetworkConflationTopology`, `GPULinearNetworkConflationPathOutput`,
+`NETWORK_CONFLATION_PATH_STATE` and `NETWORK_CONFLATION_TOPOLOGY_LIMITS` from
+`@luma-contributors/analysis/gpu-spatial-analysis`.
+
+`topology.sourceEdges` and `topology.targetEdges` each hold one packed `uint32x3` row
+per feature. The first two words are endpoint junction IDs in digitizing order. IDs are local
+to each network and `0xffffffff` is reserved. The third word is a travel permission mask.
+Use 1 for forward, 2 for reverse, 3 for both and 0 for a closed road. Junction IDs establish
+connectivity even when endpoint coordinates differ. Set `ignoreDirection: true` in the
+corridor packer to admit segments digitized in the opposite direction. The travel masks
+still apply.
+
+A target with a unique positive-length corridor owner considers that source edge alone.
+For an ambiguous target, the matcher enumerates short paths from the corridor evidence.
+Forward and reverse traversal each have their own union of accepted intervals. Accepted
+intervals must progress along the oriented source feature, including within each source
+segment. Successive source edges must share a junction and cover ordered target station
+ranges. Those ranges can touch or have gaps. A target loop requires a path that closes at
+its starting junction. Every source edge can appear only once within a path, even when
+traversed in opposite directions.
+
+Selected paths support every allowed target travel direction. Shared target junctions
+must map to the same source junction, and distinct target junctions must map to distinct
+source junctions. Source paths can meet only at those shared endpoints and cannot share
+edges. The search excludes closed targets and can leave other targets unmatched. It
+maximizes the number of matched targets first and the combined planar coverage second,
+using two float32 words to accumulate coverage. Equal scores keep the first assignment in
+target row and depth-first directed source row order.
+
+Topology mode is reference tier. The corridor limits above still apply, along with the
+following bounds from `NETWORK_CONFLATION_TOPOLOGY_LIMITS`.
+
+| Topology setting or work item | Bound |
+|---|---|
+| Source and target edge counts | 32 source and 16 target edges |
+| `topology.maximumPathEdgeCount` | 1 through 4 edges per path |
+| Path options | 32 retained per target |
+| Evidence | 256 accepted segment pairs per feature pair |
+| Path enumeration | 4,096 iterations per target |
+| `topology.maximumIterations` | 0 through 4,096 global option trials and backtracks, default 1,024 |
+
+`output.paths.edgeCount` and `output.paths.pathState` each have one packed `uint32` row
+per target. `sourceEdgeRows` and `sourceEdgeDirections` are packed `uint32` columns
+with `targetCount * topology.maximumPathEdgeCount` rows each. The sequence for target
+row `r` starts at `r * topology.maximumPathEdgeCount` and contains `edgeCount[r]`
+entries in target digitizing order. `sourceEdgeRows` contains source feature rows.
+Direction 0 follows the source edge's digitizing direction and 1 reverses it. Each
+submission writes `0xffffffff` to unused slots in both columns.
+
+`NETWORK_CONFLATION_PATH_STATE` names the three row states. A resolved row certifies its
+path. A complete search may leave a target unmatched. When evidence or search is
+incomplete, affected rows report unresolved and may carry a provisional path found
+within the limits. Supply all seven scalar status views as packed `uint32`, each with
+one row.
+
+| `output.paths.status` field | Meaning |
+|---|---|
+| `complete`, `converged` | Both are 1 when complete evidence yields a finished assignment search. |
+| `unresolvedCount` | Number of unresolved target rows. |
+| `invalidCount` | Number of malformed topology rows across both networks. |
+| `candidateOverflow` | The path edge stride or the path option table exhausted its capacity. |
+| `iterationLimitReached` | Evidence collection, path enumeration or the global search exhausted its work bound. |
+| `iterationCount` | Global option trials and backtracks performed. |
+
+The global search can use retained options after local path storage or work runs out.
+Check the enclosing `output.status` for main geometry and candidate diagnostics.
+Incomplete topology clears the enclosing `output.status.complete`.
+
+Read resolved single-edge matches and transferred attributes through the existing
+per-feature columns. Their geometric diagnostics describe the chosen source row's
+corridor coverage. A fully observed unique corridor owner keeps its legacy scalar
+values even if its topology result is unresolved or unmatched, including when a
+later target loses geometric candidates. Use `output.paths` to interpret that
+target's topology result. A resolved multi-edge path uses the existing missing values
+in the per-feature columns.
+
+The caller owns all views. Geometry, topology words, attributes and corridor
+parameters can change between submissions. View layouts, counts, path stride,
+search budget and selected ports are fixed at construction.
+
 {/* lens:GPULinearNetworkConflation */}
 
 {/* parameters: GPULinearNetworkConflation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
@@ -2143,42 +2226,59 @@ Finds pairs of tracks within a distance of each other at the same instant, with 
 
 ::lens{scenario=gpu-spatial-analysis.trajectory-closest-approach rung=result caption="GPU pair table: 10 track pairs passing within 200 m, closest approach and time inside"}
 
-Encounters between trajectories on their raw samples, the MobilityDB `tdwithin` and
-`nearestApproachDistance` question: tracks move linearly between samples, and two tracks are an encounter
-while their positions at the same instant are at most `distance` apart. Each sample row becomes a segment to
-the next sample of its track with a space-time box (`x` and `y` padded by half the distance), boxes are
-binned into a hashed grid of `cellSize` by `cellSize` by `timeCellSize` cells and sorted, and every pair of
-segments of different tracks that shares a cell is tested once (in the cell holding the minimum corner of
-the two boxes' intersection). The test solves the closest point of approach over the common time interval:
-the separation is `D + V tau`, its minimum is at `tau = -(D . V) / |V|^2`, and the time within the distance
-lies between the roots of `|D + V tau|^2 = distance^2`. Times are measured from a segment's own
-start row; the pair test and the published times use float32 arithmetic. Large coordinate or time
-spans can lose short overlaps or small separations, and rounding the published entry and exit times
-can erase a short duration (a one-tick encounter late in a long track can report duration zero).
-A tangent contact has zero duration. See the roadmap for the known extreme-magnitude cases.
-With the optional per-frame `maximumGap` view (at least one
-`float32` row, the timestamps' unit) a segment longer than the limit is skipped. It adds no hits
-and no cell entries, so a long gap can no longer raise `entryOverflow`.
+Tracks move linearly between samples. Two tracks are in an encounter while their positions at the
+same instant are at most `distance` apart. Each segment has a space-time box padded by half the
+distance in `x` and `y`. The padded float32 boxes are binned into a hashed grid of `cellSize` by
+`cellSize` by `timeCellSize` cells. A candidate pair of segments from different tracks is tested
+once, in the cell holding the minimum corner of the boxes' intersection.
 
-- Inputs: the trajectory layout (`positions`, `timestamps` as `float32` values or `uint32x2` Int64 words in the declared timestamp unit,
-  `trackOffsets`), optional `mask`, a per-frame one-row `distance`, and the compile-time `cellSize`,
-  `timeCellSize`, `entryCapacity` (cell entries) and `hitCapacity` (segment-pair hits). Planar only; project
-  longitude/latitude first with `createGPULocalFrame`. `timeCellSize` uses the declared timestamp unit,
-  so rescale it with timestamps when changing units.
-- Outputs, in `output`: `pairs`, a `GPUCompactOutput` (`ids` is the lower track) in `(track, partner)`
-  order with optional `partners`, `minimumDistances`, `closestTimes`, `firstTimes` and `durations`, all
-  times in the declared timestamp unit relative to the first sample of the lower track, with durations in that same unit; and `status.entryOverflow` and
-  `status.hitOverflow` for the two scratch capacities (a segment covering more than 4096 cells also sets
-  `entryOverflow`). `output.pairs.status` with `count` and `overflow`, and `output.status` with both
-  `entryOverflow` and `hitOverflow`, are required; omitting any of them is rejected at construction.
-  Every supplied status scalar on either status object (including the optional
-  `pairs.status.candidateOverflow`, `pairs.status.requiredCount` and `status.candidateOverflow`)
-  must be exactly one uint32 row, and pair status destinations must not overlap the outer
-  `status.candidateOverflow` word when the publish pass reads it.
-- Word timestamps: time differences are taken from a segment's own start row before the f32
-  conversion, so a large absolute epoch does not by itself lose precision; the differences and the
-  published times are float32. Verified against `test/oracles/trajectory-closest-approach.py`, a float64 brute force over
-  every segment pair, self-checked by dense sampling and against shapely path distances.
+The segment test intersects the time ranges in the source encoding before rebasing local offsets
+to float32. Ordinary crossings use the float32 quadratic for the relative motion. If the rebased
+start or span disagrees with the difference taken directly from the source timestamps, or if
+interpolation or the quadratic loses resolution, the recovery path evaluates relative separation
+at the actual overlap endpoints. It finds the chord from the perpendicular distance to the line
+of relative motion, clips the chord to the overlap, and converts its length to time using local
+speed. Ambiguous stationary cases compare squared distances using the same widened arithmetic.
+A single-instant tangent contact is a hit with zero duration.
+
+Recovered durations reach the pair reduction independently of rounded event times. First and
+closest times are float32 offsets from the first sample of the lower-index track. Distinct events
+far from that origin can share one float32 time. A recovered local root is rounded before it is
+added to the track-relative base, so an event near a publication midpoint can round to the
+adjacent word. Duration sums use float32. Hits with the same entry-time word can sum in reservation
+order, which can change the last word and drop small contributions next to much larger ones.
+Recovery uses bounded dyadic arithmetic with 32 base-65,536 digits. Intermediates spanning more
+than 512 bits retain their leading bits, so endpoint membership can lose a small residual even for
+finite coordinates and times. A recovered subnormal time or distance can flush to zero when
+converted to float32.
+
+An optional positive `maximumGap` skips segments whose duration exceeds the limit, before they
+reserve grid entries or produce hits. The source duration is rounded to float32 for this
+comparison. An exact duration above the limit can round to equality and be admitted. Omitting
+`maximumGap` or supplying zero disables the limit.
+
+- Inputs include the trajectory layout (`positions`, `timestamps` as `float32` values or
+  `uint32x2` signed Int64 words in the declared timestamp unit, and `trackOffsets`), an optional
+  per-track `mask`, the per-frame one-row `distance`, and the optional per-frame `maximumGap`
+  (at least one float32 row). The compile-time settings are `cellSize`, `timeCellSize`,
+  `entryCapacity` (cell entries) and `hitCapacity` (segment-pair hits). Use planar positions and
+  project longitude/latitude first with `createGPULocalFrame`. `timeCellSize` uses the declared
+  timestamp unit, so rescale it with timestamps when changing units.
+- The `output.pairs` compact table holds `(track, partner)` pairs in that order, with the lower
+  track in `ids`. The optional columns are `partners`, `minimumDistances`, `closestTimes`,
+  `firstTimes` and `durations`. Times and durations use the declared timestamp unit. Pair capacity
+  overflow omits pairs, and each retained pair is reduced over its own retained hits.
+- `output.pairs.status` with `count` and `overflow`, and `output.status` with `entryOverflow`
+  and `hitOverflow`, are required. Candidate overflow can leave pairs missing or incomplete.
+  A segment covering more than 4,096 grid cells also sets `entryOverflow`. Every supplied status
+  scalar must be exactly one uint32 row, including the optional `pairs.status.candidateOverflow`,
+  `pairs.status.requiredCount` and `status.candidateOverflow`. Pair status destinations must
+  avoid overlapping the outer `status.candidateOverflow` word when the publish pass reads it.
+- Entry and hit capacities reserve the uint32 saturation sentinel. The hit table uses 28 bytes
+  per hit and the sorted value table uses 20 bytes per hit. Each table is subject to device
+  storage binding limits.
+
+The brute-force reference is `modules/analysis/test/oracles/trajectory-closest-approach.py`.
 
 ```ts
 import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
@@ -2223,6 +2323,23 @@ export function addOperatorsLinesExample11(graph: GPUCommandGraph, inputs: {
 ::lens{scenario=gpu-spatial-analysis.trajectory-closest-approach rung=kernel caption="The compute shaders that test segment pairs and reduce each track pair"}
 
 ::lens{scenario=gpu-spatial-analysis.trajectory-closest-approach rung=graph caption="Command graph nodes and buffers that produce the pairs"}
+
+In a synthetic crossing with seven fixes in a local planar metre frame, track row 1 passes
+track row 2 twice. The pair comes within 2 m at 2 s after track 1 begins, first reaches zero
+separation at 4 s, and spends 8 s in range across both visits. The input uses signed Int64 Unix
+seconds, with a carry from the low word to the high word. The relative times and duration are
+float32 seconds. The fixture allows one output pair, 128 grid entries and 16 segment-pair hits.
+The lens refuses to publish a result if any output or candidate capacity reports loss.
+
+::lens{scenario=gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing rung=result caption="One track pair and eight seconds within range over two crossings"}
+
+::lens{scenario=gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing rung=datum datum=0 caption="Track rows, minimum separation, first and closest times, and total time in range"}
+
+::lens{scenario=gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing rung=formula caption="Closest approach and duration over common segment intervals"}
+
+::lens{scenario=gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing rung=kernel caption="The segment-pair test and pair reduction"}
+
+::lens{scenario=gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing rung=graph caption="Grid, segment pairs, and the compact pair output"}
 
 ### `GPUTrackSimilarity`
 

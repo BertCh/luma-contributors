@@ -29,6 +29,10 @@ import {
 import {type PrepareArrowTableForGPUAnalyticsOptions} from '@luma-contributors/analysis/analysis-core';
 import {getGeographicViewportBounds} from '@luma-contributors/analysis/geospatial-analysis';
 import {GeometryRuntime} from './geometry-runtime';
+import {
+  getGroupedPolygonIdColumn,
+  readGroupedPolygonId
+} from './geometry-preparation/grouped-polygons/grouped-polygon-identity';
 import {GlobeGeometryVariants, prepareGlobeGeometryIncrementally} from './globe-geometry-variants';
 import {PlanarGeometryHibernation} from './planar-geometry-hibernation';
 import {TripRuntime} from './trip-runtime';
@@ -91,6 +95,7 @@ export class PublishedSourceRuntime {
   readonly positions?: GPUVector<'float32x2'>;
   readonly bounds?: [number, number, number, number];
   private readonly times: TimeRuntime[] = [];
+  private readonly groupedPolygonIdentity?: {name: string; values: arrow.Vector};
   readonly pointPositions?: TabularPointGPUVectors;
   /** Arc and line endpoints: flow target coordinates uploaded like the source positions. */
   readonly targetPointPositions?: TabularPointGPUVectors;
@@ -213,6 +218,15 @@ export class PublishedSourceRuntime {
             ?.metadata.get('luma.gl.time.format') ?? 'x')
         : 'x';
     if (geometryColumn && !names.includes(geometryColumn)) names.push(geometryColumn);
+    const groupedIdColumn = getGroupedPolygonIdColumn(
+      dataset.value.source.schema.fields.find(field => field.name === geometryColumn)
+    );
+    if (groupedIdColumn) {
+      const values = dataset.value.source.getChild(groupedIdColumn);
+      if (!values) throw new Error('grouped-polygons featureId must name a retained source column');
+      this.groupedPolygonIdentity = {name: groupedIdColumn, values};
+      if (!names.includes(groupedIdColumn)) names.push(groupedIdColumn);
+    }
     if (h3Column && !names.includes(h3Column)) names.push(h3Column);
     // The DGGS token column is source-only; saved cell layers still name it as their `token`.
     const cellColumn = getNativeCellIndex(dataset.source?.metadata)?.column;
@@ -233,7 +247,7 @@ export class PublishedSourceRuntime {
                 ? 'h3'
                 : name === geometryColumn
                   ? 'geojson'
-                  : name === cellColumn
+                  : name === cellColumn || name === groupedIdColumn
                     ? 'string'
                     : prepared.timeColumns[name]
                       ? 'timestamp'
@@ -906,6 +920,15 @@ export class PublishedSourceRuntime {
           bounds: this.bounds
         }
       : undefined;
+  }
+
+  /** Resolve the exact grouped polygon identity from a current picked source row. */
+  readPickedFeatureIdentity(sourceRow: number): {column: string; value: string} | null {
+    if (!this.groupedPolygonIdentity || this.destroyed || !this.consumer.explorer.isCurrent)
+      return null;
+    const {name, values} = this.groupedPolygonIdentity;
+    const value = readGroupedPolygonId(values, sourceRow);
+    return value === null ? null : {column: name, value};
   }
   /** Flow clustering uses the pinned flowmap library, which loads asynchronously. */
   async prepareFlow(): Promise<void> {

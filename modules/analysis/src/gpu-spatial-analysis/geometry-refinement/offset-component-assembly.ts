@@ -5,12 +5,14 @@ import {
   createTransientView,
   GPUScan,
   type GPUCommandGraph,
+  type GPUCommandGraphNodeCondition,
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {
   createWGSLKernelNode,
   createWGSLActiveCountDispatch,
+  createWGSLDispatchGate,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUOffsetCurveComponentsProps} from './gpu-offset-curve-components';
@@ -21,14 +23,15 @@ import {
 import {
   getOffsetAssemblyWorkgroupWGSL,
   MAXIMUM_OFFSET_WORKGROUP_FRAGMENT_CAPACITY,
-  MAXIMUM_OFFSET_WORKGROUP_ROUNDS_PER_DISPATCH,
-  OFFSET_ASSEMBLY_WORKGROUP_SIZE
+  MAXIMUM_OFFSET_WORKGROUP_ROUNDS_PER_DISPATCH
 } from './offset-workgroup-assembly';
 
 /** Incoming-edge census visits at most this many other fragments per invocation and dispatch. */
 export const MAXIMUM_OFFSET_INCOMING_FRAGMENTS_PER_DISPATCH = 256;
 /** Smaller tables can keep the original dispatch schedule. */
 const MINIMUM_OFFSET_WORKGROUP_FRAGMENT_CAPACITY = 8192;
+/** Parallel split dispatches use the same layout as the live-count gate. */
+const OFFSET_PARALLEL_WORKGROUP_SIZE = 256;
 
 /** Exact greedy cancellation/seed/successor order, with parallel searches and constant-work commits. */
 export function createOffsetComponentAssemblyNodes<Parameters>(
@@ -36,27 +39,43 @@ export function createOffsetComponentAssemblyNodes<Parameters>(
   props: {
     id: string;
     capacity: number;
+    maximumIterations?: number;
     fragments: GraphDataView<'float32x4'>;
     metadata: GraphDataView<'uint32'>;
     output: GPUOffsetCurveComponentsProps['output'];
   }
 ): readonly GPUCommandNode<Parameters>[] {
   const {id, capacity, fragments, metadata, output} = props;
+  const maximumIterations = Math.min(props.maximumIterations ?? capacity, capacity);
+  const batched =
+    capacity >= MINIMUM_OFFSET_WORKGROUP_FRAGMENT_CAPACITY &&
+    capacity <= MAXIMUM_OFFSET_WORKGROUP_FRAGMENT_CAPACITY;
+  const workgroup = getOffsetAssemblyWorkgroupWGSL(capacity);
   const transient = (name: string, length: number) =>
     createTransientView(graph, `${id}-${name}`, 'uint32', length);
   const flags = transient('flags', capacity);
   const ranks = transient('ranks', capacity);
   const rows = transient('rows', capacity);
   const live = transient('live', 1);
-  // Words 10 and 11 are the iteration-limit flag and the live-row count for batched traversal.
+  // Words 10–13 hold the iteration-limit flag, batched live count, done flag and commit count.
   const control = transient('control', 16);
   const incoming = transient('incoming', capacity);
   const active = createWGSLActiveCountDispatch(graph, {
     id: `${id}-active`,
     operation: 'GPUOffsetCurveComponents',
     count: live,
-    maximumItemCount: capacity
+    maximumItemCount: capacity,
+    workgroupSize: OFFSET_PARALLEL_WORKGROUP_SIZE
   });
+  const traversalGate = createWGSLDispatchGate(graph, {
+    id: `${id}-traversal-dispatch`,
+    operation: 'GPUOffsetCurveComponents',
+    shapes: batched
+      ? [[workgroup.workgroupSize, workgroup.workgroupSize]]
+      : [[1], [capacity, OFFSET_PARALLEL_WORKGROUP_SIZE]]
+  });
+  const serialTraversalCondition = traversalGate.getGate(0).condition;
+  const traversalFinished = '((control[controlOffset+10u]|control[controlOffset+12u])!=0u)';
   const binding = (
     name: string,
     view: WGSLKernelBinding['view'],
@@ -96,7 +115,10 @@ fn shouldCancel(candidate:u32,row:u32,opposite:u32)->bool {
     bindings: WGSLKernelBinding[],
     body: string,
     declarations = '',
-    parallel = false
+    parallel = false,
+    condition: GPUCommandGraphNodeCondition<Parameters> | undefined = parallel
+      ? active.condition
+      : undefined
   ) =>
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-${name}`,
@@ -109,7 +131,8 @@ fn shouldCancel(candidate:u32,row:u32,opposite:u32)->bool {
       body: parallel ? 'if(index>=live[liveOffset]) {return;}\n' + body : body,
       declarations,
       invocationCount: parallel ? capacity : 1,
-      ...(parallel ? {condition: active.condition} : {})
+      ...(parallel ? {workgroupSize: OFFSET_PARALLEL_WORKGROUP_SIZE} : {}),
+      ...(condition ? {condition} : {})
     });
   const prepareCancel = () =>
     node(
@@ -168,12 +191,27 @@ incoming[incomingOffset+index]=count;`,
     [binding('control', control, 'read_write')],
     `control[controlOffset]=control[controlOffset]+${MAXIMUM_OFFSET_INCOMING_FRAGMENTS_PER_DISPATCH}u;`
   );
-  const clearSelection = () =>
-    node(
+  const clearSelection = () => {
+    const activeDimensions = graph.createDataView(active.condition.buffer, {
+      format: 'uint32',
+      length: 3,
+      byteOffset: active.condition.byteOffset ?? 0
+    });
+    return node(
       'select-clear',
-      [binding('control', control, 'read_write')],
-      `control[controlOffset+1u]=0xffffffffu;control[controlOffset+2u]=0xffffffffu;control[controlOffset+3u]=0xffffffffu;control[controlOffset+4u]=0xffffffffu;`
+      [
+        binding('control', control, 'read_write'),
+        binding('activeDimensions', activeDimensions),
+        traversalGate.binding
+      ],
+      `if(${traversalFinished} || activeDimensions[activeDimensionsOffset]==0u) {${traversalGate.disarmWGSL}return;}
+${traversalGate.armWGSL}
+dispatch[dispatchOffset+3u]=activeDimensions[activeDimensionsOffset];
+dispatch[dispatchOffset+4u]=activeDimensions[activeDimensionsOffset+1u];
+dispatch[dispatchOffset+5u]=activeDimensions[activeDimensionsOffset+2u];
+control[controlOffset+1u]=0xffffffffu;control[controlOffset+2u]=0xffffffffu;control[controlOffset+3u]=0xffffffffu;control[controlOffset+4u]=0xffffffffu;`
     );
+  };
   const select = () =>
     node(
       'select',
@@ -182,7 +220,8 @@ incoming[incomingOffset+index]=count;`,
 atomicMin(&control[controlOffset+3u],index);if(incoming[incomingOffset+index]==0u) {atomicMin(&control[controlOffset+2u],index);}
 let current=atomicLoad(&control[controlOffset]);if(current<live[liveOffset] && follows(current,index)) {atomicMin(&control[controlOffset+4u],index);}`,
       common,
-      true
+      true,
+      traversalGate.getGate(1).condition
     );
   const commitBindings = [
     binding('fragments', fragments),
@@ -195,12 +234,15 @@ let current=atomicLoad(&control[controlOffset]);if(current<live[liveOffset] && f
   ];
   const commitWGSL = `
 fn commitSelection(previous:u32,seed:u32,firstActive:u32,next:u32,limit:u32)->u32 {
- if(control[controlOffset+10u]!=0u) {return NONE;}
+ if(control[controlOffset+10u]!=0u || control[controlOffset+12u]!=0u) {return NONE;}
  var current=previous;
  if(current!=NONE && (current>=limit || state(current)!=2u)) {control[controlOffset+10u]=1u;return NONE;}
  if(current!=NONE && next==NONE) {finishComponent();current=NONE;}
+ if(current==NONE && firstActive==NONE) {control[controlOffset+12u]=1u;return NONE;}
+ // One extra selection can close the last component, but may never commit another fragment.
+ if(control[controlOffset+13u]>=${maximumIterations}u) {control[controlOffset+10u]=1u;return NONE;}
 if(current==NONE) {
- current=seed;if(current==NONE) {current=firstActive;}if(current==NONE) {return NONE;}
+ current=select(seed,firstActive,seed==NONE);
  if(current>=limit || state(current)!=1u) {control[controlOffset+10u]=1u;return NONE;}
  control[controlOffset+5u]=control[controlOffset+6u];writeVertex(startPoint(current),source(current));
 } else {
@@ -208,6 +250,7 @@ if(current==NONE) {
  current=next;
 }
 writeVertex(endPoint(current),source(current));metadata[metadataOffset+original(current)*4u+2u]=2u;
+control[controlOffset+13u]++;
 control[controlOffset]=current;return current;
 }
 fn writeVertex(point:vec2f,edge:u32) {let vertex=control[controlOffset+6u];if(vertex<${output.positions.length}u) {positions[positionsOffset+vertex*2u]=point.x;positions[positionsOffset+vertex*2u+1u]=point.y;sources[sourcesOffset+vertex]=edge;}control[controlOffset+6u]=vertex+1u;}
@@ -219,7 +262,9 @@ control[controlOffset+7u]=component+1u;control[controlOffset]=NONE;}`;
       'commit',
       [...commitBindings, binding('live', live)],
       `control[controlOffset+1u]=commitSelection(control[controlOffset],control[controlOffset+2u],control[controlOffset+3u],control[controlOffset+4u],min(live[liveOffset],${capacity}u));`,
-      common + commitWGSL
+      common + commitWGSL,
+      false,
+      serialTraversalCondition
     );
   const removeIncoming = () =>
     node(
@@ -228,27 +273,26 @@ control[controlOffset+7u]=component+1u;control[controlOffset]=NONE;}`;
       `let used=control[controlOffset+1u];if(used==NONE || state(index)!=1u) {return;}
 if(follows(used,index)) {incoming[incomingOffset+index]=incoming[incomingOffset+index] - 1u;}`,
       common,
-      true
+      true,
+      traversalGate.getGate(1).condition
     );
-  const batched =
-    capacity >= MINIMUM_OFFSET_WORKGROUP_FRAGMENT_CAPACITY &&
-    capacity <= MAXIMUM_OFFSET_WORKGROUP_FRAGMENT_CAPACITY;
-  const workgroup = getOffsetAssemblyWorkgroupWGSL(capacity);
   const workgroupNode = (
     name: string,
     bindings: WGSLKernelBinding[],
     body: string,
-    declarations: string
+    declarations: string,
+    condition?: GPUCommandGraphNodeCondition<Parameters>
   ) =>
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-${name}`,
       operation: 'GPUOffsetCurveComponents',
       variant: name,
-      invocationCount: OFFSET_ASSEMBLY_WORKGROUP_SIZE,
-      workgroupSize: OFFSET_ASSEMBLY_WORKGROUP_SIZE,
+      invocationCount: workgroup.workgroupSize,
+      workgroupSize: workgroup.workgroupSize,
       guardIndex: false,
       bindings,
       body,
+      ...(condition ? {condition} : {}),
       declarations: common + workgroup.declarations + declarations
     });
   const cancellation = batched
@@ -264,19 +308,37 @@ if(follows(used,index)) {incoming[incomingOffset+index]=incoming[incomingOffset+
         repetitions: Math.ceil(capacity / MAXIMUM_OFFSET_WORKGROUP_ROUNDS_PER_DISPATCH)
       }
     : {nodes: [prepareCancel(), findOpposite(), applyCancel()], repetitions: capacity};
+  // Update in a separate dispatch so the workgroup uses the argument buffer only as indirect input.
+  const updateWorkgroupTraversal = () =>
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-update-workgroup-traversal`,
+      operation: 'GPUOffsetCurveComponents',
+      invocationCount: 1,
+      workgroupSize: 1,
+      bindings: [binding('control', control), traversalGate.binding],
+      body: `if(control[controlOffset+11u]==0u || ${traversalFinished}) {${traversalGate.disarmWGSL}return;}
+${traversalGate.armWGSL}`
+    });
   const traversal = batched
     ? {
         nodes: [
+          updateWorkgroupTraversal(),
           workgroupNode(
             'traverse-workgroup',
             [...commitBindings, binding('incoming', incoming, 'read_write')],
             workgroup.traverseBody,
-            commitWGSL + workgroup.traverseDeclarations
+            commitWGSL + workgroup.traverseDeclarations,
+            serialTraversalCondition
           )
         ],
-        repetitions: Math.ceil((capacity + 1) / MAXIMUM_OFFSET_WORKGROUP_ROUNDS_PER_DISPATCH)
+        repetitions: Math.ceil(
+          (maximumIterations + 1) / MAXIMUM_OFFSET_WORKGROUP_ROUNDS_PER_DISPATCH
+        )
       }
-    : {nodes: [clearSelection(), select(), commit(), removeIncoming()], repetitions: capacity + 1};
+    : {
+        nodes: [clearSelection(), select(), commit(), removeIncoming()],
+        repetitions: maximumIterations + 1
+      };
   return boundOffsetAssemblyPasses(id, metadata, [
     createWGSLKernelNode(graph, {
       id: `${id}-clear-components`,

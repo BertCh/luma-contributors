@@ -48,11 +48,16 @@ import {
   type GPUGeographicallyWeightedRegressionKernel
 } from '../spatial-regression/geographically-weighted-regression-parameters';
 import {GPU_LOCAL_REGRESSION_MAXIMUM_PREDICTOR_COUNT} from '../spatial-regression/gpu-generalized-geographically-weighted-regression';
+import {GPU_GTWR_MAXIMUM_PREDICTOR_COUNT} from '../spatial-regression/gpu-geographically-temporally-weighted-regression';
 import {validateGWRPositiveShaderFloat} from '../spatial-regression/gwr-scalability-utils';
 import {
+  captureGTWRPredictionOptions,
+  GTWR_PREDICTION_PARAMETER_LENGTH,
+  GTWR_PREDICTION_SPATIAL_SUPPORT,
   GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_PAIR_COUNT,
   GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_QUERY_ROW_COUNT,
-  GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_TRAINING_ROW_COUNT
+  GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_TRAINING_ROW_COUNT,
+  type GTWRPredictionOptions
 } from './local-regression-prediction-parameters';
 import {getLocalRegressionPredictionWGSL} from './local-regression-prediction-wgsl';
 
@@ -70,6 +75,16 @@ export type GPULocalRegressionPredictionModel =
       /** Bounds the adaptive neighbor array. Defaults to the GWR maximum of 128. */
       maximumNeighborCount?: number;
     }
+  | (GTWRPredictionOptions & {
+      kind: 'gtwr';
+      response: GraphDataView<'float32'>;
+      mask?: GraphDataView<'uint32'>;
+      /** Training and query times are float32 ticks in the same temporalContext. */
+      times: GraphDataView<'float32'>;
+      queryTimes: GraphDataView<'float32'>;
+      /** [bandwidth, timeScale] prefix of the fit parameters or output.selectedParameters. */
+      parameters: GraphDataView<'float32'>;
+    })
   | {
       kind: 'mgwr';
       /** Match the fitted model. Omitted means Gaussian, as in MGWR. */
@@ -112,13 +127,20 @@ export type GPULocalRegressionPredictionProps = {
 /**
  * Predicts at locations separate from the training set. GWR solves a centered local weighted
  * regression per query. Adaptive GWR ranks only retained training rows and uses the fitted k.
+ * GTWR solves the same local model over planar space-time distances, using the GTWR kernel,
+ * bandwidth and time scale. Training rows with invalid times are excluded, and invalid query
+ * times yield NaN and validity zero, including when the time scale is zero.
+ * GTWR Gaussian weights are relative to the closest eligible training row and respect the stated
+ * cutoff. For GTWR, predictor differences must remain distinguishable when subtracted from the
+ * first maximum-weight row's predictors at the working precision.
  * MGWR applies each scalar smoother to the partial response captured at its last component update.
  *
  * Bounded reference tier. The dense route visits up to 4096 training rows per query and caps total
- * pairs at 8,388,608. The coordinate context, cutoff, model kind, MGWR kernel, predictor count,
- * adaptive capacity, and view shapes/presence are compile-time. All view contents are per-frame.
+ * pairs at 8,388,608. Contexts, cutoff, model kind, GTWR and MGWR kernels, GTWR adaptive mode,
+ * predictor count, adaptive capacity, and view shapes/presence are compile-time.
+ * All view contents are per-frame, including times and GTWR bandwidth and time scale.
  * The optional scalar approximation reports Gaussian truncation. The optional scalar
- * iterationLimitReached propagates MGWR backfit exhaustion and is zero for GWR.
+ * iterationLimitReached propagates MGWR backfit exhaustion and is zero for GWR and GTWR.
  */
 export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
   readonly id: string;
@@ -146,10 +168,14 @@ export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
     validateRequirement(
       id,
       source !== undefined && source !== null,
-      'model must supply a gwr or mgwr descriptor'
+      'model must supply a gwr, mgwr or gtwr descriptor'
     );
     const kind = source.kind;
-    validateRequirement(id, kind === 'gwr' || kind === 'mgwr', 'model.kind must be gwr or mgwr');
+    validateRequirement(
+      id,
+      kind === 'gwr' || kind === 'mgwr' || kind === 'gtwr',
+      'model.kind must be gwr, mgwr or gtwr'
+    );
     const model: GPULocalRegressionPredictionModel =
       kind === 'gwr'
         ? Object.freeze({
@@ -162,15 +188,27 @@ export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
             ]),
             kind
           })
-        : Object.freeze({
-            ...captureConstructionFields(source, [
-              'kernel',
-              'selectedBandwidths',
-              'partialResponses',
-              'codes'
-            ]),
-            kind: 'mgwr'
-          });
+        : kind === 'gtwr'
+          ? Object.freeze({
+              ...captureConstructionFields(source, [
+                'response',
+                'mask',
+                'times',
+                'queryTimes',
+                'parameters'
+              ]),
+              ...captureGTWRPredictionOptions(id, source),
+              kind
+            })
+          : Object.freeze({
+              ...captureConstructionFields(source, [
+                'kernel',
+                'selectedBandwidths',
+                'partialResponses',
+                'codes'
+              ]),
+              kind
+            });
     validateRequirement(
       id,
       Boolean(captured.output),
@@ -181,10 +219,13 @@ export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
       'validity',
       'status'
     ]);
-    const spatialContext = resolveGPUSpatialContext(id, captured.spatialContext, {
-      ...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
-      measure: 'distance'
-    });
+    const spatialContext = resolveGPUSpatialContext(
+      id,
+      captured.spatialContext,
+      kind === 'gtwr'
+        ? GTWR_PREDICTION_SPATIAL_SUPPORT
+        : {...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT, measure: 'distance'}
+    );
     this.sphereRadius =
       spatialContext.metric === 'great-circle' ? getGPUSphereRadius(spatialContext) : null;
     if (this.sphereRadius !== null) {
@@ -210,7 +251,9 @@ export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
       1,
       model.kind === 'gwr'
         ? GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_PREDICTOR_COUNT
-        : GPU_LOCAL_REGRESSION_MAXIMUM_PREDICTOR_COUNT
+        : model.kind === 'gtwr'
+          ? GPU_GTWR_MAXIMUM_PREDICTOR_COUNT
+          : GPU_LOCAL_REGRESSION_MAXIMUM_PREDICTOR_COUNT
     );
     if (props.gaussianCutoff !== undefined) {
       validateGWRPositiveShaderFloat(id, 'gaussianCutoff', props.gaussianCutoff);
@@ -257,7 +300,7 @@ export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
       validateSinglePackedView(view, ['uint32'], identity, path);
       validateViewLength(id, path, view, 1);
     }
-    if (model.kind === 'gwr') {
+    if (model.kind !== 'mgwr') {
       validateSinglePackedView(model.response, ['float32'], identity, 'model.response');
       validateViewLength(id, 'model.response', model.response, trainingRows);
       if (model.mask !== undefined) {
@@ -269,22 +312,31 @@ export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
         id,
         'model.parameters.length',
         model.parameters.length,
-        GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_PARAMETER_HEADER_LENGTH
+        model.kind === 'gtwr'
+          ? GTWR_PREDICTION_PARAMETER_LENGTH
+          : GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_PARAMETER_HEADER_LENGTH
       );
-      validateSinglePackedView(
-        model.selectedBandwidth,
-        ['float32'],
-        identity,
-        'model.selectedBandwidth'
-      );
-      validateCapacity(id, 'model.selectedBandwidth.length', model.selectedBandwidth.length, 2);
-      validateCapacity(
-        id,
-        'model.maximumNeighborCount',
-        model.maximumNeighborCount ?? GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT,
-        1,
-        GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT
-      );
+      if (model.kind === 'gtwr') {
+        validateSinglePackedView(model.times, ['float32'], identity, 'model.times');
+        validateViewLength(id, 'model.times', model.times, trainingRows);
+        validateSinglePackedView(model.queryTimes, ['float32'], identity, 'model.queryTimes');
+        validateViewLength(id, 'model.queryTimes', model.queryTimes, queryRows);
+      } else {
+        validateSinglePackedView(
+          model.selectedBandwidth,
+          ['float32'],
+          identity,
+          'model.selectedBandwidth'
+        );
+        validateCapacity(id, 'model.selectedBandwidth.length', model.selectedBandwidth.length, 2);
+        validateCapacity(
+          id,
+          'model.maximumNeighborCount',
+          model.maximumNeighborCount ?? GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT,
+          1,
+          GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT
+        );
+      }
     } else {
       validateRequirement(
         id,
@@ -318,7 +370,8 @@ export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
       validateSinglePackedView(model.codes, ['uint32'], identity, 'model.codes');
       validateViewLength(id, 'model.codes', model.codes, trainingRows);
     }
-    this.trainingStride = 3 + predictorCount + (model.kind === 'mgwr' ? coefficientCount : 1);
+    const payloadWidth = model.kind === 'mgwr' ? coefficientCount : model.kind === 'gtwr' ? 2 : 1;
+    this.trainingStride = 3 + predictorCount + payloadWidth;
     const outputs = getOutputViews(props.output);
     validateGraphOutputsDisjointFromInputs(id, outputs, getInputViews(props));
     validateDisjointWritableViews(id, outputs, {separateDispatches: true});
@@ -350,6 +403,7 @@ export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
     );
     const training = createTransientView(graph, `${id}-training`, 'float32', trainingLength);
     const isMultiscale = model.kind === 'mgwr';
+    const isSpatiotemporal = model.kind === 'gtwr';
     const nodes = [
       createWGSLKernelNode(graph, {
         id: `${id}-prepare`,
@@ -360,6 +414,7 @@ export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
           read('positions', props.positions),
           read('predictors', props.predictors),
           read('responses', isMultiscale ? model.partialResponses : model.response),
+          ...(isSpatiotemporal ? [read('times', model.times)] : []),
           ...(isMultiscale
             ? [read('codes', model.codes, 'u32')]
             : model.mask
@@ -385,6 +440,13 @@ for (var column = 0u; column < ${isMultiscale ? predictorCount + 1 : 1}u; column
   training[base + ${3 + predictorCount}u + column] = value;
 }
 ${
+  isSpatiotemporal
+    ? `let time = times[timesOffset + index];
+finiteRow = finiteRow && isFiniteValue(time);
+training[base + ${trainingStride - 1}u] = time;`
+    : ''
+}
+${
   isMultiscale
     ? `let code = codes[codesOffset + index];
 training[base] = f32(select(4u, code, code == 1u || ((code == 0u || code == 3u) && finiteRow)));`
@@ -400,7 +462,9 @@ training[base] = f32(select(4u, code, code == 1u || ((code == 0u || code == 3u) 
           read('training', training),
           read('queryPositions', props.queryPositions),
           read('queryPredictors', props.queryPredictors),
-          read('bandwidths', isMultiscale ? model.selectedBandwidths : model.selectedBandwidth),
+          ...(isSpatiotemporal
+            ? [read('queryTimes', model.queryTimes)]
+            : [read('bandwidths', isMultiscale ? model.selectedBandwidths : model.selectedBandwidth)]),
           ...(!isMultiscale ? [read('parameters', model.parameters)] : []),
           write('predictions', output.predictions),
           write('validity', output.validity, 'u32')
@@ -408,11 +472,13 @@ training[base] = f32(select(4u, code, code == 1u || ((code == 0u || code == 3u) 
         // contract-allow: single-invocation -- reference tier; at most 4096 training rows per query.
         declarations: `${getLocalRegressionPredictionWGSL({
           trainingRowCount,
+          trainingStride,
           predictorCount,
           sphereRadius,
           gaussianCutoff: props.gaussianCutoff ?? null,
           isMultiscale,
-          maximumNeighborCount: !isMultiscale
+          spatiotemporal: isSpatiotemporal ? model : undefined,
+          maximumNeighborCount: model.kind === 'gwr'
             ? (model.maximumNeighborCount ??
               GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT)
             : 1
@@ -440,7 +506,7 @@ validity[validityOffset + index] = select(0u, 1u, valid);`
             ...(iterationLimitReached
               ? [write('iterationLimitReached', iterationLimitReached, 'u32')]
               : []),
-            ...(approximation && gaussianCutoff && !isMultiscale
+            ...(approximation && gaussianCutoff && model.kind === 'gwr'
               ? [read('parameters', model.parameters)]
               : []),
             ...(iterationLimitReached && isMultiscale ? [read('codes', model.codes, 'u32')] : [])
@@ -450,9 +516,9 @@ validity[validityOffset + index] = select(0u, 1u, valid);`
               ? `approximation[approximationOffset] = ${
                   !gaussianCutoff
                     ? '0u'
-                    : isMultiscale
-                      ? (model.kernel === 'bisquare' ? '0u' : '1u')
-                      : 'select(0u, 1u, parameters[parametersOffset] == 0.0)'
+                    : model.kind === 'gwr'
+                      ? 'select(0u, 1u, parameters[parametersOffset] == 0.0)'
+                      : (model.kernel === 'bisquare' ? '0u' : '1u')
                 };`
               : ''
           }
@@ -496,17 +562,19 @@ function getInputViews({
     predictors,
     queryPositions,
     queryPredictors,
-    ...(model.kind === 'gwr'
+    ...(model.kind === 'mgwr'
       ? {
-          'model.response': model.response,
-          'model.mask': model.mask,
-          'model.parameters': model.parameters,
-          'model.selectedBandwidth': model.selectedBandwidth
-        }
-      : {
           'model.partialResponses': model.partialResponses,
           'model.selectedBandwidths': model.selectedBandwidths,
           'model.codes': model.codes
+        }
+      : {
+          'model.response': model.response,
+          'model.mask': model.mask,
+          'model.parameters': model.parameters,
+          ...(model.kind === 'gtwr'
+            ? {'model.times': model.times, 'model.queryTimes': model.queryTimes}
+            : {'model.selectedBandwidth': model.selectedBandwidth})
         })
   };
 }

@@ -5,9 +5,8 @@
 
 // H3 hex quantization and digit rotations derive from Uber's Apache-2.0 H3.
 
-import {resolveCellPrecision} from './cell-precision';
+import {resolvePointToCellPrecision, S2_POINT_INDEX_BOUNDARY_TOLERANCE} from './cell-precision';
 import {resolveCellLongitudePolicy, wrapCellLongitudeDegrees} from './cell-longitude-policy';
-import {snapshotCellConstruction} from './cell-construction-snapshot';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {
   validateCapacity,
@@ -32,6 +31,7 @@ import {
 } from './h3-index-tables';
 import {
   GPUPointToCellOperation,
+  snapshotPointToCellOperationProps,
   type PointToCellOperationProps
 } from './gpu-point-to-cell-operation';
 
@@ -42,14 +42,22 @@ export type CPUPointToCellOptions = Pick<
 >;
 
 /** Little-endian key words and row-aligned validity (zero keys are invalid). */
-export type CPUPointToCellResult = {cells: Uint32Array; validity: Uint32Array};
+export type CPUPointToCellResult = {
+  cells: Uint32Array;
+  validity: Uint32Array;
+  /** Present for S2 double-single only. Counts finite, unmasked rows withheld by the boundary guard. */
+  status?: {unresolvedCount: number};
+};
 
 /**
  * Converts packed float32 longitude/latitude rows to the contributor's global grid keys.
  *
  * What differs from the GPU contributor:
- * - S2 uses float64 trigonometry and projection, so keys near cell edges can differ, especially
- *   at levels 26–30. Exact quadrant reduction preserves poles and equivalent ±180 longitudes.
+ * - S2 uses float64 trigonometry and projection. Its default keys can differ from the GPU float32
+ *   route, especially at levels 26–30. The double-single request applies the GPU route's boundary
+ *   guard by comparing float32-rounded boundary distances computed from float64 intermediates.
+ *   The input to this final rounding can differ from double-single arithmetic.
+ *   Exact quadrant reduction preserves poles and equivalent ±180 longitudes.
  * - H3 uses binary64 projection for every precision option; it does not emulate float32 or
  *   double-float intermediates. Cell-edge decisions can differ from either GPU precision.
  * - Nothing differs for Quadbin, quadkey or geohash keys: their integer-defined cell methods
@@ -73,6 +81,8 @@ export function computePointToCellOnCPU(
     throw new Error('mask length must equal the positions row count');
   const cells = new Uint32Array(rowCount * 2);
   const validity = new Uint32Array(rowCount);
+  const usesExtendedS2 = options.family === 's2' && options.precision === 'double-single';
+  let unresolvedCount = 0;
   for (let row = 0; row < rowCount; row++) {
     const longitude =
       options.longitudePolicy === 'wrap'
@@ -87,7 +97,8 @@ export function computePointToCellOnCPU(
         key = getH3Key(longitude, latitude, options.resolution);
         break;
       case 's2':
-        key = getS2Key(longitude, latitude, options.resolution);
+        key = getS2Key(longitude, latitude, options.resolution, usesExtendedS2);
+        if (usesExtendedS2 && key === 0n) unresolvedCount++;
         break;
       case 'geohash':
         key = getGeohashKey(longitude, latitude, options.resolution);
@@ -117,24 +128,14 @@ export function computePointToCellOnCPU(
     cells[row * 2 + 1] = Number(key >> 32n);
     validity[row] = Number(key !== 0n);
   }
-  return {cells, validity};
+  return usesExtendedS2 ? {cells, validity, status: {unresolvedCount}} : {cells, validity};
 }
 
 /** CPU twin with the same vector ports and packed keys as GPUPointToCellOperation. */
 export class CPUPointToCellOperation extends GPUCPUOperation {
   constructor(inputProps: PointToCellOperationProps) {
-    const props = snapshotCellConstruction(inputProps, [
-      'id',
-      'family',
-      'resolution',
-      'precision',
-      'longitudePolicy',
-      'spatialContext',
-      'positions',
-      'mask',
-      'rowCount',
-      ['output', ['cells', 'validity']]
-    ]);
+    const props = snapshotPointToCellOperationProps(inputProps);
+    const unresolvedCount = props.output.status?.unresolvedCount;
     const operation = new GPUPointToCellOperation(props);
     const {id} = operation;
     validateCapacity(id, 'rowCount', props.rowCount, 0);
@@ -159,7 +160,10 @@ export class CPUPointToCellOperation extends GPUCPUOperation {
         );
         return {
           [props.output.cells]: result.cells,
-          ...(props.output.validity === undefined ? {} : {[props.output.validity]: result.validity})
+          ...(props.output.validity === undefined ? {} : {[props.output.validity]: result.validity}),
+          ...(unresolvedCount === undefined
+            ? {}
+            : {[unresolvedCount]: Uint32Array.of(result.status?.unresolvedCount ?? 0)})
         };
       }
     });
@@ -167,7 +171,7 @@ export class CPUPointToCellOperation extends GPUCPUOperation {
 }
 
 function validateOptions(id: string, options: CPUPointToCellOptions): void {
-  resolveCellPrecision(id, options.precision, options.family === 'h3');
+  resolvePointToCellPrecision(id, options.family, options.resolution, options.precision);
   resolveCellLongitudePolicy(id, options.longitudePolicy);
   validateRequirement(
     id,
@@ -319,7 +323,12 @@ function getSinCosDegrees(degrees: number): [number, number] {
   }
 }
 
-function getS2Key(longitude: number, latitude: number, level: number): bigint {
+function getS2Key(
+  longitude: number,
+  latitude: number,
+  level: number,
+  guardBoundaries: boolean
+): bigint {
   const [longitudeSine, longitudeCosine] = getSinCosDegrees(longitude);
   const [latitudeSine, latitudeCosine] = getSinCosDegrees(Math.max(-90, Math.min(90, latitude)));
   const point = [latitudeCosine * longitudeCosine, latitudeCosine * longitudeSine, latitudeSine];
@@ -332,20 +341,32 @@ function getS2Key(longitude: number, latitude: number, level: number): bigint {
       : magnitude[1] > magnitude[2]
         ? 1
         : 2;
+  const tolerance = S2_POINT_INDEX_BOUNDARY_TOLERANCE;
+  if (
+    guardBoundaries &&
+    (Math.fround(magnitude[axis] - magnitude[(axis + 1) % 3]) <= tolerance ||
+      Math.fround(magnitude[axis] - magnitude[(axis + 2) % 3]) <= tolerance)
+  ) {
+    return 0n;
+  }
   const face = axis + (point[axis] < 0 ? 3 : 0);
   const [first, second, third] = point;
-  const coordinates = [
+  const ratios = [
     [second / first, third / first],
     [-first / second, third / second],
     [-first / third, -second / third],
     [third / first, second / first],
     [third / second, -first / second],
     [-second / third, -first / third]
-  ][face].map(value => {
-    const projected =
-      value >= 0 ? 0.5 * Math.sqrt(1 + 3 * value) : 1 - 0.5 * Math.sqrt(1 - 3 * value);
-    return Math.max(0, Math.min(2 ** 30 - 1, Math.floor(projected * 2 ** 30)));
-  });
+  ][face];
+  const coordinates = guardBoundaries
+    ? ratios.map(value => getS2ExtendedLeafCoordinate(value, level))
+    : ratios.map(value => {
+        const projected =
+          value >= 0 ? 0.5 * Math.sqrt(1 + 3 * value) : 1 - 0.5 * Math.sqrt(1 - 3 * value);
+        return Math.max(0, Math.min(2 ** 30 - 1, Math.floor(projected * 2 ** 30)));
+      });
+  if (guardBoundaries && coordinates.some(coordinate => coordinate < 0)) return 0n;
   let orientation = face & 1;
   let key = (BigInt(face) << 61n) | (1n << BigInt(60 - 2 * level));
   for (let step = 0; step < level; step++) {
@@ -356,6 +377,18 @@ function getS2Key(longitude: number, latitude: number, level: number): bigint {
     key |= BigInt(position) << BigInt(59 - 2 * step);
   }
   return key;
+}
+
+/** Returns -1 inside the edge guard. The centered projection preserves tiny offsets from s=1/2. */
+function getS2ExtendedLeafCoordinate(ratio: number, level: number): number {
+  const size = 2 ** level;
+  const tripleRatio = 3 * ratio;
+  const centered = tripleRatio / (2 * (Math.sqrt(1 + Math.abs(tripleRatio)) + 1));
+  const scaled = centered * size;
+  const distance = Math.fround(Math.abs(scaled - Math.round(scaled)));
+  if (distance <= S2_POINT_INDEX_BOUNDARY_TOLERANCE * size) return -1;
+  const coordinate = size / 2 + Math.floor(scaled);
+  return Math.max(0, Math.min(size - 1, coordinate)) * 2 ** (30 - level);
 }
 
 type CoordinateTriple = [number, number, number];

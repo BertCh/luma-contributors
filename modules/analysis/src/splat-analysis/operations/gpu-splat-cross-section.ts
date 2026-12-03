@@ -45,6 +45,7 @@ import {
   validateSplatWritableStatus,
   type GPUSplatScene
 } from './splat-scene';
+import {SPLAT_WEIGHTED_SUM_WGSL} from './splat-weighted-sum-wgsl';
 
 const IDENTIFIER = 'gpu-splat-cross-section';
 const OPERATION = 'GPUSplatCrossSection';
@@ -68,82 +69,6 @@ const RASTER_FORMATS = {
   dominantFieldSemanticIds: 'uint32',
   contributingCount: 'uint32'
 } as const satisfies Record<(typeof RASTER_FIELDS)[number], string>;
-
-const SECTION_COLOR_SUM_WGSL = /* wgsl */ `
-struct SplatSectionColorAccumulator {
-  sum: vec2f,
-  scaled: bool,
-  minimum: f32,
-  maximum: f32,
-}
-
-fn wouldSplatSectionSumOverflow(first: f32, second: f32) -> bool {
-  let firstWord = bitcast<u32>(first);
-  let secondWord = bitcast<u32>(second);
-  let firstMagnitude = firstWord & 0x7fffffffu;
-  let secondMagnitude = secondWord & 0x7fffffffu;
-  let larger = max(firstMagnitude, secondMagnitude);
-  if (larger < 0x7f000000u || ((firstWord ^ secondWord) & 0x80000000u) != 0u) {
-    return false;
-  }
-  // The top float32 binade starts at 2^127 and its words are 2^104 apart.
-  // A same-sign addition rounds to overflow half a step above the final finite word.
-  let headroom: f32 = (f32(0x7f7fffffu - larger) + 0.5) * 0x1p104f;
-  return bitcast<f32>(min(firstMagnitude, secondMagnitude)) >= headroom;
-}
-
-fn scaleSplatSectionColor(value: f32) -> f32 {
-  // Reserve a bit of headroom beyond the 2^16 tile limit for accumulated rounding.
-  // Rebase normal results in integer space to keep the scale on the weighted product.
-  let word = bitcast<u32>(value);
-  if ((word & 0x7f800000u) >= (18u << 23u)) {
-    return bitcast<f32>(word - (17u << 23u));
-  }
-  return value * 0x1p-17f;
-}
-
-fn addSplatSectionColor(
-  accumulator: SplatSectionColorAccumulator, value: f32, weighted: f32
-) -> SplatSectionColorAccumulator {
-  var sum = accumulator.sum;
-  var scaled = accumulator.scaled;
-  var term = weighted;
-  if (!scaled && wouldSplatSectionSumOverflow(sum.x, weighted)) {
-    sum = vec2f(scaleSplatSectionColor(sum.x), scaleSplatSectionColor(sum.y));
-    scaled = true;
-  }
-  if (scaled) {
-    term = scaleSplatSectionColor(weighted);
-  }
-  return SplatSectionColorAccumulator(
-    addSplatCompensatedValue(sum, term), scaled,
-    min(accumulator.minimum, value), max(accumulator.maximum, value));
-}
-
-fn finishSplatSectionColorSum(accumulator: SplatSectionColorAccumulator, density: f32) -> vec2f {
-  let sum = accumulator.sum;
-  if (accumulator.scaled) {
-    return vec2f(getSplatCompensated(sum), 0x1p17f);
-  }
-  if (wouldSplatSectionSumOverflow(sum.x, sum.y)) {
-    let scaled = vec2f(scaleSplatSectionColor(sum.x), scaleSplatSectionColor(sum.y));
-    return vec2f(getSplatCompensated(scaled), 0x1p17f);
-  }
-  let numerator = getSplatCompensated(sum);
-  // For density below one, rounding the numerator and density independently can overflow
-  // the division even when the exact mean is finite.
-  if (density < 1.0 && abs(numerator) >= density * 0x1p127f) {
-    return vec2f(scaleSplatSectionColor(numerator), 0x1p17f);
-  }
-  return vec2f(numerator, 1.0);
-}
-
-fn restoreSplatSectionColor(accumulator: SplatSectionColorAccumulator, mean: f32, scale: f32) -> f32 {
-  if (scale == 1.0) { return mean; }
-  // Keep the weighted mean in its convex range before restoring the scale.
-  return clamp(mean, accumulator.minimum * 0x1p-17f, accumulator.maximum * 0x1p-17f) * scale;
-}
-`;
 
 /** Number of float32 words in the cross-section parameters view. */
 export const GPU_SPLAT_CROSS_SECTION_PARAMETER_LENGTH = 2;
@@ -262,7 +187,10 @@ export type GPUSplatCrossSectionProps = GPUSplatCrossSectionSettings & {
  * zero. Dominance compares a, breaking ties by smaller scene row index. contributingCount is the number of
  * included rows. The unordered walk visits the whole bounded prefix without a transparency
  * cutoff. Density and RGB use float32 sums with an integer-recovered rounding correction.
- * Deterministic frame order makes these sums reproducible for a fixed frame.
+ * RGB sums scale on imminent overflow, then return to the original scale when their leading
+ * pair cancels exactly and the extra correction is zero. Mixed-sign color components above
+ * 2^111 in magnitude use nearest-even normalization for normal quotient operands and results.
+ * Cancellation below the precision of the stored correction can still lose a residual.
  *
  * **Per-frame** inputs are the frame and optional scene colour and semantic contents, and minimumAlpha and
  * minimumOpacity in parameters. Convenience values initialize a graph-owned parameter view.
@@ -513,17 +441,16 @@ export class GPUSplatCrossSection implements GPUCommandNodeProducer {
       inputs: hasCandidates && colorValues ? {colorValues} : undefined,
       outputs: {fieldDensity, pixelState, ...(colors ? {colors} : {})},
       candidateOverflow: output.status.candidateOverflow,
-      declarations: colors ? SECTION_COLOR_SUM_WGSL : undefined,
+      declarations: colors ? SPLAT_WEIGHTED_SUM_WGSL : undefined,
       initialize: /* wgsl */ `
 var densitySum = vec2f(0.0);
 ${
   colors
     ? `
-let emptyColorSum: SplatSectionColorAccumulator = SplatSectionColorAccumulator(
-  vec2f(0.0), false, 0x1.fffffep127f, -0x1.fffffep127f);
-var redSum: SplatSectionColorAccumulator = emptyColorSum;
-var greenSum: SplatSectionColorAccumulator = emptyColorSum;
-var blueSum: SplatSectionColorAccumulator = emptyColorSum;`
+let emptyColorSum = createSplatWeightedAccumulator();
+var redSum: SplatWeightedAccumulator = emptyColorSum;
+var greenSum: SplatWeightedAccumulator = emptyColorSum;
+var blueSum: SplatWeightedAccumulator = emptyColorSum;`
     : ''
 }
 ${needsDominance ? `var dominantRow = ${MISSING_ROW}; var dominantValue = 0.0;` : ''}
@@ -540,9 +467,9 @@ if (rawAlpha > 0.0) {
   );
   let color = select(vec3f(0.0), sourceColor, finite);
   let weightedColor = rawAlpha * color;
-  redSum = addSplatSectionColor(redSum, color.r, weightedColor.r);
-  greenSum = addSplatSectionColor(greenSum, color.g, weightedColor.g);
-  blueSum = addSplatSectionColor(blueSum, color.b, weightedColor.b);
+  redSum = addSplatWeightedValue(redSum, color.r, weightedColor.r, roundingMask);
+  greenSum = addSplatWeightedValue(greenSum, color.g, weightedColor.g, roundingMask);
+  blueSum = addSplatWeightedValue(blueSum, color.b, weightedColor.b, roundingMask);
 }`
     : ''
 }
@@ -576,15 +503,18 @@ ${
     ? `
 var rgb = vec3f(0.0);
 if (valid && totalDensity >= 0x1p-126f) {
-  let red = finishSplatSectionColorSum(redSum, totalDensity);
-  let green = finishSplatSectionColorSum(greenSum, totalDensity);
-  let blue = finishSplatSectionColorSum(blueSum, totalDensity);
+  let red = getSplatWeightedNumerator(redSum, totalDensity, roundingMask);
+  let green = getSplatWeightedNumerator(greenSum, totalDensity, roundingMask);
+  let blue = getSplatWeightedNumerator(blueSum, totalDensity, roundingMask);
   let colorSum = vec3f(red.x, green.x, blue.x);
   let mean = colorSum / totalDensity;
+  let redMean = roundSplatWeightedQuotient(redSum, red.x, totalDensity, mean.r);
+  let greenMean = roundSplatWeightedQuotient(greenSum, green.x, totalDensity, mean.g);
+  let blueMean = roundSplatWeightedQuotient(blueSum, blue.x, totalDensity, mean.b);
   rgb = vec3f(
-    restoreSplatSectionColor(redSum, mean.r, red.y),
-    restoreSplatSectionColor(greenSum, mean.g, green.y),
-    restoreSplatSectionColor(blueSum, mean.b, blue.y)
+    restoreSplatWeightedMean(redSum, redMean, red.y),
+    restoreSplatWeightedMean(greenSum, greenMean, green.y),
+    restoreSplatWeightedMean(blueSum, blueMean, blue.y)
   );
 }
 writeColors(index, vec4f(rgb, select(0.0, opacity, valid)));`

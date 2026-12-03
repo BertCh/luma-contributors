@@ -24,6 +24,7 @@ export type {
 export {
   computeSpatialSampleLocalVarianceOnCPU,
   CPUSpatialSampleLocalVarianceOperation,
+  getGPUSpatialSampleLocalVarianceParameterValues,
   GPUSpatialSampleLocalVariance,
   GPUSpatialSampleLocalVarianceOperation
 } from './survey-sample/index';
@@ -41,6 +42,20 @@ export type {
   GPUContinuousSpatialSampleOutput,
   GPUContinuousSpatialFrame
 } from './gpu-continuous-spatial-sample';
+
+export {
+  computeContinuousSurveyResponseOnCPU,
+  CPUContinuousSurveyResponseOperation,
+  GPUContinuousSurveyResponse,
+  GPUContinuousSurveyResponseOperation
+} from './survey-response/index';
+export type {
+  ContinuousSurveyResponseOperationProps,
+  CPUContinuousSurveyResponseInputs,
+  CPUContinuousSurveyResponseOutput,
+  GPUContinuousSurveyResponseOutput,
+  GPUContinuousSurveyResponseProps
+} from './survey-response/index';
 
 // GPUGraph operation forms and CPU twins (dev-docs/contributor-contract.md, section 14).
 export {

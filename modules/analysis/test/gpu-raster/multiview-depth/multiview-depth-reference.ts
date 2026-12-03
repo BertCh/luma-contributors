@@ -4,7 +4,10 @@
 
 // Float64 reference. Attention uses explicit scores and a separate softmax. The
 // DPT branch runs one view at a time, with pixel-major storage and scatter transpose.
-import type {MultiviewDepthWeightLayout} from '../../../src/raster-analysis/multiview-depth/multiview-depth-parameters';
+import type {
+  MultiviewDepthModel,
+  MultiviewDepthWeightLayout
+} from '../../../src/raster-analysis/multiview-depth/multiview-depth-parameters';
 
 export const FIXTURE_MODEL = {
   width: 16,
@@ -14,6 +17,8 @@ export const FIXTURE_MODEL = {
   fusionWidth: 8,
   predictionWidth: 4
 };
+export const CAMERA_FIXTURE_MODEL = {...FIXTURE_MODEL, width: 32, headCount: 4};
+export const CAMERA_FIXTURE_MAXIMUM_SHARD_BYTES = 128 * 1024;
 
 export const FIXTURE_WIDTH = 42;
 export const FIXTURE_HEIGHT = 28;
@@ -27,7 +32,8 @@ type ReferenceStrategy = 'first' | 'saddle-balanced';
 
 export function makeDepthFixture(
   layout: MultiviewDepthWeightLayout,
-  strategy: ReferenceStrategy = 'saddle-balanced'
+  strategy: ReferenceStrategy = 'saddle-balanced',
+  model: MultiviewDepthModel = FIXTURE_MODEL
 ) {
   let state = 19237;
   function random() {
@@ -57,7 +63,7 @@ export function makeDepthFixture(
       (_, index) => (color + random() * 3 + (index % 5)) / 10
     )
   );
-  const width = FIXTURE_MODEL.width;
+  const width = model.width;
   const backbone = FIXTURE_BACKBONE;
   const get = (name: string) => tensors.get(`${backbone}.${name}`)!;
   get('cls_token').fill(0)[0] = 2;
@@ -140,6 +146,35 @@ export function makeDepthFixture(
 
   for (const {name, shard, offset} of layout.tensors) shards[shard].set(tensors.get(name)!, offset);
   return {tensors, shards, colorBands};
+}
+
+export function makeConditionedDepthFixture(layout: MultiviewDepthWeightLayout) {
+  const {width} = CAMERA_FIXTURE_MODEL;
+  const fixture = makeDepthFixture(layout, 'first', CAMERA_FIXTURE_MODEL);
+  const get = (name: string) => fixture.tensors.get(`model.cam_enc.${name}`)!;
+  // The two known centers have x=1 and x=-2. GELU(x+3)-2 has opposite signs, so with
+  // only feature zero nonzero the normalized feature is close to +sqrt(31) or -sqrt(31).
+  get('pose_branch.fc1.weight').fill(0)[0] = 1;
+  get('pose_branch.fc1.bias').fill(0)[0] = 3;
+  get('pose_branch.fc2.weight').fill(0)[0] = 1;
+  get('pose_branch.fc2.bias').fill(0)[0] = -2;
+  for (const layer of ['token_norm', 'trunk.0.norm1']) {
+    get(`${layer}.weight`).fill(1);
+    get(`${layer}.bias`).fill(0);
+  }
+  const matrix = get('trunk.0.attn.qkv.weight');
+  const bias = get('trunk.0.attn.qkv.bias');
+  for (const [row, scale, shift] of [
+    [0, 0, 1], [1, 0, 1], [width, 0, 0], [width + 1, 0.25, 0],
+    [2 * width, 0.25, 0], [2 * width + 1, 0, 2]
+  ]) {
+    matrix.fill(0, row * width, (row + 1) * width)[row * width] = scale;
+    bias[row] = shift;
+  }
+  for (const {name, shard, offset} of layout.tensors) {
+    fixture.shards[shard].set(fixture.tensors.get(name)!, offset);
+  }
+  return fixture;
 }
 
 /** Switch only the middle view's six red patch samples to positive values. */
@@ -391,11 +426,76 @@ function gelu(value: number) {
   return value * (0.5 + integral / Math.sqrt(2 * Math.PI));
 }
 
+/** Runs the camera model on only the available poses, using row-major dense arrays. */
+export function encodeKnownDepthCamerasReference(
+  tensors: ReadonlyMap<string, Float32Array>,
+  poses: number[][],
+  model: MultiviewDepthModel = FIXTURE_MODEL
+) {
+  const width = model.width;
+  const headWidth = width / 16;
+  const encoder = 'model.cam_enc';
+  function linear(rows: number[][], layer: string, activation = (value: number) => value) {
+    const matrix = tensors.get(`${encoder}.${layer}.weight`)!;
+    const offsets = tensors.get(`${encoder}.${layer}.bias`)!;
+    return rows.map(row =>
+      Array.from(offsets, (offset, channel) =>
+        activation(offset + dot(row, Array.from(matrix.subarray(
+          channel * row.length,
+          (channel + 1) * row.length
+        ))))
+      )
+    );
+  }
+  function normalize(rows: number[][], layer: string) {
+    const scale = tensors.get(`${encoder}.${layer}.weight`)!;
+    const shift = tensors.get(`${encoder}.${layer}.bias`)!;
+    return rows.map(row => {
+      const mean = sum(row) / width;
+      const standardDeviation = Math.sqrt(1e-5 + sum(row.map(value => (value - mean) ** 2)) / width);
+      return row.map((value, channel) => shift[channel] + scale[channel] * (value - mean) / standardDeviation);
+    });
+  }
+  function residual(rows: number[][], delta: number[][], layer: string) {
+    const scale = tensors.get(`${encoder}.${layer}.gamma`)!;
+    return rows.map((row, view) => row.map((value, channel) => value + scale[channel] * delta[view][channel]));
+  }
+  const normalizedTokens = normalize(
+    linear(linear(poses, 'pose_branch.fc1', gelu), 'pose_branch.fc2'),
+    'token_norm'
+  );
+  let tokens = normalizedTokens;
+  let joinedAttention: number[][] = [];
+  for (const block of range(4)) {
+    const stage = `trunk.${block}`;
+    const packed = linear(normalize(tokens, `${stage}.norm1`), `${stage}.attn.qkv`);
+    const vector = (row: number[], part: number, head: number) => {
+      const start = part * width + head * headWidth;
+      return row.slice(start, start + headWidth);
+    };
+    const attended = packed.map(row => range(16).flatMap(head =>
+      attendDepthHead(
+        vector(row, 0, head),
+        packed.map(key => vector(key, 1, head)),
+        packed.map(value => vector(value, 2, head))
+      )
+    ));
+    if (block === 0) joinedAttention = attended;
+    tokens = residual(tokens, linear(attended, `${stage}.attn.proj`), `${stage}.ls1`);
+    const expanded = linear(normalize(tokens, `${stage}.norm2`), `${stage}.mlp.fc1`, gelu);
+    tokens = residual(tokens, linear(expanded, `${stage}.mlp.fc2`), `${stage}.ls2`);
+  }
+  return {normalizedTokens, joinedAttention, encodedTokens: normalize(tokens, 'trunk_norm')};
+}
+
 export function computeMultiviewDepthReference(
   tensors: ReadonlyMap<string, Float32Array>,
   colorBands: Float32Array[],
-  strategy: ReferenceStrategy = 'saddle-balanced'
+  strategy: ReferenceStrategy = 'saddle-balanced',
+  conditionedTokens?: readonly (number[] | undefined)[],
+  model: MultiviewDepthModel = FIXTURE_MODEL
 ) {
+  const scoreReference = !conditionedTokens && strategy === 'saddle-balanced';
   const width = FIXTURE_WIDTH;
   const height = FIXTURE_HEIGHT;
   const viewCount = FIXTURE_VIEW_COUNT;
@@ -406,7 +506,7 @@ export function computeMultiviewDepthReference(
     projectionWidths,
     fusionWidth,
     predictionWidth
-  } = FIXTURE_MODEL;
+  } = model;
   const patchWidth = width / 14;
   const patchHeight = height / 14;
   const tokenCount = 1 + patchWidth * patchHeight;
@@ -521,14 +621,14 @@ export function computeMultiviewDepthReference(
   let reference = 0;
   let referenceAfterBlock3: number | undefined;
   for (const block of range(12)) {
-    if (block === 3 && strategy === 'saddle-balanced') {
+    if (block === 3 && scoreReference) {
       const selected = selectDepthReference(hidden.filter((_, row) => row % tokenCount === 0));
       if (selected === undefined) throw new Error('fixture has no usable reference direction');
       reference = selected;
     }
     if (block === 4) {
       // Diagnostic only: these vectors have already passed through block 3.
-      if (strategy === 'saddle-balanced') {
+      if (scoreReference) {
         referenceAfterBlock3 = selectDepthReference(
           hidden.filter((_, row) => row % tokenCount === 0)
         );
@@ -537,7 +637,7 @@ export function computeMultiviewDepthReference(
       hidden = hidden.map((row, index) =>
         index % tokenCount
           ? row
-          : Array.from(
+          : conditionedTokens?.[index / tokenCount] ?? Array.from(
               camera.subarray(
                 index / tokenCount === reference ? 0 : channels,
                 index / tokenCount === reference ? channels : 2 * channels

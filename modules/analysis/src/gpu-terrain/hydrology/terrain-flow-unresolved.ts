@@ -8,9 +8,10 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  createRasterIterationState,
-  getRasterIterationCondition
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  createIterationState,
+  getIterationCondition,
+  ITERATION_GATE_WORKGROUP_SIZE
+} from '../../analysis-core/kernels/iteration-gate/index';
 
 const OPERATION = 'GPUTerrainFlow';
 
@@ -78,16 +79,15 @@ export function createTerrainFlowUnresolvedNodes<Parameters>(
   if (outputs.length === 0) {
     return [];
   }
-  const gate = createRasterIterationState(
+  const unresolvedState = createIterationState(
     graph,
     `${props.id}-unresolved`,
     OPERATION,
     props.cellCount,
     props.id
   );
-  const {x, y, z} = gate.layout;
-  const {condition, extraResources} = getRasterIterationCondition<Parameters>(
-    gate,
+  const {condition, extraResources} = getIterationCondition<Parameters>(
+    unresolvedState,
     `${props.id}-unresolved-cells`
   );
   const statusBindings: WGSLKernelBinding[] = statuses.map((view, index) => ({
@@ -117,15 +117,14 @@ export function createTerrainFlowUnresolvedNodes<Parameters>(
             }
           ]
         : []),
-      {name: 'dispatch', view: gate.dispatch, type: 'u32', access: 'read_write'}
+      unresolvedState.gate.binding
     ],
     invocationCount: 1,
     // Word 3 of a relaxation status is 1 only when an iteration changed nothing.
     body: `let converged = ${convergedWGSL.join(' && ')};
   ${props.accumulationConverged ? 'if (!converged) { accumulationConverged[accumulationConvergedOffset] = 0u; }' : ''}
-  dispatch[dispatchOffset] = select(${x}u, 0u, converged);
-  dispatch[dispatchOffset + 1u] = ${y}u;
-  dispatch[dispatchOffset + 2u] = ${z}u;`
+  ${unresolvedState.gate.armWGSL}
+  if (converged) { ${unresolvedState.gate.disarmWGSL} }`
   });
   const fillBinding: WGSLKernelBinding[] =
     props.fillStatus && props.filledElevation
@@ -140,8 +139,8 @@ export function createTerrainFlowUnresolvedNodes<Parameters>(
       ...fillBinding,
       ...outputs
     ],
-    invocationCount: gate.invocationCount,
-    workgroupSize: 256,
+    invocationCount: unresolvedState.invocationCount,
+    workgroupSize: ITERATION_GATE_WORKGROUP_SIZE,
     body: `if ((bitcast<u32>(elevation[elevationOffset + index]) & 0x7fffffffu) >= 0x7f800000u) { return; }
   ${write('directions', props.directions, `${props.codes.direction}u`)}
   ${write('classes', props.classes, `${props.codes.cellClass}u`)}

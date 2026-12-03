@@ -84,7 +84,7 @@ export function getCatalogFeatureInputs(
   );
 }
 
-/** Parse a bounded scalar-table snapshot without generating or renaming source columns. */
+/** Parse a bounded scalar-table snapshot, preserving its declared coordinate system and columns. */
 export function parseCatalogTableInput(text: string, maximumRows: number): CatalogTableInput {
   const id = 'catalog-table-input';
   const parsed: unknown = JSON.parse(text, (_name, value: unknown) => {
@@ -125,6 +125,14 @@ export function parseCatalogTableInput(text: string, maximumRows: number): Catal
     raw['geometryColumn'] === undefined && raw['raster'] === undefined,
     'table must be geometry-free'
   );
+  const coordinateSystem = raw['coordinateSystem'];
+  validateRequirement(
+    id,
+    coordinateSystem === undefined ||
+      coordinateSystem === 'planar' ||
+      coordinateSystem === 'EPSG:4326',
+    "table.coordinateSystem must be 'planar', 'EPSG:4326', or omitted"
+  );
   validateRequirement(
     id,
     typeof raw['columns'] === 'object' &&
@@ -145,7 +153,8 @@ export function parseCatalogTableInput(text: string, maximumRows: number): Catal
     label: raw['label'],
     rowCount: raw['rowCount'],
     columns: Object.create(null),
-    columnTypes: Object.create(null)
+    columnTypes: Object.create(null),
+    ...(coordinateSystem === undefined ? {} : {coordinateSystem})
   };
   for (const [name, values] of Object.entries(rawColumns)) {
     validateRequirement(id, Array.isArray(values), `columns.${name} must be an array`);

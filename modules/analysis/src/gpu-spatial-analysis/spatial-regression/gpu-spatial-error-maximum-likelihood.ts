@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getPanelErrorSpectrumRepetitions} from './panel-error-spectrum-context';
+import {getPanelErrorContext} from './panel-error-spectrum-context';
 import {
   createTransientView,
   type GPUCommandGraph,
@@ -337,6 +337,7 @@ export class GPUSpatialErrorMaximumLikelihood implements GPUCommandNodeProducer 
   readonly estimatedCommandNodeCount: number;
 
   private readonly exactSpectrumRepetitionCount: number;
+  private readonly panelProfileResiduals?: GraphDataView<'float32'>;
   private readonly traceTileRowCount: number;
   private readonly traceTileCount: number;
 
@@ -346,7 +347,9 @@ export class GPUSpatialErrorMaximumLikelihood implements GPUCommandNodeProducer 
       !('exactSpectrumRepetitionCount' in props),
       'exactSpectrumRepetitionCount is not a public prop; use the panel-error contributor with an entity spectrum'
     );
-    this.exactSpectrumRepetitionCount = getPanelErrorSpectrumRepetitions(props);
+    const panelContext = getPanelErrorContext(props);
+    this.exactSpectrumRepetitionCount = panelContext?.repetitions ?? 1;
+    this.panelProfileResiduals = panelContext?.profileResiduals;
     props = snapshotRegressionConstructionProps(
       props,
       [
@@ -498,6 +501,7 @@ export class GPUSpatialErrorMaximumLikelihood implements GPUCommandNodeProducer 
         ? getGPUSpatialWeightsTilePlan(props.weights, this.tileRowCount).dispatches.length
         : 0);
     this.estimatedCommandNodeCount += this.exactLogDeterminant ? 2 : 0;
+    this.estimatedCommandNodeCount += Number(Boolean(this.panelProfileResiduals));
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     validateRegressionOutputDispatches(
       id,
@@ -541,6 +545,7 @@ export class GPUSpatialErrorMaximumLikelihood implements GPUCommandNodeProducer 
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props, rowCount, tileRowCount, tileCount, maximumPower, tailExtrapolation} = this;
+    const profileResiduals = this.panelProfileResiduals;
     validateGraphChunkBindingRanges(graph, id, {
       predictors: props.predictors,
       response: props.response,
@@ -560,6 +565,7 @@ export class GPUSpatialErrorMaximumLikelihood implements GPUCommandNodeProducer 
       table: props.output.table,
       summary: props.output.summary,
       residuals: props.output.residuals,
+      profileResiduals,
       code: props.output.status.code,
       converged: props.output.status.converged,
       powerTraceStandardErrors: props.output.powerTraceStandardErrors
@@ -615,6 +621,7 @@ export class GPUSpatialErrorMaximumLikelihood implements GPUCommandNodeProducer 
       output.status.code,
       output.status.converged,
       output.residuals,
+      profileResiduals,
       output.powerTraceStandardErrors
     ]);
     const p = k + 1;
@@ -649,6 +656,11 @@ export class GPUSpatialErrorMaximumLikelihood implements GPUCommandNodeProducer 
     allocate('VARIANCE_DEFINED');
     // A certified scalar c, or zero for a non-scalar profile. Zero-link weights already refuse.
     if (exact) allocate('SCALAR_WEIGHT');
+    // Only the solve and private residual pass need this constant. Other kernels keep their WGSL.
+    const profileCorrectionDeclaration = profileResiduals
+      ? `\nconst W_PROFILE_CORRECTION: u32 = ${slotCount}u;`
+      : '';
+    if (profileResiduals) slotCount += p;
     const slotConstants = Object.entries(slots)
       .map(([name, value]) => `const W_${name}: u32 = ${value}u;`)
       .join('\n');
@@ -1120,14 +1132,44 @@ ${getParameterSearchWGSL()}`,
         'filtered-solve',
         [f32('gram', gram, 'read'), f32('workspace', workspace, 'read_write')],
         1,
-        `${constants}
+        `${constants}${profileCorrectionDeclaration}
 ${finiteDeclarations}
 ${getCholeskyWGSL(p)}
 ${getSymmetricEigenvalueRangeWGSL(p)}
 ${getBelsleyConditionNumberWGSL(k)}
 ${getGramWGSL()}`,
-        getFilteredSolveBodyWGSL(k, p, exact)
+        getFilteredSolveBodyWGSL(k, p, exact, Boolean(profileResiduals))
       ),
+      ...(profileResiduals
+        ? [
+            kernel(
+              'panel-profile-residuals',
+              [
+                f32('design', props.predictors, 'read'),
+                f32('response', props.response, 'read'),
+                f32('workspace', workspace, 'read'),
+                f32('profileResiduals', profileResiduals, 'read_write')
+              ],
+              rowCount,
+              `${constants}${profileCorrectionDeclaration}\n${GET_NAN_WGSL}\n${getRowWGSL}`,
+              `if (workspace[workspaceOffset + W_STATUS] != 0.0) {
+    profileResiduals[profileResidualsOffset + index] = getNaN();
+    return;
+  }
+  var rowValues: array<f32, ${columns}>;
+  getRow(index, &rowValues);
+  var correction = workspace[workspaceOffset + W_PROFILE_CORRECTION];
+  for (var column = 1u; column < P; column++) {
+    correction += rowValues[column] * workspace[workspaceOffset + W_PROFILE_CORRECTION + column];
+  }
+  let runtimeZero = bitcast<u32>(workspace[workspaceOffset + W_RUNTIME_ZERO]);
+  // Keep the two fits separate even when the compiler reassociates floating-point sums.
+  let firstStageResidual = getRoundedDifference(rowValues[K + 1u], 0.0, runtimeZero);
+  profileResiduals[profileResidualsOffset + index] =
+    getRoundedDifference(firstStageResidual, correction, runtimeZero);`
+            )
+          ]
+        : []),
       ...tileKernel(
         'residuals-tiles',
         () => [
@@ -1296,7 +1338,12 @@ fn getGramDerivative(first: u32, second: u32, lambda: f32) -> f32 {
  * status code, the raw coefficients, `s2`, the conditioning and the coefficient standard errors
  * (the lambda standard error is written by the variance kernel).
  */
-function getFilteredSolveBodyWGSL(k: number, p: number, exact: boolean): string {
+function getFilteredSolveBodyWGSL(
+  k: number,
+  p: number,
+  exact: boolean,
+  retainProfileCorrection: boolean
+): string {
   const solveParameter = exact ? 'solveParameter' : 'lambda';
   const covarianceSigma2 = exact ? 'regressionSigma2' : 'sigma2';
   return `let n = f32(ROWS);
@@ -1386,7 +1433,9 @@ function getFilteredSolveBodyWGSL(k: number, p: number, exact: boolean): string 
   var filtered: array<f32, ${p}>;
   var errorSumOfSquares = getGramValue(K + 1u, K + 1u, ${solveParameter});
   for (var row = 0u; row < P; row++) {
-    filtered[row] = rhs[row] / scale[row];
+    filtered[row] = rhs[row] / scale[row];${retainProfileCorrection
+      ? '\n    workspace[workspaceOffset + W_PROFILE_CORRECTION + row] = filtered[row];'
+      : ''}
     errorSumOfSquares -= 2.0 * filtered[row] * getGramValue(row, K + 1u, ${solveParameter});
     for (var column = 0u; column < P; column++) {
       errorSumOfSquares += filtered[row] * (rhs[column] / scale[column]) * getGramValue(row, column, ${solveParameter});

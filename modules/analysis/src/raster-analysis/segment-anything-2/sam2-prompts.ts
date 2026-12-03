@@ -80,16 +80,19 @@ export function planSAM2Prompts(
   program: SAM2Program,
   model: SAM2ModelShape,
   grid: SAM2Grid,
-  options: SAM2PromptShape
+  options: SAM2PromptShape,
+  videoImage?: MobileSAMTensor
 ) {
   const {pointCount, hasBox, hasMask} = options;
   const {channels, imageSize} = model;
   const side = imageSize / SAM2_EMBEDDING_STRIDE;
-  const image = mobileSAMPort('features.embedding', side ** 2 * channels, 'float32');
+  const image = videoImage ?? mobileSAMPort('features.embedding', side ** 2 * channels, 'float32');
   const pointTokens = pointCount + (hasBox ? 2 : 0);
   // Meta's image predictor prepends box corners as point labels 2 and 3. Passing points
-  // with boxes=None to PromptEncoder then appends exactly one not-a-point token.
-  const tokenCount = FIRST_PROMPT_TOKEN + (pointTokens ? pointTokens + 1 : 0);
+  // with boxes=None to PromptEncoder then appends one not-a-point token. Propagation
+  // supplies an absent point and the extra padding token that the predictor appends to it.
+  const sparseTokenCount = pointTokens ? pointTokens + 1 : videoImage ? 2 : 0;
+  const tokenCount = FIRST_PROMPT_TOKEN + sparseTokenCount;
   const positionalPrefix = 'sam_prompt_encoder';
   const gaussian = program.weight(
     `${positionalPrefix}.pe_layer.positional_encoding_gaussian_matrix`,

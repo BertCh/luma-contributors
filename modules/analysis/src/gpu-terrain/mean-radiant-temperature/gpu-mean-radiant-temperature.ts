@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {
-  GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
+import {
+  getViewElementOffset,
+  type GPUCommandGraph,
+  type GPUCommandNode,
+  type GPUCommandNodeProducer,
+  type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {
   GPURaster,
@@ -22,6 +23,7 @@ import {
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
+  validateMaximumCount,
   validateRequirement,
   validateSinglePackedView,
   validateViewLength
@@ -43,7 +45,10 @@ import {
   MEAN_RADIANT_TEMPERATURE_DECLARATIONS
 } from './mean-radiant-temperature-kernels';
 import {
+  DIRECTIONAL_SURFACE_ROW_COUNT,
+  DIRECTIONAL_SURFACE_WORDS_PER_ROW,
   GPU_MEAN_RADIANT_TEMPERATURE_PARAMETER_LENGTH,
+  MAXIMUM_DIRECTIONAL_SURFACE_BINDING_WORDS,
   MEAN_RADIANT_TEMPERATURE_ID
 } from './mean-radiant-temperature-parameters';
 
@@ -66,10 +71,23 @@ export type GPUMeanRadiantTemperatureProps = {
   grid: GPURasterMetadata;
   /** Packed uint32, 0 for an outdoor receiver and nonzero for a building. Identity calibration. */
   buildingMask: GPURasterBufferBand<'uint32'>;
-  /** Material for all above-horizon obstructions. Defaults to 'urban' (wall properties). */
+  /** Material for uniform obstructions. Defaults to 'urban'. 'terrain-only' requires uniform mode. */
   obstructionModel?: 'urban' | 'terrain-only';
-  /** Fraction of open diffuse horizontal irradiance from the sky, in [0, 1]. */
+  /**
+   * Fraction of open diffuse horizontal irradiance from the sky, in [0, 1]. In directional mode
+   * this view supplies terrain validity; the projected sky fractions come from directionalSurfaces.
+   */
   irradianceSkyViewFactor: GraphDataView<'float32'>;
+  /**
+   * Optional packed float32x4 view with six consecutive rows per cell in affine order. Rows are
+   * up, north, east, south, west and down. Each of the first five rows contains, in order,
+   * terrain obstruction fraction, building obstruction fraction, terrain temperature (K) and
+   * building temperature (K). Fractions are projected onto the full receiving panel, with a
+   * combined maximum of 1 for up and 0.5 for each cardinal panel. The remainder of the upper
+   * portion sees sky. Temperatures for zero fractions are ignored. The down row holds ground
+   * temperature (K) in its first component. The other three components are ignored.
+   */
+  directionalSurfaces?: GraphDataView<'float32x4'>;
   /**
    * Current solar disk visibility in [0, 1], from the same surface as the sky-view factor.
    * Supply zero when the entire disk is below the astronomical horizon.
@@ -79,8 +97,10 @@ export type GPUMeanRadiantTemperatureProps = {
    * Optional horizontal direct + sky-diffuse irradiance in W/m², before wall reflections.
    * For example, GPUSolarIrradiance insolation for one sun-table row of numerically unit duration
    * with no slope/aspect. If absent, the contributor projects the beam using sunVisibility and
-   * multiplies diffuse horizontal irradiance by irradianceSkyViewFactor. Used when the sun center
-   * is above the astronomical horizon. The cardinal beam uses sunVisibility independently.
+   * multiplies diffuse horizontal irradiance by the upward sky fraction. In directional mode a
+   * supplied horizontal irradiance must already use that directional upward sky fraction.
+   * Used when the sun center is above the astronomical horizon. The cardinal beam uses
+   * sunVisibility independently.
    */
   horizontalIrradiance?: GraphDataView<'float32'>;
   /** Packed 12-float meteorological record, see getGPUMeanRadiantTemperatureParameterValues. */
@@ -93,10 +113,15 @@ export type GPUMeanRadiantTemperatureProps = {
  * Six-direction mean radiant temperature for a standing person, after Lindberg et al. (2008),
  * equations (1)–(2), DOI 10.1007/s00484-008-0162-7.
  *
- * One invocation owns each cell. Cardinal panels share a uniform equivalent horizon derived
- * from the horizontal irradiance sky-view factor. The selected obstruction model applies one
+ * One invocation owns each cell. By default, cardinal panels share a uniform equivalent horizon
+ * derived from the horizontal irradiance sky-view factor. The uniform obstruction model applies one
  * material to the blocked upper hemisphere: wall properties for 'urban', ground properties
  * for 'terrain-only'. 'Urban' uses wall properties for terrain obstructions in a mixed skyline.
+ * The optional directionalSurfaces view supplies per-panel terrain and building fractions and
+ * temperatures in [0, 1000] K. These temperatures replace the uniform ground and wall settings.
+ * Terrain uses ground emissivity and albedo, and buildings use wall emissivity and albedo.
+ * Upward and cardinal walls use open-sky longwave as the sole source for wall reflection,
+ * including on panels with zero direct view of sky.
  * Ground occupies the lower hemisphere. Obstruction illumination is spatially uniform and sky
  * diffuse is isotropic. Ground reflection includes the shortwave already reflected by obstructions.
  * The cardinal beam follows visible disk fraction, including a partially risen disk.
@@ -121,6 +146,7 @@ export class GPUMeanRadiantTemperature implements GPUCommandNodeProducer {
       'buildingMask',
       'obstructionModel',
       'irradianceSkyViewFactor',
+      'directionalSurfaces',
       'sunVisibility',
       'horizontalIrradiance',
       'parameters',
@@ -137,6 +163,24 @@ export class GPUMeanRadiantTemperature implements GPUCommandNodeProducer {
       'obstructionModel must be urban or terrain-only'
     );
     this.terrainOnly = obstructionModel === 'terrain-only';
+    const {directionalSurfaces} = props;
+    if (directionalSurfaces !== undefined) {
+      validateRequirement(
+        id,
+        !this.terrainOnly,
+        "directionalSurfaces requires obstructionModel to be 'urban' or omitted"
+      );
+      validateSinglePackedView(directionalSurfaces, ['float32x4'], `${id} directionalSurfaces`);
+      const directionalRowCount = this.cellCount * DIRECTIONAL_SURFACE_ROW_COUNT;
+      validateMaximumCount(
+        id,
+        'directionalSurfaces binding word count',
+        getViewElementOffset(directionalSurfaces) +
+          directionalRowCount * DIRECTIONAL_SURFACE_WORDS_PER_ROW,
+        MAXIMUM_DIRECTIONAL_SURFACE_BINDING_WORDS
+      );
+      validateViewLength(id, 'directionalSurfaces', directionalSurfaces, directionalRowCount);
+    }
     const mask = captureConstructionFields(props.buildingMask, [
       'id',
       'format',
@@ -199,6 +243,7 @@ export class GPUMeanRadiantTemperature implements GPUCommandNodeProducer {
       'buildingMask.storage.values': storage.values,
       'buildingMask.validity': mask.validity,
       irradianceSkyViewFactor: props.irradianceSkyViewFactor,
+      directionalSurfaces,
       sunVisibility: props.sunVisibility,
       horizontalIrradiance: props.horizontalIrradiance,
       parameters: props.parameters
@@ -215,8 +260,14 @@ export class GPUMeanRadiantTemperature implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props, output} = this;
-    const {buildingMask, irradianceSkyViewFactor, sunVisibility, horizontalIrradiance, parameters} =
-      props;
+    const {
+      buildingMask,
+      irradianceSkyViewFactor,
+      sunVisibility,
+      horizontalIrradiance,
+      directionalSurfaces,
+      parameters
+    } = props;
     const bindings: WGSLKernelBinding[] = [
       {name: 'buildingValues', view: buildingMask.storage.values, type: 'u32', access: 'read'},
       {name: 'skyFractions', view: irradianceSkyViewFactor, type: 'f32', access: 'read'},
@@ -241,6 +292,20 @@ export class GPUMeanRadiantTemperature implements GPUCommandNodeProducer {
         access: 'read'
       });
     }
+    if (directionalSurfaces) {
+      bindings.push({
+        name: 'directionalValues',
+        view: directionalSurfaces,
+        type: 'f32',
+        access: 'read'
+      });
+      validateMaximumCount(
+        id,
+        'directionalSurfaces dispatch storage binding count',
+        bindings.length,
+        graph.device.limits.maxStorageBuffersPerShaderStage
+      );
+    }
     validateGraphViewsBelongToGraph(id, graph, [
       ...bindings.map(binding => binding.view),
       output.status.approximation
@@ -257,7 +322,8 @@ export class GPUMeanRadiantTemperature implements GPUCommandNodeProducer {
           Boolean(horizontalIrradiance),
           Boolean(buildingMask.validity),
           buildingMask.noDataValue,
-          this.terrainOnly
+          this.terrainOnly,
+          Boolean(directionalSurfaces)
         )
       }),
       createFillNode(graph, {

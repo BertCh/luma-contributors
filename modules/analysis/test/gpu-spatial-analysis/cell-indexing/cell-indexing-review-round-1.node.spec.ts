@@ -19,13 +19,13 @@ import {CELL_WRAP_LONGITUDE_WGSL} from '../../../src/gpu-spatial-analysis/cell-i
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 
-it('B1 retains rejection of unconditional extended precision on non-H3 indexing', () => {
+it('B1 retains rejection of extended precision on float32-only indexing families', () => {
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
     const positions = createTransientView(graph, 'positions', 'float32x2', 1);
     const cells = createTransientView(graph, 'cells', 'uint32x2', 1);
-    for (const family of ['quadbin', 'quadkey', 'geohash', 's2'] as const) {
+    for (const family of ['quadbin', 'quadkey', 'geohash'] as const) {
       expect(
         () =>
           new GPUPointToCell({

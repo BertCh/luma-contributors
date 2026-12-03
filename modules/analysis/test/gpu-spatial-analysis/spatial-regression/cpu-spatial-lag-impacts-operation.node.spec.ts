@@ -197,6 +197,15 @@ it('keeps beta as the direct and total impacts at zero dependence even when beta
   expect(Array.from(gpu)).toEqual([beta, 0, beta]);
 });
 
+it('retains legacy float32 multiply then divide at ordinary zero dependence', () => {
+  const beta = 1.5 + 2 ** -22;
+  const {gpuWords, cpu} = runRingImpacts(beta, 0, {rowCount: 3, maximumPower: 1});
+  // The product is halfway between two binary32 words. Ties-to-even rounds
+  // it to 4.5 + 2^-20, and the division rounds to 1.5 + 3 * 2^-23.
+  expect(Array.from(gpuWords)).toEqual([0x3fc00003, 0, 0x3fc00003]);
+  expect(Array.from(cpu)).toEqual([beta, 0, beta]);
+});
+
 it('keeps finite impacts when only the total intermediate product overflows', () => {
   const beta = 1.125 * 2 ** 125;
   const {gpu, cpu} = runRingImpacts(beta, 0.5);

@@ -30,32 +30,53 @@ import {
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-band-utils';
-import {getGPUTerrainSurfaceRunoffFaceCount} from '../surface-runoff/terrain-surface-runoff-parameters';
 import {getErosionReductionShapes} from '../hydraulic-erosion/terrain-hydraulic-erosion-nodes';
+import type {GPUTerrainSurfaceRunoffStatus} from '../surface-runoff/gpu-terrain-surface-runoff';
+import {getGPUTerrainSurfaceRunoffFaceCount} from '../surface-runoff/terrain-surface-runoff-parameters';
 import {getSedimentTransportNodes} from './terrain-sediment-transport-nodes';
 import {
   GPU_TERRAIN_SEDIMENT_TRANSPORT_MAXIMUM_STEP_COUNT,
   GPU_TERRAIN_SEDIMENT_TRANSPORT_PARAMETER_LENGTH,
+  SEDIMENT_EXTERNAL_MASS_FIELDS,
   SEDIMENT_MASS_FIELDS,
   SEDIMENT_OPERATION,
+  SEDIMENT_SOURCE_VIEW_FIELDS,
   validateSedimentGrid
 } from './terrain-sediment-transport-parameters';
 
+/** Inputs for one accepted step of closed surface runoff with rain and/or infiltration. */
+export type GPUTerrainSedimentTransportWaterSources = {
+  /** Use 'after-advection' for Tier B. The default 'before-advection' matches Tier A. */
+  sourceOrder?: 'before-advection' | 'after-advection';
+  /** Resolved finite, nonnegative row-major rainfall rate in m/s. Omission means zero. */
+  rainfall?: GraphDataView<'float32'>;
+  /** Resolved finite, nonnegative row-major infiltration capacity in m/s. Omission means zero. */
+  infiltration?: GraphDataView<'float32'>;
+  /** Finite, nonnegative equivalent bed volume per unit of rainwater. Omission means clean rain. */
+  rainfallConcentration?: GraphDataView<'float32'>;
+  /** Signed runoff depth correction at the start of the step. Omission means zero. */
+  depthRemainder?: GraphDataView<'float32'>;
+  /** One closed runoff step must have completed and published its accepted discharge. */
+  status: Pick<GPUTerrainSurfaceRunoffStatus, 'complete' | 'iterationCount'>;
+};
+
 export type GPUTerrainSedimentTransportFlow = {
-  /** Unscaled effective donor depth in meters. Missing depths are impermeable for this step. */
+  /** Unscaled donor depth in meters. Supply start depth for sourced runoff. Missing depths close faces. */
   depth: GPURasterBufferBand<'float32'>;
-  /** Optional one-row duration in seconds, overriding the packed default for this step. */
+  /** Overrides the default duration. With waterSources, supply runoff status.lastTimeStep. */
   timeStep?: GraphDataView<'float32'>;
 } & (
   | {
       /** Cell-centered velocity in m/s along increasing column and row, in that order. */
       velocity: GraphDataView<'float32x2'>;
       faceDischarge?: never;
+      waterSources?: never;
     }
   | {
       velocity?: never;
-      /** Signed volumetric discharge in m³/s. Runoff handoff requires a closed, source-free step. */
+      /** Signed volumetric discharge in m³/s in surface-runoff face order. */
       faceDischarge: GraphDataView<'float32'>;
+      waterSources?: GPUTerrainSedimentTransportWaterSources;
     }
 );
 
@@ -65,8 +86,14 @@ export type GPUTerrainSedimentTransportMassBalance = {
   storedMaterial: GraphDataView<'float32'>;
   /** Zero for this contributor's closed domain. */
   outflow: GraphDataView<'float32'>;
-  /** Stored minus initial, differenced using the exact integer ledger before rounding once. */
+  /** Stored minus initial minus rainIn plus infiltrationLoss, evaluated before rounding. */
   residual: GraphDataView<'float32'>;
+  /** External sediment added with rainfall, summed over accepted steps. */
+  rainIn?: GraphDataView<'float32'>;
+  /** External sediment removed with infiltrated water, summed over accepted steps. */
+  infiltrationLoss?: GraphDataView<'float32'>;
+  /** Net material transferred from bed to suspension. Positive means net erosion. */
+  bedExchange?: GraphDataView<'float32'>;
 };
 
 export type GPUTerrainSedimentTransportStatus = Required<
@@ -164,12 +191,66 @@ function captureSedimentBand(
   return {...fields, storage};
 }
 
+function captureWaterSources(
+  id: string,
+  step: string,
+  sources: GPUTerrainSedimentTransportWaterSources,
+  timeStep: GraphDataView<'float32'> | undefined
+): GPUTerrainSedimentTransportWaterSources {
+  const path = `${step}.waterSources`;
+  validateRequirement(
+    id,
+    sources != null && typeof sources === 'object',
+    `${path} must supply runoff inputs`
+  );
+  const fields = captureConstructionFields(sources, [
+    'sourceOrder',
+    'rainfall',
+    'infiltration',
+    'rainfallConcentration',
+    'depthRemainder',
+    'status'
+  ]);
+  validateRequirement(
+    id,
+    fields.sourceOrder === undefined || fields.sourceOrder === 'before-advection' ||
+      fields.sourceOrder === 'after-advection',
+    `${path}.sourceOrder must be 'before-advection' or 'after-advection'`
+  );
+  validateRequirement(
+    id,
+    fields.rainfall !== undefined || fields.infiltration !== undefined,
+    `${path} must supply rainfall or infiltration`
+  );
+  validateRequirement(
+    id,
+    fields.rainfallConcentration === undefined || fields.rainfall !== undefined,
+    `${path}.rainfallConcentration requires rainfall`
+  );
+  validateRequirement(id, timeStep != null, `${step}.timeStep is required with waterSources`);
+  validateRequirement(
+    id,
+    fields.status != null && typeof fields.status === 'object',
+    `${path}.status must supply runoff complete and iterationCount views`
+  );
+  return {
+    ...fields,
+    status: captureConstructionFields(fields.status, ['complete', 'iterationCount'])
+  };
+}
+
 /**
  * Evolves suspended sediment and bed elevation using prescribed runoff and a closed boundary.
  * Each accepted step does conservative upwind advection followed by capped local bed exchange.
  * Positive sediment face volumes below 2^-126 m³ reject the step to avoid float32 underflow.
- * A direct surface-runoff handoff uses one closed, source-free step and its start depth with
- * zero depthRemainder, paired with the accepted face discharge and duration.
+ * For sourced runoff, supply the start depth and correction, resolved rates, accepted face
+ * discharge, duration and status from the same closed, single-step encoding. Select
+ * 'after-advection' for Tier B runoff. Tier A defaults to 'before-advection'. Rain adds material
+ * to the mixture and infiltration removes a well-mixed share in either order. Supply all three
+ * extra material outputs for sourced steps.
+ * Outward water flux must fit the donor water column before face transport, up to roundoff.
+ * Sourced material-bearing water fractions evaluated below 2^-126 reject the step as unusable.
+ * A source-free runoff face-discharge handoff can use effective start depth with zero correction.
  *
  * Compile-time: ID, grid metadata and cellSizeMode, ordered flow list, flow representation, band
  * sentinel metadata, optional-view presence, and view identities. Per-frame: contents of every view.
@@ -240,15 +321,21 @@ export class GPUTerrainSedimentTransport implements GPUCommandNodeProducer {
         'depth',
         'velocity',
         'faceDischarge',
-        'timeStep'
+        'timeStep',
+        'waterSources'
       ]);
       const depth = captureSedimentBand(id, `${name}.depth`, fields.depth);
-      const {velocity, faceDischarge, timeStep} = fields;
+      const {velocity, faceDischarge, timeStep, waterSources} = fields;
       if (velocity !== undefined) {
         validateRequirement(
           id,
           faceDischarge === undefined,
           `${name} must supply exactly one of velocity and faceDischarge`
+        );
+        validateRequirement(
+          id,
+          waterSources === undefined,
+          `${name}.waterSources requires faceDischarge forcing`
         );
         flowSteps.push({depth, velocity, timeStep});
       } else {
@@ -257,7 +344,9 @@ export class GPUTerrainSedimentTransport implements GPUCommandNodeProducer {
           faceDischarge !== undefined,
           `${name} must supply exactly one of velocity and faceDischarge`
         );
-        flowSteps.push({depth, faceDischarge, timeStep});
+        const sourced =
+          waterSources === undefined ? undefined : captureWaterSources(id, name, waterSources, timeStep);
+        flowSteps.push({depth, faceDischarge, timeStep, waterSources: sourced});
       }
     }
 
@@ -288,7 +377,7 @@ export class GPUTerrainSedimentTransport implements GPUCommandNodeProducer {
       massBalance: captureWritableStatusFields(
         id,
         statusFields.massBalance,
-        SEDIMENT_MASS_FIELDS,
+        [...SEDIMENT_MASS_FIELDS, ...SEDIMENT_EXTERNAL_MASS_FIELDS],
         'output.status.massBalance'
       )
     };
@@ -351,6 +440,17 @@ export class GPUTerrainSedimentTransport implements GPUCommandNodeProducer {
       }
       if (flow.timeStep !== undefined)
         validateView(`${name}.timeStep`, flow.timeStep, 'float32', 1);
+      const sources = flow.waterSources;
+      if (sources) {
+        for (const field of SEDIMENT_SOURCE_VIEW_FIELDS) {
+          const view = sources[field];
+          if (view !== undefined)
+            validateView(`${name}.waterSources.${field}`, view, 'float32', cellCount);
+        }
+        for (const field of ['complete', 'iterationCount'] as const) {
+          validateView(`${name}.waterSources.status.${field}`, sources.status[field], 'uint32', 1);
+        }
+      }
     }
     validateView('output.elevation', output.elevation, 'float32', cellCount);
     validateView('output.sediment', output.sediment, 'float32', cellCount);
@@ -359,9 +459,29 @@ export class GPUTerrainSedimentTransport implements GPUCommandNodeProducer {
       validateView(`output.status.${name}`, status[name], 'uint32', 1);
     for (const name of SEDIMENT_MASS_FIELDS)
       validateView(`output.status.massBalance.${name}`, status.massBalance[name], 'float32', 1);
+    const sourcedStepCount = flowSteps.filter(flow => flow.waterSources).length;
+    const postAdvectionStepCount = flowSteps.filter(
+      flow => flow.waterSources?.sourceOrder === 'after-advection'
+    ).length;
+    let publishesExternalMass = false;
+    for (const name of SEDIMENT_EXTERNAL_MASS_FIELDS) {
+      const view = status.massBalance[name];
+      const path = `output.status.massBalance.${name}`;
+      validateRequirement(
+        id,
+        sourcedStepCount === 0 || view !== undefined,
+        `${path} is required with waterSources`
+      );
+      if (view !== undefined) {
+        validateView(path, view, 'float32', 1);
+        publishesExternalMass = true;
+      }
+    }
 
     const reductionNodes = getErosionReductionShapes(cellCount).length;
-    this.estimatedCommandNodeCount = 6 + reductionNodes + flowSteps.length * (6 + reductionNodes);
+    this.estimatedCommandNodeCount =
+      6 + reductionNodes + flowSteps.length * (6 + reductionNodes) + sourcedStepCount +
+      postAdvectionStepCount + Number(publishesExternalMass);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.id = id;
     this.cellCount = cellCount;

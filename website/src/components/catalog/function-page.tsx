@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Link} from '@tanstack/react-router';
-import {Fragment} from 'react';
+import {Fragment, useEffect, useRef, useState} from 'react';
 import {getGPUAnalysisCautionText} from '../../../../modules/analysis/src/gpu-spatial-analysis/ontology/index';
 import {getFacet, getNextSteps, getPreviousSteps, resolveRelated} from '../../catalog/index';
 import {getCatalogOperationFormRows} from '../../catalog/analysis-metadata';
@@ -22,6 +22,56 @@ import {NextStepGrid} from './next-step-grid';
 
 /** Preview kinds drawn from the function's own parameters, not a generic stand-in. */
 const BESPOKE_PREVIEW_KINDS: ReadonlySet<string> = new Set(['affine-transform', 'cell-cover']);
+
+function FewShotMapCorrectionCompanion() {
+  const target = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    const element = target.current;
+    if (!active || !element) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    let dispose: (() => Promise<void>) | undefined;
+    void import('../../gpu/runs/entries/raster-embeddings-flow/raster-embedding-few-shot-classifier')
+      .then(({mountFewShotCorrectionDemo}) => mountFewShotCorrectionDemo(element, signal))
+      .then(stop => {
+        if (signal.aborted) return stop();
+        dispose = stop;
+        setMessage('');
+      })
+      .catch((error: unknown) => {
+        if (signal.aborted) return;
+        const detail = error instanceof Error ? error.message : String(error);
+        setMessage(`Could not open the WebGPU map editor. ${detail}`);
+        setActive(false);
+      });
+    return () => {
+      controller.abort();
+      void dispose?.().catch(() => undefined);
+    };
+  }, [active]);
+
+  return (
+    <Section title="Few-shot map correction">
+      <p>Inspect six synthetic cells and change their labels in a WebGPU session.</p>
+      <button
+        type="button"
+        onClick={() => {
+          setMessage(active ? '' : 'Opening the map editor…');
+          setActive(!active);
+        }}
+      >
+        {active ? 'Close map editor' : 'Open map editor'}
+      </button>
+      <p role="status" hidden={!message}>
+        {message}
+      </p>
+      <div ref={target} />
+    </Section>
+  );
+}
 
 /** Inline `code` spans in entry prose. */
 function renderInlineCode(text: string) {
@@ -148,6 +198,8 @@ export function FunctionPage({
           </div>
         ) : null}
       </div>
+
+      {entry.id === 'raster-embedding-few-shot-classifier' ? <FewShotMapCorrectionCompanion /> : null}
 
       <header className="function-header">
         <div className="function-meta">

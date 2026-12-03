@@ -9,3 +9,10 @@ export type {
 } from './gpu-network-nearest-pois';
 export {GPUStreetStatistics} from './gpu-street-statistics';
 export type {GPUStreetStatisticsOutput, GPUStreetStatisticsProps} from './gpu-street-statistics';
+export {GPUStreetSimplification, GPUStreetTurnAngles} from './street-simplification/index';
+export type {
+  GPUStreetSimplificationOutput,
+  GPUStreetSimplificationProps,
+  GPUStreetTurnAnglesOutput,
+  GPUStreetTurnAnglesProps
+} from './street-simplification/index';

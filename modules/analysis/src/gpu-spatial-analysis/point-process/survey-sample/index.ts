@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 export {GPUSpatialSampleLocalVariance} from './gpu-spatial-sample-local-variance';
+export {getGPUSpatialSampleLocalVarianceParameterValues} from './gpu-spatial-sample-local-variance';
 export type {
   GPUSpatialSampleLocalVarianceOutput,
   GPUSpatialSampleLocalVarianceProps

@@ -2910,6 +2910,99 @@ graph.add(new GPUNeuralKernelSet({
     maturity: 'partial'
   },
   {
+    id: 'dynamic-spatial-panel-regression',
+    symbol: 'GPUDynamicSpatialPanelRegression',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Dynamic spatial panel regression',
+    summary: 'Fits temporal and spatial response lags with first-difference 2SLS.',
+    explanation:
+      'First differences remove entity fixed effects in a balanced, equally spaced panel. The first equation uses periods 2, 1 and 0. Supply instruments for both lags and each predictor.',
+    interpretation: {
+      summary: 'Validity indicates numerical usability. Instrument exogeneity is a caller assumption.',
+      cautions: [
+        {text: 'The GPU accepts consumed input magnitudes up to 65,536.'},
+        {text: 'The estimator fits one temporal lag and reports point estimates only.'},
+        {text: 'System GMM and automatic instrument selection are outside this fit.'}
+      ]
+    },
+    dataTypes: {input: ['table', 'spatial-weights', 'time-series'], output: ['table']},
+    useCases: ['model'],
+    domains: ['spatial-statistics', 'urban'],
+    params: [
+      param('weights', 'GPUSpatialWeights', 'Packed, time-invariant entity CSR. Up to 2,048 slots.', {
+        required: true
+      }),
+      param('periodCount', 'number', 'Periods in the balanced panel, 1 to 16. A fit needs three.', {
+        required: true
+      }),
+      param('predictorCount', 'number', 'Predictor columns, 0 to 4.', {required: true}),
+      param('instrumentCount', 'number', 'Instrument columns, from predictorCount + 2 to 8.', {
+        required: true
+      }),
+      param(
+        'response',
+        "GraphDataView<'float32'>",
+        'One level per observation in period-major order. Up to 512 level rows.',
+        {required: true}
+      ),
+      param(
+        'predictors',
+        "GraphDataView<'float32'>",
+        'Period-major levels. Required when predictorCount is positive.'
+      ),
+      param(
+        'instruments',
+        "GraphDataView<'float32'>",
+        'Equation-aligned columns. The first two periods are ignored.',
+        {required: true}
+      ),
+      param(
+        'output',
+        'GPUDynamicSpatialPanelRegressionOutput',
+        'Coefficients plus one uint32 view each for row count, code and validity.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      output(
+        'coefficients',
+        "GraphDataView<'float32'>",
+        'Temporal lag, spatial lag and predictor slopes. NaN coefficients on failure.'
+      ),
+      output('rowCount', "GraphDataView<'uint32'>", 'Number of eligible equations.'),
+      output(
+        'status.code',
+        "GraphDataView<'uint32'>",
+        'DYNAMIC_PANEL_STATUS, including period, rank and identification codes.'
+      ),
+      output('status.validity', "GraphDataView<'uint32'>", 'One when coefficients are usable.')
+    ],
+    example: makeExample(['GPUDynamicSpatialPanelRegression'], [
+      '// response and predictors have one level per row. instruments has four columns per row.',
+      'graph.add(new GPUDynamicSpatialPanelRegression({',
+      '  periodCount: 4, predictorCount: 1, instrumentCount: 4,',
+      '  weights, response, predictors, instruments,',
+      '  output: {',
+      "    coefficients: output('coefficients', 'float32', 3),",
+      "    rowCount: output('row-count', 'uint32', 1),",
+      '    status: {',
+      "      code: output('code', 'uint32', 1),",
+      "      validity: output('validity', 'uint32', 1)",
+      '    }',
+      '  }',
+      '}));'
+    ]),
+    preview: {
+      kind: 'time-series',
+      seed: 251,
+      caption: 'Fitted lag coefficients for a synthetic three-entity panel.'
+    },
+    related: ['spatial-panel-regression', 'spatial-panel-lag-ml', 'spatial-two-stage-least-squares'],
+    reference: 'api/gpu-spatial-analysis/operators-regression',
+    maturity: 'partial'
+  },
+  {
     id: 'spatial-panel-error-ml',
     symbol: 'GPUSpatialPanelErrorMaximumLikelihood',
     kind: 'class',
@@ -2970,6 +3063,80 @@ graph.add(new GPUNeuralKernelSet({
     lensScenario: 'gpu-spatial-analysis.spatial-panel-error-maximum-likelihood',
     reference: 'api/gpu-spatial-analysis/coverage-statistics',
     maturity: 'stable'
+  },
+  {
+    id: 'spatial-interference-sensitivity',
+    symbol: 'GPUSpatialInterferenceSensitivity',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Spatial interference sensitivity',
+    summary: 'Compares direct and spillover effects across supplied network exposure mappings.',
+    explanation:
+      'Refit spillover difference-in-differences on the same panel with 1–16 GPU mappings. Check exposure counts and fit validity for each mapping. Both treatment levels and enough within-group exposure variation are required to separate the effects.',
+    dataTypes: {input: ['time-series', 'table', 'spatial-weights'], output: ['table']},
+    useCases: ['model', 'detect-change'],
+    domains: ['spatial-statistics'],
+    params: [
+      param('unitCount', 'number', '4–256 panel units on GPU.', {required: true}),
+      param('periodCount', 'number', '2–128 ordinal periods on GPU.', {required: true}),
+      param('preTreatmentPeriodCount', 'number', '1 through periodCount − 1.', {required: true}),
+      param('outcomes', "GraphDataView<'float32'>", 'Complete unit-major outcome panel.', {
+        required: true
+      }),
+      param('treatment', "GraphDataView<'uint32'>", 'One binary treatment per unit.', {
+        required: true
+      }),
+      param('clusterIds', "GraphDataView<'uint32'>", 'One cluster ID per unit in [0, unitCount).', {
+        required: true
+      }),
+      param('parameters', "GraphDataView<'float32'>", 'One relative rank tolerance.', {
+        required: true
+      }),
+      param(
+        'configurations',
+        'GPUSpatialInterferenceSensitivityProps["configurations"]',
+        '1–16 GPU fits, each with 1 to unitCount × (unitCount − 1) CSR neighbor slots.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      output('exposure', "GraphDataView<'float32'>", 'Raw exposure W × treatment per unit.'),
+      output('coefficients', "GraphDataView<'float32'>", 'Baseline trend, direct effect and spillover slope.'),
+      output('standardErrors', "GraphDataView<'float32'>", 'CR1 errors in coefficient order. Uses independent clusters.'),
+      output('supportCounts', "GraphDataView<'uint32x4'>", 'Zero and positive exposure counts, untreated first and then treated.'),
+      output('validity', "GraphDataView<'uint32'>", 'One word indicating coefficient validity.'),
+      output('clusterCount', "GraphDataView<'uint32'>", 'Number of occupied clusters.'),
+      output('status', 'GPUSpatialInterferenceSensitivityOutput["status"]', 'Completion, invalid panel row count and incomplete weight evidence.')
+    ],
+    example: makeExample(
+      ['GPUSpatialInterferenceSensitivity'],
+      [
+        'graph.add(new GPUSpatialInterferenceSensitivity({',
+        '  unitCount: 6, periodCount: 4, preTreatmentPeriodCount: 2,',
+        "  outcomes: graph.importGPUData<'float32'>('outcomes', outcomeData),",
+        "  treatment: graph.importGPUData<'uint32'>('treatment', treatmentData),",
+        "  clusterIds: graph.importGPUData<'uint32'>('clusters', clusterData),",
+        "  parameters: graph.importGPUData<'float32'>('parameters', toleranceData),",
+        '  configurations: [baselineWeights, alternativeWeights].map((spatialWeights, index) => {',
+        '    const target = (port, format, length) => output(`${index}-${port}`, format, length);',
+        '    return {spatialWeights, output: {',
+        "      exposure: target('exposure', 'float32', 6), coefficients: target('fit', 'float32', 3),",
+        "      standardErrors: target('se', 'float32', 3), validity: target('valid', 'uint32', 1),",
+        "      clusterCount: target('clusters', 'uint32', 1), supportCounts: target('support', 'uint32x4', 1),",
+        "      status: {complete: target('complete', 'uint32', 1), invalidCount: target('invalid', 'uint32', 1),",
+        "        inputIncomplete: target('incomplete', 'uint32', 1)}",
+        '    }};',
+        '  })',
+        '}));'
+      ]
+    ),
+    preview: {
+      kind: 'time-series',
+      caption: 'Illustrative spillover fits with a disconnected or linked control.'
+    },
+    related: ['spatial-synthetic-control', 'spatial-panel-regression', 'spatial-lag'],
+    reference: 'api/gpu-spatial-analysis/coverage-statistics',
+    maturity: 'experimental'
   },
   {
     id: 'spatial-synthetic-control',

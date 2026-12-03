@@ -24,7 +24,7 @@ import {
   GPU_COST_DISTANCE_PARAMETER_LENGTH,
   GPU_COST_DISTANCE_UNRESOLVED
 } from './gpu-cost-distance';
-import {validateRasterIterations} from './raster-relaxation';
+import {validateIterationBudget} from '../../analysis-core/kernels/iteration-gate/index';
 import {relaxCostDistanceRasterOnCPU} from './cpu-raster-relaxation';
 import {GPU_RASTER_D8_DIRECTIONS, getRasterD8Distance} from './raster-grid-utils';
 import {
@@ -373,7 +373,7 @@ function validateOptions(id: string, options: CPUCostDistanceOptions): void {
   validateRasterGridAxisAligned(id, options.grid, options.cellSizeMode);
   validateRasterGridOrthogonal(id, options.grid);
   for (const name of ['maximumIterations', 'maximumTieIterations'] as const)
-    if (options[name] !== undefined) validateRasterIterations(id, name, options[name]);
+    if (options[name] !== undefined) validateIterationBudget(id, name, options[name]);
   if (options.sweepAfterIteration !== undefined)
     validateCapacity(id, 'sweepAfterIteration', options.sweepAfterIteration, 0, 0xffffffff);
 }

@@ -17,7 +17,7 @@ import {
   waitForRunSettlement
 } from './define-run';
 import {getRunParameters, getRunScene, listRunIds} from './registry';
-import {CARD_DISPLAY_WIDTH} from './text/display';
+import {getRunPosterLayout} from './text/display';
 
 type HarnessSettlement = RunSettlement & {runId: string};
 
@@ -99,6 +99,13 @@ let instance: (GpuSceneInstance & {debug?: RunDebug}) | null = null;
 let reportedReadout: string | null = null;
 const query = new URLSearchParams(location.search);
 const runId = query.get('id') ?? '';
+const requestedSettlementMilliseconds = Number(query.get('settleMilliseconds'));
+const settlementMilliseconds =
+  Number.isInteger(requestedSettlementMilliseconds) &&
+  requestedSettlementMilliseconds > 0 &&
+  requestedSettlementMilliseconds <= 2_147_483_647
+    ? requestedSettlementMilliseconds
+    : undefined;
 
 function reportSettlement(settlement: RunSettlement): HarnessSettlement {
   state.settlement = {...settlement, runId};
@@ -110,7 +117,7 @@ async function settleInstance(): Promise<HarnessSettlement> {
   if (!instance && state.settlement) return state.settlement;
   let settlement: RunSettlement;
   if (instance?.debug) {
-    settlement = await instance.debug.settle();
+    settlement = await instance.debug.settle(settlementMilliseconds);
   } else {
     for (let frame = 0; frame < 30; frame++) await nextAnimationFrame();
     settlement = {status: 'settled'};
@@ -125,7 +132,12 @@ async function mount(): Promise<void> {
   const canvas = document.querySelector('canvas') as HTMLCanvasElement;
   // The verifier exercises run-specific debug controls. Posters follow the public page's
   // scene priority, including the flagship demos which have no RunDebug interface.
-  const poster = query.has('poster');
+  const posterLayout = getRunPosterLayout(query.get('poster'));
+  const poster = Boolean(posterLayout);
+  if (posterLayout) {
+    canvas.height = Math.round(canvas.width / posterLayout.aspectRatio);
+    canvas.style.height = `${canvas.height}px`;
+  }
   // `?demo` loads the flagship demo live, for scripts/verify-demos.mjs.
   const demo = poster || query.has('demo') ? getDemo(runId) : undefined;
   const loader = demo?.loader ?? getRunScene(runId);
@@ -141,6 +153,9 @@ async function mount(): Promise<void> {
   await canvasContext.initialized;
   canvasContext.setDrawingBufferSize(canvas.width, canvas.height);
   const module = await loader();
+  if (typeof module.default !== 'function') {
+    throw new Error(`Run ${runId} must default-export a scene function`);
+  }
   const parameters = demo?.parameters ?? getRunParameters(runId) ?? [];
   state.parameters = parameters.map(({id: parameterId, label, min, max, step, default: value}) => ({
     id: parameterId,
@@ -158,8 +173,7 @@ async function mount(): Promise<void> {
     canvas,
     width: canvas.width,
     height: canvas.height,
-    // Posters are shown on catalog cards: size their text for the card, as the live card does.
-    displayWidth: poster ? CARD_DISPLAY_WIDTH : undefined,
+    displayWidth: posterLayout?.displayWidth,
     theme,
     reducedMotion: poster,
     seed: Number(query.get('seed') ?? 1),
@@ -177,10 +191,14 @@ async function mount(): Promise<void> {
       startup.pending = false;
     };
     void scene.then(finishStartup, finishStartup);
-    // The browser scripts have a wall-clock page timeout for network activity. Only measure
-    // the GPU startup frame budget after the inputs have arrived.
+    // Only measure the GPU startup settlement budget after inputs arrive. The verifier's Node
+    // watchdog also covers input loading and a renderer that stops delivering animation frames.
     while (startup.pending && startup.stage === 'inputs') await nextAnimationFrame();
-    const settlement = await waitForRunSettlement(() => (startup.pending ? [startup.stage] : []));
+    const settlement = await waitForRunSettlement(
+      () => (startup.pending ? [startup.stage] : []),
+      nextAnimationFrame,
+      settlementMilliseconds
+    );
     if (settlement.status === 'pending') {
       reportSettlement(settlement);
       state.status = 'error';

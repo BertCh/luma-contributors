@@ -67,7 +67,7 @@ export const OPERATOR_ROUTE_DETAILS: Readonly<Record<string, readonly GPUAnalysi
       scope: 'domain',
       alternative: 'explicit atomic',
       accuracyImplications:
-        'Atomic changes reproducibility and last float bits; large weighted grids can require this explicit opt-in.',
+        'Ordinary rectangular atomic sums are order dependent. Wide rectangular frames use fixed-order grouped sums over the same keys as counts. Large weighted grids can require explicit atomic mode.',
       source: `${ROOT}gpu-spatial-analysis/point-density/gpu-point-density.ts`
     }
   ],
@@ -84,7 +84,7 @@ export const OPERATOR_ROUTE_DETAILS: Readonly<Record<string, readonly GPUAnalysi
       conditionExpression:
         'valid && support > f32(32 * minimumCell) && support <= f32(f32(2 * binnedMargin) * minimumCell)',
       appliesWhen:
-        'method auto with Gaussian kernel: a per-frame GPU gate selects binned under the condition, otherwise exact; support = f32(5 * f32(bandwidth)), minimumCell = min(abs(f32(cellSize.x)), abs(f32(cellSize.y))); non-Gaussian auto resolves to exact; omitted method defaults to exact',
+        'method auto with Gaussian kernel requires packed input: a per-frame GPU gate selects binned under the condition, otherwise exact. support = f32(5 * f32(bandwidth)), minimumCell = min(abs(f32(cellSize.x)), abs(f32(cellSize.y))). Non-Gaussian auto resolves to exact. Omitted method defaults to exact.',
       scope: 'domain',
       alternative: 'explicit exact or Gaussian binned',
       accuracyImplications:
@@ -140,7 +140,7 @@ export const OPERATOR_ROUTE_DETAILS: Readonly<Record<string, readonly GPUAnalysi
       maximum: 4294967295,
       conditionExpression: 'rows * 16 <= 4294967295',
       appliesWhen:
-        'nearestSearch resolves to grid; implies rows <= 268435455 before device and command limits',
+        'planar nearestSearch resolves to grid, with rows <= 268435455 before device and command limits',
       scope: 'domain',
       accuracyImplications: 'Arithmetic admission does not certify scratch or command fit.',
       source: `${ROOT}gpu-spatial-analysis/spatial-weights/gpu-island-attachment.ts`
@@ -155,10 +155,32 @@ export const OPERATOR_ROUTE_DETAILS: Readonly<Record<string, readonly GPUAnalysi
       quantity: 'commands',
       unit: 'commands',
       maximum: 32768,
-      conditionExpression: '4096 + 3 * ceil(rows / 65536) * ceil(rows / 16777215) <= 32768',
-      appliesWhen: 'grid exact-fallback schedule; independent of runtime unresolved count',
+      conditionExpression:
+        '4096 + 3 * ceil(rows / 65536) * ceil(rows / 16777215) + inputRequiredCountNode <= 32768',
+      appliesWhen:
+        'planar nearestSearch resolves to grid. inputRequiredCountNode is 1 when weights.status.requiredCount is supplied and 0 otherwise',
       scope: 'dispatch',
-      accuracyImplications: 'Budget is a whole-declaration constraint, not per-chunk capacity.',
+      accuracyImplications:
+        'The whole-plan budget reserves fallback independently of runtime query counts.',
+      source: `${ROOT}gpu-spatial-analysis/spatial-weights/gpu-island-attachment.ts`
+    },
+    {
+      planner: {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'GPUIslandAttachment'
+      },
+      name: 'geographic-grid-schedule',
+      kind: 'hard-limit',
+      quantity: 'commands',
+      unit: 'commands',
+      maximum: 32768,
+      conditionExpression:
+        '4096 + 3 * ceil(rows / 128) * ceil(rows / 8192) + ceil(rows / 2048) + inputRequiredCountNode <= 32768',
+      appliesWhen:
+        'great-circle nearestSearch resolves to grid. inputRequiredCountNode is 1 when weights.status.requiredCount is supplied and 0 otherwise',
+      scope: 'dispatch',
+      accuracyImplications:
+        'Grid seeds examine up to nine periodic cells with up to 32 representatives per cell. Crowded cells and unproven answers use the cooperative float32 great-circle scan, with ties to the lowest row.',
       source: `${ROOT}gpu-spatial-analysis/spatial-weights/gpu-island-attachment.ts`
     }
   ],

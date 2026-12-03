@@ -15,13 +15,25 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {RASTER_FINITE_WGSL} from '../remote-sensing/raster-kernel-utils';
 import {SAMPLE_MOVING_WGSL, getRasterGeometryWGSL} from './similarity-registration-kernels';
-import {SIMILARITY_REGISTRATION_OPERATION} from './similarity-registration-parameters';
+import {
+  SIMILARITY_MAXIMUM_SCALE,
+  SIMILARITY_REGISTRATION_OPERATION
+} from './similarity-registration-parameters';
 
 export const PERIODIC_SHIFT_CANDIDATE_COUNT = 4;
 /** Two shifts may differ by the period but fit equally well on separate parts of the image. */
 const PERIODIC_SHIFT_SCORE_TOLERANCE = 1e-4;
 const CENTERED_MOMENTS_WORKGROUP_SIZE = 128;
 const CENTERED_MOMENT_WORD_COUNT = 6;
+// Pad the projected footprint by one pixel to cover float32 boundary rounding.
+const SHIFT_FOOTPRINT_PADDING = 1;
+
+export function getGaussianShiftCandidateShape(width: number, height: number): [number, number] {
+  const maximumProjectedSpan = SIMILARITY_MAXIMUM_SCALE * Math.hypot(width - 1, height - 1);
+  const axisCount = (side: number) =>
+    1 + Math.floor((side - 1 + maximumProjectedSpan + 2 * SHIFT_FOOTPRINT_PADDING) / side);
+  return [axisCount(width), axisCount(height)];
+}
 
 type PeriodicShiftProps = {
   id: string;
@@ -34,8 +46,8 @@ type PeriodicShiftProps = {
   /** Global candidates sample the original moving raster through the proposed orientation. */
   polar?: GraphDataView<'float32'>;
   halfTurn?: boolean;
-  /** The polar view also holds a translation in half-resolution pixels. */
-  seeded?: boolean;
+  /** Multiplier from the translation in the polar view to this grid’s pixel units. */
+  seedMultiplier?: 0 | 1 | 2;
 };
 
 /**
@@ -58,17 +70,20 @@ export function resolvePeriodicSimilarityShift<Parameters>(
     parameters,
     polar,
     halfTurn,
-    seeded
+    seedMultiplier = 0
   }: PeriodicShiftProps
 ): GraphDataView<'float32'> {
   const count = width * height;
   const operation = SIMILARITY_REGISTRATION_OPERATION;
   const candidateWords = 4;
+  const [candidateColumns, candidateRows] =
+    seedMultiplier === 1 ? getGaussianShiftCandidateShape(width, height) : [2, 2];
+  const candidateCount = candidateColumns * candidateRows;
   const candidates = createTransientView(
     graph,
     `${id}-candidates`,
     'float32',
-    PERIODIC_SHIFT_CANDIDATE_COUNT * candidateWords
+    candidateCount * candidateWords
   );
   const resolved = createTransientView(graph, `${id}-resolved`, 'float32', candidateWords);
   const momentNames = ['referenceEnergy', 'movingEnergy', 'crossEnergy', 'support'] as const;
@@ -101,8 +116,11 @@ fn pairedValues(position: vec2<f32>, displacement: vec2<f32>) -> vec2<f32> {
   );
   const correlation = createTransientView(graph, `${id}-correlation`, 'float32', 1);
   const [referenceEnergy, movingEnergy, crossEnergy, support] = moments;
-  for (let candidate = 0; candidate < PERIODIC_SHIFT_CANDIDATE_COUNT; candidate++) {
-    const shift = getPeriodicShiftWGSL(candidate, Boolean(seeded));
+  for (let candidate = 0; candidate < candidateCount; candidate++) {
+    const shift =
+      seedMultiplier === 1
+        ? getGaussianShiftWGSL(candidate % candidateColumns, Math.floor(candidate / candidateColumns))
+        : getPeriodicShiftWGSL(candidate, seedMultiplier);
     const rasterBindings = [
       binding('reference', reference),
       binding('moving', moving),
@@ -243,7 +261,7 @@ if (localInvocationIndex == 0u) {
         bindings: [
           binding('phaseShift', phase.shift),
           binding('parameters', parameters),
-          ...(seeded && polar ? [binding('polar', polar)] : []),
+          ...(seedMultiplier && polar ? [binding('polar', polar)] : []),
           binding('correlation', correlation),
           binding('support', support.sum),
           binding('candidates', candidates, 'read_write')
@@ -281,19 +299,7 @@ fn positiveScore(candidate: u32) -> f32 {
 }
 `,
       body: `
-// The runner-up is the better of the losing pair's winner and the winning pair's loser.
-let firstPair = vec2<f32>(positiveScore(0u), positiveScore(1u));
-let secondPair = vec2<f32>(positiveScore(2u), positiveScore(3u));
-let firstWinner = max(firstPair.x, firstPair.y);
-let secondWinner = max(secondPair.x, secondPair.y);
-let firstPairWins = firstWinner >= secondWinner;
-let bestScore = max(firstWinner, secondWinner);
-let winningPairLoser = select(min(secondPair.x, secondPair.y), min(firstPair.x, firstPair.y), firstPairWins);
-let secondScore = max(min(firstWinner, secondWinner), winningPairLoser);
-let winner = select(
-  select(2u, 3u, secondPair.y > secondPair.x),
-  select(0u, 1u, firstPair.y > firstPair.x),
-  firstPairWins);
+${seedMultiplier === 1 ? getGaussianWinnerWGSL(candidateCount) : LEGACY_SHIFT_WINNER_WGSL}
 let selected = candidatesOffset + winner * ${candidateWords}u;
 let phasePeak = peak[peakOffset];
 let valid = finite(phasePeak) && bestScore > 0.0
@@ -308,12 +314,62 @@ resolved[resolvedOffset + 3u] = select(0.0, candidates[selected + 3u], valid);
   return resolved;
 }
 
-function getPeriodicShiftWGSL(candidate: number, seeded: boolean): string {
+const LEGACY_SHIFT_WINNER_WGSL = `// The runner-up is the better of the losing pair's winner and the winning pair's loser.
+let firstPair = vec2<f32>(positiveScore(0u), positiveScore(1u));
+let secondPair = vec2<f32>(positiveScore(2u), positiveScore(3u));
+let firstWinner = max(firstPair.x, firstPair.y);
+let secondWinner = max(secondPair.x, secondPair.y);
+let firstPairWins = firstWinner >= secondWinner;
+let bestScore = max(firstWinner, secondWinner);
+let winningPairLoser = select(min(secondPair.x, secondPair.y), min(firstPair.x, firstPair.y), firstPairWins);
+let secondScore = max(min(firstWinner, secondWinner), winningPairLoser);
+let winner = select(
+  select(2u, 3u, secondPair.y > secondPair.x),
+  select(0u, 1u, firstPair.y > firstPair.x),
+  firstPairWins);
+`;
+
+function getGaussianWinnerWGSL(candidateCount: number): string {
+  return `
+var winner = 0u;
+var bestScore = 0.0;
+var secondScore = 0.0;
+for (var candidate = 0u; candidate < ${candidateCount}u; candidate++) {
+  let score = positiveScore(candidate);
+  if (score > bestScore) {
+    secondScore = bestScore;
+    bestScore = score;
+    winner = candidate;
+  } else {
+    secondScore = max(secondScore, score);
+  }
+}
+`;
+}
+
+function getGaussianShiftWGSL(column: number, row: number): string {
+  return `
+fn equivalentShift() -> vec2<f32> {
+  let residual = vec2<f32>(phaseShift[phaseShiftOffset], phaseShift[phaseShiftOffset + 1u]);
+  let seed = vec2<f32>(polar[polarOffset + 2u], polar[polarOffset + 3u]);
+  let total = seed + residual;
+  let basis = abs(rotationBasis(polar[polarOffset + 1u]));
+  let reach = GRID_CENTER + polar[polarOffset] *
+    (basis.x * GRID_CENTER + basis.y * GRID_CENTER.yx) + ${SHIFT_FOOTPRINT_PADDING}.0;
+  // The transformed moving rectangle can intersect the reference only within ±reach.
+  // Start at the first period representative at or above the lower projected bound.
+  let first = total - GRID_SIZE * floor((total + reach) / GRID_SIZE);
+  return first + GRID_SIZE * vec2<f32>(${column}.0, ${row}.0);
+}
+`;
+}
+
+function getPeriodicShiftWGSL(candidate: number, seedMultiplier: 0 | 1 | 2): string {
   return `
 fn equivalentShift() -> vec2<f32> {
   let shift = vec2<f32>(phaseShift[phaseShiftOffset], phaseShift[phaseShiftOffset + 1u]);
   let wrapped = shift + select(GRID_SIZE, -GRID_SIZE, shift > vec2<f32>(0.0));
-  return vec2<f32>(${candidate & 1 ? 'wrapped.x' : 'shift.x'}, ${candidate & 2 ? 'wrapped.y' : 'shift.y'})${seeded ? ' + 2.0 * vec2<f32>(polar[polarOffset + 2u], polar[polarOffset + 3u])' : ''};
+  return vec2<f32>(${candidate & 1 ? 'wrapped.x' : 'shift.x'}, ${candidate & 2 ? 'wrapped.y' : 'shift.y'})${seedMultiplier ? ` + ${seedMultiplier}.0 * vec2<f32>(polar[polarOffset + 2u], polar[polarOffset + 3u])` : ''};
 }
 `;
 }

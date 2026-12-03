@@ -8441,6 +8441,8 @@
   "isGPUShortLongitudeLatitudeDistance",
   "isGraphDataView",
   "isGraphVectorView",
+  "isPlainRecordPrototype",
+  "isRootObjectPrototype",
   "isWideNumericType",
   "makeGPUTimeVectorFromPreparedArrowColumn",
   "packGPUSpatialParameterValues",

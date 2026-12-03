@@ -7,7 +7,10 @@ import {MULTIPLICATION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/mu
 import {SCALED_PLANAR_DISTANCE_WGSL} from '../../analysis-core/kernels/scaled-planar-distance-wgsl';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {GRID_HALF_UP_ROUNDING_WGSL} from '../geometry-edit/half-up-rounding';
-import {CONTINUOUS_BOUNDARY_HAUSDORFF_WGSL} from './geometry-quantization-hausdorff-wgsl';
+import {
+  CONTINUOUS_BOUNDARY_HAUSDORFF_WGSL,
+  GEOMETRY_READ_BOUNDARY_WGSL
+} from './geometry-quantization-hausdorff-wgsl';
 import {
   GEOMETRY_QUANTIZATION_COORDINATE_LIMIT,
   GEOMETRY_QUANTIZATION_MINIMUM_SPAN,
@@ -28,6 +31,14 @@ fn isCodecPosition(point: vec2f) -> bool {
 `;
 
 export const PREPARE_POSITIONS_WGSL = POSITION_DOMAIN_WGSL;
+
+// Exact orientation requires normal float32 coordinates (or zero).
+export const COVERAGE_POSITION_DOMAIN_WGSL = /* wgsl */ `
+fn isCoveragePosition(point: vec2f) -> bool {
+  let magnitude = bitcast<vec2u>(point) & vec2u(0x7fffffffu);
+  return all((magnitude == vec2u(0u)) | (magnitude >= vec2u(0x00800000u)));
+}
+`;
 
 export const GRID_WGSL = /* wgsl */ `
 ${POSITION_DOMAIN_WGSL}
@@ -69,6 +80,7 @@ fn wordPrefix(packedCount: u32) -> u32 {
 export const VALIDATE_FEATURE_WGSL = /* wgsl */ `
 ${GRID_WGSL}
 ${PART_KINDS_WGSL}
+${COVERAGE_POSITION_DOMAIN_WGSL}
 fn readSourcePosition(row: u32) -> vec2f {
   let word = positionsOffset + row * 2u;
   return vec2f(positions[word], positions[word + 1u]);
@@ -89,6 +101,8 @@ fn featureIsUsable(feature: u32) -> bool {
   if (endVertex - startVertex > MAXIMUM_FEATURE_VERTICES) { return false; }
   for (var part = startPart; part < endPart; part++) {
     let kind = partKinds[partKindsOffset + part];
+    if (COVERAGE_SIMPLIFICATION &&
+        kind != select(HOLE_PART, SHELL_PART, part == startPart)) { return false; }
     let first = partOffsets[partOffsetsOffset + part];
     let end = partOffsets[partOffsetsOffset + part + 1u];
     let size = end - first;
@@ -106,7 +120,8 @@ fn featureIsUsable(feature: u32) -> bool {
   }
   for (var row = startVertex; row < endVertex; row++) {
     let point = readSourcePosition(row);
-    if (!isCodecPosition(point) || any(point < minimum) || any(point > maximum)) {
+    if (!isCodecPosition(point) || any(point < minimum) || any(point > maximum) ||
+        (COVERAGE_SIMPLIFICATION && !isCoveragePosition(point))) {
       return false;
     }
   }
@@ -177,6 +192,75 @@ fn appendVarint(base: u32, writer: ptr<function, WordWriter>, difference: i32) {
 }
 `;
 
+// 80 00 is an overlong zero varint and cannot start a canonical legacy stream.
+// The next byte identifies the reconstruction version. The header is part of byteCounts.
+export const COVERAGE_STREAM_VERSION_WGSL = /* wgsl */ `
+const COVERAGE_STREAM_ESCAPE: u32 = 0x0080u;
+const COVERAGE_STREAM_TAG: u32 = 0x020080u;
+const COVERAGE_STREAM_HEADER_BYTES: u32 = 3u;
+`;
+
+// The float estimate only seeds the search. Compare each candidate's rounding interval
+// against the exact rational lattice point using the same dyadic accumulator as the encoder.
+export const DEQUANTIZE_COVERAGE_AXIS_WGSL = /* wgsl */ `
+fn codecFloatKey(value: f32) -> u32 {
+  let bits = bitcast<u32>(value);
+  let magnitude = bits & 0x7fffffffu;
+  return select(0x80000000u + magnitude, 0x80000000u - magnitude, (bits >> 31u) != 0u);
+}
+fn codecFloatBits(key: u32) -> u32 {
+  if (key < 0x80000000u) { return 0x80000000u | (0x80000000u - key); }
+  return key - 0x80000000u;
+}
+fn compareCodecDecodedMidpoint(first: u32, second: u32, minimum: f32, maximum: f32,
+    value: i32) -> i32 {
+  var positive: array<u32, 10>;
+  var negative: array<u32, 10>;
+  let denominator = i32(GRID_MAXIMUM);
+  // Sign of denominator * (first + second) - 2 * ((denominator - value) * min + value * max).
+  gridRoundTerm(&positive, &negative, bitcast<f32>(codecFloatBits(first)), denominator);
+  gridRoundTerm(&positive, &negative, bitcast<f32>(codecFloatBits(second)), denominator);
+  gridRoundTerm(&positive, &negative, minimum, -2 * (denominator - value));
+  gridRoundTerm(&positive, &negative, maximum, -2 * value);
+  for (var word = 9; word >= 0; word--) {
+    if (positive[u32(word)] > negative[u32(word)]) { return 1; }
+    if (positive[u32(word)] < negative[u32(word)]) { return -1; }
+  }
+  return 0;
+}
+fn dequantizeCoverageAxis(value: i32, minimum: f32, maximum: f32) -> f32 {
+  if (value == 0) { return minimum; }
+  if (value == i32(GRID_MAXIMUM)) { return maximum; }
+  var lower = codecFloatKey(minimum);
+  var upper = codecFloatKey(maximum);
+  var key = codecFloatKey(clamp(
+    minimum + (f32(value) / f32(GRID_MAXIMUM)) * (maximum - minimum), minimum, maximum));
+  // One approximate seed, then at most 32 bisections of the ordered binary32 keys.
+  // Midpoint ties belong to the even significand. Interior zero has one key (+0).
+  for (var step = 0u; step < 33u && lower < upper; step++) {
+    let odd = (codecFloatBits(key) & 1u) != 0u;
+    if (key > lower) {
+      let comparison = compareCodecDecodedMidpoint(key - 1u, key, minimum, maximum, value);
+      if (comparison > 0 || (comparison == 0 && odd)) {
+        upper = key - 1u;
+        key = lower + (upper - lower) / 2u;
+        continue;
+      }
+    }
+    if (key < upper) {
+      let comparison = compareCodecDecodedMidpoint(key, key + 1u, minimum, maximum, value);
+      if (comparison < 0 || (comparison == 0 && odd)) {
+        lower = key + 1u;
+        key = lower + (upper - lower) / 2u;
+        continue;
+      }
+    }
+    break;
+  }
+  return bitcast<f32>(codecFloatBits(key));
+}
+`;
+
 export const DECODE_STREAM_WGSL = /* wgsl */ `
 ${GRID_WGSL}
 override VARINT_BYTE_LIMIT: u32;
@@ -208,13 +292,19 @@ fn dequantizeAxis(value: i32, minimum: f32, maximum: f32) -> f32 {
 }
 `;
 
+export const DECODE_VERSIONED_STREAM_WGSL = /* wgsl */ `
+${DECODE_STREAM_WGSL}
+${COVERAGE_STREAM_VERSION_WGSL}
+${GRID_HALF_UP_ROUNDING_WGSL}
+${DEQUANTIZE_COVERAGE_AXIS_WGSL}
+`;
+
 export const MEASURE_ERROR_WGSL = /* wgsl */ `
 ${PART_KINDS_WGSL}
 ${GET_NAN_WGSL}
 ${SCALED_PLANAR_DISTANCE_WGSL}
 ${ADDITION_ROUNDING_ERROR_WGSL}
 ${MULTIPLICATION_ROUNDING_ERROR_WGSL}
-const DISTANCE_SENTINEL: f32 = ${4 * GEOMETRY_QUANTIZATION_COORDINATE_LIMIT}.0;
 struct CodecSum {
   value: f32,
   correction: f32
@@ -279,4 +369,5 @@ fn measurePart(part: u32, decoded: bool) -> GeometryMeasures {
     CodecSum(areaScale * areaSum.value, areaScale * areaSum.correction), lengthSum);
 }
 ${CONTINUOUS_BOUNDARY_HAUSDORFF_WGSL}
+${GEOMETRY_READ_BOUNDARY_WGSL}
 `;

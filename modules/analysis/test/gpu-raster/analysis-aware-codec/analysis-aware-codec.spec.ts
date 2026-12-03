@@ -6,7 +6,10 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {createGPUCopyCommandNode} from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {expect, it} from 'vitest';
-import {IS_FINITE_VALUE_WGSL} from '../../../src/analysis-core/kernels/wgsl-common';
+import {
+  GET_ORDERED_KEY_WGSL,
+  IS_FINITE_VALUE_WGSL
+} from '../../../src/analysis-core/kernels/wgsl-common';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   getGPUAnalysisAwareCodecParameterValues,
@@ -22,6 +25,7 @@ import {
   evaluateCodecChoices,
   getMaximumTaskResult
 } from './analysis-aware-codec-reference';
+import {getFocalTaskResult, makeQuantizedFocalFixture} from './compressed-focal-reference';
 
 const VIEW_OFFSET = 16;
 const CANARY = 77;
@@ -167,6 +171,352 @@ function makeReport(fixture: Fixture, candidateCount: number) {
     }
   };
 }
+
+/** Decode-then-evaluate adapter for the dense reference route in the compressed focal test. */
+function makeFocalTask(
+  grid: GPURasterMetadata,
+  {radius, statistic}: NonNullable<GPUAnalysisAwareCodecTask['compressedFocal']>,
+  limitThrees: boolean
+): GPUAnalysisAwareCodecTask {
+  const rowCount = grid.width * grid.height;
+  return {
+    kind: 'statistic',
+    rowCount,
+    estimatedCommandNodeCount: 1,
+    getCommandNodes(graph, {id, band, result}) {
+      if (!band.validity) throw new Error('Focal test adapter requires the fixture mask');
+      return [
+        createWGSLKernelNode(graph, {
+          id,
+          operation: 'AnalysisAwareCodecFixtureTask',
+          variant: 'dense-focal',
+          invocationCount: rowCount,
+          bindings: [
+            {name: 'sourceValues', view: band.storage.values, type: 'u32', access: 'read'},
+            {name: 'sourceMask', view: band.validity, type: 'u32', access: 'read'},
+            {name: 'values', view: result.values, type: 'u32', access: 'read_write'},
+            {name: 'validity', view: result.validity, type: 'u32', access: 'read_write'},
+            {name: 'complete', view: result.status.complete, type: 'u32', access: 'read_write'}
+          ],
+          declarations: /* wgsl */ `${GET_ORDERED_KEY_WGSL}
+override WIDTH: u32;
+override HEIGHT: u32;
+override RADIUS: i32;`,
+          constants: {WIDTH: grid.width, HEIGHT: grid.height, RADIUS: radius},
+          body: /* wgsl */ `
+  let centerRow = i32(index / WIDTH);
+  let centerColumn = i32(index % WIDTH);
+  var found = false;
+  var extreme = 0u;
+  var extremeKey = 0u;
+  for (var deltaRow = -RADIUS; deltaRow <= RADIUS; deltaRow += 1i) {
+    let row = centerRow + deltaRow;
+    if (row < 0i || row >= i32(HEIGHT)) { continue; }
+    for (var deltaColumn = -RADIUS; deltaColumn <= RADIUS; deltaColumn += 1i) {
+      let column = centerColumn + deltaColumn;
+      if (column < 0i || column >= i32(WIDTH)) { continue; }
+      let cell = u32(row) * WIDTH + u32(column);
+      let word = sourceValues[sourceValuesOffset + cell];
+      if (sourceMask[sourceMaskOffset + cell] != 0u && (word & 0x7fffffffu) < 0x7f800000u) {
+        let key = getOrderedKey(bitcast<f32>(word));
+        if (!found || key ${statistic === 'minimum' ? '<' : '>'} extremeKey) {
+          extreme = word;
+          extremeKey = key;
+        }
+        found = true;
+      }
+    }
+  }
+  values[valuesOffset + index] = select(0x7fc00000u, extreme, found);
+  validity[validityOffset + index] = u32(found);
+  if (index == 0u) {
+    ${limitThrees ? /* wgsl */ `
+    // Model one scratch slot for the valid values equal to 3 in this fixed fixture.
+    var matchingCount = 0u;
+    for (var cell = 0u; cell < WIDTH * HEIGHT; cell += 1u) {
+      if (sourceMask[sourceMaskOffset + cell] != 0u &&
+          sourceValues[sourceValuesOffset + cell] == 0x40400000u) {
+        matchingCount += 1u;
+      }
+    }
+    complete[completeOffset] = u32(matchingCount <= 1u);` : 'complete[completeOffset] = 1u;'}
+  }`
+        })
+      ];
+    }
+  };
+}
+
+function makeFocalComparison(
+  fixture: Fixture,
+  grid: GPURasterMetadata,
+  source: Float32Array,
+  mask: Uint32Array,
+  options: NonNullable<GPUAnalysisAwareCodecTask['compressedFocal']>,
+  tolerance: number,
+  {certificate = 1, limitThrees = false}: {certificate?: 0 | 1; limitThrees?: boolean} = {}
+) {
+  const sourceMask = fixture.view('uint32', mask, VIEW_OFFSET);
+  const parameters = fixture.view('float32', Float32Array.of(tolerance), VIEW_OFFSET);
+  const complete = fixture.view('uint32', Uint32Array.of(certificate), VIEW_OFFSET);
+  const band = {
+    id: 'source',
+    format: 'float32',
+    storage: {kind: 'buffer', values: fixture.view('float32', source, VIEW_OFFSET).view},
+    validity: sourceMask.view
+  } as const;
+  const denseTask = makeFocalTask(grid, options, limitThrees);
+  const denseReport = makeReport(fixture, 2);
+  const compressedReport = makeReport(fixture, 2);
+  fixture.graph.add(new GPUAnalysisAwareCodecSelection({
+    id: 'dense-focal',
+    grid,
+    band,
+    task: denseTask,
+    candidates: [{kind: 'uncompressed'}, {kind: 'bc4'}],
+    parameters: parameters.view,
+    output: denseReport.output
+  }));
+  fixture.graph.add(new GPUAnalysisAwareCodecSelection({
+    id: 'compressed-focal',
+    grid,
+    band,
+    task: {...denseTask, compressedFocal: options},
+    candidates: [{kind: 'uncompressed'}, {kind: 'bc4', status: {complete: complete.view}}],
+    parameters: parameters.view,
+    output: compressedReport.output
+  }));
+  return {
+    sourceMask,
+    parameters,
+    async expectReports(expected: ReturnType<typeof evaluateCodecChoices>) {
+      await denseReport.expectReport(expected);
+      await compressedReport.expectReport(expected);
+    }
+  };
+}
+
+it.each([
+  {radius: 0, statistic: 'maximum', sign: 1, expectedCount: 14},
+  {radius: 1, statistic: 'minimum', sign: 1, expectedCount: 18},
+  {radius: 1, statistic: 'maximum', sign: 1, expectedCount: 18},
+  {radius: 1, statistic: 'maximum', sign: -1, expectedCount: 18}
+] as const)(
+  'matches decode-then-evaluate for focal $statistic at radius $radius with sign $sign',
+  async ({radius, statistic, sign, expectedCount}) => {
+    const device = await getWebGPUTestDevice();
+    requireTestDevice(device);
+    const fixture = makeSpatialFixture(device);
+    try {
+      const {grid, source: positiveSource, mask} = makeQuantizedFocalFixture();
+      const source = Float32Array.from(positiveSource, value => sign * value);
+      // The positive radius-one maxima hide quantization. Reversing the sign exposes it.
+      const hidesQuantization = radius === 1 && statistic === 'maximum' && sign === 1;
+      const expectedError = hidesQuantization ? 0 : positiveSource[14] - 3;
+      const initialParameters = Float32Array.of(expectedError);
+      const parameterWords = new Uint32Array(initialParameters.buffer);
+      parameterWords[0] = Math.max(0, parameterWords[0] - 1);
+      const initialTolerance = initialParameters[0];
+      const {sourceMask, parameters, expectReports} = makeFocalComparison(
+        fixture,
+        grid,
+        source,
+        mask,
+        {radius, statistic},
+        initialTolerance
+      );
+
+      const encoded = encodeBlockCodecOracle({...grid, values: source, validity: mask});
+      const decoded = decodeBlockCodecOracle(encoded.words, grid.width, grid.height);
+      expect(decoded.values[14]).toBe(sign * 3);
+      expect(decoded.values[15]).toBe(sign * 4);
+      const reference = getFocalTaskResult(grid, source, mask, radius, statistic);
+      const decodedTask = getFocalTaskResult(
+        grid,
+        decoded.values,
+        decoded.validity,
+        radius,
+        statistic
+      );
+      if (radius === 1 && sign === 1) {
+        // The masked center sees column 3 across a block boundary, while column 6 has no support.
+        expect(reference.rows.slice(11, 14)).toEqual(
+          statistic === 'minimum' ? [3, 20, undefined] : [22, 22, undefined]
+        );
+      }
+      if (sign === -1) {
+        expect(reference.rows[14]).toBe(source[14]);
+        expect(decodedTask.rows[14]).toBe(-3);
+      }
+      const emptyTask = {rows: new Array<undefined>(source.length).fill(undefined), complete: true};
+      const expected = (tolerance: number, empty = false) => {
+        const baseline = empty ? emptyTask : reference;
+        return evaluateCodecChoices('statistic', tolerance, baseline, [
+          {result: baseline, encodedByteLength: source.length * 8, approximate: false},
+          {result: empty ? emptyTask : decodedTask, encodedByteLength: 32, approximate: true}
+        ]);
+      };
+      await fixture.run();
+      const initial = expected(initialTolerance);
+      const initialPass = Number(expectedError === 0);
+      expect(initial.table[1]).toMatchObject({
+        count: expectedCount,
+        error: expectedError,
+        withinTolerance: initialPass
+      });
+      expect(initial).toMatchObject({
+        selectedCandidateIndex: initialPass,
+        complete: 1,
+        approximation: initialPass
+      });
+      await expectReports(initial);
+
+      if (expectedError !== 0) {
+        parameters.buffer.write(Float32Array.of(expectedError), VIEW_OFFSET);
+        await fixture.run();
+        const inclusive = expected(expectedError);
+        expect(inclusive.table[1].withinTolerance).toBe(1);
+        expect(inclusive).toMatchObject({selectedCandidateIndex: 1, complete: 1, approximation: 1});
+        await expectReports(inclusive);
+      }
+
+      sourceMask.buffer.write(new Uint32Array(mask.length), VIEW_OFFSET);
+      await fixture.run();
+      const empty = expected(expectedError, true);
+      expect(empty).toMatchObject({selectedCandidateIndex: 0xffffffff, complete: 0, validity: 0});
+      await expectReports(empty);
+    } finally {
+      fixture.destroy();
+    }
+  }
+);
+
+it('rejects an incomplete BC4 task even when the dense source task completed', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const {grid, source, mask} = makeQuantizedFocalFixture();
+    const tolerance = 0.5;
+    const options = {radius: 0, statistic: 'maximum'} as const;
+    const comparison = makeFocalComparison(fixture, grid, source, mask, options, tolerance, {
+      certificate: 0,
+      limitThrees: true
+    });
+    const encoded = encodeBlockCodecOracle({...grid, values: source, validity: mask});
+    const decoded = decodeBlockCodecOracle(encoded.words, grid.width, grid.height);
+    const reference = getFocalTaskResult(grid, source, mask, options.radius, options.statistic);
+    const result = getFocalTaskResult(
+      grid,
+      decoded.values,
+      decoded.validity,
+      options.radius,
+      options.statistic
+    );
+    expect(reference.rows.filter(value => value === 3)).toHaveLength(1);
+    expect(result.rows.filter(value => value === 3)).toHaveLength(2);
+    const fallback = {result: reference, encodedByteLength: source.length * 8, approximate: false};
+    const blockCandidate = {result, encodedByteLength: 32, approximate: true};
+    expect(
+      evaluateCodecChoices('statistic', tolerance, reference, [fallback, blockCandidate])
+    ).toMatchObject({selectedCandidateIndex: 1, complete: 1});
+    const expected = evaluateCodecChoices('statistic', tolerance, reference, [
+      fallback,
+      {...blockCandidate, result: {...result, complete: false}}
+    ]);
+    expect(expected).toMatchObject({selectedCandidateIndex: 0, complete: 0, validity: 1});
+    expect(expected.table[0]).toMatchObject({count: 14, error: 0, validity: 1, withinTolerance: 1});
+    expect(expected.table[1]).toMatchObject({count: 0, error: NaN, validity: 0, withinTolerance: 0});
+    await fixture.run();
+    await comparison.expectReports(expected);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('uses radius two to reach the only valid cell across a compressed block row', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const grid: GPURasterMetadata = {
+      width: 5,
+      height: 5,
+      affine: [1, 0, 0, 0, -1, 0],
+      pixelInterpretation: 'area'
+    };
+    const source = new Float32Array(25).fill(NaN);
+    const mask = new Uint32Array(25);
+    source[24] = 17;
+    mask[24] = 1;
+    const options = {radius: 2, statistic: 'minimum'} as const;
+    const comparison = makeFocalComparison(fixture, grid, source, mask, options, 0);
+    const encoded = encodeBlockCodecOracle({...grid, values: source, validity: mask});
+    const decoded = decodeBlockCodecOracle(encoded.words, grid.width, grid.height);
+    const reference = getFocalTaskResult(grid, source, mask, options.radius, options.statistic);
+    const result = getFocalTaskResult(
+      grid,
+      decoded.values,
+      decoded.validity,
+      options.radius,
+      options.statistic
+    );
+    expect(reference.rows[14]).toBe(17);
+    expect(getFocalTaskResult(grid, source, mask, 1, 'minimum').rows[14]).toBeUndefined();
+    expect(result.rows).toEqual(reference.rows);
+    const expected = evaluateCodecChoices('statistic', 0, reference, [
+      {result: reference, encodedByteLength: 200, approximate: false},
+      {result, encodedByteLength: 64, approximate: true}
+    ]);
+    expect(expected.table[1]).toMatchObject({count: 9, error: 0, withinTolerance: 1});
+    expect(expected.selectedCandidateIndex).toBe(1);
+    await fixture.run();
+    await comparison.expectReports(expected);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('preserves the smaller subnormal endpoint in a positive-radius minimum at zero tolerance', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const grid: GPURasterMetadata = {
+      width: 3,
+      height: 1,
+      affine: [1, 0, 0, 0, -1, 0],
+      pixelInterpretation: 'area'
+    };
+    const source = new Float32Array(Uint32Array.of(2, 1, 0x7fc00000).buffer);
+    const mask = Uint32Array.of(1, 1, 0);
+    const options = {radius: 1, statistic: 'minimum'} as const;
+    const comparison = makeFocalComparison(fixture, grid, source, mask, options, 0);
+    const encoded = encodeBlockCodecOracle({...grid, values: source, validity: mask});
+    const decoded = decodeBlockCodecOracle(encoded.words, grid.width, grid.height);
+    const reference = getFocalTaskResult(grid, source, mask, options.radius, options.statistic);
+    const result = getFocalTaskResult(
+      grid,
+      decoded.values,
+      decoded.validity,
+      options.radius,
+      options.statistic
+    );
+    expect(decoded.values.slice(0, 2)).toEqual([2 ** -148, 2 ** -149]);
+    expect(reference.rows).toEqual([2 ** -149, 2 ** -149, 2 ** -149]);
+    expect(result.rows).toEqual(reference.rows);
+    const expected = evaluateCodecChoices('statistic', 0, reference, [
+      {result: reference, encodedByteLength: 24, approximate: false},
+      {result, encodedByteLength: 16, approximate: true}
+    ]);
+    expect(expected.table[1]).toMatchObject({count: 3, error: 0, withinTolerance: 1});
+    expect(expected.selectedCandidateIndex).toBe(1);
+    await fixture.run();
+    await comparison.expectReports(expected);
+  } finally {
+    fixture.destroy();
+  }
+});
 
 it('uses downstream error, accepts a packed 1/9 tolerance that rounds up and rewrites reports on replay', async () => {
   const device = await getWebGPUTestDevice();

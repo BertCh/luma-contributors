@@ -160,6 +160,19 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUEnsembleKalmanFilter']
   },
   {
+    id: 'particle-filter-localization',
+    title: 'Particle-filter localization',
+    status: 'available',
+    domain: 'movement',
+    stage: 'infer',
+    summary: 'Estimates a planar pose from odometry and one occupancy or landmark-range observation.',
+    inputs: ['points', 'attributes', 'surface', 'parameters'],
+    outputs: ['points', 'attributes', 'summary'],
+    coordinateModels: ['planar'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUParticleFilterLocalization']
+  },
+  {
     id: 'neural-compute-kernels',
     title: 'Neural compute kernels',
     status: 'available',
@@ -253,6 +266,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
       'GPUNetworkNoding',
       'GPUNetworkSnapping',
       'GPUNetworkLineGraph',
+      'GPUStreetSimplification',
       'GPUNetworkSubgraphFilter',
       'GPUNetworkTraversalAdapter',
       'GPUGraphCoarsening',
@@ -277,6 +291,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
       'GPUAlternativeRoutes',
       'GPUKShortestPaths',
       'GPUNetworkPointRouting',
+      'GPUNetworkDeltaSteppingRouting',
       'GPUNetworkTimeRouting',
       'GPUNetworkPotentialPathArea',
       'GPUNetworkTravelTimePercentiles',
@@ -324,6 +339,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
       'GPUNetworkStronglyConnectedComponents',
       'GPUNetworkStatistics',
       'GPUStreetStatistics',
+      'GPUStreetTurnAngles',
       'GPUNetworkAnalyticsColumns',
       'GPUNetworkNeighborhood',
       'GPUNetworkCentrality',
@@ -338,12 +354,26 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'network-analysis',
     stage: 'transform',
     summary:
-      'Applies heat, band-pass and named spectral wavelet filters to a signal on an undirected weighted graph.',
+      'Applies heat, band-pass and spectral wavelet filters or projects signals onto supplied Laplacian modes of a weighted undirected graph.',
     inputs: ['network', 'attributes', 'parameters'],
     outputs: ['attributes', 'summary'],
     coordinateModels: ['topological'],
     outputBound: 'source-sized',
-    operators: ['GPUGraphSignalFilter']
+    operators: ['GPUGraphSignalFilter', 'GPUGraphFourier']
+  },
+  {
+    id: 'graph-neural-operator',
+    title: 'Graph neural operator',
+    status: 'available',
+    domain: 'network-analysis',
+    stage: 'infer',
+    summary:
+      'Runs one caller-weighted message-passing layer on an irregular directed CSR graph.',
+    inputs: ['network', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['topological'],
+    outputBound: 'source-sized',
+    operators: ['GPUGraphNeuralOperator']
   },
   {
     id: 'network-optimization',
@@ -452,6 +482,21 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     ]
   },
   {
+    id: 'terrain-pour-point-snap',
+    title: 'Terrain pour-point snapping',
+    status: 'available',
+    domain: 'terrain-analysis',
+    stage: 'transform',
+    summary: 'Moves supplied outlets to eligible high-accumulation cells before watershed delineation.',
+    inputs: ['surface', 'cells', 'attributes', 'parameters'],
+    outputs: ['cells', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'planar'],
+    outputBound: 'source-sized',
+    operators: ['GPUTerrainPourPointSnap'],
+    relatedCapabilities: ['terrain-hydrology'],
+    limitation: 'One uniform planar tile with at most 32 cells of search reach per pixel axis.'
+  },
+  {
     id: 'terrain-paged-depression-fill',
     title: 'Paged terrain depression filling',
     status: 'available',
@@ -465,6 +510,35 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['TerrainPagedDepressionFill']
   },
   {
+    id: 'terrain-paged-d8-accumulation',
+    title: 'Paged terrain D8 accumulation',
+    status: 'available',
+    domain: 'terrain-analysis',
+    stage: 'analyze',
+    summary:
+      'Counts contributing cells across tile seams in a pre-routed D8 raster supplied as host pages.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'source-sized',
+    operators: ['TerrainPagedD8Accumulation']
+  },
+  {
+    id: 'terrain-paged-branching-flow',
+    title: 'Paged branching terrain transport',
+    status: 'available',
+    domain: 'terrain-analysis',
+    stage: 'analyze',
+    summary:
+      'Accumulates pre-routed branching flow over caller-owned raster pages with bounded WebGPU seam sweeps.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'source-sized',
+    operators: ['TerrainPagedBranchingFlow'],
+    relatedCapabilities: ['terrain-hydrology']
+  },
+  {
     id: 'terrain-surface-runoff',
     title: 'Terrain surface runoff',
     status: 'available',
@@ -475,7 +549,33 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     outputs: ['surface', 'summary'],
     coordinateModels: ['grid'],
     outputBound: 'source-sized',
-    operators: ['GPUTerrainSurfaceRunoff']
+    operators: ['GPUTerrainSurfaceRunoff', 'GPUTerrainShallowWaterRunoff']
+  },
+  {
+    id: 'terrain-runoff-cma-es',
+    title: 'Runoff rainfall calibration',
+    status: 'available',
+    domain: 'terrain-analysis',
+    stage: 'infer',
+    summary: 'Scores rainfall multipliers against observed runoff storage at fixed times.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'mixed',
+    operators: ['createGPUTerrainRunoffCMAESModel']
+  },
+  {
+    id: 'terrain-runoff-multilevel-monte-carlo',
+    title: 'Multilevel runoff Monte Carlo',
+    status: 'available',
+    domain: 'terrain-analysis',
+    stage: 'analyze',
+    summary: 'Estimates expected stored runoff volume from paired coarse and fine simulations.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'mixed',
+    operators: ['GPUTerrainRunoffMultilevelMonteCarlo']
   },
   {
     id: 'raster-tracer-transport',
@@ -564,7 +664,8 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     status: 'available',
     domain: 'terrain-analysis',
     stage: 'analyze',
-    summary: 'Simulates seeded sphere runout on a DEM and maps reach, peak energy and passages.',
+    summary:
+      'Maps seeded rockfall reach, peak energy and passages on a DEM, with optional first swept contact per realization.',
     inputs: ['surface', 'attributes', 'parameters'],
     outputs: ['surface', 'summary'],
     coordinateModels: ['grid', 'planar'],
@@ -725,7 +826,8 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     status: 'available',
     domain: 'terrain-analysis',
     stage: 'analyze',
-    summary: 'Estimates combined A-weighted sound levels from outdoor point sources over a DEM.',
+    summary:
+      'Estimates combined A-weighted sound levels from outdoor point sources with screening over a DEM and an optional co-registered barrier-height band.',
     inputs: ['surface', 'points', 'attributes', 'parameters'],
     outputs: ['surface'],
     coordinateModels: ['grid', 'planar', 'ellipsoidal'],
@@ -774,6 +876,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
       'GPUSolarPosition',
       'GPUTerrainHorizon',
       'GPUTerrainCastShadow',
+      'GPUIncrementalTerrainCastShadow',
       'GPUSolarShadowMask',
       'GPUSolarIrradiance'
     ]
@@ -890,6 +993,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPURasterWaveletTransform']
   },
   {
+    id: 'raster-temporal-wavelet-transform',
+    title: 'Temporal raster wavelet transform',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary:
+      'Applies one reversible integer CDF 5/3 level along time on a packed raster stack with symmetric endpoints.',
+    inputs: ['surface', 'time-series', 'parameters'],
+    outputs: ['surface', 'time-series', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPURasterTemporalWaveletTransform']
+  },
+  {
     id: 'raster-analysis-aware-codec',
     title: 'Analysis-aware raster compression',
     status: 'available',
@@ -910,10 +1027,10 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'raster-analysis',
     stage: 'transform',
     summary:
-      'Fits a planar raster coordinate network and evaluates it on a grid in the training frame.',
+      'Fits a raster coordinate network and evaluates it on a grid in the fitted frame. Supports planar Fourier and SIREN models and WGS84 unit-sphere SIREN models.',
     inputs: ['surface', 'parameters'],
     outputs: ['surface', 'parameters', 'summary'],
-    coordinateModels: ['grid', 'planar'],
+    coordinateModels: ['grid', 'planar', 'spherical'],
     outputBound: 'fixed-sized',
     operators: ['GPURasterNeuralField']
   },
@@ -979,10 +1096,10 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'raster-analysis',
     stage: 'transform',
     summary:
-      'Advances pressure and particle velocity on a planar sound-speed raster and samples pressure at receiver cells. Raster outputs have one row per cell. Optional receiver history needs stepCount × receiverCount rows, with at least one row when configured.',
-    inputs: ['surface', 'points', 'time-series', 'parameters'],
-    outputs: ['surface', 'time-series', 'summary'],
-    coordinateModels: ['grid', 'planar'],
+      'Advances pressure and staggered particle velocity on a planar sound-speed raster or an orthogonal layered volume. Field outputs have one row per cell or voxel. Optional receiver history needs stepCount × receiverCount rows, with at least one row when configured.',
+    inputs: ['surface', 'voxel-grid', 'points', 'time-series', 'parameters'],
+    outputs: ['surface', 'voxel-grid', 'time-series', 'summary'],
+    coordinateModels: ['grid', 'planar', 'local-cartesian'],
     outputBound: 'mixed',
     operators: ['GPUAcousticWaveField']
   },
@@ -1079,16 +1196,16 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
   },
   {
     id: 'raster-tensor-street-tracing',
-    title: 'Tensor-field street tracing',
+    title: 'Procedural streets and parcels',
     status: 'available',
     domain: 'raster-analysis',
     stage: 'construct',
-    summary: 'Traces major and minor street centerlines and joins their crossings into a network.',
-    inputs: ['surface', 'parameters'],
-    outputs: ['lines', 'network', 'surface'],
+    summary: 'Traces noded street networks and extracts bounded parcels from planar street faces.',
+    inputs: ['surface', 'parameters', 'network'],
+    outputs: ['lines', 'network', 'surface', 'polygons', 'attributes', 'summary'],
     coordinateModels: ['grid', 'planar'],
     outputBound: 'capacity-bounded',
-    operators: ['GPUTensorFieldStreetTracing']
+    operators: ['GPUTensorFieldStreetTracing', 'GPUStreetParcelExtraction']
   },
   {
     id: 'raster-spectral',
@@ -1109,6 +1226,19 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
       'GPURasterSAVI',
       'GPURasterSpectralUnmixing'
     ]
+  },
+  {
+    id: 'raster-quality-mask',
+    title: 'Raster quality mask',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary: 'Decodes native quality flags into an eligibility mask and separate source validity.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPURasterQualityMask']
   },
   {
     id: 'raster-spectral-factorization',
@@ -1177,6 +1307,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
       'GPURasterSkeleton',
       'GPURasterMedialAxis',
       'GPURasterWatershedSegmentation',
+      'GPURasterSuperpixels',
       'GPURasterRegionGraph'
     ]
   },
@@ -1187,12 +1318,16 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'raster-analysis',
     stage: 'construct',
     summary:
-      'Extracts road centerlines and length-weighted routing adjacency from a probability raster.',
+      'Extracts road centerlines and length-weighted routing adjacency from probability rasters and stitches same-grade networks across tile seams.',
     inputs: ['surface', 'network', 'attributes', 'parameters'],
-    outputs: ['lines', 'network', 'attributes'],
+    outputs: ['lines', 'network', 'attributes', 'surface', 'summary'],
     coordinateModels: ['grid', 'planar'],
     outputBound: 'capacity-bounded',
-    operators: ['addRoadExtractionRecipe', 'addRoadExtractionCostMatrix']
+    operators: [
+      'addRoadExtractionRecipe',
+      'GPURoadEndpointStitching',
+      'addRoadExtractionCostMatrix'
+    ]
   },
   {
     id: 'raster-skeleton-network',
@@ -1207,6 +1342,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['grid', 'planar', 'ellipsoidal'],
     outputBound: 'capacity-bounded',
     operators: ['GPURasterSkeletonNetwork']
+  },
+  {
+    id: 'physarum-trail-network',
+    title: 'Physarum trail network extraction',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'construct',
+    summary:
+      'Extracts a bounded undirected network and source-cell edge attachments from a deposited trail raster.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['network', 'lines', 'summary'],
+    coordinateModels: ['grid', 'planar', 'ellipsoidal'],
+    outputBound: 'capacity-bounded',
+    operators: ['addPhysarumTrailNetworkRecipe']
   },
   {
     id: 'raster-scalar-field-persistence',
@@ -1234,7 +1383,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     outputs: ['surface', 'regions', 'summary'],
     coordinateModels: ['grid'],
     outputBound: 'source-sized',
-    operators: ['GPUSegmentationTopologyCleanup']
+    operators: ['GPUSegmentationTopologyCleanup', 'GPUTiledSegmentationTopologyCleanup']
   },
   {
     id: 'raster-patches',
@@ -1243,12 +1392,17 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'raster-analysis',
     stage: 'analyze',
     summary:
-      'Equal-class connected components, per-patch area and perimeter, and sieve filtering of small patches.',
+      'Equal-class components, per-patch metrics, sieve filtering and exploration frontiers from occupancy rasters.',
     inputs: ['surface', 'regions', 'attributes', 'parameters'],
     outputs: ['surface', 'regions', 'attributes', 'summary'],
     coordinateModels: ['grid'],
     outputBound: 'source-sized',
-    operators: ['GPURasterConnectedComponents', 'GPURasterPatchMetrics', 'GPURasterSieve']
+    operators: [
+      'GPURasterConnectedComponents',
+      'GPURasterPatchMetrics',
+      'GPURasterSieve',
+      'GPURasterOccupancyFrontiers'
+    ]
   },
   {
     id: 'raster-tile-seam-reconciliation',
@@ -1256,7 +1410,8 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     status: 'available',
     domain: 'raster-analysis',
     stage: 'analyze',
-    summary: 'Joins equal-class tile-local regions at seams and publishes minimum global cell IDs.',
+    summary:
+      'Joins equal-class regions at tile seams with optional border evidence and publishes minimum global cell IDs.',
     inputs: ['surface', 'regions', 'parameters'],
     outputs: ['surface', 'regions', 'summary'],
     coordinateModels: ['grid'],
@@ -1298,6 +1453,21 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     ]
   },
   {
+    id: 'spline-trajectory-fit',
+    title: 'Constrained spline trajectory fit',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary:
+      'Refines one planar cubic B-spline against a clearance raster with fixed endpoints and a smoothness penalty.',
+    inputs: ['surface', 'points', 'parameters'],
+    outputs: ['points', 'attributes', 'summary'],
+    coordinateModels: ['planar', 'grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUSplineTrajectoryFit'],
+    relatedCapabilities: ['raster-distance']
+  },
+  {
     id: 'crowd-simulation',
     title: 'Crowd simulation',
     status: 'available',
@@ -1309,6 +1479,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['planar', 'grid'],
     outputBound: 'mixed',
     operators: ['GPUCrowdSimulation']
+  },
+  {
+    id: 'mppi-controller',
+    title: 'Bounded planar MPPI control',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Samples bounded point-velocity sequences over a cost or clearance raster and publishes one weighted control update.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['trajectories', 'attributes', 'summary'],
+    coordinateModels: ['planar', 'grid'],
+    outputBound: 'mixed',
+    operators: ['GPUMPPIController']
   },
   {
     id: 'raster-weighted-voronoi',
@@ -1330,12 +1514,13 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     status: 'available',
     domain: 'raster-analysis',
     stage: 'relate',
-    summary: 'Computes wildfire arrival times and spread directions over a raster.',
+    summary:
+      'Computes wildfire arrival times and spread directions over a raster and folds arrival by a deadline across fire scenarios.',
     inputs: ['surface', 'parameters'],
     outputs: ['surface', 'summary'],
     coordinateModels: ['grid'],
     outputBound: 'source-sized',
-    operators: ['GPURasterFireSpread']
+    operators: ['GPURasterFireSpread', 'GPURasterFireSpreadEnsemble', 'GPURasterFireFuel']
   },
   {
     id: 'raster-signed-distance-field',
@@ -1350,6 +1535,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['planar', 'grid'],
     outputBound: 'fixed-sized',
     operators: ['GPUSignedDistanceField']
+  },
+  {
+    id: 'raster-mesh-signed-distance-field',
+    title: 'Mesh signed distance fields',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'relate',
+    summary:
+      'Samples Euclidean distance to indexed triangles on a dense Cartesian grid and uses signed generalized winding to classify each sample.',
+    inputs: ['triangle-mesh', 'parameters'],
+    outputs: ['voxel-grid', 'summary'],
+    coordinateModels: ['planar', 'grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUMeshSignedDistanceField']
   },
   {
     id: 'raster-zonal',
@@ -1394,12 +1593,13 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     status: 'available',
     domain: 'raster-analysis',
     stage: 'construct',
-    summary: 'Traces the cell-edge shells and holes of connected class regions in a raster mask.',
-    inputs: ['surface', 'parameters'],
+    summary:
+      'Traces cell-edge shells and holes from class masks and simplifies shared boundaries within a tile.',
+    inputs: ['surface', 'polygons', 'attributes', 'parameters'],
     outputs: ['polygons', 'attributes'],
     coordinateModels: ['grid', 'planar'],
     outputBound: 'capacity-bounded',
-    operators: ['GPURasterMaskPolygons']
+    operators: ['GPURasterMaskPolygons', 'GPURasterMaskPolygonSimplification']
   },
   {
     id: 'raster-volume-isosurface',
@@ -1407,12 +1607,26 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     status: 'available',
     domain: 'raster-analysis',
     stage: 'construct',
-    summary: 'Extracts an indexed triangle mesh at an isovalue of a regular 3D scalar volume.',
+    summary:
+      'Extracts an indexed triangle mesh at an isovalue of a regular 3D scalar volume with optional MC33 interior topology resolution.',
     inputs: ['voxel-grid', 'parameters'],
     outputs: ['triangle-mesh'],
     coordinateModels: ['grid', 'planar'],
     outputBound: 'capacity-bounded',
     operators: ['GPUVolumeIsosurface']
+  },
+  {
+    id: 'raster-volume-gradient',
+    title: 'Metric volume gradients',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'construct',
+    summary: 'Computes signed metric gradients and validity on a regular 3D scalar volume.',
+    inputs: ['voxel-grid', 'parameters'],
+    outputs: ['voxel-grid'],
+    coordinateModels: ['grid', 'planar'],
+    outputBound: 'source-sized',
+    operators: ['GPUVolumeGradient']
   },
   {
     id: 'raster-volume-voxelization',
@@ -1429,6 +1643,32 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUVolumeVoxelization']
   },
   {
+    id: 'raster-semantic-voxel-fusion',
+    title: 'Persistent semantic voxel fusion',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'construct',
+    summary: 'Accumulates visible depth-aligned features in a persistent dense semantic volume.',
+    inputs: ['surface', 'attributes', 'voxel-grid', 'parameters'],
+    outputs: ['voxel-grid'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUSemanticVoxelFusion']
+  },
+  {
+    id: 'raster-volume-occupancy-fusion',
+    title: 'Dense volume occupancy fusion',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'aggregate',
+    summary: 'Fuses range-ray segments into a persistent dense grid of log odds and validity.',
+    inputs: ['points', 'voxel-grid', 'parameters'],
+    outputs: ['voxel-grid'],
+    coordinateModels: ['grid', 'planar'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUVolumeOccupancyFusion']
+  },
+  {
     id: 'raster-empty-space-skip',
     title: 'Empty-space skip fields',
     status: 'available',
@@ -1440,6 +1680,19 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['grid'],
     outputBound: 'source-sized',
     operators: ['GPUEmptySpaceSkipField']
+  },
+  {
+    id: 'raster-nested-empty-space-traversal',
+    title: 'Nested empty-space traversal',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary: 'Finds the first occupied cell along a quantized segment through aligned voxel bricks.',
+    inputs: ['voxel-grid', 'ray-batch'],
+    outputs: ['attributes'],
+    coordinateModels: ['grid'],
+    outputBound: 'source-sized',
+    operators: ['GPUNestedEmptySpaceSkipTraversal']
   },
   {
     id: 'raster-label-surface-nets',
@@ -1466,6 +1719,35 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['grid'],
     outputBound: 'fixed-sized',
     operators: ['GPURasterOpticalFlow']
+  },
+  {
+    id: 'raster-mask-warp',
+    title: 'Optical-flow mask propagation',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Propagates one previous-frame instance or probability band with supplied inverse flow and target visibility.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPURasterMaskWarp']
+  },
+  {
+    id: 'raster-scene-flow',
+    title: 'Depth-backed scene flow',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Lifts supplied forward flow and calibrated consecutive depths to metre-scale XYZ displacement in one scene frame.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPURasterSceneFlow'],
+    relatedCapabilities: ['raster-optical-flow']
   },
   {
     id: 'video-point-tracking',
@@ -1499,12 +1781,41 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     status: 'available',
     domain: 'raster-analysis',
     stage: 'infer',
-    summary: 'Estimates relative depth and camera calibration jointly from RGB views of one scene.',
+    summary:
+      'Estimates relative depth and camera calibration from RGB views of one scene, with optional conditioning on known cameras.',
     inputs: ['surface', 'parameters'],
     outputs: ['surface', 'attributes', 'summary'],
     coordinateModels: ['grid', 'local-cartesian'],
     outputBound: 'fixed-sized',
     operators: ['GPUImageMultiviewDepth']
+  },
+  {
+    id: 'two-view-triangulation',
+    title: 'Two-view triangulation',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'construct',
+    summary:
+      'Triangulates calibrated matches and seeds sparse structure from the first accepted pair.',
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['points', 'attributes', 'summary'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'mixed',
+    operators: ['GPUTwoViewTriangulation']
+  },
+  {
+    id: 'image-plane-sweep-depth',
+    title: 'Calibrated plane-sweep depth',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Estimates reference-camera axial depth and compares nonadjacent planes for ambiguity.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUImagePlaneSweepDepth']
   },
   {
     id: 'image-segment-anything',
@@ -1533,6 +1844,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['grid'],
     outputBound: 'fixed-sized',
     operators: ['GPUImageSegmentAnything2']
+  },
+  {
+    id: 'video-segment-anything-2',
+    title: 'SAM 2.1 promptable video segmentation',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary:
+      'Conditions on point, box or prior-mask prompts and propagates one object mask through consecutive frames with a bounded Hiera-Tiny memory bank.',
+    inputs: ['surface', 'points', 'attributes', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUVideoSegmentAnything2']
   },
   {
     id: 'video-segment-anything',
@@ -1576,6 +1901,45 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['addInstanceSegmentationRecipe']
   },
   {
+    id: 'tinyclip-encoder',
+    title: 'TinyCLIP image and text embeddings',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary: 'Encodes a token sequence or planar RGB crop into one TinyCLIP common-space vector.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['none'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUTinyCLIPEncoder']
+  },
+  {
+    id: 'tinyclip-detection-selection',
+    title: 'TinyCLIP detector selection',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary: 'Scores supplied detector crops against a text embedding and retains matched boxes.',
+    inputs: ['regions', 'attributes', 'parameters'],
+    outputs: ['regions', 'attributes', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUTinyCLIPDetectionSelection']
+  },
+  {
+    id: 'tinyclip-prompt-extraction',
+    title: 'Text-grounded instance extraction',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'orchestrate',
+    summary: 'Uses text-selected detector boxes to prompt MobileSAM masks and polygons.',
+    inputs: ['surface', 'points', 'regions', 'attributes', 'parameters'],
+    outputs: ['surface', 'polygons', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'planar'],
+    outputBound: 'capacity-bounded',
+    operators: ['addTinyCLIPPromptExtractionRecipe']
+  },
+  {
     id: 'image-feature-match',
     title: 'Sparse image feature matching',
     status: 'available',
@@ -1588,6 +1952,34 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['grid'],
     outputBound: 'capacity-bounded',
     operators: ['GPUImageFeatureMatch']
+  },
+  {
+    id: 'depth-odometry',
+    title: 'Depth-assisted frame odometry',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Estimates a rigid camera transform from matched pixels and paired axial depths and composes a world-to-camera path.',
+    inputs: ['surface', 'points', 'pairs', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUDepthOdometry']
+  },
+  {
+    id: 'keyframe-selection',
+    title: 'Camera keyframe selection',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Selects keyframes from supplied camera poses and tracked observations using overlap, angular parallax and track survival.',
+    inputs: ['trajectories', 'attributes', 'parameters'],
+    outputs: ['trajectories', 'attributes', 'summary'],
+    coordinateModels: ['planar', 'local-cartesian'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUKeyframeSelection']
   },
   {
     id: 'image-geometry-estimate',
@@ -1610,12 +2002,26 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'raster-analysis',
     stage: 'transform',
     summary:
-      'Converts a nadir height head or posed oblique depth into a height-above-ground raster.',
+      'Converts a nadir height head or posed oblique depth into a height-above-ground raster. Relative depth can use supplied pairs or discover visible ground controls and publish accepted pairs per terrain tile.',
     inputs: ['surface', 'pairs', 'parameters'],
-    outputs: ['surface', 'summary'],
+    outputs: ['surface', 'pairs', 'summary'],
     coordinateModels: ['grid', 'local-cartesian'],
     outputBound: 'fixed-sized',
     operators: ['GPUImageHeightSurface']
+  },
+  {
+    id: 'raster-spatial-super-resolution',
+    title: 'Raster spatial super-resolution',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary:
+      'Refines an affine scalar raster by a fixed factor of three and marks usable inserted cells as synthesized.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPURasterSpatialSuperResolution']
   },
   {
     id: 'image-dense-features',
@@ -1644,6 +2050,19 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUImageObjectDetection']
   },
   {
+    id: 'dfine-object-detection-head',
+    title: 'D-FINE object detection head',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary: 'Refines caller-supplied D-FINE decoder outputs into ranked planar detection boxes.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['regions', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'planar'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUDFineObjectDetectionHead']
+  },
+  {
     id: 'raster-model-tensor-input',
     title: 'Raster model tensor preparation',
     status: 'available',
@@ -1668,6 +2087,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['grid'],
     outputBound: 'source-sized',
     operators: ['GPUModelTensorOutput']
+  },
+  {
+    id: 'model-mask-decoder',
+    title: 'Georeferenced model mask decoding',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary:
+      'Restores dense logits to the source grid and decodes ranked classes and thresholded labels.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'source-sized',
+    operators: ['GPUModelMaskDecoder']
   },
   {
     id: 'raster-tiled-inference',
@@ -1769,12 +2202,40 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'raster-analysis',
     stage: 'transform',
     summary:
-      'Traces pathlines, streaklines and paired ribbon edges through time-sliced raster velocities.',
-    inputs: ['surface', 'points', 'parameters'],
+      'Traces trajectories through time-sliced raster velocities and transports 3D ribbon frames along supplied trajectories.',
+    inputs: ['surface', 'points', 'trajectories', 'parameters'],
     outputs: ['trajectories', 'lines', 'attributes'],
     coordinateModels: ['grid', 'planar'],
     outputBound: 'fixed-sized',
-    operators: ['GPUFlowPathlines']
+    operators: ['GPUFlowPathlines', 'GPUFlowRibbonFrames']
+  },
+  {
+    id: 'differentiable-field-sampling',
+    title: 'Differentiable flow-field sampling',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary: 'Samples a planar velocity raster at positions and returns its bilinear Jacobians.',
+    inputs: ['surface', 'points', 'parameters'],
+    outputs: ['attributes'],
+    coordinateModels: ['planar'],
+    outputBound: 'source-sized',
+    operators: ['GPUDifferentiableFieldSampling'],
+    relatedCapabilities: ['raster-flow-visualization', 'flow-parameter-inverse']
+  },
+  {
+    id: 'flow-parameter-inverse',
+    title: 'Advection lag from observed velocities',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary: 'Fits a bounded scalar advection lag to velocities sampled from a planar field.',
+    inputs: ['surface', 'points', 'attributes', 'parameters'],
+    outputs: ['summary'],
+    coordinateModels: ['planar'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUFlowParameterInverse'],
+    relatedCapabilities: ['differentiable-field-sampling', 'accessibility-inverse']
   },
   {
     id: 'finite-size-lyapunov-exponent',
@@ -2043,6 +2504,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: [
       'GPUGroupStatistics',
       'GPUKeyLookup',
+      'GPUAsOfJoin',
       'GPUColumnProfile',
       'GPUCompositeScore',
       'GPUInequality',
@@ -2056,8 +2518,8 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'dataframe-analysis',
     stage: 'analyze',
     summary:
-      'Predicts local responses at new locations and fits models with spatially lagged predictors.',
-    inputs: ['points', 'attributes', 'parameters', 'spatial-weights'],
+      'Predicts local responses at new locations and times and fits models with spatially lagged predictors.',
+    inputs: ['points', 'attributes', 'time-series', 'parameters', 'spatial-weights'],
     outputs: ['attributes', 'summary'],
     coordinateModels: ['planar', 'spherical', 'none'],
     outputBound: 'mixed',
@@ -2078,6 +2540,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUProgressiveAggregation']
   },
   {
+    id: 'progressive-density',
+    title: 'Bounded progressive density',
+    status: 'available',
+    domain: 'density-and-interpolation',
+    stage: 'aggregate',
+    summary:
+      'Refines cellwise bounds on rectangular count and integer-sum density as batches arrive.',
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['planar'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUProgressiveDensity']
+  },
+  {
     id: 'dataframe-pareto-ranking',
     title: 'Pareto ranking and weight sensitivity',
     status: 'available',
@@ -2091,6 +2567,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUParetoRanking']
   },
   {
+    id: 'landscape-resistance-solves',
+    title: 'Effective resistance on conductance networks',
+    status: 'available',
+    domain: 'regional-analysis',
+    stage: 'analyze',
+    summary:
+      'Solves bounded grounded conductance networks for focal-pair resistance or single-pair voltages and currents.',
+    inputs: ['network', 'attributes'],
+    outputs: ['pairs', 'attributes', 'summary'],
+    coordinateModels: ['topological'],
+    outputBound: 'mixed',
+    operators: ['CPUPairwiseResistanceOperation', 'CPUResistanceConnectivityOperation']
+  },
+  {
     id: 'dataframe-segregation-change',
     title: 'Segregation change and permutation inference',
     status: 'available',
@@ -2102,6 +2592,19 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['none'],
     outputBound: 'fixed-sized',
     operators: ['GPUSegregationChange']
+  },
+  {
+    id: 'segregation-counterfactual-tables',
+    title: 'Segregation counterfactual tables',
+    status: 'available',
+    domain: 'dataframe-analysis',
+    stage: 'construct',
+    summary: 'Generates both two-group counterfactual tables on aligned population support.',
+    inputs: ['attributes'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['none'],
+    outputBound: 'mixed',
+    operators: ['GPUSegregationCounterfactualTables']
   },
   {
     id: 'dataframe-sensitivity-indices',
@@ -2173,7 +2676,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'dataframe-analysis',
     stage: 'aggregate',
     summary:
-      'Maintains exact grouped integer statistics as batches enter and expire from a time window.',
+      'Maintains grouped Int32 or Float32 statistics as batches enter and expire from an Int64 time window.',
     inputs: ['time-series', 'attributes', 'parameters'],
     outputs: ['attributes', 'summary'],
     coordinateModels: ['none'],
@@ -2215,6 +2718,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUSpatialPanelErrorRandomEffectsMaximumLikelihood']
   },
   {
+    id: 'dataframe-dynamic-spatial-panel',
+    title: 'Dynamic spatial panel models',
+    status: 'available',
+    domain: 'dataframe-analysis',
+    stage: 'infer',
+    summary:
+      'Fits a balanced spatial panel with temporal and spatial response lags by first-difference 2SLS with caller-supplied instruments.',
+    inputs: ['attributes', 'spatial-weights', 'parameters'],
+    outputs: ['summary'],
+    coordinateModels: ['topological'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUDynamicSpatialPanelRegression']
+  },
+  {
     id: 'spatial-causal-effects',
     title: 'Spatial causal effects',
     status: 'available',
@@ -2225,7 +2742,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     outputs: ['time-series', 'attributes', 'summary'],
     coordinateModels: ['none'],
     outputBound: 'mixed',
-    operators: ['GPUSpatialSyntheticControl']
+    operators: ['GPUSpatialSyntheticControl', 'GPUSpatialInterferenceSensitivity']
   },
   {
     id: 'dataframe-point-patterns',
@@ -2274,10 +2791,10 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'point-cloud-analysis',
     stage: 'transform',
     summary:
-      'Propagates normal signs through an angular spanning forest of supplied point neighbors.',
-    inputs: ['attributes', 'parameters'],
+      'Propagates normal signs along an angular forest of supplied neighbors or a bounded automatic 3D Euclidean forest.',
+    inputs: ['points', 'attributes', 'parameters'],
     outputs: ['attributes', 'summary'],
-    coordinateModels: ['planar'],
+    coordinateModels: ['planar', 'local-cartesian'],
     outputBound: 'source-sized',
     operators: ['GPUPointCloudNormalOrientation']
   },
@@ -2300,6 +2817,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
       'GPUPointCloudCoverageValidity',
       'GPUPointCloudHeight'
     ]
+  },
+  {
+    id: 'pointcloud-cloth-ground',
+    title: 'Point cloud cloth ground filtering',
+    status: 'available',
+    domain: 'point-cloud-analysis',
+    stage: 'transform',
+    summary:
+      'Estimates terrain with bounded inverted-cloth relaxation and classifies admitted source rows.',
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['surface', 'attributes'],
+    coordinateModels: ['planar'],
+    outputBound: 'mixed',
+    operators: ['GPUPointCloudClothGround']
   },
   {
     id: 'pointcloud-ground-height',
@@ -2460,18 +2991,50 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUSplatFeatureLifting']
   },
   {
-    id: 'splat-training',
-    title: 'Projected Gaussian splat training',
+    id: 'splat-codebook-retrieval',
+    title: 'Semantic splat codebook retrieval',
     status: 'available',
     domain: 'splat-analysis',
     stage: 'analyze',
     summary:
-      'Renders projected Gaussians, differentiates mean RGB L1 and attempts one Adam update.',
-    inputs: ['attributes', 'surface', 'parameters'],
+      'Encodes Gaussian features into bounded codebook indices and scores a query against the decoded codewords in scene order.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'source-sized',
+    operators: ['GPUSplatCodebookEncode', 'GPUSplatCodebookQuery']
+  },
+  {
+    id: 'splat-semantic-components',
+    title: 'Splat semantic components',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'analyze',
+    summary:
+      'Groups Gaussian rows over supplied neighbor links using equal lifted labels or an inclusive score cutoff.',
+    inputs: ['network', 'attributes', 'parameters'],
+    outputs: ['regions', 'attributes', 'summary'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'source-sized',
+    operators: ['GPUSplatSemanticComponents']
+  },
+  {
+    id: 'splat-training',
+    title: 'Gaussian splat training',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'analyze',
+    summary:
+      'Projects 3D Gaussians, fits a projected image with an Adam update and pulls screen-space derivatives back to the scene and camera.',
+    inputs: ['splat-scene', 'attributes', 'surface', 'parameters'],
     outputs: ['surface', 'attributes', 'summary'],
-    coordinateModels: ['grid', 'planar'],
+    coordinateModels: ['grid', 'planar', 'local-cartesian'],
     outputBound: 'mixed',
-    operators: ['GPUSplatTrainingStep']
+    operators: [
+      'GPUSplatTrainingStep',
+      'GPUSplatTrainingProjection',
+      'GPUSplatTrainingProjectionAdjoint'
+    ]
   },
   {
     id: 'splat-geometry-extraction',
@@ -2501,7 +3064,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'splat-analysis',
     stage: 'analyze',
     summary:
-      'Measures sampled splat isosurface area, geometric separation and signed distance on a voxel grid.',
+      'Measures sampled splat isosurface area, geometric separation and signed distance from packed or caller-prepared paged scenes on a shared voxel grid.',
     inputs: ['splat-scene', 'voxel-grid', 'points', 'lines', 'parameters'],
     outputs: ['summary', 'attributes', 'voxel-grid'],
     coordinateModels: ['local-cartesian'],
@@ -2542,17 +3105,30 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUSplatTransform', 'GPUSplatSelection', 'GPUSplatVoxelMerge', 'GPUSplatSimplify']
   },
   {
+    id: 'splat-triplet-conversion',
+    title: 'Gaussian triplet conversion',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'transform',
+    summary: 'Encodes flat splats as oriented point triplets and rebuilds their in-plane moments.',
+    inputs: ['splat-scene', 'points', 'attributes'],
+    outputs: ['points', 'attributes'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUSplatToTriplet', 'GPUSplatFromTriplet']
+  },
+  {
     id: 'splat-transport-morph',
     title: 'Gaussian splat transport morphing',
     status: 'available',
     domain: 'splat-analysis',
     stage: 'analyze',
-    summary: 'Interpolates two small Gaussian splat scenes using balanced entropic transport.',
+    summary: 'Interpolates Gaussian splat scenes using balanced entropic transport within compatible groups.',
     inputs: ['splat-scene', 'parameters'],
     outputs: ['splat-scene', 'attributes', 'summary'],
     coordinateModels: ['local-cartesian'],
     outputBound: 'fixed-sized',
-    operators: ['GPUSplatTransportMorph']
+    operators: ['GPUSplatTransportMorph', 'GPUSplatBlockedTransportMorph']
   },
   {
     id: 'splat-sh-rotation',
@@ -2617,6 +3193,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUSplatWalkableSurface']
   },
   {
+    id: 'splat-clearance-corridor',
+    title: 'Splat clearance corridors',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'analyze',
+    summary:
+      'Certifies a connected prefix of enclosing spheres along a supplied path and reports where clearance could not be certified.',
+    inputs: ['splat-scene', 'points', 'attributes', 'parameters'],
+    outputs: ['points', 'attributes', 'summary'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'source-sized',
+    operators: ['GPUSplatClearanceCorridor']
+  },
+  {
     id: 'splat-ray-queries',
     title: 'Splat ray queries',
     status: 'available',
@@ -2639,6 +3229,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: [
       'GPUSplatRayGrid',
       'GPUSplatRaycast',
+      'GPUSplatDepthCamera',
       'GPUSplatSimulateLiDAR',
       'GPUSplatSkyViewFactor',
       'GPUSplatSolarExposure'
@@ -2655,7 +3246,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     outputs: ['splat-scene', 'attributes', 'summary'],
     coordinateModels: ['local-cartesian'],
     outputBound: 'fixed-sized',
-    operators: ['GPUVolumeSplatFit']
+    operators: ['GPUVolumeSplatFit', 'GPUVolumeSplatFitSequence']
   },
   {
     id: 'geospatial-transformation',
@@ -2677,12 +3268,12 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'discrete-global-grids',
     stage: 'aggregate',
     summary:
-      'Indexes WGS84 points with the A5 0.8 CPU reference and aggregates native A5 keys on the GPU.',
+      'Indexes WGS84 points into A5 0.8 cells with a CPU reference and a GPU lookup that reports unresolved rows, and aggregates native keys on the GPU.',
     inputs: ['points', 'cells', 'attributes', 'parameters'],
     outputs: ['cells', 'attributes'],
     coordinateModels: ['ellipsoidal', 'topological'],
     outputBound: 'mixed',
-    operators: ['CPUA5PointToCellOperation', 'GPUA5CellAggregation']
+    operators: ['CPUA5PointToCellOperation', 'GPUA5PointToCell', 'GPUA5CellAggregation']
   },
   {
     id: 'adaptive-s2-predicates',
@@ -2709,7 +3300,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     outputs: ['cells', 'summary'],
     coordinateModels: ['spherical', 'grid'],
     outputBound: 'capacity-bounded',
-    operators: ['computeS2CoveringMinimizationOnCPU']
+    operators: ['computeS2CoveringMinimizationOnCPU', 'GPUS2CoveringMinimization']
   },
   {
     id: 'geoparquet-ingestion',
@@ -2753,17 +3344,30 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPURedcapSSDRegions']
   },
   {
+    id: 'redcap-ssd-forest-cut',
+    title: 'REDCAP minimum-SSD cut of a supplied forest',
+    status: 'available',
+    domain: 'regional-analysis',
+    stage: 'analyze',
+    summary: 'Scores an uncut preorder spanning forest or selects one feasible minimum-SSD cut.',
+    inputs: ['network', 'attributes', 'parameters'],
+    outputs: ['regions', 'summary'],
+    coordinateModels: ['topological'],
+    outputBound: 'source-sized',
+    operators: ['GPURedcapSSDForestCut']
+  },
+  {
     id: 'robust-facility-choice',
     title: 'Robust facility choice',
     status: 'available',
     domain: 'regional-analysis',
     stage: 'analyze',
-    summary: 'Compares supplied facility plans over equally probable cost scenarios.',
+    summary: 'Compares supplied facility plans over equally probable demand or cost scenarios.',
     inputs: ['attributes', 'parameters'],
     outputs: ['attributes', 'summary'],
     coordinateModels: ['none'],
     outputBound: 'mixed',
-    operators: ['GPURobustFacilityChoice']
+    operators: ['GPURobustFacilityChoice', 'GPUFacilityScenarioEvaluation']
   },
   {
     id: 'accessibility-inverse',
@@ -2820,6 +3424,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUTransportMorph']
   },
   {
+    id: 'point-cloud-sinkhorn',
+    title: 'Point-cloud Sinkhorn transport',
+    status: 'available',
+    domain: 'geometry',
+    stage: 'analyze',
+    summary:
+      'Fits a factorized balanced entropic coupling between two independently located planar point clouds.',
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['planar'],
+    outputBound: 'mixed',
+    operators: ['GPUPointCloudSinkhorn']
+  },
+  {
     id: 'cartogram-quality-report',
     title: 'Cartogram quality report',
     status: 'available',
@@ -2839,8 +3457,9 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     status: 'available',
     domain: 'geometry',
     stage: 'relate',
-    summary: 'Matches planar road features by overlap and transfers a source attribute.',
-    inputs: ['lines', 'attributes', 'parameters'],
+    summary:
+      'Matches planar roads by corridor coverage, transfers a source attribute, and optionally publishes bounded junction- and direction-consistent source paths.',
+    inputs: ['lines', 'network', 'attributes', 'parameters'],
     outputs: ['attributes', 'pairs', 'summary'],
     coordinateModels: ['planar'],
     outputBound: 'mixed',
@@ -2865,7 +3484,8 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     status: 'available',
     domain: 'geometry',
     stage: 'transform',
-    summary: 'Compresses and decodes planar features with a per-level boundary error report.',
+    summary:
+      'Compresses and decodes planar features with per-level boundary error and optional shared-boundary simplification for bounded polygon coverage.',
     inputs: ['points', 'lines', 'polygons', 'attributes', 'parameters'],
     outputs: ['points', 'lines', 'polygons', 'attributes'],
     coordinateModels: ['planar'],
@@ -2952,6 +3572,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUMapGeneralization']
   },
   {
+    id: 'map-buffer-closing',
+    title: 'Map buffer closing',
+    status: 'available',
+    domain: 'geometry',
+    stage: 'transform',
+    summary:
+      'Closes narrow gaps and notches in planar footprints and records their source overlaps.',
+    inputs: ['polygons', 'parameters'],
+    outputs: ['polygons', 'pairs'],
+    coordinateModels: ['planar'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUMapBufferClosing']
+  },
+  {
     id: 'polygon-overlay-with-membership',
     title: 'Polygon overlay with source membership',
     status: 'available',
@@ -2964,6 +3598,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['planar'],
     outputBound: 'capacity-bounded',
     operators: ['GPUPolygonOverlayWithMembership']
+  },
+  {
+    id: 'buffer-surface-with-membership',
+    title: 'Buffer surface with source membership',
+    status: 'available',
+    domain: 'geometry',
+    stage: 'transform',
+    summary:
+      'Buffers planar lines or polygons by signed distances and pairs output polygons with original features that intersect their interiors.',
+    inputs: ['lines', 'polygons', 'parameters'],
+    outputs: ['polygons', 'pairs'],
+    coordinateModels: ['planar'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUBufferSurfaceWithMembership']
   },
   {
     id: 'antimeridian-line-cut',
@@ -2985,7 +3633,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'geometry',
     stage: 'relate',
     summary:
-      'Compares predicted and reference footprints and summarizes omissions, commissions and geometric changes.',
+      'Compares predicted and reference footprints and summarizes omissions, commissions and geometric changes. Accepts an optional GPU-resident live prediction count for replay.',
     inputs: ['polygons', 'surface', 'parameters'],
     outputs: ['attributes', 'summary', 'polygons'],
     coordinateModels: ['planar'],
@@ -3021,6 +3669,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUKrigingVarianceReduction']
   },
   {
+    id: 'kriging-mutual-information',
+    title: 'Kriging mutual information',
+    status: 'available',
+    domain: 'spatial-statistics',
+    stage: 'infer',
+    summary:
+      'Scores and selects planar measurement sites by conditional Gaussian mutual information with latent prediction targets.',
+    inputs: ['points', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['planar'],
+    outputBound: 'mixed',
+    operators: ['GPUKrigingMutualInformation']
+  },
+  {
     id: 'categorical-association-inference',
     title: 'Categorical association inference',
     status: 'available',
@@ -3054,7 +3716,8 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     status: 'available',
     domain: 'geometry',
     stage: 'relate',
-    summary: 'Evaluates planar geometry predicates under isotropic Gaussian point uncertainty.',
+    summary:
+      'Evaluates planar geometry predicates under isotropic Gaussian point error, with independent or jointly Gaussian polygon vertex errors for single-operand containment.',
     inputs: ['points', 'lines', 'polygons', 'attributes', 'parameters'],
     outputs: ['attributes', 'summary'],
     coordinateModels: ['planar'],
@@ -3074,6 +3737,21 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['none'],
     outputBound: 'source-sized',
     operators: ['GPUBayesianChangeAccumulation']
+  },
+  {
+    id: 'object-lineage-change',
+    title: 'Object-linked Bayesian change',
+    status: 'available',
+    domain: 'spatial-statistics',
+    stage: 'infer',
+    summary:
+      'Attaches semantic and appearance evidence to selected lineage IDs and estimates per-epoch disappearance and modification probabilities.',
+    inputs: ['time-series', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['none'],
+    outputBound: 'source-sized',
+    operators: ['GPUObjectLineageChange'],
+    relatedCapabilities: ['object-lineage', 'bayesian-change-accumulation']
   },
   {
     id: 'multimodal-analogue-search',
@@ -3104,6 +3782,21 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUMeshDifferentialOperators']
   },
   {
+    id: 'mesh-helmholtz-hodge',
+    title: 'Surface Helmholtz–Hodge projection',
+    status: 'available',
+    domain: 'geometry',
+    stage: 'analyze',
+    summary:
+      'Projects a triangle field onto vertex-potential gradients and publishes the remaining field.',
+    inputs: ['triangle-mesh', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'source-sized',
+    operators: ['GPUMeshHelmholtzHodge'],
+    relatedCapabilities: ['mesh-differential-operators']
+  },
+  {
     id: 'poisson-disk-sampling',
     title: 'Poisson-disk sampling',
     status: 'available',
@@ -3116,6 +3809,19 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['planar'],
     outputBound: 'capacity-bounded',
     operators: ['GPUPoissonDiskSample']
+  },
+  {
+    id: 'poisson-disk-sample-elimination',
+    title: 'Weighted sample elimination',
+    status: 'available',
+    domain: 'spatial-statistics',
+    stage: 'construct',
+    summary: 'Selects a requested number of well-spread points from supplied planar candidates.',
+    inputs: ['points', 'parameters'],
+    outputs: ['points', 'attributes', 'summary'],
+    coordinateModels: ['planar'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUPoissonDiskSampleElimination']
   }
 ];
 

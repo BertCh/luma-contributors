@@ -22,7 +22,8 @@ import {
 } from './terrain-sediment-transport-parameters';
 
 export const SEDIMENT_STATE_WORDS = 3; // Bed, suspended thickness, and validity.
-export const SEDIMENT_FLOW_WORDS = 4; // Water depth, column and row velocity, and flow-cell code.
+// Water depth, two velocity components (or sourced suspension and depth correction), and code.
+export const SEDIMENT_FLOW_WORDS = 4;
 export const SEDIMENT_FACE_WORDS = 3; // Signed donor fraction, volume, and unit discharge.
 export const SEDIMENT_TRIAL_WORDS = 2; // Bed and suspended thickness.
 export const SEDIMENT_CONTROL_WORDS = 4; // Run failure, step count, mass tolerance flag, CFL flag.
@@ -77,7 +78,10 @@ function getMissingBandValue(band: GPURasterBufferBand<'float32'>, value: string
     : `isNanValue(${value}) || ${value} == ${literal(sentinel)}`;
 }
 
-export function getSedimentInitializeBody(band: GPURasterBufferBand<'float32'>): string {
+export function getSedimentInitializeBody(
+  band: GPURasterBufferBand<'float32'>,
+  bedExchangeLedger?: number
+): string {
   return /* wgsl */ `
   let bed = inputBed[inputBedOffset + index];
   let suspended = inputSediment[inputSedimentOffset + index];
@@ -94,7 +98,11 @@ export function getSedimentInitializeBody(band: GPURasterBufferBand<'float32'>):
   if (hasBed && usable) {
     let area = getCellArea(index);
     accumulateMaterialProduct(INITIAL_MATERIAL, bed, area);
-    accumulateMaterialProduct(INITIAL_MATERIAL, suspended, area);
+    accumulateMaterialProduct(INITIAL_MATERIAL, suspended, area);${
+      bedExchangeLedger === undefined
+        ? ''
+        : `\n    accumulateMaterialProduct(${bedExchangeLedger}u, bed, area);`
+    }
   }
 `;
 }
@@ -110,7 +118,9 @@ export const SEDIMENT_NODATA_WGSL = IS_NAN_VALUE_WGSL + GET_NAN_WGSL;
 
 export function getSedimentPrepareFlowBody(
   depthBand: GPURasterBufferBand<'float32'>,
-  velocityInput: boolean
+  velocityInput: boolean,
+  sourced = false,
+  readsDepthRemainder = false
 ): string {
   return /* wgsl */ `
   let address = flowOffset + ${SEDIMENT_FLOW_WORDS}u * index;
@@ -128,7 +138,13 @@ export function getSedimentPrepareFlowBody(
     return;
   }
   flow[address] = waterDepth;
-  flow[address + 3u] = 1.0;
+  flow[address + 3u] = 1.0;${sourced ? '\n  flow[address + 1u] = loadCellState(index).y;' : ''}${readsDepthRemainder ? /* wgsl */ `
+  let correction = depthRemainder[depthRemainderOffset + index];
+  if (!inRange(waterDepth + correction, 0.0, ${literal(SEDIMENT_MAXIMUM_DEPTH)})) {
+    flow[address + 3u] = 2.0;
+    return;
+  }
+  flow[address + 2u] = correction;` : ''}
   ${
     velocityInput
       ? /* wgsl */ `
@@ -233,9 +249,8 @@ export function getSedimentFaceBody(velocityInput: boolean): string {
 `;
 }
 
-export const SEDIMENT_TRIAL_WGSL =
-  ADDITION_ROUNDING_ERROR_WGSL +
-  /* wgsl */ `
+export function getSedimentTrialWGSL(arithmeticWGSL = ADDITION_ROUNDING_ERROR_WGSL): string {
+  return arithmeticWGSL + /* wgsl */ `
 fn loadFace(face: u32) -> vec3f {
   let address = facesOffset + ${SEDIMENT_FACE_WORDS}u * face;
   return vec3f(faces[address], faces[address + 1u], faces[address + 2u]);
@@ -291,36 +306,46 @@ fn exceedsDonorBudget(outward: vec4f) -> bool {
     -getAdditionRoundingError(columnError, rowError, axisError);
 }
 `;
+}
 
-export function getSedimentTrialBody(velocityInput: boolean): string {
-  return /* wgsl */ `
+const SEDIMENT_INITIAL_TRIAL_CELL_BODY = /* wgsl */ `
   let address = trialOffset + ${SEDIMENT_TRIAL_WORDS}u * index;
   let current = loadCellState(index);
   let bed = current.x;
   let suspended = current.y;
   trial[address] = bed;
-  trial[address + 1u] = suspended;
+  trial[address + 1u] = suspended;`;
+
+const SEDIMENT_LOAD_TRIAL_FACES_BODY = /* wgsl */ `
+  let faceIndices = getCellFaces(index);
+  let west = loadFace(faceIndices.x);
+  let east = loadFace(faceIndices.y);
+  let lowerRow = loadFace(faceIndices.z);
+  let upperRow = loadFace(faceIndices.w);`;
+
+export function getSedimentTrialBody(
+  velocityInput: boolean,
+  sourced = false,
+  sourcesAfterAdvection = false
+): string {
+  return /* wgsl */ `${sourcesAfterAdvection ? '' : SEDIMENT_INITIAL_TRIAL_CELL_BODY}
   flags[flagsOffset + index] = 0u;
-  let localFlow = loadFlow(index);
-  if (localFlow.w == 0.0) { return; }
+  let localFlow = loadFlow(index);${sourcesAfterAdvection ? /* wgsl */ `
+  let flowAddress = flowOffset + ${SEDIMENT_FLOW_WORDS}u * index;
+  flow[flowAddress + 3u] = 0.0;` : ''}${sourced ? '' : '\n  if (localFlow.w == 0.0) { return; }'}
   if (localFlow.w == 2.0) {
     flags[flagsOffset + index] = 1u;
     return;
   }
   let duration = getStepDuration();
-  if (!hasUsableDuration(duration)) { return; }
-  let faceIndices = getCellFaces(index);
-  let west = loadFace(faceIndices.x);
-  let east = loadFace(faceIndices.y);
-  let lowerRow = loadFace(faceIndices.z);
-  let upperRow = loadFace(faceIndices.w);
+  if (!hasUsableDuration(duration)) { return; }${SEDIMENT_LOAD_TRIAL_FACES_BODY}
   // Reverse lower-face signs to express signed outward amounts for this cell.
   let fractions = vec4f(-west.x, east.x, -lowerRow.x, upperRow.x);
   if (any(abs(fractions) > vec4f(2.0))) {
     flags[flagsOffset + index] = 1u;
     return;
-  }
-  if (exceedsDonorBudget(max(fractions, vec4f(0.0)))) {
+  }${sourced ? '\n  if (localFlow.w == 0.0) { return; }' : ''}
+  if (${sourced ? 'any(abs(fractions) == vec4f(2.0))' : 'exceedsDonorBudget(max(fractions, vec4f(0.0)))'}) {
     flags[flagsOffset + index] = 2u;
     return;
   }
@@ -329,7 +354,50 @@ export function getSedimentTrialBody(velocityInput: boolean): string {
   let sent = dot(max(outwardVolumes, vec4f(0.0)), vec4f(1.0)) / area;
   let received = dot(max(-outwardVolumes, vec4f(0.0)), vec4f(1.0)) / area;
   // An accepted Courant number precludes a negative remainder in exact arithmetic.
-  let advected = max(0.0, suspended - sent) + received;
+  ${sourced ? /* wgsl */ `var retained = max(0.0, localFlow.y - sent);
+  if (sent > 0.0 && sent >= 0.5 * localFlow.y) {
+    let outgoingDepths = getSedimentOutgoingDepths(index, area, duration);
+    let remainingWater = addRunoffFaceChanges(localFlow.xz, -outgoingDepths);
+    let retainedDepth = max(0.0, remainingWater.x + remainingWater.y);
+    let retainedFraction = retainedDepth / localFlow.x;
+    if (retainedDepth > 0.0 && retainedFraction < MINIMUM_SOURCED_WATER_FRACTION) {
+      flags[flagsOffset + index] = 1u;
+      return;
+    }
+    // Near drawdown, apply the concentration to the residual water before rounding suspension.
+    retained = localFlow.y * retainedFraction;
+  }
+  let advected = retained + received;` : 'let advected = max(0.0, suspended - sent) + received;'}${
+    sourcesAfterAdvection ? SEDIMENT_WRITE_TRANSPORTED_FLOW_BODY : getSedimentBedProposalBody(velocityInput)
+  }`;
+}
+
+const SEDIMENT_WRITE_TRANSPORTED_FLOW_BODY = /* wgsl */ `
+  // Tier B projects the signed face changes before clamping roundoff at zero.
+  let movedDepths = duration * getSedimentOutwardDischarge(index) / area;
+  let projected = addRunoffFaceChanges(localFlow.xz, -movedDepths);
+  let transported = select(vec2f(0.0), projected, projected.x + projected.y >= 0.0);
+  flow[flowAddress] = transported.x;
+  flow[flowAddress + 1u] = advected;
+  flow[flowAddress + 2u] = transported.y;
+  flow[flowAddress + 3u] = 1.0;
+`;
+
+export function getSedimentPostSourceProposalBody(): string {
+  return /* wgsl */ `${SEDIMENT_INITIAL_TRIAL_CELL_BODY}
+  let localFlow = loadFlow(index);
+  if (localFlow.w == 0.0) { return; }
+  if (localFlow.w == 2.0) {
+    flags[flagsOffset + index] = 1u;
+    return;
+  }
+  let duration = getStepDuration();
+  if (!hasUsableDuration(duration)) { return; }${SEDIMENT_LOAD_TRIAL_FACES_BODY}
+  let advected = localFlow.y;${getSedimentBedProposalBody(false)}`;
+}
+
+function getSedimentBedProposalBody(velocityInput: boolean): string {
+  return /* wgsl */ `
   var capacity = 0.0;
   if (localFlow.x > getDryDepth()) {
     let gradient = vec2f(
@@ -421,7 +489,8 @@ export const SEDIMENT_COMMIT_BODY = /* wgsl */ `
   state[destination + 1u] = trial[source + 1u];
 `;
 
-export const SEDIMENT_PUBLISH_CELLS_BODY = /* wgsl */ `
+export function getSedimentPublishCellsBody(bedExchangeLedger?: number): string {
+  return /* wgsl */ `
   let current = loadCellState(index);
   let usable = current.z == 1.0;
   validityOut[validityOutOffset + index] = u32(usable);
@@ -430,6 +499,11 @@ export const SEDIMENT_PUBLISH_CELLS_BODY = /* wgsl */ `
   if (usable) {
     let area = getCellArea(index);
     accumulateMaterialProduct(STORED_MATERIAL, current.x, area);
-    accumulateMaterialProduct(STORED_MATERIAL, current.y, area);
+    accumulateMaterialProduct(STORED_MATERIAL, current.y, area);${
+      bedExchangeLedger === undefined
+        ? ''
+        : `\n    accumulateMaterialProduct(${bedExchangeLedger}u, -current.x, area);`
+    }
   }
 `;
+}

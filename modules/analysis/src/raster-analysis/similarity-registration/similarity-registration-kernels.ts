@@ -168,13 +168,13 @@ polar[polarOffset + 1u] = select(missing(), rotation, valid);
 `;
 }
 
-export function getCandidateWarpBody(halfTurn: boolean, seeded: boolean): string {
+export function getCandidateWarpBody(halfTurn: boolean, seedMultiplier: 0 | 1 | 2): string {
   return `
 let scale = polar[polarOffset];
 var value = 0.0;
 if (finite(scale)) {
   let rotation = getOrientationRotation(polar[polarOffset + 1u], ${halfTurn});
-  let position = cellPosition(index)${seeded ? ' - 2.0 * vec2<f32>(polar[polarOffset + 2u], polar[polarOffset + 3u])' : ''};
+  let position = cellPosition(index)${seedMultiplier ? ` - ${seedMultiplier}.0 * vec2<f32>(polar[polarOffset + 2u], polar[polarOffset + 3u])` : ''};
   let source = inverseSimilarity(position, scale, rotation);
   value = zeroIfMissing(sampleMoving(source, 1.0));
 }

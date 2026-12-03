@@ -97,6 +97,8 @@ const LINE_GEOMETRY_STATUS = [...BOUNDED_STATUS, 'vertexCount', 'requiredVertexC
 const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   // grid-generators/gpu-shape-generator.ts writes one optional vertexCount in its offsets pass.
   GPUShapeGenerator: {status: ['vertexCount']},
+  // cell-indexing/gpu-point-to-cell.ts sums withheld S2 double-single rows across chunks.
+  GPUPointToCell: {status: ['unresolvedCount']},
   // cell-aggregation/cell-table.ts publishes each table's one-row status, including requiredCount.
   GPUCellAggregation: {status: BOUNDED_STATUS},
   GPUCellRollup: {status: COMPACT_CANDIDATE_STATUS},
@@ -872,14 +874,23 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   },
   GPUVoronoiDiagram: {
     inputs: ['points', 'render-geometry', 'parameters'],
-    outputs: ['lines', 'summary'],
+    outputs: ['lines', 'polygons', 'summary'],
     coordinateModels: ['planar'],
     dimensionality: '2d',
     topology: 'dynamic-parameters',
     cardinality: 'capacity-bounded',
     semantics: 'approximate',
     deterministic: true,
-    status: [...BOUNDED_STATUS, 'invalidCount'],
+    status: [
+      ...BOUNDED_STATUS,
+      'complete',
+      'converged',
+      'candidateOverflow',
+      'invalidCount',
+      'vertexCount',
+      'requiredVertexCount',
+      'unresolvedCount'
+    ],
     contract: 'GPUVoronoiDiagramOutput & GPUBoundedResultStatusPort',
     evidence: 'proven',
     tests:

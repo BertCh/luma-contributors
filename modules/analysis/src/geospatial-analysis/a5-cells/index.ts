@@ -12,6 +12,12 @@ export type {
   CPUA5PointToCellOperationProps,
   CPUA5PointToCellOutput
 } from './cpu-a5-point-to-cell-operation';
+export {GPUA5PointToCell, GPUA5PointToCellOperation} from './point-to-cell/index';
+export type {
+  GPUA5PointToCellOperationProps,
+  GPUA5PointToCellOutput,
+  GPUA5PointToCellProps
+} from './point-to-cell/index';
 export {GPUA5CellAggregation} from './gpu-a5-cell-aggregation';
 export type {
   GPUA5CellAggregationOutput,

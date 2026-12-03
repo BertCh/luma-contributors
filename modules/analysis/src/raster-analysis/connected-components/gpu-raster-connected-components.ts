@@ -33,20 +33,14 @@ import {
   validateCompactOutput,
   validateFiniteNumber,
   validateGraphOutputsDisjointFromInputs,
-  validateGraphViewsBelongToGraph,
   validateMaximumCount,
   validateRequirement,
   validateSinglePackedView,
   validateViewLength,
   validateWritableBuffersDisjointFromReadOnly
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {getSegmentSumDispatchShape} from '../../analysis-core/kernels/sorted-segment-sums';
-import {preflightWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {snapshotRasterBand, snapshotRasterGrid, validateRasterGrid} from '../raster-band-utils';
-import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
-  COMPONENT_DENSE_WORKGROUP_DIMENSION,
-  COMPONENT_WORKGROUP_SIZE,
   DEFAULT_COMPONENT_ITERATIONS,
   getComponentCommandNodeEstimate,
   GPU_RASTER_CONNECTED_COMPONENTS_PARAMETER_LENGTH,
@@ -56,6 +50,7 @@ import {
   validateComponentValueScale
 } from './connected-components-parameters';
 import {getRasterConnectedComponentNodes} from './connected-components-kernels';
+import {preflightRasterConnectedComponents} from './connected-components-preflight';
 
 const OPERATION = 'GPURasterConnectedComponents';
 const TABLE_FIELDS = [
@@ -368,66 +363,15 @@ export class GPURasterConnectedComponents implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props, cellCount, capacity} = this;
     const views = [...Object.values(this.inputs), ...Object.values(this.outputs)];
-    validateGraphViewsBelongToGraph(id, graph, views);
-    validateRasterStorageBindings(
+    const solverWorkgroupCount = preflightRasterConnectedComponents(
       graph,
       id,
-      views.filter(view => view && view.length > 0),
-      {
-        'raster cell plane': cellCount * 4,
-        'component adjacency offsets': (cellCount + 1) * 4,
-        'component adjacency neighbors': cellCount * (props.connectivity === 8 ? 4 : 2) * 4,
-        'iteration dispatch gate': 24,
-        'value segment offsets': capacity && props.valueBand ? (capacity + 1) * 4 : 0
-      }
+      props.grid,
+      props.connectivity ?? 4,
+      views,
+      props.valueBand ? capacity : 0
     );
 
-    const {limits} = graph.device;
-    validateRequirement(id, graph.device.type === 'webgpu', 'device must support WebGPU');
-    validateRequirement(
-      id,
-      limits.maxComputeWorkgroupSizeX >= COMPONENT_WORKGROUP_SIZE &&
-        limits.maxComputeInvocationsPerWorkgroup >= COMPONENT_WORKGROUP_SIZE &&
-        limits.maxComputeWorkgroupSizeY >= COMPONENT_DENSE_WORKGROUP_DIMENSION,
-      'device must support a 256-thread linear and an 8 × 8 raster workgroup'
-    );
-    validateMaximumCount(
-      id,
-      'storage bindings per shader stage',
-      7,
-      limits.maxStorageBuffersPerShaderStage
-    );
-    validateMaximumCount(
-      id,
-      'grid width',
-      props.grid.width,
-      COMPONENT_DENSE_WORKGROUP_DIMENSION * limits.maxComputeWorkgroupsPerDimension
-    );
-    validateMaximumCount(
-      id,
-      'grid height',
-      props.grid.height,
-      COMPONENT_DENSE_WORKGROUP_DIMENSION * limits.maxComputeWorkgroupsPerDimension
-    );
-    const {layout: solverLayout} = preflightWGSLKernelNode(graph, {
-      id,
-      operation: `${id} grid cell count`,
-      bindings: [],
-      invocationCount: cellCount,
-      workgroupSize: COMPONENT_WORKGROUP_SIZE
-    });
-    if (capacity && props.valueBand) {
-      const [invocationCount, workgroupSize] = getSegmentSumDispatchShape(capacity);
-      preflightWGSLKernelNode(graph, {
-        id,
-        operation: `${id} output.components capacity`,
-        bindings: [],
-        invocationCount,
-        workgroupSize
-      });
-    }
-
-    const solverWorkgroupCount = solverLayout.x * solverLayout.y * solverLayout.z;
     return getRasterConnectedComponentNodes(
       graph,
       id,

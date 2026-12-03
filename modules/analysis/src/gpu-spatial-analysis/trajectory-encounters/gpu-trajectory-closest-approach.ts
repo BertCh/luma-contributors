@@ -43,6 +43,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {
   CLOSEST_APPROACH_ENTRY_WORDS,
+  CLOSEST_APPROACH_HIT_VALUE_WORDS,
   CLOSEST_APPROACH_HIT_WORDS,
   CLOSEST_APPROACH_SEGMENT_WORDS,
   CLOSEST_APPROACH_STATE_WORDS,
@@ -187,12 +188,19 @@ export type GPUTrajectoryClosestApproachProps = GPUTrajectoryGeometryFields & {
  * interval: closest approach at `tau = -(D . V) / |V|^2` and time within the distance between the
  * roots of `|D + V tau|^2 = distance^2`. Hits are sorted by `(track, partner, enter time)`, runs
  * are compacted with `GPUCompaction`, and reduction kernels write the per-pair minimum distance,
- * its time, the first enter time and the total time within the distance. Times are measured from
- * a segment's own start row using timestamp differences. The candidate boxes use float32 times
- * relative to row 0 with padding to account for rounding. The pair test and published times also
- * use float32 arithmetic. Large coordinate or time spans can lose short overlaps or small
- * separations, and rounding the published entry and exit times can erase a short duration.
- * See the roadmap for the known extreme-magnitude cases.
+ * its time, the first enter time and the total time within the distance. Segment overlap is
+ * decided in the timestamp encoding. The candidate boxes use padded float32 times relative to row
+ * 0. Ill-scaled intervals use a local clock and scaled line-circle projections. Their durations
+ * are accumulated independently of the float32 first and closest times relative to the lower
+ * track's first sample.
+ * A recovered local root is rounded before adding the track-relative base, so event times
+ * within the root's rounding error of a float32 midpoint can round to the adjacent word.
+ * Duration uses float32 summation in published entry-time order. Hits sharing an entry-time
+ * word can sum in reservation order and lose small contributions beside much longer hits.
+ * The chord calculation retains at most 512 significant bits in its integer intermediates.
+ * Endpoint membership can lose a residual beyond that span, including for finite inputs.
+ * The maximum-gap check compares the source difference rounded to float32 with the supplied
+ * limit. A larger exact difference that rounds to the limit is admitted.
  *
  * Bounds: `entryCapacity` (cell entries) and `hitCapacity` (segment-pair hits) are scratch
  * capacities reported in `output.status`; `output.pairs.status.overflow` reports the pair capacity.
@@ -595,7 +603,7 @@ export class GPUTrajectoryClosestApproach implements GPUCommandNodeProducer {
     const finalOrder = order as GraphDataView<'uint32'>;
     const finalLow = sortedLow as GraphDataView<'uint32'>;
     const sortedHigh = u32('sorted-high', capacity);
-    const sortedValues = f32('sorted-values', capacity * 4);
+    const sortedValues = f32('sorted-values', capacity * CLOSEST_APPROACH_HIT_VALUE_WORDS);
     const runFlags = u32('run-flags', capacity);
     const rowIds = u32('row-ids', capacity);
     const runStarts = u32('run-starts', capacity);

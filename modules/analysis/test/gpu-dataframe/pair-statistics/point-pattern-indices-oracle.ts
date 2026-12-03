@@ -154,7 +154,8 @@ function getOracleQuadratIndex(offset: number, extent: number, count: number): n
 
 /**
  * f64 Clark-Evans index and quadrat statistics with the `GPUPointPatternIndices` inclusion rule,
- * f32 squared distances (ties to the smallest row index) and quadrats from the edge definition.
+ * f32 squared distances through 3.0e38 (ties to the smallest row index) and quadrats from the
+ * edge definition.
  */
 export function computePointPatternIndicesOnCPU(
   scene: PairStatisticsScene,
@@ -171,10 +172,11 @@ export function computePointPatternIndicesOnCPU(
   const nearestNeighborDistances = new Array<number>(rows).fill(NaN);
   const nearestNeighborIds = new Array<number>(rows).fill(0xffffffff);
   let distanceSum = 0;
+  let measuredCount = 0;
   for (const focus of included) {
     const x = scene.positions[focus * 2];
     const y = scene.positions[focus * 2 + 1];
-    let bestSquared = Infinity;
+    let bestSquared = fround(3e38);
     let bestId = -1;
     for (const neighbor of included) {
       if (neighbor === focus) {
@@ -183,7 +185,7 @@ export function computePointPatternIndicesOnCPU(
       const deltaX = fround(scene.positions[neighbor * 2] - x);
       const deltaY = fround(scene.positions[neighbor * 2 + 1] - y);
       const squared = fround(fround(deltaX * deltaX) + fround(deltaY * deltaY));
-      if (squared < bestSquared) {
+      if (squared < bestSquared || (bestId < 0 && squared === bestSquared)) {
         bestSquared = squared;
         bestId = neighbor;
       }
@@ -192,12 +194,13 @@ export function computePointPatternIndicesOnCPU(
       nearestNeighborDistances[focus] = fround(Math.sqrt(bestSquared));
       nearestNeighborIds[focus] = bestId;
       distanceSum += nearestNeighborDistances[focus];
+      measuredCount++;
     }
   }
   const alternative = resolveAlternative(frame.analyticAlternative);
   let clarkEvans = [n, NaN, NaN, NaN, NaN, NaN, NaN];
   if (n >= 2 && area > 0) {
-    const observed = distanceSum / n;
+    const observed = measuredCount === n ? distanceSum / n : NaN;
     let expected = 0.5 / Math.sqrt(n / area);
     let standardError = 0.26136 / Math.sqrt((n * n) / area);
     if ((frame.clarkEvansCorrection ?? 'donnelly') === 'donnelly') {
@@ -216,7 +219,7 @@ export function computePointPatternIndicesOnCPU(
       observed / expected,
       standardError,
       zScore,
-      getNormalPValueOnCPU(zScore, alternative)
+      Number.isNaN(zScore) ? NaN : getNormalPValueOnCPU(zScore, alternative)
     ];
   }
 
@@ -321,7 +324,9 @@ export function computeWindowPointPatternIndicesOnCPU(
         observed / expected,
         standardError,
         zScore,
-        getNormalPValueOnCPU(zScore, resolveAlternative(frame.analyticAlternative))
+        Number.isNaN(zScore)
+          ? NaN
+          : getNormalPValueOnCPU(zScore, resolveAlternative(frame.analyticAlternative))
       ];
     }
   }

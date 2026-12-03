@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {useEffect, useState} from 'react';
+import React, {useMemo} from 'react';
 import {ChartRenderer} from '@kepler.gl/charts';
 import type {LayerChartConfig} from '@kepler.gl/types';
 import {
@@ -11,6 +11,7 @@ import {
   type ResidentLayerChartResult
 } from './resident-layer-chart';
 import type {ResidentTooltipReader} from './resident-tooltip';
+import {useResidentPanelRequest} from './resident-panel-request';
 
 /** Builds row-reading dependencies from the existing resident tooltip reader (bounded, revalidated). */
 export function makeResidentLayerChartDependencies(
@@ -39,27 +40,26 @@ export function ResidentLayerChart({
   datasetId,
   hoveredRow,
   dependencies,
-  revisionKey
+  revisionKey = '',
+  getRevision = () => revisionKey,
+  subscribe
 }: {
   chart: LayerChartConfig;
   datasetId: string;
   hoveredRow: number;
   dependencies: ResidentLayerChartDependencies;
-  revisionKey: string;
-}) {
-  const [result, setResult] = useState<ResidentLayerChartResult | null | undefined>(undefined);
-  const chartKey = JSON.stringify([chart.axis, chart.xAxis, chart.yAxis, chart.chartDisplay]);
-  useEffect(() => {
-    let current = true;
-    setResult(undefined);
-    void readResidentLayerChart(datasetId, chart, hoveredRow, dependencies).then(
-      value => current && setResult(value),
-      () => current && setResult(null)
-    );
-    return () => {
-      current = false;
-    };
-  }, [datasetId, hoveredRow, chartKey, revisionKey, dependencies]);
+  revisionKey?: string;
+  getRevision?: () => string;
+  subscribe?: (listener: () => void) => () => void;
+}): React.JSX.Element {
+  const {response, viewAvailable} = useResidentPanelRequest<ResidentLayerChartResult | null>({
+    source: dependencies,
+    subscribe,
+    getRevision,
+    requestKey: JSON.stringify([datasetId, hoveredRow, chart]),
+    read: () => readResidentLayerChart(datasetId, chart, hoveredRow, dependencies)
+  });
+  const result = viewAvailable && response?.error === undefined ? response?.value : null;
   return (
     <section aria-label={`Layer chart: ${chart.title}`} data-resident-layer-chart>
       <h4>{chart.title}</h4>
@@ -89,6 +89,8 @@ export function ResidentLayerCharts({
   hoveredRow,
   readTooltip,
   revisionKey,
+  getRevision,
+  subscribe,
   findSiblingRows
 }: {
   charts: readonly {type?: string; layerId?: string}[];
@@ -96,14 +98,17 @@ export function ResidentLayerCharts({
   layerId: string;
   hoveredRow: number;
   readTooltip: ResidentTooltipReader;
-  revisionKey: string;
+  revisionKey?: string;
+  getRevision?: () => string;
+  subscribe?: (listener: () => void) => () => void;
   findSiblingRows?: ResidentLayerChartDependencies['findSiblingRows'];
 }) {
   const layerCharts = charts.filter(
     chart => chart.type === 'layerChart' && chart.layerId === layerId
   ) as LayerChartConfig[];
-  const [dependencies] = useState(() =>
-    makeResidentLayerChartDependencies(datasetId, layerId, readTooltip, findSiblingRows)
+  const dependencies = useMemo(
+    () => makeResidentLayerChartDependencies(datasetId, layerId, readTooltip, findSiblingRows),
+    [datasetId, layerId, readTooltip, findSiblingRows]
   );
   if (!layerCharts.length) return null;
   return (
@@ -116,6 +121,8 @@ export function ResidentLayerCharts({
           hoveredRow={hoveredRow}
           dependencies={dependencies}
           revisionKey={revisionKey}
+          getRevision={getRevision}
+          subscribe={subscribe}
         />
       ))}
     </>

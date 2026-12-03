@@ -697,7 +697,15 @@ it('B4-B6 publishes enforced KDE, natural-breaks and relate conditions', () => {
   expect(kde?.byteExpression).toContain('indexGridSize');
   expect(kde?.appliesWhen).toContain('all methods');
   expect(kde?.alternative).toContain('Gaussian');
-  for (const route of getGPUAnalysisOperator('GPUClassBreaks')?.routes ?? []) {
+  const classBreakRoutes = getGPUAnalysisOperator('GPUClassBreaks')?.routes ?? [];
+  expect(classBreakRoutes.find(route => route.name === 'quantile-rows')).toMatchObject({
+    maximum: 2_147_483_647,
+    unit: 'rows',
+    appliesWhen: expect.stringContaining('only quantile is compiled')
+  });
+  const naturalBreakRoutes = classBreakRoutes.filter(route => route.name !== 'quantile-rows');
+  expect(naturalBreakRoutes).toHaveLength(3);
+  for (const route of naturalBreakRoutes) {
     expect(route.appliesWhen).toContain('natural-breaks enabled');
   }
   const relate = getGPUAnalysisOperator('GPUSpatialPredicateJoin')?.routes?.[0]?.appliesWhen;
@@ -758,7 +766,10 @@ it('B10 independently pins contributor/form identities and outline conditions', 
     computeA5PointToCellOnCPU: 'CPUA5PointToCellOperation',
     computeAdaptiveS2PredicatesOnCPU: 'GPUAdaptiveS2PredicateFilter',
     computeS2CoveringMinimizationOnCPU: 'computeS2CoveringMinimizationOnCPU',
-    computeSpatialDifferenceInDifferencesOnCPU: 'GPUSpatialSyntheticControl'
+    computeSpatialDifferenceInDifferencesOnCPU: 'GPUSpatialSyntheticControl',
+    computeSegregationCounterfactualOnCPU: 'GPUSegregationCounterfactualTables',
+    computePairwiseResistanceOnCPU: 'CPUPairwiseResistanceOperation',
+    computeResistanceConnectivityOnCPU: 'CPUResistanceConnectivityOperation'
   };
   const geospatialCPUForms: Readonly<Record<string, string>> = {
     CPUA5PointToCellOperation: 'CPUA5PointToCellOperation',
@@ -783,8 +794,20 @@ it('B10 independently pins contributor/form identities and outline conditions', 
         exportName: geospatialCPUForm
       });
       expect(forms?.gpu).toBeUndefined();
+    } else if (
+      operator.exportName === 'CPUPairwiseResistanceOperation' ||
+      operator.exportName === 'CPUResistanceConnectivityOperation'
+    ) {
+      expect(forms?.cpu).toMatchObject({
+        package: operator.package,
+        exportName: operator.exportName
+      });
+      expect(forms?.gpu).toBeUndefined();
     } else if (forms?.cpu) {
-      const stem = operator.exportName.slice(3);
+      const stem =
+        operator.exportName === 'GPUSegregationCounterfactualTables'
+          ? 'SegregationCounterfactual'
+          : operator.exportName.slice(3);
       expect(forms.cpu).toMatchObject({
         package: operator.package,
         exportName: `CPU${stem}Operation`
@@ -797,6 +820,13 @@ it('B10 independently pins contributor/form identities and outline conditions', 
       );
     }
     for (const array of forms?.arrays ?? []) {
+      if (
+        operator.exportName === 'GPUS2CoveringMinimization' &&
+        array.exportName === 'computeS2CoveringMinimizationOnCPU'
+      ) {
+        expect(array.package).toBe('@luma-contributors/analysis/geospatial-analysis');
+        continue;
+      }
       const expected = arrayOwners[array.exportName] ?? `GPU${array.exportName.slice(7, -5)}`;
       expect(operator.exportName).toBe(expected);
       expect(array.package).toBe(operator.package);
@@ -899,7 +929,7 @@ it('UNFINISHED FRM-13 declares all qualified recipes and the named prepared/tile
   const recipes = getGPUAnalysisOperatorCatalog().filter(operator =>
     /^add.*Recipe$/.test(operator.exportName)
   );
-  expect(recipes).toHaveLength(51);
+  expect(recipes).toHaveLength(53);
   for (const recipe of recipes) {
     expect(recipe.forms?.recipeStages, recipe.exportName).toBeDefined();
     expect(recipe.forms?.recipeImplementation, recipe.exportName).toBeTruthy();
@@ -983,7 +1013,7 @@ it('B10 pins each qualified recipe stage mapping independently of the catalog ta
     ResistanceConnectivity: '',
     SparseResistanceConnectivity: '',
     SegregationDecomposition: '',
-    SegregationCounterfactual: '',
+    SegregationCounterfactual: 'SegregationCounterfactualTables',
     PopulationSupportAlignment: 'PopulationSupportAlignment',
     RasterResistanceConnectivity: ''
   };

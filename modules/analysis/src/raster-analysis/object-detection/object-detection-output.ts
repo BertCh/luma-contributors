@@ -9,10 +9,9 @@ import type {DetectionFloatView, ObjectDetectionGraph} from './object-detection-
 
 export function publishObjectDetections<Parameters>(
   commands: ObjectDetectionGraph<Parameters>,
-  plan: Pick<
-    ObjectDetectionPlan,
-    'topology' | 'classCount' | 'pointPixels' | 'parameters' | 'output'
-  >,
+  plan: Pick<ObjectDetectionPlan, 'classCount' | 'pointPixels' | 'parameters' | 'output'> & {
+    topology: Pick<ObjectDetectionPlan['topology'], 'queryCount' | 'inputSize'>;
+  },
   boxes: DetectionFloatView,
   logits: DetectionFloatView,
   invalid: GraphDataView<'uint32'>

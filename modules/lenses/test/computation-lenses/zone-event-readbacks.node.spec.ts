@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it, vi} from 'vitest';
-import {readFileSync} from 'node:fs';
 import fleet from '../../../../website/src/gpu/runs/entries/recipes-trajectories/fleet-dwell-zone-events-recipe';
 import events from '../../../../website/src/gpu/runs/entries/recipes-trajectories/zone-events';
 import type {OperationRunSpec} from '../../../../website/src/gpu/runs/define-run';
+import {refreshRunPeekEntries} from '../../../../website/src/gpu/runs/run-readbacks';
 
 vi.mock('../../../../website/src/gpu/runs/define-run', () => ({
   defineOperationRun: (spec: unknown) => spec
@@ -16,17 +16,6 @@ it.each([
   'totals',
   'both'
 ] as const)('H6 a rejected %s refresh replaces prior clean fleet readbacks', async failure => {
-  // Execute the host's actual refresh task; only scheduling and rendering are stubbed.
-  const source = readFileSync('website/src/gpu/runs/define-run.ts', 'utf8');
-  const start = source.indexOf('const task = (async () => {', source.indexOf('const refreshPeeks'));
-  const end = source.indexOf('const tracked: Promise<void> = task', start);
-  expect(start).toBeGreaterThan(0);
-  expect(end).toBeGreaterThan(start);
-  const refresh = new Function(
-    'peeks',
-    'applyPointer',
-    `const isDestroyed = false; const epoch = 0; const peekEpoch = 0; const pointerOwnsValues = true; let framesToDraw = 0; const scheduler = {request() {}}; ${source.slice(start, end)} return task;`
-  ) as (peeks: Map<unknown, unknown>, apply: () => void) => Promise<void>;
   const failed = new Set<string>();
   const values = {
     positions: Float32Array.of(0, 0),
@@ -41,7 +30,7 @@ it.each([
       {
         readAsync: async () => {
           if (failed.has(name)) throw new Error('read failed');
-          return value;
+          return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
         }
       }
     ])
@@ -51,7 +40,8 @@ it.each([
       buffers[name],
       {
         format: value instanceof Float32Array ? 'float32' : 'uint32',
-        data: null as Float32Array | Uint32Array | null
+        data: null as Float32Array | Uint32Array | Int32Array | null,
+        revision: -1
       }
     ])
   );
@@ -80,17 +70,23 @@ it.each([
       peek: (buffer: unknown) => peeks.get(buffer as (typeof buffers)[string])?.data
     } as never).readout;
   };
-  await refresh(peeks, apply);
+  let revision = 0;
+  const refresh = async () => {
+    const committed = await refreshRunPeekEntries(peeks, buffer => buffer.readAsync(), ++revision, () => true);
+    expect(committed).toBe(true);
+    apply();
+  };
+  await refresh();
   expect(readout).toBe('zone A · 1 crossings · dwell 12 s');
   if (failure !== 'totals') failed.add('count');
   if (failure !== 'count') failed.add('totals');
-  await refresh(peeks, apply);
+  await refresh();
   if (failure !== 'totals') expect(readout).toContain('crossings pending');
   else expect(readout).toContain('1 crossings');
   if (failure !== 'count') expect(readout).toContain('dwell unavailable');
   else expect(readout).toContain('dwell 12 s');
   failed.clear();
-  await refresh(peeks, apply);
+  await refresh();
   expect(readout).toBe('zone A · 1 crossings · dwell 12 s');
 });
 

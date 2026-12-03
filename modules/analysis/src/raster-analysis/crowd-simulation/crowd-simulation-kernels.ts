@@ -15,8 +15,12 @@ import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
 /** Scalars per packed agent: world position.xy, world velocity.xy, lattice goal.xy, and mode. */
-export const CROWD_AGENT_STATE_STRIDE = 7;
+const CROWD_AGENT_STATE_STRIDE = 7;
 export const CROWD_DIAGNOSTIC_LENGTH = 7;
+
+export function getCrowdAgentStateStride(destinationCount: number): number {
+  return destinationCount > 1 ? CROWD_AGENT_STATE_STRIDE + 1 : CROWD_AGENT_STATE_STRIDE;
+}
 
 export function getCrowdGridWGSL(width: number, height: number): string {
   return /* wgsl */ `
@@ -37,12 +41,18 @@ fn rasterIndex(cell: vec2i) -> u32 {
 }`;
 }
 
-export const CROWD_STATE_WGSL = /* wgsl */ `
-const AGENT_STATE_STRIDE: u32 = ${CROWD_AGENT_STATE_STRIDE}u;
-const INVALID_AGENT: f32 = 0.0;
+export function getCrowdStateWGSL(destinationCount: number): string {
+  const destinationSlot =
+    destinationCount > 1
+      ? `const AGENT_DESTINATION_SLOT: u32 = ${CROWD_AGENT_STATE_STRIDE}u;\n`
+      : '';
+  return /* wgsl */ `
+const AGENT_STATE_STRIDE: u32 = ${getCrowdAgentStateStride(destinationCount)}u;
+${destinationSlot}const INVALID_AGENT: f32 = 0.0;
 const MOVING_AGENT: f32 = 1.0;
 const ARRIVED_AGENT: f32 = 2.0;
 `;
+}
 
 export const CROWD_DIAGNOSTICS_WGSL = /* wgsl */ `
 const PARAMETERS_VALID: u32 = 0u;
@@ -138,14 +148,24 @@ fn validControls() -> bool {
 }
 `;
 
-export const CROWD_FIELD_WGSL = /* wgsl */ `
-fn cellCost(cell: vec2i) -> f32 {
+export function getCrowdFieldWGSL(destinationCount: number, cellCount: number): string {
+  const multipleDestinations = destinationCount > 1;
+  const fieldAddressing = multipleDestinations
+    ? /* wgsl */ `
+const DESTINATION_FIELD_CELL_COUNT: u32 = ${cellCount}u;
+// Each invocation selects its field before any lookup by steering or swept wall checks.
+var<private> destinationFieldOffset: u32;
+`
+    : '';
+  return /* wgsl */ `
+${fieldAddressing}fn cellCost(cell: vec2i) -> f32 {
   if (!cellInBounds(cell)) {
     return -1.0;
   }
-  return field[fieldOffset + rasterIndex(cell)];
+  return field[fieldOffset + ${multipleDestinations ? 'destinationFieldOffset + ' : ''}rasterIndex(cell)];
 }
 `;
+}
 
 export const CROWD_VECTOR_WGSL = /* wgsl */ `
 fn getDirection(displacement: vec2f) -> vec2f {

@@ -2166,6 +2166,113 @@ parameters.write(getGPUTerrainCastShadowParameterValues(
     maturity: 'stable'
   },
   {
+    id: 'incremental-terrain-cast-shadow',
+    symbol: 'GPUIncrementalTerrainCastShadow',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Incremental terrain cast shadow',
+    summary: 'Updates a cached hard-shadow raster after an elevation or validity edit.',
+    explanation:
+      'Use a whole, axis-aligned DEM in metres with east-advancing columns and up to 32,767 cells per axis and 33,554,432 cells total, subject to device limits. The GPU traces bounded rays across tile edges and updates the affected 8×8 tiles in persistent caches. Use full-grid bounds for a change in sun settings, and expect possible float32 differences from the full sweep for nearly tied obstructions.',
+    dataTypes: {input: ['terrain'], output: ['raster']},
+    useCases: ['simulate'],
+    domains: ['cartography', 'hydrology'],
+    params: [
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Axis-aligned grid. Any declared CRS must use metres on both axes.'
+      },
+      {
+        name: 'elevation',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Full DEM buffer band with optional nodata, calibration and validity.'
+      },
+      {
+        name: 'editBounds',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Four half-open column/row edges covering all edits since the last run.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Standard 16 solar words with zero disk radius and no sweep settings.'
+      },
+      {
+        name: 'maximumRadius',
+        type: 'number',
+        required: true,
+        description: '1–256 ray pixels. A positive maximumDistance also caps reach in metres.'
+      },
+      {
+        name: 'cellSizeMode',
+        type: '"uniform" | undefined',
+        default: "'uniform'",
+        description: 'Constant projected cell spacing in metres.'
+      },
+      {
+        name: 'output',
+        type: 'GPUIncrementalTerrainCastShadowOutput',
+        required: true,
+        description: 'Separate persistent cache views, affected bounds, tile mask and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'sunVisibility',
+        type: 'GraphDataView<"float32">',
+        description: '1 in sun, 0 in shadow or at night, NaN at invalid centres.'
+      },
+      validityOutput,
+      {
+        name: 'pixelBounds',
+        type: 'GraphDataView<"uint32">',
+        description: 'Four half-open affected edges before 8×8 tile rounding.'
+      },
+      {
+        name: 'tileMask',
+        type: 'GraphDataView<"uint32">',
+        description: 'One flag per tile in row-major order, including partial edge tiles.'
+      },
+      {
+        name: 'status',
+        type: 'GPUIncrementalTerrainCastShadowStatus',
+        description: 'One uint32 each for selected tile count, completeness and invalid count.'
+      }
+    ],
+    example: `import {
+  GPUIncrementalTerrainCastShadow,
+  getGPUTerrainCastShadowParameterValues
+} from '${IMPORT_PATH}';
+
+${SETUP_NOTE}
+// Import editBounds and use persistent, caller-owned visibility and validity views.
+graph.add(new GPUIncrementalTerrainCastShadow({
+  grid, elevation, maximumRadius: 64,
+  editBounds: editBounds.importToGraph(graph),
+  parameters: parameters.importToGraph(graph),
+  output: {sunVisibility, validity, pixelBounds, tileMask, status: {count, complete, invalidCount}}
+}));
+parameters.write(getGPUTerrainCastShadowParameterValues(
+  {azimuthDegrees: 90, altitudeDegrees: 18, angularRadiusDegrees: 0}, grid
+));
+editBounds.write(Uint32Array.of(0, 0, grid.width, grid.height));
+// Submit once to seed both caches. After each edit, write the DEM and the edit bounds.
+`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Move a wall across a synthetic DEM to update its hard shadow.',
+      seed: 425
+    },
+    related: ['terrain-cast-shadow', 'horizon-angles', 'solar-shadow-mask'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
+  {
     id: 'solar-shadow-mask',
     symbol: 'GPUSolarShadowMask',
     kind: 'class',

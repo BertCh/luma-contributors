@@ -42,6 +42,53 @@ import {STATISTICS_OPERATION_DESCRIPTORS} from './descriptors-statistics';
 import {VALIDATION_OPERATION_DESCRIPTORS} from './descriptors-validation';
 import {TRAJECTORY_OPERATION_DESCRIPTORS} from './descriptors-trajectory';
 import {SPACETIME_OPERATION_DESCRIPTORS} from './descriptors-spacetime';
+import {MAXIMUM_CATALOG_SPLAT_ROWS} from '../analysis/catalog-splat-selection/index';
+
+const SPLAT_SELECTION_DESCRIPTOR: KeplerOperationDescriptor = {
+  bindingId: 'splat-select-sphere',
+  questions: ['prepare-data'],
+  action: 'Select splats in a sphere',
+  prominence: 3,
+  inputs: [{name: 'scene', kind: 'attributes', fields: []}],
+  parameters: [
+    {name: 'center', level: 'basic', apply: 'rebuild', defaultPolicy: {from: 'constant'}},
+    {name: 'radiusMeters', level: 'basic', apply: 'rebuild', defaultPolicy: {from: 'constant'}},
+    {name: 'metersPerUnit', level: 'basic', apply: 'rebuild', defaultPolicy: {from: 'constant'}}
+  ],
+  requirements: [
+    {
+      input: 'scene',
+      id: 'minimum-rows',
+      severity: 'block',
+      limit: 1,
+      remedy: 'Supply a geometry-free table with at least one decoded Gaussian row'
+    },
+    {
+      input: 'scene',
+      id: 'maximum-rows',
+      severity: 'block',
+      limit: MAXIMUM_CATALOG_SPLAT_ROWS,
+      remedy: 'Filter the scene to at most 4,096 rows before running'
+    },
+    {
+      input: 'scene',
+      id: 'numeric-range',
+      severity: 'block',
+      parameter: 'metersPerUnit',
+      minimum: Number.MIN_VALUE,
+      remedy: 'Enter the finite positive number of meters per scene unit shared by all three axes'
+    }
+  ],
+  outputs: [
+    {tableId: 'selected-splats', kind: 'summary'},
+    {tableId: 'splat-selection-status', kind: 'summary'}
+  ],
+  notes: [
+    'Supply a local Cartesian table with numeric x, y, z, scale_x, scale_y, scale_z, rotation_w, rotation_x, rotation_y, rotation_z, opacity and source_id columns. An optional uint32 mask excludes rows with value zero. The coordinate declaration must be planar or omitted.',
+    'Enter the shared metric calibration for the three scene axes. The sphere radius divided by metersPerUnit must round to a positive normal finite float32. The calibration must keep finite float32 coordinates finite in meters.',
+    'Both outputs are report tables. Selected rows retain their original order and caller IDs, with 0xffffffff shown as null. The status table counts invalid unmasked rows and reports the calibration even when the selection is empty.'
+  ]
+};
 
 // The registry of hand-written descriptors, and a conservative descriptor for any binding that has
 // none. Another session adds bindings while descriptors are written, so every consumer asks
@@ -73,6 +120,7 @@ export const KEPLER_OPERATION_DESCRIPTORS: readonly KeplerOperationDescriptor[] 
   CURATED_DRIVE_TIME_BANDS_DESCRIPTOR,
   CURATED_FLEET_DWELL_DESCRIPTOR,
   ...POINT_CLOUD_OPERATION_DESCRIPTORS,
+  SPLAT_SELECTION_DESCRIPTOR,
   ...VALIDATION_OPERATION_DESCRIPTORS,
   ...TRAJECTORY_OPERATION_DESCRIPTORS,
   ...SPACETIME_OPERATION_DESCRIPTORS

@@ -67,6 +67,7 @@ import './zone-events.lens';
 import './fleet-dwell-zone-events-recipe.lens';
 import './trajectory-encounters.lens';
 import './trajectory-closest-approach.lens';
+import './trajectory-intervals/trajectory-intervals.lens';
 import './track-similarity.lens';
 import './great-circle-arcs.lens';
 import './geodesic-pairs.lens';

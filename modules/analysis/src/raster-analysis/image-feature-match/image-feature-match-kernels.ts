@@ -10,6 +10,45 @@ export type XFeatTensorShape = {
   channels: number;
 };
 
+/** Select reciprocal top-one rows and correct identical descriptors at the exact cosine cutoff. */
+export function getXFeatMutualMatchBody(secondCount: number): string {
+  return /* wgsl */ `
+rows[rowsOffset + index] = index;
+let rightRow = forward[forwardOffset + index];
+let threshold = parameters[parametersOffset + 1u];
+var accept = false;
+if (rightRow < ${secondCount}u && threshold >= -1.0 && threshold <= 1.0 &&
+    backward[backwardOffset + rightRow] == index) {
+  var score = clamp(scores[scoresOffset + index], -1.0, 1.0);
+  // Rounding the two square roots can make identical descriptors score below one.
+  if (threshold == 1.0 && score < threshold) {
+    let firstStart = firstDescriptorsOffset + index * ${XFEAT_DESCRIPTOR_DIMENSIONS}u;
+    let secondStart = secondDescriptorsOffset + rightRow * ${XFEAT_DESCRIPTOR_DIMENSIONS}u;
+    var identical = true;
+    for (var component = 0u; component < ${XFEAT_DESCRIPTOR_DIMENSIONS}u; component++) {
+      if (firstDescriptors[firstStart + component] != secondDescriptors[secondStart + component]) {
+        identical = false;
+        break;
+      }
+    }
+    if (identical) {
+      score = 1.0;
+      scores[scoresOffset + index] = score;
+    }
+  }
+  accept = score >= threshold;
+}
+flags[flagsOffset + index] = select(0u, 1u, accept);`;
+}
+
+/** Publish the compact row pairs and their corrected, clamped cosine scores. */
+export const XFEAT_PUBLISH_MATCHES_BODY = /* wgsl */ `
+if (index >= matchCount[matchCountOffset]) { return; }
+let row = compacted[compactedOffset + index];
+leftRows[leftRowsOffset + index] = row;
+rightRows[rightRowsOffset + index] = forward[forwardOffset + row];
+scores[scoresOffset + index] = clamp(sourceScores[sourceScoresOffset + row], -1.0, 1.0);`;
+
 export const XFEAT_CONVOLUTION_DECLARATIONS = /* wgsl */ `
 override INPUT_WIDTH: u32;
 override INPUT_HEIGHT: u32;

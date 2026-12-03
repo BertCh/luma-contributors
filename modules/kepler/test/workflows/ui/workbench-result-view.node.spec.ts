@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createRequire} from 'node:module';
+import type {Device} from '@luma.gl/core';
 import {describe, expect, test, vi} from 'vitest';
 import type {ReactElement, ReactNode} from 'react';
 import {
@@ -13,6 +14,8 @@ import {
 import type {
   WorkflowData,
   WorkflowDocument,
+  WorkflowRunRecord,
+  WorkflowRunRecordStep,
   WorkflowStepResult,
   WorkflowStepState
 } from '../../../src/workflows/workflow-types';
@@ -22,6 +25,7 @@ import {
   makeFixturePoints,
   makeFixtureRegistry
 } from '../workflow-fixtures';
+import {makeResidentSurfaceFixture} from '../workflow-resident-surface-fixture';
 import {WORKBENCH_TEST_IDS} from '../../../../../examples/deck/kepler-compute/src/workflow/workbench-contract';
 import {WorkbenchResultView} from '../../../../../examples/deck/kepler-compute/src/workflow/workbench-result-view';
 import {
@@ -1128,6 +1132,79 @@ test('reports a download failure and cleans up the anchor and URL', () => {
 });
 
 describe('result tab layout revisions', () => {
+  test('renders preflight residency separately from the matching run’s actual handoff', () => {
+    const {document, host, registry, operation} = makeResidentSurfaceFixture({
+      type: 'webgpu'
+    } as Device);
+    const result = {...makeResult(), outputs: {}};
+    const input: WorkflowRunRecordStep['inputs'][number] = {
+      port: 'surface',
+      stepId: 'first',
+      output: 'prepared-surface',
+      key: 'producer',
+      rowCount: 10
+    };
+    const fallbackRun: WorkflowRunRecord = {
+      schemaVersion: 1,
+      runId: 'independent',
+      workflowId: document.id,
+      startedAt: 0,
+      durationMilliseconds: 3,
+      status: 'done',
+      steps: [
+        {
+          stepId: 'second',
+          operationId: operation.id,
+          key: result.key,
+          status: 'done',
+          cacheHit: false,
+          engine: 'gpu',
+          durationMilliseconds: 3,
+          inputs: [input]
+        }
+      ]
+    };
+    const residentRun = {
+      ...fallbackRun,
+      runId: 'resident',
+      steps: [
+        {
+          ...fallbackRun.steps[0],
+          inputs: [{...input, residentRaster: {width: 5, height: 2, byteLength: 80}}]
+        }
+      ]
+    };
+    const renderRun = (runLog: WorkflowRunRecord[]) => {
+      const {store} = makeStore(null, {
+        document,
+        selectedStepIds: ['second'],
+        runLog,
+        runner: {
+          revision: 1,
+          running: false,
+          order: ['source', 'first', 'second'],
+          issues: [],
+          steps: {second: {status: 'done', key: result.key, result, issues: []}}
+        }
+      });
+      return renderToStaticMarkup(
+        createElement(WorkbenchResultView, {store: {...store, host, registry}})
+      );
+    };
+    const planned = renderRun([]);
+    expect(planned).toContain('GPU-resident raster candidate (8 bytes per cell)');
+    expect(planned).not.toContain('Recorded run');
+    const resident = renderRun([residentRun]);
+    expect(resident).toContain('GPU-resident raster handoff (80 bytes)');
+    expect(resident).not.toContain('CPU raster band handoff');
+    const fallback = renderRun([fallbackRun, residentRun]);
+    expect(fallback).toContain('GPU-resident raster candidate (8 bytes per cell)');
+    expect(fallback).toContain('CPU raster band handoff');
+    expect(fallback).not.toContain('GPU-resident raster handoff (80 bytes)');
+    const cached = {...fallbackRun, steps: [{...fallbackRun.steps[0], cacheHit: true}]};
+    expect(renderRun([cached])).not.toContain('Recorded run');
+  });
+
   test('R1: keeps run metadata compact and outputs before counted, collapsed details', () => {
     const result = {...makeResult(), diagnostics: []};
     const markup = render({status: 'done', key: 'current', issues: [], result});

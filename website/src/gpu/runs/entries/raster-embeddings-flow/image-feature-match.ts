@@ -156,13 +156,13 @@ export default defineOperationRun({
         )
     };
   },
-  async afterRun({inputs: {world}, outputs, upload}) {
+  async afterRun({inputs: {world}, outputs, upload, read}) {
     const [countBytes, leftBytes, rightBytes, firstBytes, secondBytes] = await Promise.all([
-      outputs.count.buffer.readAsync(),
-      outputs.leftRows.buffer.readAsync(),
-      outputs.rightRows.buffer.readAsync(),
-      outputs.first.buffer.readAsync(),
-      outputs.second.buffer.readAsync()
+      read(outputs.count),
+      read(outputs.leftRows),
+      read(outputs.rightRows),
+      read(outputs.first),
+      read(outputs.second)
     ]);
     const [count] = new Uint32Array(countBytes.buffer, countBytes.byteOffset, 1);
     if (count === 0) return null;

@@ -7,14 +7,12 @@
 
 import {GPUNetworkFlow} from '@luma-contributors/analysis/gpu-network';
 import {defineOperationRun} from '../../define-run';
-import {addSlotValues} from './shared/display';
 import {chooseSticky} from '../../pick';
 import {
   createNodeIndex,
   createSmallRoadNetwork,
   getEndpointMarkers,
   getRoadContext,
-  getSlotValues,
   uploadRoads,
   uploadSlotLines
 } from './shared/roads';
@@ -71,7 +69,7 @@ export default defineOperationRun({
       outputs: {
         ...uploadRoads(builder, network),
         slots: uploadSlotLines(builder, network, 0.006),
-        flow: addSlotValues(builder, {id: 'flow', source: flow, count: network.slotCount}),
+        flow,
         cut,
         summary,
         sinkPosition,
@@ -124,7 +122,14 @@ export default defineOperationRun({
   },
   draw: ({outputs, theme}) => [
     getRoadContext(outputs),
-    getSlotValues(outputs.slots, outputs.flow, {radius: 2.2, range: [-2.5, 7]}),
+    {
+      layer: 'segments',
+      ...outputs.slots,
+      segmentValues: outputs.flow,
+      ramp: 'sequential',
+      radius: 2.2,
+      range: [-2.5, 7]
+    },
     // Intersections still reachable from the source in the residual graph; the rest stay hidden.
     {
       layer: 'dots',

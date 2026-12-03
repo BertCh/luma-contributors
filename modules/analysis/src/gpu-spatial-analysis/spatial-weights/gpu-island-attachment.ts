@@ -51,13 +51,26 @@ import {
   validateGraphViewsBelongToGraph
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUUncertaintyStatusPort} from '../../analysis-core/contracts/status';
-import {GPUNeighborSearch} from '../neighbor-search/gpu-neighbor-search';
+import {
+  GPUNeighborSearch,
+  GPU_NEIGHBOR_SEARCH_GREAT_CIRCLE_SUPPORT
+} from '../neighbor-search/gpu-neighbor-search';
 import {createNeighborSearchDerivedParameterNodes} from '../neighbor-search/neighbor-search-derived-parameters';
+import {
+  resolveGPUSpatialContext,
+  type GPUSpatialContext
+} from '../../analysis-core/contracts/spatial-context';
 import {
   ISLAND_ATTACHMENT_NEAREST_DECLARATIONS,
   createIslandAttachmentFallbackNodes,
   getIslandAttachmentFallbackBatchCount
 } from './island-attachment-fallback';
+import {
+  createGeographicIslandAttachmentNodes,
+  GEOGRAPHIC_ISLAND_ATTACHMENT_GRID_TILE_SIZE,
+  GEOGRAPHIC_ISLAND_ATTACHMENT_QUERY_BATCH_SIZE,
+  GEOGRAPHIC_ISLAND_ATTACHMENT_REPRESENTATIVE_BATCH_SIZE
+} from './island-attachment-geographic';
 import {getSlotGroupingNodes} from './slot-grouping';
 import {createCSRStages} from './spatial-weights-algebra-wgsl';
 import {
@@ -73,12 +86,20 @@ import {
 
 import {validateSpatialStatisticsBindings} from './spatial-statistics-bindings';
 import {
+  createWeightsCompleteNodes,
+  createWeightsInputIncompleteNodes,
   createWeightsLossNodes,
+  getWeightsInputIncompleteDestination,
   getWeightsLossSources,
-  validateWeightsLossSources
+  validateWeightsLossSources,
+  type GPUWeightsInputStatus
 } from './spatial-weights-loss';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
-import {snapshotWeightsFields, snapshotWeightsPort} from './weights-construction-snapshot';
+import {
+  snapshotWeightsDescription,
+  snapshotWeightsFields,
+  snapshotWeightsPort
+} from './weights-construction-snapshot';
 
 /**
  * Largest row count for which {@link GPUIslandAttachmentProps.nearestSearch} `'auto'` scans every
@@ -119,26 +140,30 @@ const ISLAND_ATTACHMENT_PROOF_MARGIN = 1.00001;
 export type GPUIslandAttachmentProps = {
   id?: string;
   weights: GPUSpatialWeights;
-  /** Planar point representatives, e.g. explicitly chosen polygon centroids. */
+  /** One caller-chosen point representative per polygon/CSR row, in spatialContext coordinates. */
   positions: GraphDataView<'float32x2'>;
+  /**
+   * Compile-time. Omit for native planar distance. Longitude/latitude requires metric
+   * 'great-circle' and positions in degrees within [-180, 180] × [-90, 90].
+   */
+  spatialContext?: GPUSpatialContext;
   /** Add reciprocal edges by default. False adds only island -> nearest. */
   reciprocal?: boolean;
   /**
    * How the nearest representative of each island is found. Compile-time, default `'auto'`. Every
-   * choice selects the same attachment (the nearest finite representative by the scan's comparison,
+   * choice selects the same attachment (the nearest usable representative by the scan's comparison,
    * ties to the lowest row), so results do not depend on it, only speed. `'scan'` tests every
-   * representative per island; `'grid'` takes the nearest candidates from a `GPUNeighborSearch`
-   * grid; `'auto'` scans up to {@link GPU_ISLAND_ATTACHMENT_AUTO_SCAN_MAXIMUM_ROWS} rows and uses
+   * representative per island; `'grid'` tests candidates from a coordinate-specific grid;
+   * `'auto'` scans up to {@link GPU_ISLAND_ATTACHMENT_AUTO_SCAN_MAXIMUM_ROWS} rows and uses
    * the grid above. The explicit scan retains its reference limit of 65,535 rows.
    */
   nearestSearch?: GPUIslandAttachmentNearestSearch;
   output: GPUSpatialWeightsOutput & {
     /**
-     * `uncertainCount` is optional: the exact number of islands whose nearest representative the
-     * grid's candidate list could not prove, so that island used a bounded cooperative reduction
-     * (see {@link GPUIslandAttachment}). Always 0 for `nearestSearch: 'scan'`.
+     * `uncertainCount` is the number of grid queries resolved by the bounded cooperative fallback.
+     * Both scan routes write zero. `inputIncomplete` is one when a supplied input certificate is zero.
      */
-    status: GPUSpatialWeightsOutput['status'] & GPUUncertaintyStatusPort;
+    status: GPUSpatialWeightsOutput['status'] & GPUUncertaintyStatusPort & GPUWeightsInputStatus;
     /** Per row: selected nearest row, or 0xffffffff when no attachment was needed/possible. */
     attachment: GraphDataView<'uint32'>;
     /** Per written edge: 1 added by this operation, 0 copied. */
@@ -147,13 +172,27 @@ export type GPUIslandAttachmentProps = {
 };
 
 /**
- * Attach original empty CSR rows to their nearest finite planar representative (ties: lowest ID),
+ * Attach original empty CSR rows to their nearest usable representative (ties: lowest row),
  * retaining original weights and adding binary edges. Existing CSR must satisfy sorted-unique,
- * finite positive off-diagonal input invariants; zero-weight-only rows are not treated as empty.
+ * finite non-negative off-diagonal input invariants; zero-weight-only rows are not treated as empty.
  * Selection is simultaneous against the ORIGINAL graph, so two islands can attach to each other.
  * Output is sorted, unique and deterministic under truncation. Never silently row-standardizes.
- * Nonfinite representatives cannot acquire an attachment, but existing edges are preserved.
- * With `nearestSearch: 'scan'` (at most 65,535 rows) each island scans every representative. With
+ * Unusable representatives cannot acquire an attachment or serve as a candidate. Their existing
+ * edges are preserved. Use a NaN coordinate to exclude a polygon without a usable representative.
+ *
+ * Geographic distances rank the float32 central angle of the shorter great-circle arc on a
+ * sphere, using the same distance kernel as GPU geodesic pairs. A constant positive radius does
+ * not enter the rank, so units and radius do not affect selection. Equal computed angles go to
+ * the lowest row. Nearly equal distances can be ordered differently in float64. Separations
+ * below roughly 1e-19 radians can round to zero if the shared angle kernel's squared
+ * components underflow or flush to zero. Geographic grid queries examine up to nine periodic
+ * cells and at most 32 representatives per cell. Crowded cells and unproven results use the
+ * cooperative scan. Geographic scan uses it for every usable island. Each dispatch handles
+ * at most 128 queries and 8,192 representatives, with at most 32 candidate comparisons
+ * per lane. The planner reserves three nodes per query × representative batch, plus
+ * one node per 2,048-row grid seed tile and the shared primitive allowance.
+ *
+ * On planar inputs, `nearestSearch: 'scan'` (at most 65,535 rows) scans every representative. With
  * `'grid'` (and `'auto'` above {@link GPU_ISLAND_ATTACHMENT_AUTO_SCAN_MAXIMUM_ROWS} rows) a
  * `GPUNeighborSearch` k-nearest cross join over a grid lists the 16 nearest representatives of each
  * island by float32 `dx^2 + dy^2`, ties to the lowest row; the island's own row is skipped, and the
@@ -173,12 +212,15 @@ export type GPUIslandAttachmentProps = {
  * before device limits. Uint32 CSR indexing, the reciprocal edge upper bound and device
  * bindings/allocations also apply. `output.status.uncertainCount`, when given, counts islands sent
  * to this pass (0 with `'scan'`). Degenerate inputs can require exhaustive work across batches.
- * `nearestSearch` and `reciprocal` are compile-time props; there are no per-frame scalar props.
+ * `spatialContext`, `nearestSearch` and `reciprocal` are compile-time props; view contents are
+ * per-frame. There are no per-frame scalar props.
  * The output rows then merge the original row, its attachment and the islands attached to it
  * (grouped by a stable sort), so rows that are not islands cost their own degree rather than a
  * scan of all rows.
- * Input overflow and candidateOverflow become output candidateOverflow. Inputs carrying complete,
- * iterationLimitReached or converged are unsupported.
+ * Input overflow and candidateOverflow become output candidateOverflow, as does an input
+ * requiredCount above the terminal CSR offset. When a certificate is supplied,
+ * outputWeights.status.complete qualifies the full CSR against input and output loss.
+ * Inputs carrying unresolvedCount, iterationLimitReached or converged are unsupported.
  */
 export class GPUIslandAttachment implements GPUCommandNodeProducer {
   /** Numeric route metadata; hard limits and automatic crossovers are distinct. */
@@ -203,21 +245,25 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       'id',
       'weights',
       'positions',
+      'spatialContext',
       'reciprocal',
       'nearestSearch',
       'output'
     ]);
+    this.id = props.id ?? 'island-attachment';
+    const spatialContext = resolveGPUSpatialContext(
+      `${this.id} spatialContext`,
+      props.spatialContext,
+      GPU_NEIGHBOR_SEARCH_GREAT_CIRCLE_SUPPORT
+    );
+    const geographic = spatialContext.coordinateSpace === 'longitude-latitude';
     props = Object.freeze({
       ...props,
+      spatialContext,
       weights: snapshotWeightsPort(props.weights),
-      output: Object.freeze({
-        ...snapshotWeightsPort(props.output),
-        attachment: props.output.attachment,
-        added: props.output.added
-      })
+      output: snapshotWeightsDescription(props.output)
     });
     this.props = props;
-    this.id = props.id ?? 'island-attachment';
     const nearestSearch = props.nearestSearch ?? 'auto';
     validateRequirement(
       this.id,
@@ -226,37 +272,46 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
     );
     const rows = validateGPUSpatialWeights(this.id, props.weights);
     validateGPUSpatialWeightsStoppingStatus(this.id, props.weights.status);
+    validateRequirement(
+      this.id,
+      props.weights.status?.unresolvedCount === undefined,
+      'weights.status.unresolvedCount cannot be qualified; verify the CSR is complete before omitting this view'
+    );
+    const inputRequiredCount = props.weights.status?.requiredCount;
+    if (inputRequiredCount)
+      validateSinglePackedView(
+        inputRequiredCount,
+        ['uint32'],
+        `${this.id} weights.status.requiredCount`
+      );
     for (const [name, view] of Object.entries(props.output.status)) {
       validateRequirement(
         this.id,
         !view ||
-          ['count', 'overflow', 'requiredCount', 'candidateOverflow', 'uncertainCount'].includes(
-            name
-          ),
+          [
+            'count',
+            'overflow',
+            'requiredCount',
+            'candidateOverflow',
+            'uncertainCount',
+            'inputIncomplete'
+          ].includes(name),
         `output.status.${name} is unsupported because attachment does not compute it; omit it and run the matching diagnostic contributor afterward`
       );
     }
-    this.inputLossSources = getWeightsLossSources([props.weights]);
-    const inputLossViews = validateWeightsLossSources(this.id, [
-      {
-        status: {
-          overflow: this.inputLossSources.overflow[0],
-          candidateOverflow: this.inputLossSources.candidateOverflow[0]
-        }
-      }
-    ]);
+    this.inputLossSources = getWeightsLossSources([props.weights], this.id, true);
+    const inputLossViews = validateWeightsLossSources(this.id, [props.weights], true);
     validateCapacity(this.id, 'rows', rows, 1, ISLAND_ATTACHMENT_MAXIMUM_ROW_COUNT);
     if (nearestSearch === 'scan' && rows > GPU_ISLAND_ATTACHMENT_SCAN_MAXIMUM_ROWS) {
-      const alternative = getGPUIslandAttachmentExecutionPlan({...props, nearestSearch: 'grid'});
+      const alternative = planIslandAttachment({...props, nearestSearch: 'grid'}, geographic);
       validateRequirement(
         this.id,
         false,
         `rows for nearestSearch scan must be at most ${GPU_ISLAND_ATTACHMENT_SCAN_MAXIMUM_ROWS}; received ${rows}${alternative.feasible ? "; use nearestSearch: 'grid' subject to device bindings" : '; grid candidate product or command schedule also exceeds its limit'}`
       );
     }
-    const routePlan = getGPUIslandAttachmentExecutionPlan(props);
-    const useGrid = routePlan.route === 'grid';
-    if (useGrid) {
+    const routePlan = planIslandAttachment(props, geographic);
+    if (!geographic && routePlan.route === 'grid') {
       validateMaximumCount(
         this.id,
         'candidate slots (rows * 16)',
@@ -266,15 +321,15 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
     }
     // Every island adds at most one outward edge and one reciprocal edge. This upper bound
     // keeps all CSR prefix sums exact and monotone even when caller output capacity is smaller.
+    const maximumEdgeCount =
+      props.weights.neighbors.length + rows * (props.reciprocal !== false ? 2 : 1);
     validateMaximumCount(
       this.id,
       'maximum output edge count',
-      props.weights.neighbors.length + rows * (props.reciprocal !== false ? 2 : 1),
+      maximumEdgeCount,
       ISLAND_ATTACHMENT_MAXIMUM_SLOT_COUNT
     );
-    this.estimatedCommandNodeCount =
-      ISLAND_ATTACHMENT_PRIMITIVE_NODE_ALLOWANCE +
-      (useGrid ? 3 * getIslandAttachmentFallbackBatchCount(rows) : 0);
+    this.estimatedCommandNodeCount = routePlan.estimatedCommandNodeCount;
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
     validateStatisticsExecutionPlan(this.id, routePlan);
     if (
@@ -288,6 +343,16 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
     validateSinglePackedView(props.positions, ['float32x2'], `${this.id} positions`);
     validateSinglePackedView(props.output.attachment, ['uint32'], `${this.id} output.attachment`);
     validateSinglePackedView(props.output.added, ['uint32'], `${this.id} output.added`);
+    const {inputIncomplete, ...outputStatus} = props.output.status;
+    getWeightsInputIncompleteDestination(this.id, {inputIncomplete}, [
+      ...getGPUSpatialWeightsViews(props.weights),
+      ...Object.values(props.weights.status ?? {}),
+      props.positions,
+      ...getGPUSpatialWeightsViews(props.output),
+      ...Object.values(outputStatus),
+      props.output.attachment,
+      props.output.added
+    ]);
     validateGraphOutputsDisjointFromInputs(
       this.id,
       [
@@ -298,7 +363,12 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
         props.output.status.uncertainCount,
         props.output.status.count
       ],
-      [...getGPUSpatialWeightsViews(props.weights), ...inputLossViews, props.positions]
+      [
+        ...getGPUSpatialWeightsViews(props.weights),
+        ...inputLossViews,
+        inputRequiredCount,
+        props.positions
+      ]
     );
     const outputs = [
       ...getGPUSpatialWeightsViews(props.output),
@@ -359,6 +429,10 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
         [props.output.status.overflow, true],
         [props.output.status.requiredCount, true]
       ],
+      [
+        [this.inputLossSources.complete[0], false],
+        [inputIncomplete, true]
+      ],
       ...[props.output.neighbors, props.output.weights, props.output.added].map(
         view =>
           [
@@ -402,42 +476,58 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
         }
       }
     }
-    this.outputWeights = describeGPUSpatialWeights(props.output, {
-      information: {
-        rowCount: rows,
-        transform: 'raw',
-        symmetric:
-          props.reciprocal !== false && props.weights.information?.symmetric === true
-            ? true
-            : 'unknown',
-        hasSelfWeights: false,
-        provenance: {source: 'GPUIslandAttachment', criterion: 'nearest-original-island'}
-      },
-      status: {
-        ...props.output.status,
-        ...(inputLossViews.length && !props.output.status.candidateOverflow
-          ? {
-              candidateOverflow: createTransientView(
-                props.output.offsets.buffer.graph as GPUCommandGraph,
-                `${this.id}-${props.output.offsets.buffer.id}-${props.output.offsets.byteOffset}-candidate-overflow`,
-                'uint32',
-                1
-              )
-            }
-          : {})
+    const statusGraph = props.output.offsets.buffer.graph as GPUCommandGraph;
+    const statusId = `${this.id}-${props.output.offsets.buffer.id}-${props.output.offsets.byteOffset}`;
+    const hasInheritedLoss =
+      Boolean(inputRequiredCount) ||
+      this.inputLossSources.overflow.length > 0 ||
+      this.inputLossSources.candidateOverflow.length > 0;
+    this.outputWeights = describeGPUSpatialWeights(
+      {...props.output, status: outputStatus},
+      {
+        spatialContext,
+        information: {
+          rowCount: rows,
+          transform: 'raw',
+          symmetric:
+            props.reciprocal !== false &&
+            props.weights.information?.symmetric === true &&
+            props.output.neighbors.length >= maximumEdgeCount
+              ? true
+              : 'unknown',
+          hasSelfWeights: false,
+          provenance: {source: 'GPUIslandAttachment', criterion: 'nearest-original-island'}
+        },
+        status: {
+          ...outputStatus,
+          ...(hasInheritedLoss && !outputStatus.candidateOverflow
+            ? {
+                candidateOverflow: createTransientView(
+                  statusGraph,
+                  `${statusId}-candidate-overflow`,
+                  'uint32',
+                  1
+                )
+              }
+            : {}),
+          ...(this.inputLossSources.complete.length
+            ? {complete: createTransientView(statusGraph, `${statusId}-complete`, 'uint32', 1)}
+            : {})
+        }
       }
-    });
+    );
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    validateStatisticsExecutionPlan(
-      this.id,
-      getGPUIslandAttachmentExecutionPlan(this.props, graph.device.limits)
-    );
     const {props, id} = this;
+    const {spatialContext} = props;
+    const geographic = spatialContext?.coordinateSpace === 'longitude-latitude';
+    const plan = planIslandAttachment(props, geographic, graph.device.limits);
+    validateStatisticsExecutionPlan(id, plan);
     validateSpatialStatisticsBindings(graph, id, props);
     const inherited = this.inputLossSources;
+    const inputRequiredCount = props.weights.status?.requiredCount;
     const rows = props.positions.length;
     const capacity = props.output.neighbors.length;
     // Check every aligned caller binding and all derived scratch before declaring graph resources.
@@ -446,10 +536,12 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       ['weights.neighbors', props.weights.neighbors],
       ['weights.weights', props.weights.weights],
       ['weights.distances', props.weights.distances],
+      ['weights.status.requiredCount', inputRequiredCount],
       ...inherited.overflow.map(view => ['weights.status.overflow', view] as const),
       ...inherited.candidateOverflow.map(
         view => ['weights.status.candidateOverflow', view] as const
       ),
+      ...inherited.complete.map(view => ['weights.status.complete', view] as const),
       ['positions', props.positions],
       ['output.offsets', props.output.offsets],
       ['output.neighbors', props.output.neighbors],
@@ -460,6 +552,7 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       ['output.status.overflow', props.output.status.overflow],
       ['output.status.requiredCount', props.output.status.requiredCount],
       ['output.status.candidateOverflow', props.output.status.candidateOverflow],
+      ['output.status.inputIncomplete', props.output.status.inputIncomplete],
       ['output.status.uncertainCount', props.output.status.uncertainCount],
       ['output.status.count', props.output.status.count]
     ];
@@ -473,10 +566,8 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
           'reduce rows or output capacity'
         );
     }
-    const nearestSearch = props.nearestSearch ?? 'auto';
-    const useGrid =
-      nearestSearch === 'grid' ||
-      (nearestSearch === 'auto' && rows > GPU_ISLAND_ATTACHMENT_AUTO_SCAN_MAXIMUM_ROWS);
+    const useGrid = plan.route === 'grid';
+    const columns = useGrid ? Math.max(1, Math.ceil(Math.sqrt(rows / 2))) : 1;
     const scratch = [
       ['CSR counts and starts', rows * 4],
       ['CSR scan total', 4]
@@ -486,13 +577,14 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       if (rows > 256) scratch.push(['inverse radix histograms', Math.ceil(rows / 256) * 16 * 4]);
     }
     if (useGrid) {
-      const columns = Math.max(1, Math.ceil(Math.sqrt(rows / 2)));
       validateMaximumCount(
         id,
         'gridSize cells',
         columns * columns,
         getGPUGridIndexMaximumCellCount(graph.device)
       );
+    }
+    if (useGrid && !geographic) {
       scratch.push(
         ['candidate lists and outputs', rows * ISLAND_ATTACHMENT_CANDIDATE_COUNT * 4],
         ['neighbor records', rows * 3 * 4],
@@ -533,11 +625,14 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       ...getGPUSpatialWeightsViews(props.weights),
       ...inherited.overflow,
       ...inherited.candidateOverflow,
+      ...inherited.complete,
+      inputRequiredCount,
       props.positions,
       ...getGPUSpatialWeightsViews(props.output),
       ...getGPUSpatialWeightsStatusViews(props.output),
       props.output.attachment,
       props.output.added,
+      props.output.status.inputIncomplete,
       props.output.status.uncertainCount,
       props.output.status.count
     ]);
@@ -567,7 +662,19 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
             })
           ]
         : [];
-    if (!useGrid) {
+    if (geographic) {
+      nodes.push(
+        ...(!useGrid ? clearUncertainCount() : []),
+        ...createGeographicIslandAttachmentNodes(graph, {
+          id,
+          positions: props.positions,
+          offsets: props.weights.offsets,
+          attachment: props.output.attachment,
+          uncertainCount,
+          gridColumns: useGrid ? columns : undefined
+        })
+      );
+    } else if (!useGrid) {
       nodes.push(
         ...clearUncertainCount(),
         node(
@@ -819,16 +926,51 @@ ${reciprocal ? ' if (inverseId == other) { inverseNext++; }\n' : ''} if (other <
       );
     }
     const candidateOverflow = this.outputWeights.status?.candidateOverflow;
+    const requiredCountLoss = inputRequiredCount
+      ? createTransientView(graph, `${id}-input-required-count-loss`, 'uint32', 1)
+      : undefined;
     return [
       ...nodes,
+      ...(inputRequiredCount && requiredCountLoss
+        ? [
+            node(
+              'qualify-input-required-count',
+              1,
+              [
+                binding('inputOffsets', props.weights.offsets),
+                binding('inputRequiredCount', inputRequiredCount),
+                binding('requiredCountLoss', requiredCountLoss, 'read_write')
+              ],
+              `requiredCountLoss[requiredCountLossOffset] = u32(
+  inputRequiredCount[inputRequiredCountOffset] > inputOffsets[inputOffsetsOffset + ${rows}u]
+);`
+            )
+          ]
+        : []),
       ...(candidateOverflow
         ? createWeightsLossNodes(
             graph,
             `${id}-inherited-candidate`,
-            [...inherited.overflow, ...inherited.candidateOverflow],
+            [
+              ...inherited.overflow,
+              ...inherited.candidateOverflow,
+              ...(requiredCountLoss ? [requiredCountLoss] : [])
+            ],
             candidateOverflow
           )
-        : [])
+        : []),
+      ...createWeightsCompleteNodes(
+        graph,
+        `${id}-complete`,
+        inherited.complete,
+        this.outputWeights.status!
+      ),
+      ...createWeightsInputIncompleteNodes(
+        graph,
+        id,
+        inherited.complete,
+        props.output.status.inputIncomplete
+      )
     ];
   }
 }
@@ -838,6 +980,19 @@ ${reciprocal ? ' if (inverseId == other) { inverseNext++; }\n' : ''} if (other <
 /** No resources are created. Device binding limits are certified only when supplied. */
 export function getGPUIslandAttachmentExecutionPlan(
   props: GPUIslandAttachmentProps,
+  deviceLimits?: GPUStatisticsPlanDeviceLimits
+) {
+  const context = resolveGPUSpatialContext(
+    `${props.id ?? 'island-attachment'} spatialContext`,
+    props.spatialContext,
+    GPU_NEIGHBOR_SEARCH_GREAT_CIRCLE_SUPPORT
+  );
+  return planIslandAttachment(props, context.coordinateSpace === 'longitude-latitude', deviceLimits);
+}
+
+function planIslandAttachment(
+  props: GPUIslandAttachmentProps,
+  geographic: boolean,
   deviceLimits?: GPUStatisticsPlanDeviceLimits
 ) {
   const rows = props.weights.offsets.length - 1;
@@ -899,7 +1054,7 @@ export function getGPUIslandAttachmentExecutionPlan(
   ] as const)
     checks.push(getStatisticsRequirementCheck(descriptor, name, satisfied));
   if (route === 'scan') checks.push(evaluateStatisticsRoute(GPU_ISLAND_ATTACHMENT_ROUTES[1], rows));
-  else
+  else if (!geographic)
     checks.push(
       evaluateStatisticsRoute(
         {
@@ -916,9 +1071,25 @@ export function getGPUIslandAttachmentExecutionPlan(
         rows * ISLAND_ATTACHMENT_CANDIDATE_COUNT
       )
     );
+  // Each reserved batch has a dispatch update, a cooperative reduction and a cursor advance.
+  // The geographic grid also declares one candidate dispatch per row tile.
+  const batchCount = geographic
+    ? getIslandAttachmentFallbackBatchCount(
+        rows,
+        GEOGRAPHIC_ISLAND_ATTACHMENT_QUERY_BATCH_SIZE,
+        GEOGRAPHIC_ISLAND_ATTACHMENT_REPRESENTATIVE_BATCH_SIZE
+      )
+    : route === 'grid'
+      ? getIslandAttachmentFallbackBatchCount(rows)
+      : 0;
+  const gridTiles =
+    geographic && route === 'grid'
+      ? Math.ceil(rows / GEOGRAPHIC_ISLAND_ATTACHMENT_GRID_TILE_SIZE)
+      : 0;
+  const extraNodes = 3 * batchCount + gridTiles;
+  const hasInputRequiredCount = Boolean(props.weights.status?.requiredCount);
   const estimated =
-    ISLAND_ATTACHMENT_PRIMITIVE_NODE_ALLOWANCE +
-    (route === 'grid' ? 3 * getIslandAttachmentFallbackBatchCount(rows) : 0);
+    ISLAND_ATTACHMENT_PRIMITIVE_NODE_ALLOWANCE + extraNodes + Number(hasInputRequiredCount);
   const namedViews = {
     'input.offsets': props.weights.offsets,
     'input.neighbors': props.weights.neighbors,
@@ -946,6 +1117,17 @@ export function getGPUIslandAttachmentExecutionPlan(
       view ? [[name, getStatisticsViewBindingByteLength(view)]] : []
     )
   );
+  const columns = route === 'grid' ? Math.max(1, Math.ceil(Math.sqrt(rows / 2))) : 1;
+  const indexBindings: Record<string, number> = geographic
+    ? {
+        'geographic search rows': rows * 4,
+        'geographic fallback cursor': 20,
+        'geographic fallback dispatch': 12,
+        ...(route === 'grid' ? {'geographic grid offsets': (columns * columns + 1) * 4} : {})
+      }
+    : route === 'grid'
+      ? {'candidate lists and outputs': rows * 16 * 4}
+      : {};
   return getStatisticsExecutionPlan(
     route,
     checks,
@@ -956,10 +1138,17 @@ export function getGPUIslandAttachmentExecutionPlan(
       'CSR offsets: (rows + 1) * 4': (rows + 1) * 4,
       'input edges': props.weights.neighbors.length * 4,
       'output edges': props.output.neighbors.length * 4,
-      ...(route === 'grid' ? {'candidate lists and outputs': rows * 16 * 4} : {})
+      ...(hasInputRequiredCount ? {'input required count loss': 4} : {}),
+      ...indexBindings
     },
     deviceLimits,
-    descriptor
+    geographic
+      ? {
+          ...descriptor,
+          accuracyImplications:
+            'Both geographic routes rank float32 great-circle angles with ties to the lowest row.'
+        }
+      : descriptor
   );
 }
 export const GPU_ISLAND_ATTACHMENT_PLANNER = {

@@ -43,6 +43,38 @@ export const TERRAIN_REJECTIONS: readonly KernelAuditRejection[] = [
       /^Error: GPUTerrainSedimentTransport flowSteps\.length must be an integer in \[0, 128\]$/
   },
   {
+    exportName: 'GPUTerrainRunoffMultilevelMonteCarlo',
+    name: 'runoff observations above the maximum',
+    kind: 'dispatch',
+    limit: 4,
+    rejects:
+      /^Error: terrain-runoff-multilevel-monte-carlo coarse observations\.length must be an integer in \[1, 4\]$/
+  },
+  {
+    exportName: 'GPUTerrainRunoffMultilevelMonteCarlo',
+    name: 'runoff production capacity above the maximum',
+    kind: 'dispatch',
+    limit: 8,
+    rejects:
+      /^Error: terrain-runoff-multilevel-monte-carlo maximumSampleCount must be an integer in \[2, 8\]$/
+  },
+  {
+    exportName: 'GPUTerrainRunoffMultilevelMonteCarlo',
+    name: 'runoff paths above the shared command limit',
+    kind: 'dispatch',
+    limit: 32_768,
+    rejects:
+      /^Error: terrain-runoff-multilevel-monte-carlo estimated command node count must be at most 32768$/
+  },
+  {
+    exportName: 'GPUTerrainShallowWaterRunoff',
+    name: 'predicted cell edges above the device binding limit',
+    kind: 'binding',
+    limit: 32768,
+    rejects:
+      /^Error: terrain-shallow-water-runoff predicted cell edges needs 32896 bytes in one binding \(limit 32768\); use smaller terrain tiles$/
+  },
+  {
     exportName: 'GPUVegetationStandModel',
     name: 'grid above the maximum cell count',
     kind: 'binding',
@@ -91,6 +123,13 @@ export const TERRAIN_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'binding',
     limit: 6710886,
     rejects: /^Error: terrain-peak-snap candidates rows must be at most 6710886$/
+  },
+  {
+    exportName: 'GPUTerrainPourPointSnap',
+    name: 'search window above the maximum pixel radius',
+    kind: 'dispatch',
+    limit: 32,
+    rejects: /^Error: terrain-pour-point-snap searchDistance column radius in pixels must be at most 32$/
   },
   {
     exportName: 'GPUTerrainTopographicPosition',

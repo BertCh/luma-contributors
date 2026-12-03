@@ -157,6 +157,11 @@ state[stateOffset + 6u] = maximumInverse;
 state[stateOffset] = 1.0;
 `;
 
+export const HEIGHT_SURFACE_RELATIVE_INVERSE_WGSL = /* wgsl */ `let normalized = (prediction - state[stateOffset + 1u]) / state[stateOffset + 2u];
+let centered = normalized - state[stateOffset + 3u];
+let scaledInverse = state[stateOffset + 4u] + centered * state[stateOffset + 5u];
+let inverseDepth = scaledInverse * state[stateOffset + 6u];`;
+
 export function getHeightSurfaceScatterBody(relative: boolean): string {
   return /* wgsl */ `
 if (state[stateOffset] != 1.0 || depthValidity[depthValidityOffset + index] == 0u) { return; }
@@ -164,10 +169,7 @@ let prediction = depth[depthOffset + index];
 if (!isFiniteValue(prediction)) { return; }
 ${
   relative
-    ? `let normalized = (prediction - state[stateOffset + 1u]) / state[stateOffset + 2u];
-let centered = normalized - state[stateOffset + 3u];
-let scaledInverse = state[stateOffset + 4u] + centered * state[stateOffset + 5u];
-let inverseDepth = scaledInverse * state[stateOffset + 6u];
+    ? `${HEIGHT_SURFACE_RELATIVE_INVERSE_WGSL}
 if (!isFiniteValue(inverseDepth) || inverseDepth < 0x1p-126f) { return; }
 let cameraDepth = 1.0 / inverseDepth;`
     : 'let cameraDepth = prediction;'
@@ -229,7 +231,8 @@ if (index == 0u) {
 `;
 }
 
-export const OBLIQUE_HEIGHT_SURFACE_PUBLISH_BODY = /* wgsl */ `
+export function getObliqueHeightSurfacePublishBody(hasUnresolvedControls: boolean): string {
+  return /* wgsl */ `
 let key = maximumKey[maximumKeyOffset + index];
 var result = getNaN();
 if (key != 0u) { result = bitcast<f32>(key - 1u); }
@@ -237,7 +240,8 @@ heights[heightsOffset + index] = result;
 validity[validityOffset + index] = u32(key != 0u);
 if (index == 0u) {
   let complete = u32(state[stateOffset] == 1.0);
-  outputComplete[outputCompleteOffset] = complete;
+  outputComplete[outputCompleteOffset] = ${hasUnresolvedControls ? 'complete * u32(unresolvedCount[unresolvedCountOffset] == 0u)' : 'complete'};
   approximation[approximationOffset] = complete;
 }
 `;
+}

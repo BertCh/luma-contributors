@@ -14,6 +14,7 @@ import {
   getOracleWindowBounds
 } from '../../analysis-core/study-window-oracle';
 import {
+  createLegacyPointPatternIndicesForTesting,
   GPUPointPatternIndices,
   type GPUPointPatternIndicesOutput,
   type GPUPointPatternIndicesProps
@@ -172,10 +173,13 @@ it('GPUPointPatternIndices validates its inputs and outputs', () => {
   expectThrows(() => ({quadratGrid: [2, 2]}), /quadratGrid needs/);
   expectThrows(graph => ({parameters: view(graph, 'float32', 4)}), /parameters/);
   expectThrows(graph => ({mask: view(graph, 'uint32', 9)}), /mask length/);
-  expectThrows(graph => {
-    const shared = view(graph, 'float32', 10);
-    return {output: {nearestNeighborDistances: shared}, positions: shared as never};
-  }, /alias|overlap|disjoint|input|share|positions/i);
+  expectThrows(
+    graph => {
+      const shared = view(graph, 'float32', 10);
+      return {parameters: shared, output: {nearestNeighborDistances: shared}};
+    },
+    /^point-pattern-indices outputs must not share buffers with inputs: nearestNeighborDistances conflicts with parameters$/
+  );
 });
 
 it('GPUPointPatternIndices builds only the nodes of the requested parts', () => {
@@ -608,9 +612,6 @@ it('rectangle WGSL pins the corrected cell hint and exact quadrat comparisons', 
     }
   });
   const expected = {
-    'legacy-nearest': 'baae915121d0b4bd44b1dfee0e1a55d7d6047a71a6840f6f66ae617fb6d0f72d',
-    'legacy-nearest-terms': 'eb3501fafdb1c1a9e977531e1ea301d6598dc3e6e8fac7a1588562247956712c',
-    'legacy-clark-evans': '8b3c888ea558c5ca4f945128c095affa921508e83af1f62f2491ac83f1bea030',
     // Changed on 2026-11-19 on purpose (PTS-109): the quadrat index is decided by products, so a
     // point on an interior edge no longer depends on how the adapter compiles a division.
     // Review round 1: intentional integer product comparison at rounded quadrat-edge ties.
@@ -619,11 +620,18 @@ it('rectangle WGSL pins the corrected cell hint and exact quadrat comparisons', 
     'legacy-quadrat-statistics': 'f3151632b7aebf7dc0955ea86c11f95fd7fd148ff3633c3c605571f722a74b44'
   };
   const sources = getGPUCommandNodeKernelSources(
-    new GPUPointPatternIndices(props).getCommandNodes(graph)
+    createLegacyPointPatternIndicesForTesting(props).getCommandNodes(graph)
   );
   const nearest = sources.find(kernel => kernel.id === 'legacy-nearest')!.source;
   expect(nearest).toContain('let radiusSquared = 0.0;');
   expect(nearest).toContain('let cellRadius = radius;');
+  expect(nearest).toContain('let ringCount = max(lattice.columns, lattice.rows);');
+  expect(sources.find(kernel => kernel.id === 'legacy-nearest-terms')!.source).toContain(
+    'atomicOr(&missingDistances[missingDistancesOffset], 1u)'
+  );
+  expect(sources.find(kernel => kernel.id === 'legacy-clark-evans')!.source).toContain(
+    'if ((missingDistances[missingDistancesOffset] & 1u) == 0u)'
+  );
   expect(sources.find(kernel => kernel.id === 'legacy-quadrat-counts')!.source).toContain(
     QUADRAT_INDEX_WGSL
   );

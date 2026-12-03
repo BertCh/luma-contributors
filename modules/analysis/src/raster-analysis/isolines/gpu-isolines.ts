@@ -30,10 +30,10 @@ import {
   type GPUIsolinesTile
 } from './isolines-tile';
 import {
-  createRasterGatedLoopNodes,
-  createRasterIterationResetNode,
-  createRasterIterationState
-} from '../cost-distance/raster-relaxation';
+  createGatedLoopNodes,
+  createIterationResetNode,
+  createIterationState
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {validateRasterGrid} from '../raster-band-utils';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
@@ -927,7 +927,7 @@ ${declarations}`,
   stateOut[base + 2u] = 0u;
   stateOut[base + 3u] = select(0u, 1u, hasPrevious);`
     );
-    const jumpState = createRasterIterationState<Parameters>(
+    const jumpState = createIterationState<Parameters>(
       graph,
       `${id}-jump`,
       OPERATION,
@@ -935,12 +935,12 @@ ${declarations}`,
       id
     );
     nodes.push(
-      createRasterIterationResetNode<Parameters>(graph, {
+      createIterationResetNode<Parameters>(graph, {
         id: `${id}-jump-reset`,
         operation: OPERATION,
         state: jumpState
       }),
-      ...createRasterGatedLoopNodes<Parameters>(graph, {
+      ...createGatedLoopNodes<Parameters>(graph, {
         id: `${id}-jump`,
         operation: OPERATION,
         state: jumpState,

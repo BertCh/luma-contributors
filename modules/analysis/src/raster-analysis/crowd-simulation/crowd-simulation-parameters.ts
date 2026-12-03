@@ -9,6 +9,7 @@ import {getKnownGPUSpatialFrameUnit} from '../../analysis-core/contracts/spatial
 import {
   validateCapacity,
   validateFiniteNumber,
+  validateMaximumCount,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateRasterGrid} from '../raster-band-utils';
@@ -21,6 +22,10 @@ export const GPU_CROWD_SIMULATION_MAXIMUM_AGENT_COUNT = 65_535;
 /** Bounds raster and grid-index storage. The axis limit also protects subcell precision. */
 export const CROWD_MAXIMUM_CELL_COUNT = 1_048_576;
 export const CROWD_MAXIMUM_AXIS_LENGTH = 4_096;
+/** Bounds the number of fields examined per cell when publishing shared density validity. */
+export const GPU_CROWD_SIMULATION_MAXIMUM_DESTINATION_COUNT = 16;
+/** Caps each packed cost, validity or normalized field allocation at 16 MiB. */
+export const GPU_CROWD_SIMULATION_MAXIMUM_NAVIGATION_CELL_COUNT = 4_194_304;
 /** Bounds the per-agent force gather to at most nine times this many rows. */
 export const GPU_CROWD_SIMULATION_MAXIMUM_NEIGHBORS_PER_CELL = 32;
 /** Caps movement for the swept grid wall check. */
@@ -50,6 +55,27 @@ export const CROWD_PARAMETER_SLOTS = {
 } as const;
 
 export type CrowdGridAffine = readonly [number, number, number, number];
+
+/** Checks the destination-major navigation shape shared by both graph forms. @internal */
+export function validateCrowdDestinationCount(
+  id: string,
+  destinationCount: number,
+  cellCount: number
+): void {
+  validateCapacity(
+    id,
+    'navigation.count',
+    destinationCount,
+    1,
+    GPU_CROWD_SIMULATION_MAXIMUM_DESTINATION_COUNT
+  );
+  validateMaximumCount(
+    id,
+    'navigation.count * grid cell count',
+    destinationCount * cellCount,
+    GPU_CROWD_SIMULATION_MAXIMUM_NAVIGATION_CELL_COUNT
+  );
+}
 
 /** Number of float32 values in one parameter record. */
 export const GPU_CROWD_SIMULATION_PARAMETER_LENGTH = 11;

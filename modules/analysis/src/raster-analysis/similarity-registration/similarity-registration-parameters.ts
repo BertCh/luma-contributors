@@ -52,3 +52,8 @@ export function getSimilarityLogRadiusStep(width: number, height: number): numbe
     SIMILARITY_RADIAL_BINS
   );
 }
+
+/** A 512-cell side can halve four times before reaching the 32-cell Fourier seed floor. */
+export const MAXIMUM_SIMILARITY_REGISTRATION_PYRAMID_LEVELS = 5;
+/** The local Gauss–Newton budget per level, including the coarsest. */
+export const SIMILARITY_PYRAMID_REFINEMENT_ROUNDS = 6;

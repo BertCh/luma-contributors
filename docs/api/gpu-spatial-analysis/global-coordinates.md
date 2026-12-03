@@ -13,11 +13,13 @@ within eight bindings per compute stage.
 | CR01 | Existing `GPUGeometryMeasures` now offers safeguarded inverse solving, adaptive edge integration and explicit invalid/exhaustion reporting on serial/cooperative paths. | f32 numerical envelopes are tested, not certified; singular or unresolved inverse roots and pole-winding polygon areas remain explicitly invalid. |
 | CR02 | Prepared regular grids, priority/bounds/nodata, inverse residual validation and optional high/low coordinate words match direct PROJ fixtures. Constant velocity planes and bounded tile working sets extend prepared grids. | Grid files, acquisition, CRS databases, velocity preparation and working-set selection remain with the caller. |
 | CR03 | Signed vertical/combined corrections, explicit units/reference names, split height residuals and constant-rate vertical correction. The static vertical route has a direct PROJ fixture. | Named geoid/epoch acquisition and full PROJ pipeline construction are external preparation. |
-| CR04 | Nonconvex containment with holes, chart and intrinsic global Boolean overlay, and a standalone adaptive predicate for geometric orientation and proper minor-arc crossing. | Symbolic S2 `Sign` compatibility and adoption by compound operators remain open. Intrinsic overlay reports unresolved separation/junctions and bounds work to 128 input vertices / 1024 output vertices. |
+| CR04 | Nonconvex containment with holes, chart and intrinsic global Boolean overlay, and standalone adaptive orientation and crossing. The CPU and mixed predicate forms support opt-in S2 symbolic tie-breaking for exact zero determinants. | Adoption by compound operators remains open. Intrinsic overlay reports unresolved separation/junctions and bounds work to 128 input vertices / 1024 output vertices. |
 | CR05 | Exact hierarchy/neighbors and stable measures through level 30, adaptive polygon and cap covers, budgeted CPU minimization of complete S2 cell unions, and geometric cross-family overlap weights for prepared convex boundaries. | Budgeted coarsening is greedy over the supplied cell union. Automatic cross-family broad-phase/boundary acquisition and optimized CPU timing comparisons remain open. |
 
 For standalone geometric orientation and minor-arc crossing, see [adaptive S2 predicates](../geospatial.md#gpuadaptives2predicatefilter).
 For complete cap and polygon covers, see [budgeted S2 covering minimization](../geospatial.md#cpus2coveringminimizationoperation).
+A GPU-resident cover can use [GPU S2 covering minimization](../geospatial.md#gpus2coveringminimization)
+for a supplied union of up to 4,096 input rows.
 
 ## Prepared datum grids
 

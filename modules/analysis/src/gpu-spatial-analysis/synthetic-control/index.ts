@@ -23,3 +23,16 @@ export {
   getGPUSpatialDifferenceInDifferencesParameterValues,
   getGPUSpatialSyntheticControlParameterValues
 } from './spatial-causal-parameters';
+
+export {
+  CPUSpatialInterferenceSensitivityOperation,
+  GPUSpatialInterferenceSensitivity,
+  GPUSpatialInterferenceSensitivityOperation,
+  computeSpatialInterferenceSensitivityOnCPU
+} from './interference-sensitivity/index';
+export type {
+  CPUSpatialInterferenceSensitivityRows,
+  GPUSpatialInterferenceSensitivityOutput,
+  GPUSpatialInterferenceSensitivityProps,
+  SpatialInterferenceSensitivityOperationProps
+} from './interference-sensitivity/index';

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {getPlatformInfo} from '@luma.gl/graph';
 import {
   createTransientView,
   GPUScan,
@@ -9,18 +10,21 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {WGSLShaderAssembler} from '@luma.gl/shaders';
 import {
   createGraphChunkGroupKernelNode,
   validateGraphChunkGroupKernelSupport,
   GRAPH_CHUNK_GROUP_PARAMETER_WORD_COUNT,
   GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET
 } from './graph-chunk-groups';
-import {getBinarySearchWGSL} from './binary-search-wgsl';
+import {getUint64LowerBoundShaderModule} from './binary-search-wgsl';
+import {captureConstructionFields} from './construction-snapshot';
 import {
   validateCapacity,
   validateGPUStorageBindingByteLength,
   validateGraphOutputsDisjointFromInputs,
-  validateSinglePackedView
+  validateSinglePackedView,
+  validateViewLength
 } from './gpu-contributor-utils';
 import {
   validateDisjointWritableViews,
@@ -53,8 +57,8 @@ export function validateTiledKeyUnionKernelSupport<Parameters>(
   validateGraphChunkGroupKernelSupport(graph, id, Math.max(7, 4 + extraCountLength));
 }
 
-const TILED_KEY_SEARCH_WGSL = `${getBinarySearchWGSL('otherKeys', 'u64', 'UnionKeys')}
-fn findKey(key: vec2u) -> u32 {
+const TILED_KEY_SEARCH_SHADER_MODULE = getUint64LowerBoundShaderModule('otherKeys', 'UnionKeys');
+const FIND_TILED_KEY_WGSL = /* wgsl */ `fn findKey(key: vec2u) -> u32 {
   return lowerBoundUnionKeys(0u,
     min((arrayLength(&otherKeys) - otherKeysOffset) / 2u, otherCount[otherCountOffset]), key.yx);
 }`;
@@ -64,6 +68,9 @@ fn findKey(key: vec2u) -> u32 {
  * Tiles have the same padded width, keeping published scans and sorting pipelines reusable.
  * Each tile has unique keys in its valid prefix. Counts add across tiles and saturate at uint32
  * maximum; flags/prefixes/ranks cannot wrap because padded tile rows are bounded above.
+ * Supply packed `uint32` views with exactly one row for `status.count`, `status.overflow`
+ * and, when requested, `status.requiredCount`. These are the status destinations written
+ * by the union.
  * Callers preflight their complete graph before allocating tile scratch. This helper validates
  * its own inputs, outputs and uniform support again before declaring its first resource.
  * @internal
@@ -77,20 +84,32 @@ export function getTiledKeyUnionNodes<Parameters>(
   extraCounts: readonly GraphDataView<'uint32'>[] = []
 ): {nodes: GPUCommandNode<Parameters>[]; ranks: GraphDataView<'uint32'>[]} {
   validateTiledKeyUnionKernelSupport(graph, id, extraCounts.length);
+  const {count, overflow, requiredCount} = captureConstructionFields(status, [
+    'count',
+    'overflow',
+    'requiredCount'
+  ]);
+  const statusOutputs = {
+    'status.count': count,
+    'status.overflow': overflow,
+    ...(requiredCount === undefined ? {} : {'status.requiredCount': requiredCount})
+  };
+  for (const [name, view] of Object.entries(statusOutputs)) {
+    validateViewLength(id, name, view, 1);
+    validateSinglePackedView(view, ['uint32'], `${id} ${name}`);
+  }
+  const extraCountOutputs = Object.fromEntries(
+    extraCounts.map((view, index) => [`extraCounts[${index}]`, view])
+  );
+  const scalarOutputs = {...statusOutputs, ...extraCountOutputs};
   const outputs = {
     keys: output.keys,
     counts: output.counts,
-    ...Object.fromEntries(Object.entries(status).map(([name, view]) => [`status.${name}`, view])),
-    ...Object.fromEntries(extraCounts.map((view, index) => [`extraCounts[${index}]`, view]))
+    ...scalarOutputs
   };
   // Keys and counts publish separately; only status and extra counts are co-bound.
   validateDisjointWritableViews(id, outputs, {separateDispatches: true});
-  validateDisjointWritableViews(
-    id,
-    Object.fromEntries(
-      Object.entries(outputs).filter(([name]) => name !== 'keys' && name !== 'counts')
-    )
-  );
+  validateDisjointWritableViews(id, scalarOutputs);
   const inputs = tiles.flatMap(tile => [tile.keys, tile.counts, tile.count]);
   validateGraphOutputsDisjointFromInputs(id, Object.values(outputs), inputs);
   validateGraphChunkBindingRanges(graph, id, {
@@ -106,8 +125,7 @@ export function getTiledKeyUnionNodes<Parameters>(
     0,
     TILED_KEY_UNION_MAXIMUM_ROW_COUNT
   );
-  for (const [name, view] of Object.entries(outputs)) {
-    if (name === 'keys' || name === 'counts') continue;
+  for (const [name, view] of Object.entries(extraCountOutputs)) {
     validateSinglePackedView(view, ['uint32'], `${id} ${name}`);
     validateCapacity(id, `${name} rows`, view.length, 1);
   }
@@ -157,6 +175,18 @@ export function getTiledKeyUnionNodes<Parameters>(
     totalRows += tile.keys.length;
     validateTiledKeyUnionRowCount(id, totalRows);
   }
+  // Both comparison passes use this fragment. Assemble it once before allocating scratch;
+  // the chunk kernel still supplies the storage bindings, offsets and parameter uniform.
+  const searchDeclarations =
+    tiles.length > 1
+      ? new WGSLShaderAssembler().assembleWGSLShader({
+          platformInfo: getPlatformInfo(graph.device),
+          source: FIND_TILED_KEY_WGSL,
+          modules: [TILED_KEY_SEARCH_SHADER_MODULE],
+          shaderStage: 'compute',
+          scanVertexAttributes: false
+        }).source
+      : '';
   const nodes: GPUCommandNode<Parameters>[] = [];
   const read = (name: string, view: GraphDataView): WGSLKernelBinding => ({
     name,
@@ -214,7 +244,7 @@ export function getTiledKeyUnionNodes<Parameters>(
           read('otherCount', tiles[previous].count),
           write('owned', flags[tileIndex])
         ],
-        declarations: TILED_KEY_SEARCH_WGSL,
+        declarations: searchDeclarations,
         body: `if (owned[ownedOffset + index] == 0u) { return; }
   let key = vec2u(keys[keysOffset + 2u * index], keys[keysOffset + 2u * index + 1u]);
   let position = findKey(key);
@@ -276,7 +306,7 @@ export function getTiledKeyUnionNodes<Parameters>(
           read('otherOwned', flags[otherIndex]),
           write('rank', ranks[tileIndex])
         ],
-        declarations: TILED_KEY_SEARCH_WGSL,
+        declarations: searchDeclarations,
         body: `if (tileCounts[tileCountsOffset + index] == 0u) { return; }
   let position = findKey(vec2u(keys[keysOffset + 2u * index], keys[keysOffset + 2u * index + 1u]));
   let length = arrayLength(&otherOwned) - otherOwnedOffset;
@@ -321,15 +351,15 @@ export function getTiledKeyUnionNodes<Parameters>(
     invocationCount: 1,
     bindings: [
       read('total', total),
-      write('count', status.count),
-      write('overflow', status.overflow),
-      ...(status.requiredCount ? [write('requiredCount', status.requiredCount)] : []),
+      write('count', count),
+      write('overflow', overflow),
+      ...(requiredCount === undefined ? [] : [write('requiredCount', requiredCount)]),
       ...extraCounts.map((view, index) => write(`extraCount${index}`, view))
     ],
     body: `let required = total[totalOffset];
   count[countOffset] = min(required, CAPACITY);
   overflow[overflowOffset] = select(0u, 1u, required > CAPACITY);
-  ${status.requiredCount ? 'requiredCount[requiredCountOffset] = required;' : ''}
+  ${requiredCount === undefined ? '' : 'requiredCount[requiredCountOffset] = required;'}
   ${extraCounts.map((_, index) => `extraCount${index}[extraCount${index}Offset] = min(required, CAPACITY);`).join('\n')}`
   });
   return {nodes, ranks};

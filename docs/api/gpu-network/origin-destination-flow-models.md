@@ -2,9 +2,10 @@
 
 Import from `@luma-contributors/analysis/gpu-network`.
 
-Two contributors that work on zone-level flows: a parameter-free model that predicts flows from
-populations and distances, and a kernel smoother for observed flows. Both are reference-tier: work
-grows with the cube of the zone count, and construction rejects more than 1024 zones.
+Two contributors work on zone-level flows. `GPURadiationFlowModel` predicts flows from
+populations and distances, and `GPUKernelFlowSmoothing` smooths observed flows. Both are
+reference-tier and can require cubic work in the zone count. The radiation model accepts up to
+1,024 zones, and the smoother accepts up to 2,048 zones.
 
 Both take zone centroids, planar or great-circle (`spatialContext`). Their inputs match what
 `GPUFlowAggregation` writes: `zoneOutWeights` is the `outflows` of the radiation model when the
@@ -64,9 +65,11 @@ Gaussian zone kernels, one for each endpoint.
 
 1. The neighbourhood of zone `i` is every zone within the smallest distance `h_i` at which the
    `locationWeights` of the zones within `h_i` (zone `i` included) sum to at least
-   `neighborhoodSize`. The radius includes the complete boundary shell. When float32 rounding
-   could change whether the threshold is reached, the comparison uses the exact sum of the
-   encoded finite weights.
+   `neighborhoodSize`. The radius includes the complete boundary shell. If no complete shell
+   qualifies, the radius is the farthest comparable distance. Signed location weights can make
+   the cumulative sum decrease as the radius grows. The reference route can compare exact sums
+   of encoded finite weights when float32 rounding could affect the threshold decision. The
+   tiled route uses exact sums of encoded finite weights to select the shell.
 2. The weight pass admits distances up to `1.000001 * h_i` to absorb float32 rounding between
    passes. Within that bound the Gaussian weight is `exp(-(d_ik / sigma_i)^2 / 2)` with
    `sigma_i = bandwidthRatio * h_i`. Distance-zero neighbours, including coincident zones, get
@@ -74,16 +77,18 @@ Gaussian zone kernels, one for each endpoint.
    distance-zero weights.
 3. Divide each row of Gaussian weights by its sum to get `W`. The result is `S = W M Wᵀ`,
    where `M` is the input flow matrix. Absent flows count as zero. The result includes the
-   diagonal and pairs with overlapping neighbourhoods. Each pass scales the running sum by a
-   power of two when a same-sign weighted addition would overflow, returns to unscaled
-   accumulation once cancellation brings it back in range, and restores the scale after division.
+   diagonal and pairs with overlapping neighbourhoods. In the reference route, each pass scales
+   the running sum by a power of two when a same-sign weighted addition would overflow, returns
+   to unscaled accumulation once cancellation brings it back in range, and restores the scale
+   after division.
 
 The smoother generally changes total flow because the rows of `W` sum to one and its columns
 need not. With zones at x = 0, 1 and 10, unit weights, `neighborhoodSize` 2 and `bandwidthRatio`
 0.5, a flow of 100 within the middle zone sums to 125.3 after smoothing. A flow of 100 within
 the far zone sums to 77.6.
 
-At distinct centroids, a zero-size neighbourhood returns the input. When all zones are in each
+A nonpositive `neighborhoodSize` reproduces the input when location weights are finite and
+nonnegative and distinct zones have no computed zero-distance ties. When all zones are in each
 neighbourhood and the Gaussian weights approach one, each smoothed entry approaches the overall mean.
 
 [Guo and Zhu (2014), sections 4.1–4.4](https://vis.cs.ucdavis.edu/vis2014papers/TVCG/papers/2043_20tvcg12-guo-2346271.pdf#page=3)
@@ -101,20 +106,48 @@ Section 4.4 applies a separate flow selection for mapping.
 | `output.smoothed` | `zoneCount^2` rows |
 | `output.radii` | Optional neighbourhood radius of each zone |
 
-Pair imports with no producer use `{count, completeness: 'known-complete'}` only when those rows
-are known complete. The standalone `count` view can contain additional rows, and only its first
-word is read. Every named producer status view must contain exactly one uint32 row. Producer
-status needs final `overflow` and available
-`pairOverflow`/`candidateOverflow`; absent candidate evidence means unknown completeness unless
-`status.completeness: 'no-candidate-loss'` explicitly guarantees it. When supplied,
-`flows.status.complete` must also be nonzero to certify smoothing. Do not mark a bounded producer
-as a known-complete import to bypass its loss flags.
+In-range origin–destination pairs in the live prefix must be distinct. Pair imports with no
+producer use `{count, completeness: 'known-complete'}` only when those rows are known complete.
+The standalone `count` view can contain additional rows, and only its first word is read. Every
+named producer status view must contain exactly one uint32 row. Producer status needs final
+`overflow` and available `pairOverflow`/`candidateOverflow`. Absent candidate evidence means
+unknown completeness unless `status.completeness: 'no-candidate-loss'` explicitly guarantees it.
+When supplied, `flows.status.complete` must also be nonzero to certify smoothing. Forward the
+loss flags from a bounded producer.
 
-Optional `output.status.complete` certifies the supplied pair population. With that port requested,
-incomplete smoothing retains incumbent values and reports zero. Without it, incomplete input
-suppresses the smoothed matrix with NaN. Dense matrix input is assumed complete. `radii` uses the
-centroid distance unit; `smoothed` uses the input flow-weight unit and `locationWeights` determines
-the unit of `neighborhoodSize`. `bandwidthRatio` is a fraction.
+With `output.status.complete`, the contributor publishes the computed smoothed values and reports
+zero for incomplete input. Without that port, incomplete input suppresses the smoothed matrix
+with NaN. Dense matrix input is assumed complete. `output.smoothed` is a caller-owned row-major
+float32 matrix indexed by `origin * zoneCount + destination`, in the input flow-weight unit.
+`output.radii` uses the centroid distance unit. `locationWeights` determines the unit of
+`neighborhoodSize`. `bandwidthRatio` is a fraction.
+
+### Tiled evaluation and limits
+
+The contributor accepts 1–2,048 zones, determined by `positions.length` at construction. It uses
+the original reference kernels through 1,024 zones. From 1,025 through 2,048 zones, it sorts
+float32 distance rows in tiles of 64 origins and evaluates both weighted passes in blocks of
+256 neighbours. The passes skip flow reads for zero kernel weights. Each block carries ten
+integer limbs for the exact sum of rounded finite float32 products, nonfinite term flags, and a
+float32 denominator. It normalizes the numerator before division so the undivided sum can exceed
+float32 range. Product rounding, denominator rounding and division can still affect the result.
+
+At 2,048 zones each dense float32 matrix occupies 16 MiB. The tiled route keeps a dense kernel
+matrix and also materializes a dense flow matrix for compact pairs. Distance sorting, support,
+weighted state and intermediate origin means use about 8.65 MiB of reusable scratch at the cap,
+plus radii scratch when `output.radii` is omitted. Each dense matrix must fit its own storage
+binding. The tiled route also checks device limits for storage binding counts, buffer size,
+workgroup size and storage, and dispatch dimensions when declaring the graph. Both weighted
+passes together can evaluate up to 17,179,869,184 neighbour terms at the cap before excluding
+zero-weight ranges. The read-only `estimatedCommandNodeCount` gives a construction-time upper
+bound of at most 997 commands, including optional pair processing and completeness.
+
+Use valid planar or longitude/latitude centroids for the chosen `spatialContext`. Planar
+distances use an unscaled float32 squared norm. Keep each planar coordinate magnitude at or
+below `2^62` in the chosen units to avoid overflow. Very small nonzero planar separations can
+round to zero in the squared norm. Layouts, lengths, flow kind, spatial context and optional
+ports are fixed at construction. The graph reads current positions, location weights, flow
+values, evidence and parameters on every submission.
 
 {/* lens:GPUKernelFlowSmoothing */}
 
@@ -130,7 +163,7 @@ Parameter-buffer settings packed by `getGPUKernelFlowSmoothingParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `neighborhoodSize` | `number` | Weighted size `p` of a zone's neighbourhood, in the unit of `locationWeights`: the nearest zones are taken until their weights sum to at least `p`. A value of 0 or less reproduces the input for distinct centroids. Coincident zones receive equal kernel weight under the tie rule. |
+| `neighborhoodSize` | `number` | Weighted size `p` of a zone's neighbourhood, in the unit of `locationWeights`: the nearest zones are taken until a complete shell's weights sum to at least `p`. A value of 0 or less reproduces the input when no two distinct zones have a computed distance of zero and location weights are finite and nonnegative. Coincident zones receive equal kernel weight. |
 | `bandwidthRatio` (optional) | `number` | Gaussian standard deviation as a fraction of the neighbourhood radius: `sigma = ratio * radius`. Defaults to 0.5. |
 
 {/* /parameters */}

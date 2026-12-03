@@ -58,12 +58,21 @@ export type GPUOffsetCurveComponentsProps = {
   rowsPerVertex?: number;
   intersectionCapacity: number;
   segmentCapacity: number;
+  /**
+   * Maximum number of surviving fragments to traverse, across all components.
+   * Defaults to the reserved fragment count.
+   */
+  maximumIterations?: number;
   output: {
     positions: GraphDataView<'float32x2'>;
     /** [firstVertex, vertexCount, sourceLine, sourceFeature] per component; sourceFeature is 0 without featureOffsets. sourceLine remains the input part row. */
     components: GraphDataView<'uint32x4'>;
     sourceEdges: GraphDataView<'uint32'>;
-    /** [writtenComponents,writtenVertices,requiredComponents,requiredVertices], [overflow,incompleteNoding,iterationLimitReached,0]. */
+    /**
+     * [writtenComponents,writtenVertices,requiredComponents,requiredVertices],
+     * [overflow,incompleteNoding,iterationLimitReached,0]. On exhaustion, written counts
+     * are zero and required counts describe work reached.
+     */
     status: GraphDataView<'uint32x4'>;
   };
 };
@@ -89,12 +98,19 @@ export function decodeGPUOffsetCurveComponentsStatus(
  * Node raw offsets, trim source-distance bands and compact components in deterministic greedy order.
  * Assembly uses a reference route for at most 256 reserved fragments. Larger tables compact live
  * rows, cancel and select successors in parallel, and commit one fragment per continuation round.
- * Tables with 8,192 through 65,536 fragment slots run up to 32 rounds per workgroup dispatch.
+ * Tables with 8,192 through 131,072 fragment slots run up to 32 rounds per workgroup dispatch,
+ * with at most 1,024 rows per lane per scan. The workgroup widens from 64 to 128 lanes above 65,536 slots.
  * Incoming-edge census visits at most 256 fragments per invocation/dispatch.
+ * A GPU-written indirect gate skips traversal workgroups after completion or exhaustion.
+ * The fixed command schedule still encodes the gate updates and indirect dispatches.
  * Assembly compute passes each record at most 2,048 dispatches. Each composite command declares at
  * most MAXIMUM_OFFSET_ASSEMBLY_SEQUENCE_INVOCATION_COUNT = 4,294,967,295 invocations.
- * If clipping or traversal cannot finish within its bounds, iterationLimitReached is set and the readable
- * component and vertex counts are zero.
+ * Compile-time props include view shapes, distance, tolerance, rowsPerVertex, capacities and
+ * maximumIterations. GPU view contents are per-frame. When traversal needs more than
+ * maximumIterations fragment commits, iterationLimitReached is set and the readable counts
+ * are zero. A trailing selection can close a component whose last fragment used the final commit.
+ * Cancellation and clipping have their own capacity bounds and do not consume this budget.
+ * An invalid clip span also sets iterationLimitReached and clears the readable counts.
  * Capacities remain allocation limits; there is no new total fragment cap or CPU readback.
  */
 export class GPUOffsetCurveComponents implements GPUCommandNodeProducer {
@@ -110,6 +126,7 @@ export class GPUOffsetCurveComponents implements GPUCommandNodeProducer {
       'rowsPerVertex',
       'intersectionCapacity',
       'segmentCapacity',
+      'maximumIterations',
       'output'
     ]);
     const props = Object.freeze({
@@ -179,6 +196,7 @@ export class GPUOffsetCurveComponents implements GPUCommandNodeProducer {
     validateCapacity(this.id, 'segmentCapacity', props.segmentCapacity, 1);
     validateCapacity(this.id, 'intersectionCapacity', props.intersectionCapacity, 1);
     validateCapacity(this.id, 'rowsPerVertex', props.rowsPerVertex ?? 1, 1);
+    validateCapacity(this.id, 'maximumIterations', props.maximumIterations ?? 0, 0);
     if (
       props.original.lineOffsets.length !== props.raw.lineOffsets.length ||
       !Number.isFinite(props.distance) ||
@@ -260,6 +278,10 @@ export class GPUOffsetCurveComponents implements GPUCommandNodeProducer {
     };
     const cutCapacity = props.original.positions.length * 6 + 2;
     const fragmentCapacity = capacity * (cutCapacity - 1);
+    const maximumIterations = Math.min(
+      props.maximumIterations ?? fragmentCapacity,
+      fragmentCapacity
+    );
     // [parameter, x, y] per cut; one binding keeps the clip kernel within eight storage buffers.
     const cuts = transient('cuts', 'float32', capacity * cutCapacity * 3);
     const fragments = transient('fragments', 'float32x4', fragmentCapacity);
@@ -436,6 +458,7 @@ for(var slot=0u;slot+1u<count;slot++) {
                 {name: 'status', view: props.output.status, type: 'u32', access: 'read_write'}
               ],
               declarations: `const CAPACITY:u32=${fragmentCapacity}u;
+const MAXIMUM_ITERATIONS:u32=${maximumIterations}u;
 fn startPoint(fragment:u32)->vec2f {return vec2f(fragments[fragmentsOffset+fragment*4u],fragments[fragmentsOffset+fragment*4u+1u]);}
 fn endPoint(fragment:u32)->vec2f {return vec2f(fragments[fragmentsOffset+fragment*4u+2u],fragments[fragmentsOffset+fragment*4u+3u]);}
 // Shared noded/clipped endpoints establish topology; proximity must never bridge a clipped gap.
@@ -450,7 +473,7 @@ for(var candidate=0u;candidate<CAPACITY;candidate++) {if(metadata[metadataOffset
  }
 }
 var consumed=0u;var iterationLimit=0u;
-for(var componentRound=0u;componentRound<CAPACITY && consumed<CAPACITY;componentRound++) {
+for(var componentRound=0u;componentRound<CAPACITY && consumed<MAXIMUM_ITERATIONS;componentRound++) {
  var seed=0xffffffffu;
  for(var candidate=0u;candidate<CAPACITY;candidate++) {if(metadata[metadataOffset+candidate*4u+2u]!=1u) {continue;}
   if(seed==0xffffffffu) {seed=candidate;}
@@ -461,7 +484,7 @@ for(var componentRound=0u;componentRound<CAPACITY && consumed<CAPACITY;component
  let componentStart=vertexCount;let line=metadata[metadataOffset+seed*4u];var fragment=seed;
  writeVertex(vertexCount,startPoint(seed),metadata[metadataOffset+seed*4u+1u]);vertexCount++;
  for(var step=0u;step<CAPACITY;step++) {
-  if(consumed==CAPACITY || fragment==0xffffffffu) {break;}
+  if(consumed==MAXIMUM_ITERATIONS || fragment==0xffffffffu) {break;}
   consumed++;
   metadata[metadataOffset+fragment*4u+2u]=2u;let finish=endPoint(fragment);writeVertex(vertexCount,finish,metadata[metadataOffset+fragment*4u+1u]);vertexCount++;
   var next=0xffffffffu;for(var candidate=0u;candidate<CAPACITY;candidate++) {if(metadata[metadataOffset+candidate*4u+2u]==1u && metadata[metadataOffset+candidate*4u]==line && matches(finish,startPoint(candidate))) {next=candidate;break;}}
@@ -477,6 +500,7 @@ status[statusOffset]=writtenComponents;status[statusOffset+1u]=writtenVertices;s
         : createOffsetComponentAssemblyNodes(graph, {
             id: `${id}-assembly`,
             capacity: fragmentCapacity,
+            maximumIterations,
             fragments,
             metadata,
             output: props.output

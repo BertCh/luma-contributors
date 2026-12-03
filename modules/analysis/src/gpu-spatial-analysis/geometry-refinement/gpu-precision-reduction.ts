@@ -19,7 +19,11 @@ import type {
 } from '@luma.gl/graph/gpu-core';
 import {getGPUSnapRoundedNodingMaximumVertexCount} from '../geometry-topology/gpu-snap-rounded-noding';
 import {createTransientView, GPUScan} from '@luma.gl/graph/gpu-core';
-import {GPUMakeValid, type GPUMakeValidProps} from '../geometry-topology/gpu-make-valid';
+import {
+  getMakeValidCommandNodes,
+  GPUMakeValid,
+  type GPUMakeValidProps
+} from '../geometry-topology/gpu-make-valid';
 import {
   snapshotTopologyStatus,
   validatePolygonizeStatus,
@@ -29,6 +33,7 @@ import {
   validateSinglePackedView,
   validateOption,
   getGraphOutputViews,
+  isGraphDataView,
   validateGraphOutputsDisjointFromInputs,
   validateMaximumCount,
   validateRequirement,
@@ -59,6 +64,34 @@ export type GPUPolygonPrecisionReductionProps = Omit<
   /** Collapsed polygons are empty in both policies, as in GEOS set_precision. */
   mode?: 'valid-output' | 'keep-collapsed';
 };
+
+function getPolygonPrecisionPorts(props: GPUPolygonPrecisionReductionProps) {
+  const {polygons, output, lattice} = props;
+  const outputs: Record<string, GraphDataView> = {lattice};
+  for (const [path, port] of [
+    ['output.polygons', output.polygons],
+    ['output.nodedSegments', output.nodedSegments],
+    ['output.nodedSegments.status', output.nodedSegments.status],
+    ['output.directedEdges', output.directedEdges],
+    ['output.directedEdges.status', output.directedEdges.status],
+    ['output.diagnostics', output.diagnostics],
+    ['output.status', output.status]
+  ] as const) {
+    for (const [field, view] of Object.entries(port)) {
+      if (isGraphDataView(view)) outputs[`${path}.${field}`] = view;
+    }
+  }
+  return {
+    inputs: {
+      'polygons.positions': polygons.positions,
+      'polygons.ringOffsets': polygons.ringOffsets,
+      'polygons.polygonOffsets': polygons.polygonOffsets,
+      'polygons.featureOffsets': polygons.featureOffsets,
+      'polygons.sourceIds': polygons.sourceIds
+    },
+    outputs
+  };
+}
 
 /**
  * Quotient of an original coordinate by a grid step whose half-up cell is certified from the
@@ -228,41 +261,15 @@ export class GPUPolygonPrecisionReduction implements GPUCommandNodeProducer {
       4,
       '[originX, originY, actualGridSize, 0]'
     );
-    validateGraphOutputsDisjointFromInputs(
-      this.id,
-      [props.lattice, ...getGraphOutputViews(props.output)],
-      [
-        props.polygons.positions,
-        props.polygons.ringOffsets,
-        props.polygons.polygonOffsets,
-        props.polygons.featureOffsets,
-        props.polygons.sourceIds
-      ]
-    );
+    const {inputs, outputs} = getPolygonPrecisionPorts(props);
+    validateGraphOutputsDisjointFromInputs(this.id, outputs, inputs);
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {props, id} = this;
-    validateGraphChunkBindingRanges(
-      graph,
-      id,
-      Object.fromEntries(
-        [
-          props.polygons.positions,
-          props.polygons.ringOffsets,
-          props.polygons.polygonOffsets,
-          props.polygons.featureOffsets,
-          props.polygons.sourceIds,
-          props.lattice,
-          ...getGraphOutputViews(props.output.polygons),
-          ...getGraphOutputViews(props.output.nodedSegments),
-          ...getGraphOutputViews(props.output.directedEdges),
-          ...getGraphOutputViews(props.output.diagnostics),
-          ...getGraphOutputViews(props.output.status)
-        ].map((view, index) => [`binding.${index}`, view])
-      )
-    );
+    const {inputs, outputs} = getPolygonPrecisionPorts(props);
+    validateGraphChunkBindingRanges(graph, id, {...inputs, ...outputs});
     // Precision reduction closes rings once; make-valid materializes its implicit closures once
     // more before snap-rounding. Preflight that actual downstream row count and all larger tables.
     const inputRingCount = props.polygons.ringOffsets.length - 1;
@@ -356,43 +363,32 @@ for (var vertex = first; vertex < last; vertex++) { writePoint(written, point(ve
 if (last > first && any(point(first) != point(last - 1u))) { writePoint(written, point(first)); }`
       })
     ];
-    const topologyNodes = new GPUMakeValid({
+    const makeValid = new GPUMakeValid({
       ...props,
       id,
       polygons: {...props.polygons, positions, ringOffsets},
       precision: {vertexTolerance: 0.25, storage: 'float32', predicates: 'exact-or-uncertain'},
       snapRounding: {gridSize: 1, lattice: props.lattice}
-    }).getCommandNodes(graph);
+    });
     // Bounds and lattice sizing see the requested-grid quotient, corrected only when division
     // put it in the wrong cell. Correct the snap input again after sizing, using the original
     // stored coordinate and the actual step (the lattice cell may be coarser than the grid).
-    const snapIndex = topologyNodes.findIndex(
-      node => node.id === `${id}-polygonize-noding-snap-vertices`
-    );
-    const snapPositions = topologyNodes[snapIndex]?.resources?.find(
-      resource =>
-        'buffer' in resource &&
-        'format' in resource.buffer &&
-        resource.buffer.buffer.id === `${id}-ring-closure-positions`
-    );
-    if (!snapPositions || !('buffer' in snapPositions) || !('format' in snapPositions.buffer)) {
-      throw new Error(`${id} precision snap input is missing from make-valid topology`);
-    }
-    const correctSnapInput = createWGSLKernelNode<Parameters>(graph, {
-      id: `${id}-correct-snap-input`,
-      operation: 'GPUPolygonPrecisionReduction',
-      variant: 'correct-snap-input',
-      invocationCount: nestedVertexCount,
-      bindings: [
-        {name: 'positions', view: props.polygons.positions, type: 'f32', access: 'read'},
-        {name: 'originalOffsets', view: props.polygons.ringOffsets, type: 'u32', access: 'read'},
-        {name: 'closedOffsets', view: ringOffsets, type: 'u32', access: 'read'},
-        {name: 'lattice', view: props.lattice, type: 'f32', access: 'read'},
-        {name: 'snapPositions', view: snapPositions.buffer, type: 'f32', access: 'read_write'}
-      ],
-      declarations: `${getReadPointWGSL('point', 'positions')}
+    const topologyNodes = getMakeValidCommandNodes(graph, makeValid, snapPositions =>
+      createWGSLKernelNode<Parameters>(graph, {
+        id: `${id}-correct-snap-input`,
+        operation: 'GPUPolygonPrecisionReduction',
+        variant: 'correct-snap-input',
+        invocationCount: nestedVertexCount,
+        bindings: [
+          {name: 'positions', view: props.polygons.positions, type: 'f32', access: 'read'},
+          {name: 'originalOffsets', view: props.polygons.ringOffsets, type: 'u32', access: 'read'},
+          {name: 'closedOffsets', view: ringOffsets, type: 'u32', access: 'read'},
+          {name: 'lattice', view: props.lattice, type: 'f32', access: 'read'},
+          {name: 'snapPositions', view: snapPositions, type: 'f32', access: 'read_write'}
+        ],
+        declarations: `${getReadPointWGSL('point', 'positions')}
 ${POLYGON_PRECISION_COORDINATE_WGSL}`,
-      body: `var ring = 0u; var high = ${ringCount}u;
+        body: `var ring = 0u; var high = ${ringCount}u;
 while (ring + 1u < high) {
   let middle = (ring + high) / 2u;
   if (closedOffsets[closedOffsetsOffset + middle] + middle <= index) { ring = middle; } else { high = middle; }
@@ -408,12 +404,11 @@ let value = point(originalRow);
 let cell = lattice[latticeOffset + 2u]; let step = ${gridLiteral} * cell;
 snapPositions[snapPositionsOffset + index * 2u] = normalizePrecisionCoordinate(value.x, step) * cell;
 snapPositions[snapPositionsOffset + index * 2u + 1u] = normalizePrecisionCoordinate(value.y, step) * cell;`
-    });
+      })
+    );
     return [
       ...closeRings,
-      ...topologyNodes.slice(0, snapIndex),
-      correctSnapInput,
-      ...topologyNodes.slice(snapIndex),
+      ...topologyNodes,
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-original-edge-rows`,
         operation: 'GPUPolygonPrecisionReduction',

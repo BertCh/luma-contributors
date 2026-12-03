@@ -7,7 +7,8 @@ import {MULTIPLICATION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/mu
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   ACOUSTIC_WAVE_PARAMETER_SLOTS,
-  GPU_ACOUSTIC_WAVE_MAXIMUM_AMPLITUDE
+  GPU_ACOUSTIC_WAVE_MAXIMUM_AMPLITUDE,
+  GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_AMPLITUDE
 } from './acoustic-wave-parameters';
 
 export const ACOUSTIC_WAVE_CONTROL_WORD_COUNT = 4;
@@ -30,10 +31,17 @@ fn hasNextRow(cell: u32) -> bool {
 }
 `;
 
-export const ACOUSTIC_WAVE_AMPLITUDE_WGSL = /* wgsl */ `
+const ACOUSTIC_WAVE_ABSOLUTE_AMPLITUDE_WGSL = /* wgsl */ `
 fn isUsableAmplitude(value: f32) -> bool {
-  let magnitude = bitcast<u32>(value) & 0x7fffffffu;
+  let magnitude = bitcast<u32>(value) & 0x7fffffffu;`;
+
+export const ACOUSTIC_WAVE_AMPLITUDE_WGSL = /* wgsl */ `${ACOUSTIC_WAVE_ABSOLUTE_AMPLITUDE_WGSL}
   return magnitude <= bitcast<u32>(0x1p${Math.log2(GPU_ACOUSTIC_WAVE_MAXIMUM_AMPLITUDE)}f);
+}
+`;
+
+export const ACOUSTIC_WAVE_VOLUME_AMPLITUDE_WGSL = /* wgsl */ `${ACOUSTIC_WAVE_ABSOLUTE_AMPLITUDE_WGSL}
+  return magnitude <= bitcast<u32>(0x1p${Math.log2(GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_AMPLITUDE)}f);
 }
 `;
 
@@ -59,6 +67,12 @@ fn isInitialCellUsable(cell: u32, speed: f32) -> bool {
 }
 `;
 
+export const ACOUSTIC_WAVE_DAMPED_UPDATE_WGSL = /* wgsl */ `fn getDampedUpdate(current: f32, increment: f32, halfDrag: f32) -> f32 {
+  // Form the net change before adding it to the state. Rounding 1 - halfDrag first
+  // can erase drag even when the combined pressure or velocity decrement is representable.
+  return current + (increment - 2.0 * halfDrag * current) / (1.0 + halfDrag);
+}`;
+
 const ACOUSTIC_WAVE_SPONGE_WGSL = /* wgsl */ `
 fn getWaveCourant() -> vec2<f32> {
   return vec2<f32>(
@@ -78,11 +92,7 @@ fn getSpongeHalfDrag(position: vec2<f32>, courant: vec2<f32>) -> f32 {
   return (3.0 * max(courant.x, courant.y) / width) * depth * depth;
 }
 
-fn getDampedUpdate(current: f32, increment: f32, halfDrag: f32) -> f32 {
-  // Form the net change before adding it to the state. Rounding 1 - halfDrag first
-  // can erase drag even when the combined pressure or velocity decrement is representable.
-  return current + (increment - 2.0 * halfDrag * current) / (1.0 + halfDrag);
-}
+${ACOUSTIC_WAVE_DAMPED_UPDATE_WGSL}
 
 fn getCellCenter(cell: u32) -> vec2<f32> {
   return vec2<f32>(f32(cell % WIDTH) + 0.5, f32(cell / WIDTH) + 0.5);

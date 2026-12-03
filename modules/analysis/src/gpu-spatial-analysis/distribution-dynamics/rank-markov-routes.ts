@@ -58,7 +58,7 @@ export const GPU_RANK_MARKOV_ROUTES: readonly GPUAnalysisRoute[] = [
     appliesWhen: 'rankingMethod auto',
     maximum: GPU_RANK_MARKOV_PAIRWISE_MAXIMUM_ROWS,
     scope: 'domain',
-    alternative: "rankingMethod: 'sorted' without bounded diagnostics",
+    alternative: "rankingMethod: 'sorted' subject to dense bindings and the command-node budget",
     accuracyImplications:
       'Both routes use the same rank encoding and exact integer transition counts for the selected policies.',
     source: 'modules/analysis/src/gpu-spatial-analysis/distribution-dynamics/gpu-rank-markov.ts',

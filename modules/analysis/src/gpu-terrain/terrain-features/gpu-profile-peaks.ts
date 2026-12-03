@@ -20,10 +20,10 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  createRasterGatedLoopNodes,
-  createRasterIterationResetNode,
-  createRasterIterationState
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  createGatedLoopNodes,
+  createIterationResetNode,
+  createIterationState
+} from '../../analysis-core/kernels/iteration-gate/index';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
@@ -636,14 +636,14 @@ fn walkSide(start: u32, count: u32, local: u32, peak: f32, direction: i32) -> Si
     // samples, so dense profiles pay for the rounds they need rather than for `maximumSuppressionIterations`.
     const scanRadius = Math.floor(suppressionRadius) + 1;
     if (maximumSuppressionIterations > 0) {
-      const suppression = createRasterIterationState(graph, `${id}-nms`, OPERATION, sampleCount);
+      const suppression = createIterationState(graph, `${id}-nms`, OPERATION, sampleCount);
       nodes.push(
-        createRasterIterationResetNode<Parameters>(graph, {
+        createIterationResetNode<Parameters>(graph, {
           id: `${id}-nms-reset`,
           operation: OPERATION,
           state: suppression
         }),
-        ...createRasterGatedLoopNodes<Parameters>(graph, {
+        ...createGatedLoopNodes<Parameters>(graph, {
           id: `${id}-nms`,
           gateId: `${id}-nms-gate`,
           operation: OPERATION,

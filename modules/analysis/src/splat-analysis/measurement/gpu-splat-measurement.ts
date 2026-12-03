@@ -36,14 +36,16 @@ import {
   GPU_SPLAT_MAXIMUM_VOXEL_REACH_CELLS,
   GPU_SPLAT_MAXIMUM_VOXEL_SCENE_ROWS
 } from '../operations/gpu-splat-to-voxel-grid';
-import {
-  snapshotSplatScene,
-  validateSplatScene,
-  validateSplatWritableStatus,
-  type GPUSplatScene
-} from '../operations/splat-scene';
+import {validateSplatWritableStatus, type GPUSplatScene} from '../operations/splat-scene';
 import type {GPUSplatVoxelGrid} from '../operations/splat-voxel-grid';
 import {getSplatMeasurementNodes} from './splat-measurement-nodes';
+import {
+  captureSplatMeasurementScene,
+  getSplatMeasurementStagingByteLength,
+  SPLAT_MEASUREMENT_MAXIMUM_PAGES,
+  type GPUSplatMeasurementPagedScene,
+  type SplatMeasurementScenePlan
+} from './splat-measurement-pages';
 import {
   GPU_SPLAT_MEASUREMENT_PARAMETER_LENGTH,
   getSplatMeasurementDensityFloor,
@@ -86,10 +88,10 @@ export type GPUSplatMeasurementDistanceOutput = {
 };
 
 /**
- * One-row uint32 views written on every submission. invalidCount counts excluded unmasked
- * Gaussian rows and malformed queries. candidateOverflow indicates voxel reach or triangle
- * capacity loss. unresolvedCount sums incomplete Gaussian scatters and searches stopped by
- * the visit budget or floating-point ambiguity.
+ * One-row uint32 views written on every submission. invalidCount counts unusable Gaussian
+ * rows selected by the applicable masks and malformed queries. candidateOverflow indicates voxel
+ * reach or triangle capacity loss. unresolvedCount sums incomplete Gaussian scatters and searches
+ * stopped by the visit budget or floating-point ambiguity.
  * approximation is always 1 for sampled geometry. complete certifies all requested products
  * for the sampled grid and eligible inputs, subject to those capacity and work limits.
  */
@@ -133,6 +135,16 @@ export type GPUSplatMeasurementProps = GPUSplatMeasurementSettings & {
   output: GPUSplatMeasurementOutput;
 };
 
+/** Measurement props accepting packed or caller-prepared paged inputs for either surface. */
+export type GPUSplatMeasurementPagedProps = Omit<
+  GPUSplatMeasurementProps,
+  'scene' | 'comparisonScene'
+> & {
+  scene: GPUSplatScene | GPUSplatMeasurementPagedScene;
+  /** Both scenes use the same grid, affine, density cutoff and isovalue. */
+  comparisonScene?: GPUSplatScene | GPUSplatMeasurementPagedScene;
+};
+
 /**
  * Measures a sampled Gaussian density isosurface in one resident local Cartesian grid.
  * GPUSplatToVoxelGrid sums cutoff Gaussian densities at voxel centres, then GPUSplatToMesh
@@ -146,12 +158,21 @@ export type GPUSplatMeasurementProps = GPUSplatMeasurementSettings & {
  * A witnessed comparison intersection remains valid when another walk stops early. Upstream
  * capacity loss can leave partial surfaces.
  *
- * Per-frame: packed scene and query contents, and origin, cell size, supportSigma and isovalue
- * via parameters. Without a live view, the graph owns and uploads validated defaults.
- * Compile-time: id, spatialContext, grid dimensions, budgets, optional ports, query kind, and
- * view identities and shapes. Both scenes share one native planar frame with one length unit
- * across all three axes. Absolute query coordinates and grid corners must be within ±1,048,576.
- * Rebase the scene near the grid to retain local float32 precision.
+ * Paged inputs select one finest-level row per splat using caller-supplied ownership masks.
+ * Selected rows scatter across page boundaries into the same global grid. Each centre has one
+ * density slot and each cube emits its triangles once. Page contents are kept on the GPU. With
+ * multiple nonempty pages, graph-owned staging gathers the measurement columns before voxelization.
+ * The per-scene row limit includes all page rows, even those cleared by an ownership or scene mask.
+ * Packed parity requires the same row capacity and eligible rows for each scene. The fixed-point
+ * density unit and the minimum isovalue use declared row capacities, including masked rows.
+ * Adding or removing masked rows can change isovalue admission and density rounding near a threshold.
+ *
+ * Per-frame: scene, ownership mask and query contents, and origin, cell size, supportSigma and
+ * isovalue via parameters. Without a live view, the graph owns and uploads validated defaults.
+ * Compile-time: id, spatialContext, grid dimensions, budgets, optional ports, query kind, page
+ * order and count, and view identities and shapes. Both scenes share one native planar frame
+ * with one length unit across all three axes. Absolute query coordinates and grid corners must
+ * be within ±1,048,576. Rebase the scene near the grid to retain local float32 precision.
  *
  * The measurement is clipped to cubes between voxel centres. It inherits marching cubes'
  * sampling and topology limitations, and surfaces at grid exits remain open. Physical
@@ -165,6 +186,7 @@ export class GPUSplatMeasurement implements GPUCommandNodeProducer {
     maximumVisitedNodes: SPLAT_MEASUREMENT_MAXIMUM_VISITED_NODES,
     maximumReachCells: GPU_SPLAT_MAXIMUM_VOXEL_REACH_CELLS,
     maximumSceneRows: GPU_SPLAT_MAXIMUM_VOXEL_SCENE_ROWS,
+    maximumPages: SPLAT_MEASUREMENT_MAXIMUM_PAGES,
     localCoordinateLimit: SPLAT_MEASUREMENT_COORDINATE_LIMIT,
     minimumCellSize: SPLAT_MEASUREMENT_MINIMUM_CELL_SIZE
   } as const;
@@ -177,8 +199,8 @@ export class GPUSplatMeasurement implements GPUCommandNodeProducer {
 
   private readonly grid: GPUSplatVoxelGrid;
   private readonly cellCount: number;
-  private readonly scene: GPUSplatScene;
-  private readonly comparisonScene?: GPUSplatScene;
+  private readonly scene: SplatMeasurementScenePlan;
+  private readonly comparisonScene?: SplatMeasurementScenePlan;
   private readonly queries?: GPUSplatMeasurementQueries;
   private readonly queryCount: number;
   private readonly output: GPUSplatMeasurementOutput;
@@ -190,7 +212,7 @@ export class GPUSplatMeasurement implements GPUCommandNodeProducer {
   private readonly bindings: Readonly<Record<string, GraphDataView | undefined>>;
   private readonly ownershipViews: readonly (GraphDataView | undefined)[];
 
-  constructor(props: GPUSplatMeasurementProps) {
+  constructor(props: GPUSplatMeasurementPagedProps) {
     const {
       id = SPLAT_MEASUREMENT_ID,
       scene,
@@ -236,12 +258,12 @@ export class GPUSplatMeasurement implements GPUCommandNodeProducer {
       dimensions: gridFields.dimensions && [...gridFields.dimensions]
     };
     this.cellCount = validateSplatMeasurementGrid(id, this.grid);
-    this.scene = captureScene(id, 'scene', scene);
+    this.scene = captureSplatMeasurementScene(id, 'scene', scene);
     if (comparisonScene !== undefined) {
-      this.comparisonScene = captureScene(id, 'comparisonScene', comparisonScene);
+      this.comparisonScene = captureSplatMeasurementScene(id, 'comparisonScene', comparisonScene);
     }
     this.minimumIsovalue = getSplatMeasurementDensityFloor(
-      Math.max(this.scene.positions.length, this.comparisonScene?.positions.length ?? 0)
+      Math.max(this.scene.rowCount, this.comparisonScene?.rowCount ?? 0)
     );
     const initialValues = packSplatMeasurementParameters(
       id,
@@ -365,15 +387,20 @@ export class GPUSplatMeasurement implements GPUCommandNodeProducer {
 
     const inputs: Record<string, GraphDataView | undefined> = {parameters};
     const sceneOwnership: Record<string, GraphDataView | undefined> = {};
-    for (const [name, columns] of [
+    for (const [name, plan] of [
       ['scene', this.scene],
       ['comparisonScene', this.comparisonScene]
     ] as const) {
-      if (!columns) continue;
-      for (const [column, view] of Object.entries(columns)) {
-        sceneOwnership[`${name}.${column}`] = view;
+      if (!plan) continue;
+      if (plan.kind === 'packed') {
+        addSceneViews(name, plan.scene, sceneOwnership, inputs);
+      } else {
+        for (const [pageIndex, page] of plan.pages.entries()) {
+          const path = `${name}.pages[${pageIndex}]`;
+          addSceneViews(`${path}.scene`, page.scene, sceneOwnership, inputs);
+          inputs[`${path}.ownershipMask`] = page.ownershipMask;
+        }
       }
-      for (const column of SCATTER_FIELDS) inputs[`${name}.${column}`] = columns[column];
     }
     switch (this.queries?.kind) {
       case 'point':
@@ -416,7 +443,9 @@ export class GPUSplatMeasurement implements GPUCommandNodeProducer {
       (this.queryCount > 0 || this.output.signedDistanceField ? hierarchyNodes : 0) +
       (this.queryCount > 0 ? 3 + 2 * reductionNodes : 0) +
       (this.output.signedDistanceField ? 3 + reductionNodes : 0) +
-      (this.comparisonScene ? surfaceNodes + hierarchyNodes + 4 + 2 * reductionNodes : 0);
+      (this.comparisonScene ? surfaceNodes + hierarchyNodes + 4 + 2 * reductionNodes : 0) +
+      this.scene.stagingCommandNodeCount +
+      (this.comparisonScene?.stagingCommandNodeCount ?? 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -432,13 +461,35 @@ export class GPUSplatMeasurement implements GPUCommandNodeProducer {
         Object.entries(this.bindings).filter(([, view]) => view && view.length > 0)
       )
     );
+    for (const [name, plan] of [
+      ['scene', this.scene],
+      ['comparisonScene', this.comparisonScene]
+    ] as const) {
+      if (plan?.kind !== 'paged') continue;
+      const stagingBytes = getSplatMeasurementStagingByteLength(plan);
+      validateCapacity(
+        this.id,
+        `${name}.pages staging allocation byteLength`,
+        stagingBytes,
+        0,
+        graph.device.limits.maxBufferSize,
+        'device maxBufferSize'
+      );
+      validateGPUStorageBindingByteLength(
+        graph.device,
+        this.id,
+        `${name}.pages staging`,
+        stagingBytes,
+        'reduce the total page row count'
+      );
+    }
     const scratchBytes = Math.max(
       this.cellCount * 12,
       this.triangleCapacity * 36,
       (2 * this.leafCapacity - 1) * 12,
       this.queryCount * 4,
-      this.scene.positions.length * 4,
-      (this.comparisonScene?.positions.length ?? 0) * 4
+      this.scene.rowCount * 4,
+      (this.comparisonScene?.rowCount ?? 0) * 4
     );
     validateCapacity(
       this.id,
@@ -486,12 +537,14 @@ function validatePackedPort(
   if (length !== undefined) validateViewLength(id, name, view, length);
 }
 
-function captureScene(id: string, name: string, scene: GPUSplatScene): GPUSplatScene {
-  validateRequirement(id, scene != null, `${name} must be given`);
-  const snapshot = snapshotSplatScene(scene);
-  const rows = validateSplatScene(name === 'scene' ? id : `${id} comparisonScene`, snapshot);
-  validateMaximumCount(id, `${name} row count`, rows, GPU_SPLAT_MAXIMUM_VOXEL_SCENE_ROWS);
-  return snapshot;
+function addSceneViews(
+  name: string,
+  scene: GPUSplatScene,
+  ownership: Record<string, GraphDataView | undefined>,
+  bindings: Record<string, GraphDataView | undefined>
+): void {
+  for (const [column, view] of Object.entries(scene)) ownership[`${name}.${column}`] = view;
+  for (const column of SCATTER_FIELDS) bindings[`${name}.${column}`] = scene[column];
 }
 
 function snapshotQueries(

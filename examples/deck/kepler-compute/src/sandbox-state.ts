@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {isKeplerPlainRecord} from '../../../../modules/kepler/src/recipes/kepler-plain-record';
 import {
   getAnalysisWeightsStore,
   parseAnalysisWeightsWorkspace,
@@ -889,7 +890,7 @@ function cloneNativeConfig(value: unknown, depth = 0): KeplerJSONValue {
   // Unsynchronized split viewports carry +/-Infinity maxBounds; JSON (and Kepler's own export) store null.
   if (typeof value === 'number' && !Number.isFinite(value)) return null;
   if (Array.isArray(value)) return value.map(item => cloneNativeConfig(item, depth + 1));
-  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+  if (isKeplerPlainRecord(value)) {
     return Object.fromEntries(
       Object.entries(value)
         .filter(([, item]) => item !== undefined)

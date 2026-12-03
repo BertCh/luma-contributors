@@ -3,6 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {
+  MAXIMUM_CAMERA_DEPTH as MAXIMUM_DEPTH,
+  MINIMUM_CAMERA_DEPTH as MINIMUM_DEPTH,
+  MINIMUM_CAMERA_DEPTH_RESOLUTION as MINIMUM_DEPTH_RESOLUTION
+} from '../../analysis-core/contracts/depth-camera-limits';
 import {resolveGPURasterContext} from '../../analysis-core/contracts/raster-grid';
 import {
   validateCapacity,
@@ -24,10 +29,7 @@ export const MAXIMUM_IMAGE_PIXEL_COUNT = 2 ** 22;
 /** Caps the serial patch walk of a single pixel. */
 export const MAXIMUM_RAY_ITERATIONS = 4096;
 export const DEFAULT_RAY_ITERATIONS = 1024;
-/** Native-unit height and depth bound, keeping plane and noise arithmetic in float32 range. */
-export const MAXIMUM_DEPTH = 10_000_000;
-/** Positive axial depth floor. Zero is reserved internally for a miss. */
-export const MINIMUM_DEPTH = Math.fround(0.0001);
+export {MAXIMUM_DEPTH, MINIMUM_DEPTH, MINIMUM_DEPTH_RESOLUTION};
 /** Bounds the camera's pixel-center position for float32 traversal. */
 export const MAXIMUM_GRID_ORIGIN = 2 ** 20;
 /** Bounds the inverse transform used in ray velocities and physical gradients. */
@@ -39,8 +41,6 @@ export const MINIMUM_NORMAL_FLOAT32 = 2 ** -126;
 /** Focal and principal bounds keep the pinhole slopes and their squared norms finite. */
 export const MINIMUM_FOCAL_LENGTH = 0.125;
 export const MAXIMUM_INTRINSIC = 32768;
-/** Positive quantisation must have a finite reciprocal. Zero disables quantisation. */
-export const MINIMUM_DEPTH_RESOLUTION = Math.fround(0.000001);
 /** Guards orthogonalization when the normalized look and up inputs are nearly parallel. */
 const MINIMUM_CAMERA_BASIS_SINE = 0.0001;
 

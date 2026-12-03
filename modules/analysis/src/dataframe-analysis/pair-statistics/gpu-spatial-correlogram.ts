@@ -3,6 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {ERFC_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   createTransientView,
@@ -247,11 +251,48 @@ export class GPUSpatialCorrelogram implements GPUCommandNodeProducer {
   /** Band layout. */
   readonly bandMode: GPUSpatialCorrelogramBandMode;
 
-  constructor(props: GPUSpatialCorrelogramProps) {
-    this.id = props.id ?? 'spatial-correlogram';
-    this.props = props;
-    const id = this.id;
+  constructor(input: GPUSpatialCorrelogramProps) {
+    const captured = captureConstructionFields(input, [
+      'id',
+      'spatialContext',
+      'studyWindow',
+      'positions',
+      'values',
+      'parameters',
+      'gridSize',
+      'bandCount',
+      'bandMode',
+      'mask',
+      'output'
+    ]);
+    const id = captured.id ?? 'spatial-correlogram';
+    const capturedOutput = captureConstructionFields(captured.output, [
+      'moransI',
+      'zScores',
+      'pValues',
+      'expectedI',
+      'varianceI',
+      'pairCounts',
+      'peakBands',
+      'statistics',
+      'status'
+    ]);
+    const props = {
+      ...captured,
+      gridSize: Object.freeze([...captured.gridSize] as const),
+      output: Object.freeze({
+        ...capturedOutput,
+        ...(capturedOutput.status && {
+          status: captureWritableStatusFields(id, capturedOutput.status, ['overflow'])
+        })
+      })
+    };
+    this.id = id;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext, SUPPORT);
+    this.props = Object.freeze({
+      ...props,
+      ...(props.spatialContext ? {spatialContext: this.spatialContext} : {})
+    });
     this.studyWindow = resolveGPUStudyWindow(id, props.studyWindow, this.spatialContext);
     validatePairStatisticsInputs(id, {
       ...props,
@@ -466,6 +507,11 @@ export class GPUSpatialCorrelogram implements GPUCommandNodeProducer {
       parameters,
       gridSize,
       values: props.values,
+      statisticsScratch: {
+        ownerId: id,
+        recordedGraphId:
+          id === 'spatial-correlogram' ? 'gpu-dataframe.spatial-correlogram' : undefined
+      },
       mask: props.mask,
       studyWindow
     });

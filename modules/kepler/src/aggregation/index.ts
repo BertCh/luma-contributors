@@ -15,6 +15,7 @@ export {
   MAXIMUM_KEPLER_GROUP_BY_MEASURES,
   MAXIMUM_KEPLER_GROUP_BY_SOURCE_ROWS,
   addKeplerGroupBy,
+  compileKeplerGroupBy,
   getKeplerGroupByMemoryEstimate,
   parseKeplerGroupBySettings
 } from './kepler-group-by';

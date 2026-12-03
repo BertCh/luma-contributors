@@ -24,6 +24,7 @@ import {
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
+  validateCommandNodeBudget,
   validateMaximumCount,
   validateRequirement,
   validateSinglePackedView,
@@ -36,6 +37,11 @@ import {
 } from '../raster-band-utils';
 import {validateReactionDiffusionGridUnits} from '../reaction-diffusion/reaction-diffusion-grid';
 import {makeGPURasterMetadata} from '../raster-grid/gpu-raster-grid';
+import {estimateHeightControlNodeCount} from './image-height-control-nodes';
+import {
+  resolveHeightControlProps,
+  type GPUImageHeightSurfaceGroundControlProps
+} from './image-height-control-parameters';
 import {createImageHeightSurfaceNodes} from './image-height-surface-nodes';
 import {
   GPU_IMAGE_HEIGHT_SURFACE_MAXIMUM_ANCHOR_COUNT,
@@ -53,8 +59,10 @@ export type GPUImageHeightSurfaceOutput = {
   validity: GraphDataView<'uint32'>;
   /**
    * One uint32 per field. complete is one when the input certificate (if supplied) passed and
-   * the selected route could publish its result. Validity describes coverage separately.
-   * approximation is one on successful oblique frames, which assign rays to containing cells.
+   * the selected route could publish its result with no unresolved control visibility.
+   * Validity describes coverage separately.
+   * approximation is one on oblique frames with a usable calibration, which assign rays to
+   * containing cells. Unresolved ground-control visibility clears complete independently.
    */
   status: Required<Pick<GPUCompletenessStatusPort, 'complete'> & GPUApproximationStatusPort>;
 };
@@ -80,6 +88,7 @@ export type GPUImageHeightSurfaceProps = {
       mode: 'nadir';
       /** Georeferenced single-channel regression output already on grid, in metres after calibration. */
       prediction: HeightBand;
+      groundControls?: never;
     }
   | ({
       mode: 'oblique';
@@ -94,20 +103,28 @@ export type GPUImageHeightSurfaceProps = {
       /** Planar native metric in metres. Defaults to a local planar metre frame without a CRS ID. */
       spatialContext?: GPUSpatialContext;
     } & (
-      | {
-          depthKind: 'relative-inverse-z';
-          /**
-           * Two to 32 uint32x2 rows of [imagePixel, terrainCell] in row-major indexing. Each
-           * correspondence names a visible bare-ground pixel and the DEM cell it observes.
-           * The pair is ignored if masked, outside its respective grid, or incompatible with
-           * the ray, DEM elevation, or camera depth interval.
-           */
-          anchors: GraphDataView<'uint32x2'>;
-        }
+      | ({depthKind: 'relative-inverse-z'} & (
+          | {
+              /**
+               * Two to 32 uint32x2 rows of [imagePixel, terrainCell] in row-major indexing. Each
+               * correspondence names a visible bare-ground pixel and the DEM cell it observes.
+               * The pair is ignored if masked, outside its respective grid, or incompatible with
+               * the ray, DEM elevation, or camera depth interval.
+               */
+              anchors: GraphDataView<'uint32x2'>;
+              groundControls?: never;
+            }
+          | {
+              anchors?: never;
+              /** Discover visible, spatially stratified controls and fit a positive scale. */
+              groundControls: GPUImageHeightSurfaceGroundControlProps;
+            }
+        ))
       | {
           /** Positive camera-axis depth in metres, for example from an external terrain anchor. */
           depthKind: 'metric-z';
           anchors?: never;
+          groundControls?: never;
         }
     ))
 );
@@ -131,6 +148,7 @@ export type ImageHeightSurfacePlan = HeightSurfaceBasePlan &
         depth: HeightBand;
         parameters: GraphDataView<'float32'>;
         anchors?: GraphDataView<'uint32x2'>;
+        groundControls?: Required<GPUImageHeightSurfaceGroundControlProps>;
       }
   );
 
@@ -139,19 +157,36 @@ export type ImageHeightSurfacePlan = HeightSurfaceBasePlan &
  * The oblique route optionally fits a positive affine mapping in inverse camera z from ground
  * correspondences, projects the depth rays and keeps the tallest observed height in each DEM
  * cell. Cells without accepted observations keep nodata. Negative heights are clamped to zero.
+ * Ground control discovery is opt-in for relative depth. It traces the first visible DEM top per
+ * eligible ray, then retains at most one control per ground tile. A positive affine fit must
+ * retain three or more controls and a strict majority of populated tiles within the tolerance.
  *
  * Compile-time: route, image and output grid shapes, band metadata and view topology.
+ * Discovery also fixes the tile lattice and per-ray step budget at construction.
  * Per-frame: band, validity and calibration contents, oblique camera/affine parameter words, ground
- * correspondence contents, and the optional input completeness word.
+ * correspondence contents, discovery mask, confidence and thresholds, and the optional input
+ * completeness word.
  */
 export class GPUImageHeightSurface implements GPUCommandNodeProducer {
   readonly id: string;
+  /** Construction-time upper bound including normalization and published reduction passes. */
+  readonly estimatedCommandNodeCount: number;
   private readonly plan: ImageHeightSurfacePlan;
   private readonly commandNodes = new WeakMap<object, unknown>();
 
   constructor(props: GPUImageHeightSurfaceProps) {
     this.plan = resolveHeightSurfaceProps(props);
     this.id = this.plan.id;
+    const plan = this.plan;
+    // A band either reuses its canonical view or needs one calibration or neighborhood pass.
+    const normalizationNodes = (band: HeightBand) => Number(Boolean(band.calibration || !band.validity));
+    this.estimatedCommandNodeCount = plan.mode === 'nadir'
+      ? 1 + normalizationNodes(plan.prediction)
+      : 3 + normalizationNodes(plan.depth) + normalizationNodes(plan.terrain) +
+        (plan.groundControls
+          ? estimateHeightControlNodeCount(plan.groundControls, plan.imageGrid.width * plan.imageGrid.height)
+          : 1);
+    validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
   }
 
   getCommandNodes<Parameters>(
@@ -215,13 +250,20 @@ function resolveHeightSurfaceProps(props: GPUImageHeightSurfaceProps): ImageHeig
   validateScalar(id, 'output.status.approximation', status.approximation);
   if (fields.inputComplete !== undefined) validateScalar(id, 'inputComplete', fields.inputComplete);
   const output = {...outputFields, status};
-  const outputViews = [output.heights, output.validity, status.complete, status.approximation];
+  const outputViews: GraphDataView[] = [
+    output.heights, output.validity, status.complete, status.approximation
+  ];
   const base = {id, grid, cellCount, output, inputComplete: fields.inputComplete};
 
   if (fields.mode === 'nadir') {
-    const {prediction: suppliedPrediction} = captureConstructionFields(
+    const {prediction: suppliedPrediction, groundControls} = captureConstructionFields(
       props as Extract<GPUImageHeightSurfaceProps, {mode: 'nadir'}>,
-      ['prediction']
+      ['prediction', 'groundControls']
+    );
+    validateRequirement(
+      id,
+      groundControls === undefined,
+      "groundControls is supported only for mode 'oblique' and depthKind 'relative-inverse-z'"
     );
     const prediction = snapshotHeightBand(id, 'prediction', suppliedPrediction, cellCount);
     validateRasterBuffersDistinct(id, outputViews, [
@@ -235,7 +277,16 @@ function resolveHeightSurfaceProps(props: GPUImageHeightSurfaceProps): ImageHeig
 
   const oblique = captureConstructionFields(
     props as Extract<GPUImageHeightSurfaceProps, {mode: 'oblique'}>,
-    ['imageGrid', 'terrain', 'depth', 'parameters', 'spatialContext', 'depthKind', 'anchors']
+    [
+      'imageGrid',
+      'terrain',
+      'depth',
+      'parameters',
+      'spatialContext',
+      'depthKind',
+      'anchors',
+      'groundControls'
+    ]
   );
   validateRequirement(
     id,
@@ -268,8 +319,19 @@ function resolveHeightSurfaceProps(props: GPUImageHeightSurfaceProps): ImageHeig
   const {parameters, anchors} = oblique;
   validateSinglePackedView(parameters, ['float32'], `${id} parameters`);
   validateViewLength(id, 'parameters', parameters, GPU_IMAGE_HEIGHT_SURFACE_PARAMETER_LENGTH);
-  if (oblique.depthKind === 'relative-inverse-z') {
-    validateRequirement(id, anchors != null, 'anchors must supply 2 to 32 packed uint32x2 rows');
+  let groundControls: Required<GPUImageHeightSurfaceGroundControlProps> | undefined;
+  if (oblique.depthKind === 'relative-inverse-z' && oblique.groundControls !== undefined) {
+    validateRequirement(
+      id, anchors === undefined, 'groundControls and anchors are mutually exclusive'
+    );
+    groundControls = resolveHeightControlProps(id, oblique.groundControls, grid, pixelCount);
+    outputViews.push(groundControls.output.anchors, groundControls.output.status.unresolvedCount);
+  } else if (oblique.depthKind === 'relative-inverse-z') {
+    validateRequirement(
+      id,
+      anchors != null,
+      'anchors must supply 2 to 32 packed uint32x2 rows or groundControls must be provided'
+    );
     validateSinglePackedView(anchors, ['uint32x2'], `${id} anchors`);
     validateCapacity(
       id,
@@ -285,6 +347,11 @@ function resolveHeightSurfaceProps(props: GPUImageHeightSurfaceProps): ImageHeig
       anchors === undefined,
       "anchors are supported only for depthKind 'relative-inverse-z'"
     );
+    validateRequirement(
+      id,
+      oblique.groundControls === undefined,
+      "groundControls is supported only for depthKind 'relative-inverse-z'"
+    );
   }
   validateRasterBuffersDistinct(id, outputViews, [
     terrain.storage.values,
@@ -295,9 +362,12 @@ function resolveHeightSurfaceProps(props: GPUImageHeightSurfaceProps): ImageHeig
     depth.calibration,
     parameters,
     anchors,
+    groundControls?.mask,
+    groundControls?.confidence,
+    groundControls?.parameters,
     base.inputComplete
   ]);
-  return {...base, mode: 'oblique', imageGrid, terrain, depth, parameters, anchors};
+  return {...base, mode: 'oblique', imageGrid, terrain, depth, parameters, anchors, groundControls};
 }
 
 function validateScalar(id: string, name: string, view: GPUStatusScalar): void {

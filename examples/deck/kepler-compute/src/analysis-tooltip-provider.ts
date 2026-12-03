@@ -19,7 +19,8 @@ export function getAnalysisTooltipLabel(mode: string, column: string): string {
 
 type AnalysisTooltipSource = Pick<AnalysisRuntime, 'datasetId' | 'settings' | 'readRow'> &
   Partial<
-    Pick<AnalysisRuntime, 'getTableColumns' | 'readInterpolationPage' | 'resultColumn' | 'summary'>
+    Pick<AnalysisRuntime, 'getTableColumns' | 'readInterpolationPage' | 'resultColumn' | 'summary' |
+      'subscribe' | 'tooltipResultRevision'>
   >;
 
 export type AnalysisTooltipOptions = {
@@ -94,6 +95,12 @@ export function registerAnalysisTooltipProvider(
 ): () => void {
   return registerTooltipComputedProvider(
     analysis.datasetId,
-    makeAnalysisTooltipProvider(analysis, options)
+    makeAnalysisTooltipProvider(analysis, options),
+    analysis.subscribe
+      ? {
+          getRevision: () => analysis.tooltipResultRevision ?? '',
+          subscribe: listener => analysis.subscribe!(listener)
+        }
+      : undefined
   );
 }

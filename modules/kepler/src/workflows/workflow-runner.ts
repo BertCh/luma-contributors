@@ -6,8 +6,17 @@ import {createGPUComputationRecord} from '@luma-contributors/analysis/computatio
 import {validateCatalogRasterInput} from '../analysis/catalog-raster-input';
 import {KeplerAllocationError} from '../runtime/dataset-registry';
 import {countWorkflowVertices, getWorkflowDataKind} from './workflow-data';
-import {getWorkflowPortCompatibility} from './workflow-operations';
+import {
+  getWorkflowPortCompatibility,
+  WORKFLOW_CATALOG_GPU_EXECUTOR,
+  type WorkflowCatalogRunContext
+} from './workflow-operations';
 import {resolveWorkflowParameterOverrides, planWorkflow} from './workflow-plan';
+import {
+  planWorkflowResidentSurfaces,
+  RESIDENT_SURFACE_INPUT,
+  WorkflowResidentSurface
+} from './workflow-resident-surface';
 import {WorkflowError} from './workflow-types';
 import type {
   WorkflowData,
@@ -57,7 +66,15 @@ type RunTask = {
   completed: Set<string>;
   device: ReturnType<WorkflowHost['getDevice']>;
   runtimeRevisionKey: string | undefined;
+  residentSurface?: WorkflowResidentSurface;
+  completion?: Promise<WorkflowRunRecord>;
 };
+
+function releaseResidentSurface(task: RunTask): void {
+  const surface = task.residentSurface;
+  task.residentSurface = undefined;
+  surface?.release();
+}
 
 function freezeValue<Value>(value: Value): Value {
   // Decoded raster views are immutable by contract; JavaScript cannot freeze nonempty views.
@@ -133,6 +150,7 @@ export class WorkflowRunner {
   private readonly notifications: Array<Array<() => void>> = [];
   private notifying = false;
   private destroyed = false;
+  private disposal?: Promise<void>;
   private sequence = 0;
   private readonly dependencyRevision?: string;
   private activeTask?: RunTask;
@@ -308,6 +326,7 @@ export class WorkflowRunner {
       () => this.executeRun(task),
       () => this.executeRun(task)
     );
+    task.completion = promise;
     this.tail = promise;
     const releaseTail = (): void => {
       if (this.tail === promise) this.tail = undefined;
@@ -341,9 +360,17 @@ export class WorkflowRunner {
   }
 
   /** Cancels, retracts published outputs and releases results. */
-  async destroy(): Promise<void> {
-    if (this.destroyed) return;
+  destroy(): Promise<void> {
+    if (this.disposal) return this.disposal;
     this.destroyed = true;
+    const residentCompletion = this.activeTask?.residentSurface && this.activeTask.completion;
+    // Install the shared promise before aborting, since abort listeners run synchronously.
+    this.disposal = Promise.resolve().then(async () => {
+      await Promise.all([this.publishTail, residentCompletion]);
+      const outputs = [...this.published.values()].flatMap(Object.values);
+      this.published.clear();
+      await Promise.all(outputs.map(output => this.retractOutput(output.datasetId)));
+    });
     for (const task of this.tasks) task.controller.abort();
     for (const controller of this.publicationChecks.keys()) controller.abort();
     this.clearAutoRunTimer();
@@ -352,10 +379,7 @@ export class WorkflowRunner {
     this.latest.clear();
     this.cache.clear();
     this.runtimeIssues.clear();
-    await this.publishTail;
-    const outputs = [...this.published.values()].flatMap(Object.values);
-    this.published.clear();
-    await Promise.all(outputs.map(output => this.retractOutput(output.datasetId)));
+    return this.disposal;
   }
 
   private createPlan(document: WorkflowDocument): WorkflowPlan {
@@ -650,7 +674,11 @@ export class WorkflowRunner {
 
   private async executeRun(task: RunTask): Promise<WorkflowRunRecord> {
     try {
-      await this.executeTask(task);
+      try {
+        await this.executeTask(task);
+      } finally {
+        releaseResidentSurface(task);
+      }
     } catch (error) {
       task.record.status = task.controller.signal.aborted || this.destroyed ? 'cancelled' : 'error';
       const entry = task.record.steps.at(-1);
@@ -730,6 +758,17 @@ export class WorkflowRunner {
           task.selected.add(stepId);
       }
       this.updateState();
+      const residentPairs =
+        task.device && options.residentHandoff !== false
+          ? planWorkflowResidentSurfaces(document, plan.order, this.registry, stepId => {
+              const key = plan.steps[stepId].key;
+              return (
+                task.selected.has(stepId) &&
+                key !== null &&
+                (Boolean(options.force) || this.invalidatedSteps.has(stepId) || !this.cache.has(key))
+              );
+            })
+          : undefined;
       const failed = new Set<string>();
       for (const stepId of plan.order) {
         if (!task.selected.has(stepId)) continue;
@@ -737,6 +776,9 @@ export class WorkflowRunner {
         const planned = plan.steps[stepId];
         const operation = planned.operation!;
         const key = planned.key!;
+        const incomingSurface =
+          task.residentSurface?.consumer === stepId ? task.residentSurface : undefined;
+        const residentConsumer = residentPairs?.get(stepId);
         const entry: WorkflowRunRecordStep = {
           ...(step.sensitivity ? {sensitivity: structuredClone(step.sensitivity)} : {}),
           stepId,
@@ -765,12 +807,14 @@ export class WorkflowRunner {
           inputs[name] = data;
           entry.inputs.push({
             port: name,
-            ...connection,
+            stepId: connection.stepId,
+            output: connection.output,
             key: producer.key,
             rowCount: data.table.rowCount
           });
         }
         if (signal.aborted || missingInput) {
+          if (incomingSurface) releaseResidentSurface(task);
           failed.add(stepId);
           task.completed.add(stepId);
           this.updateState();
@@ -796,20 +840,41 @@ export class WorkflowRunner {
               failed.add(stepId);
               continue;
             }
-            const output = await operation.run(
-              {
-                device,
-                engine: planned.engine,
-                host: this.host,
-                signal,
-                workflowId: document.id,
-                curatedAnalysisId: step.curatedAnalysisId,
-                parameterOverrides: resolveWorkflowParameterOverrides(document, step, operation),
-                stepId
-              },
-              inputs,
-              planned.parameters!
-            );
+            const context: WorkflowCatalogRunContext = {
+              device,
+              engine: planned.engine,
+              host: this.host,
+              signal,
+              workflowId: document.id,
+              curatedAnalysisId: step.curatedAnalysisId,
+              parameterOverrides: resolveWorkflowParameterOverrides(document, step, operation),
+              stepId
+            };
+            if (incomingSurface) {
+              const input = entry.inputs.find(
+                candidate => candidate.port === RESIDENT_SURFACE_INPUT
+              )!;
+              context[WORKFLOW_CATALOG_GPU_EXECUTOR] = async (gpuContext, collections, parameters) => {
+                try {
+                  return await incomingSurface.runConsumer(
+                    gpuContext,
+                    collections,
+                    parameters,
+                    layout => {
+                      input.residentRaster = layout;
+                    }
+                  );
+                } finally {
+                  releaseResidentSurface(task);
+                }
+              };
+            } else if (residentConsumer) {
+              const surface = new WorkflowResidentSurface(residentConsumer);
+              task.residentSurface = surface;
+              context[WORKFLOW_CATALOG_GPU_EXECUTOR] = (gpuContext, collections, parameters) =>
+                surface.runProducer(gpuContext, collections, parameters);
+            }
+            const output = await operation.run(context, inputs, planned.parameters!);
             if (!this.checkTaskCurrent(task)) {
               entry.status = 'cancelled';
               failed.add(stepId);
@@ -905,6 +970,8 @@ export class WorkflowRunner {
               this.addRuntimeIssue(stepId, key, entry.error);
           }
         } finally {
+          if (incomingSurface || (residentConsumer && entry.status !== 'done'))
+            releaseResidentSurface(task);
           entry.durationMilliseconds = this.now() - startedAt;
           task.completed.add(stepId);
           this.runningStepId = undefined;

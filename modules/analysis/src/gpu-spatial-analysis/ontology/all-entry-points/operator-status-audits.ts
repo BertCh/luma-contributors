@@ -8,6 +8,10 @@
  * This closed list is evidence, not a rule for newly encountered declarations.
  */
 export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> = Object.freeze({
+  '@luma-contributors/analysis/splat-analysis:GPUSplatBlockedTransportMorph':
+    'splat-analysis/transport-morph/blocked/splat-blocked-transport-morph-nodes.ts: publishes each named diagnostic as a column with one row per compatibility block, with no scene-wide scalar status port',
+  '@luma-contributors/analysis/raster-analysis:GPUDifferentiableFieldSampling':
+    'raster-analysis/flow-texture/differentiable-field-sampling/gpu-differentiable-field-sampling.ts: publishes velocity, Jacobian and validity per query row',
   '@luma-contributors/analysis/geospatial-analysis:GPUAdaptiveS2PredicateFilter':
     'One signed relation, uncertainty or invalid code per row in output. Scalar counts belong to the mixed and CPU forms.',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUFiniteSizeLyapunovExponent':
@@ -84,12 +88,16 @@ export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> =
     'result has no status',
   '@luma-contributors/analysis/gpu-spatial-analysis:addResistanceConnectivityRecipe':
     'packed uint32x4 status row',
+  '@luma-contributors/analysis/gpu-spatial-analysis:CPUResistanceConnectivityOperation':
+    'packed uint32x4 [converged, iterations, reachable, invalid] row',
   '@luma-contributors/analysis/gpu-spatial-analysis:addSparseResistanceConnectivityRecipe':
     'packed uint32x4 [converged, iterations, reachable, invalid] row',
   '@luma-contributors/analysis/gpu-spatial-analysis:addSegregationDecompositionRecipe':
     'result has no status',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUNestedInterpolationValidation':
     'status bits per fold',
+  '@luma-contributors/analysis/raster-analysis:GPUNestedEmptySpaceSkipTraversal':
+    'Packs cellIndex, iterationCount, complete and iterationLimitReached into one uint32x4 row per ray.',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUH3CellIdentities':
     'gpu-spatial-analysis/cell-topology/gpu-h3-cell-identities.ts: writes six edge or vertex keys per input cell; invalid keys are zero',
   '@luma-contributors/analysis/gpu-terrain:GPUTerrainPeakProminence':
@@ -124,8 +132,6 @@ export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> =
     'gpu-spatial-analysis/spatial-weights/gpu-spatial-weights-summary.ts: publishes packed statistics/counts arrays and per-row cardinality; no individually named scalar status views',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUSpatialLag':
     'gpu-spatial-analysis/spatial-weights/gpu-spatial-lag.ts: publishes only dense lag values; input loss suppresses results rather than producing scalar status',
-  '@luma-contributors/analysis/gpu-spatial-analysis:GPUPointToCell':
-    'gpu-spatial-analysis/cell-indexing/gpu-point-to-cell.ts: publishes cell keys and optional validity per position',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUCellGeometry':
     'gpu-spatial-analysis/cell-indexing/gpu-cell-geometry.ts: publishes centers, boundaries, vertexCounts and validity per cell; vertexCounts is per row',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUCellTopology':

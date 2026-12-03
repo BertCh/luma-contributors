@@ -19,6 +19,8 @@ it retains source record-batch order, row offsets, null validity and field metad
 | Timestamp | Separate low/high Uint32 words and Uint32 validity | Exact ticks in the Timestamp type's unit. Retain words, validity and chunk boundaries. |
 | DateDay / DateMillisecond | Separate low/high Uint32 words and Uint32 validity | Both normalize to milliseconds; a DateDay value of 2 becomes 172800000 millisecond ticks. |
 | Explicitly declared Int64 time | Separate low/high Uint32 words and Uint32 validity | Exact ticks in the unit declared through `timeColumns`. |
+| Duration (`extendedTemporalTypes: true`) | Low/high Uint32 words and Uint32 validity in `timeSpanColumns` | Exact signed ticks in the original Arrow unit. |
+| IntervalYearMonth / IntervalDayTime (`extendedTemporalTypes: true`) | Signed interval components and Uint32 validity in `timeSpanColumns` | Exact total months or independently signed days and milliseconds. |
 
 Category preparation reconciles labels across selected batches. Reuse returned `dictionaries`
 for stable unordered codes in a later call; independently prepared tables do not automatically
@@ -295,6 +297,48 @@ Consumers such as `GPUKnoxTest`, `GPUMantelTest`,
 `GPUSpaceTimeVariogram`, float-mode `GPUTemporalReduction` and float trajectory paths need
 valid-row compaction when their particular input contract has no aligned missing-time mask.
 Do not pass a null's stored zero as a real observation.
+
+### Exact Arrow durations and intervals
+
+Set `extendedTemporalTypes: true` in `PrepareArrowTableForGPUAnalyticsOptions` to prepare selected
+Arrow duration and interval columns with `prepareArrowTableForGPUAnalytics` or
+`prepareArrowBatchesForGPUAnalytics`. When enabled, `timeSpanColumns` holds each prepared column's
+field metadata and one owned `Uint32Array` of value words in `chunks` and one `Uint32Array` in
+`validity` per source batch. Null rows have zero words and validity zero. A valid zero has validity
+one. Use `sourceRowCount` and `sourceBatches` to recover row topology when `table` has no scalar
+or vector columns. The batch API checks selected time span layouts and declarations at iterator
+creation, including for schema-only tables and physical zero-row batches.
+
+| Arrow type | `kind` | GPU `values` format | Row encoding |
+| --- | --- | --- | --- |
+| Duration | `duration` | `uint32x2` | Signed 64-bit ticks stored low word first. `unit` retains `second`, `millisecond`, `microsecond` or `nanosecond`. |
+| IntervalYearMonth | `year-month` | `sint32` | Signed 32-bit total months, with `unit: 'month'`. |
+| IntervalDayTime | `day-time` | `sint32x2` | Signed 32-bit days followed by signed 32-bit milliseconds, with `units: ['day', 'millisecond']`. |
+
+Interpret the CPU interval words as signed 32-bit components. Each day-time field retains its
+own sign and magnitude. Durations and intervals carry no epoch or time zone. Use `timeColumns`
+and `makeGPUTimeVectorFromPreparedArrowColumn` for Arrow Date, Timestamp and explicitly declared
+signed Int64 instants. A `timeColumns` declaration for a selected duration or interval is rejected.
+
+Import `makeGPUTimeSpanVectorFromPreparedArrowColumn` and its types from
+`@luma-contributors/analysis/analysis-core`. Call it with the device and a
+`PreparedArrowAnalyticsTimeSpanColumn` to upload its words and validity. It validates the layout
+and chunk sizes before allocating and returns `values`, `validity` and the prepared column as
+`metadata`. Call the returned `destroy()` when both vectors are no longer in use. Each values or
+validity chunk must fit the device's storage binding and buffer size limits. Use smaller Arrow
+record batches when a chunk exceeds either limit.
+
+For a nonempty chunk with a validity bitmap, the Arrow bit offset plus row count must be at most
+2,147,483,647. Rebase the bitmap to a smaller offset before preparing a slice that exceeds this
+limit. Preparation rejects `MONTH_DAY_NANO` because Arrow JS 17 lacks the required decoding and
+uses a three-word slice stride for its four-word layout. General nested types and binary
+interpretation remain open.
+
+Kepler resident Arrow import, streaming and adoption reject prepared duration and interval
+columns before GPU upload or dataset publication. For import and streaming, use
+`normalization.columns` to select supported fields. For adoption, prepare only supported fields.
+Kepler's retained CPU byte accounting counts the backing allocations for time span words and
+validity once alongside the other retained Arrow storage.
 
 ### `prepareGeometryInput`
 

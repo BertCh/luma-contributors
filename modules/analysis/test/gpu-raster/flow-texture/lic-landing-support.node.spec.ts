@@ -36,7 +36,7 @@ it('RT-124 LIC requires landing velocity support before accumulating noise', () 
   // is supported but landing -.25 is not. Hann weights are 1 at centre, 1/2 at step 1.
   // Old source therefore predicts (0 + .5*1)/(1+.5) = 1/3; supported-only truth is 0.
   expect(body).toMatch(
-    /position = position \+ getStepVector\(middle.xy, stepLength\);\s*if \(getDirection\(position, fieldExtent, directionSign, minimumSpeed\)\.z == 0\.0\) \{\s*break;\s*\}/
+    /position = position \+ getStepVector\(middle, stepLength\);\s*if \(getDirection\(position, fieldExtent, directionSign, minimumSpeed\)\.z == 0\.0\) \{\s*break;\s*\}/
   );
   expect(
     body.indexOf('getDirection(position, fieldExtent, directionSign, minimumSpeed).z')

@@ -30,6 +30,8 @@ export const CELL_TABLE_COMMAND_NODE_ALLOWANCE = 512;
 export const CELL_TILE_COMMAND_NODE_ALLOWANCE = 800;
 /** Storage binding alignment in words for each level-count slot. @internal */
 export const CELL_PYRAMID_LEVEL_COUNT_SLOT_STRIDE = 64;
+/** One parameter upload and one count-packing dispatch. */
+const CELL_PYRAMID_LEVEL_COUNT_COMMANDS = 2;
 
 /** Requested level columns; finer-level intermediates are inferred as construction does. */
 export type GPUCellPyramidLevelColumns = {
@@ -143,11 +145,11 @@ export const GPU_CELL_PYRAMID_LIMITS: readonly GPUAnalysisRoute[] = Object.freez
     source: SOURCE
   },
   {
-    name: 'aggregation commands',
+    name: 'pyramid commands',
     kind: 'hard-limit',
     quantity: 'estimatedCommandNodeCount',
     unit: 'commands',
-    appliesWhen: 'finest-level aggregation',
+    appliesWhen: 'finest-level aggregation, rollups and optional level-count packing',
     maximum: GPU_MAXIMUM_COMMAND_NODE_COUNT,
     scope: 'domain',
     alternative:
@@ -431,9 +433,13 @@ export function getCellPyramidExecutionPlan(
       'dispatch',
       'elements'
     );
+    const totalUpperBound =
+      scratch.estimatedCommandNodeCount +
+      (shape.levelCapacities.length - 1) * CELL_TABLE_COMMAND_NODE_ALLOWANCE +
+      (shape.includeLevelCounts ? CELL_PYRAMID_LEVEL_COUNT_COMMANDS : 0);
     constrain(
-      'aggregation commands',
-      scratch.estimatedCommandNodeCount,
+      'pyramid commands',
+      totalUpperBound,
       GPU_MAXIMUM_COMMAND_NODE_COUNT,
       'domain',
       'commands'
@@ -450,10 +456,7 @@ export function getCellPyramidExecutionPlan(
       commands: {
         aggregationUpperBound: scratch.estimatedCommandNodeCount,
         rollupUpperBoundPerLevel: CELL_TABLE_COMMAND_NODE_ALLOWANCE,
-        totalUpperBound:
-          scratch.estimatedCommandNodeCount +
-          (shape.levelCapacities.length - 1) * CELL_TABLE_COMMAND_NODE_ALLOWANCE +
-          Number(Boolean(shape.includeLevelCounts))
+        totalUpperBound
       }
     };
   };

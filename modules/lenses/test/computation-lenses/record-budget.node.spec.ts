@@ -2,14 +2,20 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {existsSync, readdirSync, statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {existsSync, readFileSync, readdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
+import {gunzipSync} from 'node:zlib';
 import {expect, test} from 'vitest';
 import {Texture} from '@luma.gl/core';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {describeGPUCommandGraph} from '@luma-contributors/analysis/computation-record';
 import {createNullWebGPUDevice} from '../../../analysis/src/testing/index';
-import {compactLensRecordEnvelope} from '../../src/computation-lenses/record-encoding';
+import {
+  compactLensRecordEnvelope,
+  expandLensRecordEnvelope
+} from '../../src/computation-lenses/record-encoding';
+import {fromRecordedLensFile, toRecordedLensFile} from '../../src/computation-lenses/registry';
 
 // Size budget of the recorded lens records (`docs/lens-records/<scenario>.json`, compact JSON with
 // the lossless encoding of computation-lenses/record-encoding.ts). A record is shrunk honestly:
@@ -41,13 +47,46 @@ const OVER_BUDGET: Readonly<Record<string, {bytes: number; reason: string}>> = {
     bytes: 602_527,
     reason:
       'The fit receipt retains scaled OLS diagnostics and the constant-lag certificate, residual and coefficient output stages.'
-  },
-  'gpu-terrain.terrain-stream-order': {
-    bytes: 546_130,
-    reason:
-      'All six captures keep per-node timings and binding byte ranges for the stream-order cascade; lossless metric-row packing in the record encoding (measured at 504,138 bytes) is the planned way back under budget.'
   }
 };
+
+function expectTerrainRecordRoundTrip(stored: Record<string, unknown>): unknown {
+  const decoded = fromRecordedLensFile(stored);
+  const {record, ...metadata} = decoded;
+  const rewrittenText = `${JSON.stringify(toRecordedLensFile(record, metadata))}\n`;
+  expect(Buffer.byteLength(rewrittenText)).toBeLessThan(RECORD_BUDGET_BYTES);
+  const rewritten = JSON.parse(rewrittenText);
+  const restored = fromRecordedLensFile(rewritten);
+  expect(restored).toEqual(decoded);
+  expect(restored.record.metrics?.map(metrics => Object.keys(metrics.nodes))).toEqual(
+    record.metrics?.map(metrics => Object.keys(metrics.nodes))
+  );
+  // Compare the expanded base64 payloads as well as the numeric capture views.
+  expect(expandLensRecordEnvelope(rewritten)).toEqual(expandLensRecordEnvelope(stored));
+  return rewritten.record.metrics[0].nodes;
+}
+
+test('the current terrain stream order archive and its public rewrite fit the budget', () => {
+  const archive = readFileSync(join(RECORDS_DIRECTORY, 'gpu-terrain.terrain-stream-order.json'));
+  expect(archive.byteLength).toBeLessThan(RECORD_BUDGET_BYTES);
+  expectTerrainRecordRoundTrip(JSON.parse(archive.toString('utf8')));
+});
+
+test('the original terrain stream order archive migrates losslessly through the public codec', () => {
+  // Exact archive bytes from 98487ab5c8fd, independent of documentation recaptures.
+  const path = new URL('./fixtures/terrain-stream-order.pre-metric-rows.json.gz', import.meta.url);
+  const stored = JSON.parse(gunzipSync(readFileSync(path)).toString('utf8'));
+  expect(Array.isArray(stored.record.metrics[0].nodes)).toBe(false);
+  const expanded = JSON.stringify(expandLensRecordEnvelope(stored));
+  expect(createHash('sha256').update(expanded).digest('hex')).toBe(
+    '111b2f1167ee08087c9a17cc988f5085eb99607f6dd14fc6335ff7c9fc4c04ae'
+  );
+  expect(expectTerrainRecordRoundTrip(stored)).toEqual([
+    'rows:1',
+    expect.any(Array),
+    expect.any(Array)
+  ]);
+});
 
 function listRecordSizes(): Map<string, number> {
   const sizes = new Map<string, number>();

@@ -16,13 +16,13 @@ import {
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  createRasterIterationFinalizeNode,
-  createRasterIterationGateNode,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  getRasterIterationCondition,
-  validateRasterIterations
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  createIterationFinalizeNode,
+  createIterationGateNode,
+  createIterationResetNode,
+  createIterationState,
+  getIterationCondition,
+  validateIterationBudget
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {HASH_UINT32_WGSL} from '../../analysis-core/kernels/hash-uint32';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -230,7 +230,7 @@ export class GPUMapColoring implements GPUCommandNodeProducer {
     this.id = id;
     this.props = props;
     this.maximumIterations = props.maximumIterations ?? GPU_MAP_COLORING_DEFAULT_MAXIMUM_ITERATIONS;
-    validateRasterIterations(id, 'maximumIterations', this.maximumIterations);
+    validateIterationBudget(id, 'maximumIterations', this.maximumIterations);
     this.priority = props.priority ?? 'largest-degree-first';
     if (this.priority !== 'largest-degree-first' && this.priority !== 'random') {
       throw new Error(`${id} priority must be 'largest-degree-first' or 'random'`);
@@ -321,7 +321,7 @@ export class GPUMapColoring implements GPUCommandNodeProducer {
       ...getOutputs(output)
     ]);
     const rows = colors.length;
-    const state = createRasterIterationState(graph, `${id}-rounds`, OPERATION, rows, id);
+    const state = createIterationState(graph, `${id}-rounds`, OPERATION, rows, id);
     const colorCount =
       output.colorCount ?? createTransientView(graph, `${id}-color-count`, 'uint32', 1);
     // The seed is read per frame from `parameters`, so the source is the same for every seed.
@@ -356,7 +356,7 @@ fn outranks(other: u32, otherDegree: u32, index: u32, rowDegree: u32, seed: u32)
         value: '0u',
         componentCount: 1
       }),
-      createRasterIterationResetNode<Parameters>(graph, {
+      createIterationResetNode<Parameters>(graph, {
         id: `${id}-rounds-reset`,
         operation: OPERATION,
         state
@@ -388,7 +388,7 @@ fn outranks(other: u32, otherDegree: u32, index: u32, rowDegree: u32, seed: u32)
     }
     for (let round = 0; round < maximumIterations; round++) {
       const roundId = `${id}-round-${round}`;
-      const gate = getRasterIterationCondition<Parameters>(state, roundId);
+      const gate = getIterationCondition<Parameters>(state, roundId);
       nodes.push(
         // One fused pass per round. A row colors itself as soon as every higher-priority neighbor
         // is colored, reading neighbor colors with atomic loads while other rows write theirs. That
@@ -485,7 +485,7 @@ fn outranks(other: u32, otherDegree: u32, index: u32, rowDegree: u32, seed: u32)
             extraResources: gate.extraResources
           });
         }),
-        createRasterIterationGateNode<Parameters>(graph, {
+        createIterationGateNode<Parameters>(graph, {
           id: `${roundId}-gate`,
           operation: OPERATION,
           state,
@@ -495,7 +495,7 @@ fn outranks(other: u32, otherDegree: u32, index: u32, rowDegree: u32, seed: u32)
     }
     if (output.status?.converged || output.status?.iterationCount) {
       nodes.push(
-        createRasterIterationFinalizeNode<Parameters>(graph, {
+        createIterationFinalizeNode<Parameters>(graph, {
           id: `${id}-status`,
           operation: OPERATION,
           state,

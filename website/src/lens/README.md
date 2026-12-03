@@ -45,6 +45,20 @@ appear measured.
 page metadata from existing models and decoded sources. It uses the same metadata calculation and
 identity checks as model generation and validates before writing.
 
+Page metadata includes `src/components/meta/pages/lenses/recorded-execution.json` for the
+featured lens scenarios and `src/components/meta/pages/kernels/recorded-execution.json` for
+terrain RGB decoding. Both generators derive these extracts from the same decoded records used
+to extract or validate the models. A selected model refresh after recapture updates both extracts
+even when scenario and command IDs stay the same. Both extracts are prepared before any writes
+and share the preflight guarantee above.
+
+The extracts include compiled graphs and other graphs with matching metrics, such as measured
+encoded passes. Metrics match by graph, run and execution, and each command uses the measurement
+for its node ID. The pages show recorded GPU duration and CPU encode time in milliseconds, plus
+relative GPU endpoints in the recorded timebase. Each unavailable field is marked individually,
+and zero is displayed as a measurement. The WGSL viewer and download use retained source text.
+Timing and WGSL availability depend on the original capture.
+
 Regression checks run in the ordinary Node project:
 
 ```

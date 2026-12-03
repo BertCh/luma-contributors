@@ -85,26 +85,46 @@ export function readNativeTooltip(
   return result;
 }
 
+function getNativeTooltipClusterRuntime(datasetId: string) {
+  const runtime = appState.runtime;
+  const positions =
+    datasetId === DATASET_ID ? runtime?.positions : runtime?.publications.get(datasetId)?.positions;
+  return clusterRuntimes.get(positions);
+}
+
+/** The rendered scatterplot borrows this vector, which is replaced with each cluster binding. */
+export function getNativeTooltipClusterGeneration(
+  datasetId: string,
+  layerId: string
+): object | undefined {
+  return getNativeTooltipClusterRuntime(datasetId)?.getBinding(layerId)?.centers;
+}
+
 /** Native tooltips read one current source row or aggregate cell, never the CPU table facade. */
 async function readNativeTooltipNow(
   datasetId: string,
   layerId: string,
   sourceRowIndex: number,
-  fieldNames: readonly string[]
+  fieldNames: readonly string[],
+  isCurrent?: () => boolean
 ): Promise<Record<string, string | number | boolean | null> | null> {
   const activeRuntime = appState.runtime;
-  if (!activeRuntime || activeRuntime.session.deviceLost) return null;
+  if (!activeRuntime || activeRuntime.session.deviceLost || isCurrent?.() === false) return null;
   const layer = store
     .getState()
     .keplerGl['compute']?.visState?.layers.find(layer => layer.id === layerId);
   if (layer?.type === 'cluster') {
     // The picking index of a cluster is its position in the current cluster list.
-    const positions =
-      datasetId === DATASET_ID
-        ? activeRuntime.positions
-        : activeRuntime.publications.get(datasetId)?.positions;
-    const read = await clusterRuntimes.get(positions)?.getMembers(layerId, sourceRowIndex, 8);
-    if (!read) return null;
+    const runtime = getNativeTooltipClusterRuntime(datasetId);
+    const binding = runtime?.getBinding(layerId);
+    const read = await runtime?.getMembers(layerId, sourceRowIndex, 8);
+    if (
+      !read ||
+      appState.runtime !== activeRuntime ||
+      getNativeTooltipClusterRuntime(datasetId)?.getBinding(layerId) !== binding ||
+      isCurrent?.() === false
+    )
+      return null;
     const {members, value} = read;
     return {
       Cluster: sourceRowIndex,
@@ -143,14 +163,18 @@ async function readNativeTooltipNow(
   await explorer.dataset.value.resident?.ensureRows([sourceRowIndex]);
   if (appState.runtime !== activeRuntime || !explorer.isCurrent) return null;
   const table = explorer.dataset.value.source;
+  const identity = published?.readPickedFeatureIdentity(sourceRowIndex);
   return {
     Row: sourceRowIndex,
     ...Object.fromEntries(
       fieldNames.slice(0, 8).flatMap(name => {
         const column = table.getChild(name);
-        return column ? [[name, readOriginalTooltipValue(column, sourceRowIndex)]] : [];
+        return column && name !== identity?.column
+          ? [[name, readOriginalTooltipValue(column, sourceRowIndex)]]
+          : [];
       })
-    )
+    ),
+    ...(identity ? {[identity.column]: identity.value} : {})
   };
 }
 

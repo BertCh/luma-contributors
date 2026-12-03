@@ -267,13 +267,18 @@ it('validates the effective value a Proxy status returns, not its backing descri
         output: {...props.output, pairs: {...props.output.pairs, status: countProxy}}
       })
     ).not.toThrow();
-    expect(countReads).toBeGreaterThan(0);
+    expect(countReads).toBe(1);
     // Backing `complete` is a label; the effective read returns a view, which has no writer.
+    let completeReads = 0;
     const completeProxy = new Proxy(
       {...props.output.pairs.status, complete: 'label'},
       {
         get(target, key, receiver) {
-          return key === 'complete' ? complete : Reflect.get(target, key, receiver);
+          if (key === 'complete') {
+            completeReads++;
+            return complete;
+          }
+          return Reflect.get(target, key, receiver);
         }
       }
     );
@@ -284,6 +289,7 @@ it('validates the effective value a Proxy status returns, not its backing descri
         output: {...props.output, pairs: {...props.output.pairs, status: completeProxy}}
       })
     ).toThrow(/output\.pairs\.status\.complete has no writer/);
+    expect(completeReads).toBe(1);
   } finally {
     context.device.destroy();
     foreign.device.destroy();

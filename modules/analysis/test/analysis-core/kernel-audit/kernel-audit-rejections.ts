@@ -79,6 +79,35 @@ const rejectionTables: readonly KernelAuditRejection[] = [
     rejects:
       /^Error: certified-decision parameters\.length \/ 4 \(threshold row count\) must be an integer in \[0, 4194304\]$/
   },
+  {
+    exportName: 'GPUPoseLeastSquares',
+    name: 'batchCount-above-maximum',
+    kind: 'dispatch',
+    limit: 4096,
+    rejects: /^Error: pose-least-squares batchCount must be an integer in \[1, 4096\]$/
+  },
+  {
+    exportName: 'GPUPoseLeastSquares',
+    name: 'observationCount-above-maximum',
+    kind: 'binding',
+    limit: 64,
+    rejects: /^Error: pose-least-squares observationCount must be an integer in \[1, 64\]$/
+  },
+  {
+    exportName: 'GPUParticleFilterLocalization',
+    name: 'particle count above the maximum',
+    kind: 'dispatch',
+    limit: 4096,
+    rejects: /^Error: particle-filter-localization particleCount must be an integer in \[1, 4096\]$/
+  },
+  {
+    exportName: 'GPUParticleFilterLocalization',
+    name: 'occupancy cell count above the maximum',
+    kind: 'binding',
+    limit: 16_777_216,
+    rejects:
+      /^Error: particle-filter-localization observation\.grid\.width \* height must be an integer in \[1, 16777216\]$/
+  },
   ...DATAFRAME_REJECTIONS,
   ...COREGIONALIZATION_FIT_REJECTIONS,
   ...STX06_CHANGE_POINTS_STX07_SCAN_REJECTIONS,

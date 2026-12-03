@@ -94,7 +94,7 @@ it('S4: large finite float32 grid coordinates generate float literals in keys an
     expect(matches).toHaveLength(2);
     for (const kernel of matches)
       expect(kernel.source).toContain(
-        'position-vec3f(9999999980506448000.0,-9999999980506448000.0,0.0)'
+        'getPointCloudGridWindowCoordinate(position,vec3f(9999999980506448000.0,-9999999980506448000.0,0.0),1.0,'
       );
   } finally {
     device.destroy();

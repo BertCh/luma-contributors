@@ -16,6 +16,7 @@ export type {
   GPUCostDistanceSettings,
   GPUCostDistanceStatus
 } from './gpu-cost-distance';
+export type {GPUCostDistanceRepair} from './cost-distance-repair-parameters';
 export {
   GPUCostDistancePath,
   MAXIMUM_COST_DISTANCE_PATH_REFERENCE_CELLS
@@ -25,6 +26,20 @@ export type {
   GPUCostDistancePathProps,
   GPUCostDistancePathStatus
 } from './gpu-cost-distance-path';
+export {
+  GPUSplineTrajectoryFit,
+  getGPUSplineTrajectoryFitParameterValues,
+  GPU_SPLINE_TRAJECTORY_MAXIMUM_CONTROL_COUNT,
+  GPU_SPLINE_TRAJECTORY_MAXIMUM_ITERATIONS,
+  GPU_SPLINE_TRAJECTORY_MAXIMUM_SAMPLES_PER_SPAN,
+  GPU_SPLINE_TRAJECTORY_PARAMETER_LENGTH
+} from './spline-trajectory/index';
+export type {
+  GPUSplineTrajectoryFitOutput,
+  GPUSplineTrajectoryFitProps,
+  GPUSplineTrajectoryFitSettings,
+  GPUSplineTrajectoryFitStatus
+} from './spline-trajectory/index';
 export {GPU_RASTER_D8_DIRECTIONS} from './raster-grid-utils';
 export type {GPURasterD8Direction} from './raster-grid-utils';
 export {
@@ -60,3 +75,20 @@ export type {
 } from './cpu-cost-distance-operation';
 export {GPUCostDistanceOperation} from './gpu-cost-distance-operation';
 export type {CostDistanceOperationProps} from './gpu-cost-distance-operation';
+export {
+  GPUMPPIController,
+  GPUMPPIControllerOperation,
+  getGPUMPPIControllerParameterValues,
+  GPU_MPPI_CONTROLLER_PARAMETER_LENGTH,
+  MAXIMUM_MPPI_GRID_AXIS,
+  MAXIMUM_MPPI_ROLLOUT_COUNT,
+  MAXIMUM_MPPI_STEP_COUNT,
+  MAXIMUM_MPPI_STEP_PIXELS
+} from './mppi-controller/index';
+export type {
+  GPUMPPIControllerOutput,
+  GPUMPPIControllerProps,
+  GPUMPPIControllerSettings,
+  GPUMPPIControllerStatus,
+  MPPIControllerOperationProps
+} from './mppi-controller/index';

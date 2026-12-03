@@ -21,6 +21,10 @@ import {
   validateGraphViewsBelongToGraph,
   validateRequirement
 } from '../kernels/gpu-contributor-utils';
+import {registerPreparedStatusRecord} from '../kernels/construction-snapshot';
+
+/** @internal Prepared recipe callers share the same status capture as direct contributors. */
+export {captureWritableStatusFields as capturePreparedRecipeStatusFields} from '../kernels/construction-snapshot';
 
 type RecipeContext = {
   preparation: boolean;
@@ -287,18 +291,17 @@ function captureRecipeRecords<Value>(
   const descriptors = new Map<PropertyKey, PropertyDescriptor | undefined>();
   const membership = new Map<PropertyKey, boolean>();
   let keys: (string | symbol)[] | undefined;
+  const read = (key: PropertyKey): unknown => {
+    if (!captured.has(key)) captured.set(key, Reflect.get(value, key));
+    return captured.get(key);
+  };
+  const map = (field: unknown): unknown =>
+    captureRecipeRecords(field, copyView, dataDescriptors, matchesResource, copies);
   // The facade is independent of the source: frozen objects and JavaScript Proxies cannot
   // force later declarations to reread their properties or violate frozen-target invariants.
   const facade: object = new Proxy(target, {
     get(_target, key) {
-      if (!captured.has(key)) captured.set(key, Reflect.get(value, key));
-      return captureRecipeRecords(
-        captured.get(key),
-        copyView,
-        dataDescriptors,
-        matchesResource,
-        copies
-      );
+      return map(read(key));
     },
     has(_target, key) {
       if (!membership.has(key)) membership.set(key, Reflect.has(value, key));
@@ -333,5 +336,6 @@ function captureRecipeRecords<Value>(
     set: () => false
   });
   copies.set(value, facade);
+  registerPreparedStatusRecord(facade, {source: value, read, map, dataDescriptors});
   return facade as Value;
 }

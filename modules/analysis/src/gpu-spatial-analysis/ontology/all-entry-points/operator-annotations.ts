@@ -14,6 +14,28 @@ import {
 import {GPU_MAXIMUM_COMMAND_NODE_COUNT} from '../../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUAnalysisLimit, GPUAnalysisTier} from '../spatial-analysis-ontology';
 
+const splatCodebookLimits: readonly GPUAnalysisLimit[] = [
+  {
+    name: 'GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT',
+    maximum: 4194304,
+    reason: 'Bounds the scene row domain shared with splat frames and lifted features.',
+    source: 'modules/analysis/src/splat-analysis/operations/splat-frame-nodes.ts'
+  },
+  {
+    name: 'GPU_SPLAT_FEATURE_LIFTING_MAXIMUM_FEATURE_COUNT',
+    maximum: 1024,
+    reason: 'Bounds the components per vector in the feature basis shared with feature lifting.',
+    source: 'modules/analysis/src/splat-analysis/feature-lifting/gpu-splat-feature-lifting.ts'
+  },
+  {
+    name: 'GPU_SPLAT_CODEBOOK_MAXIMUM_CODEBOOK_COUNT',
+    maximum: 256,
+    reason: 'Bounds the number of codewords scored by the published vector search.',
+    source:
+      'modules/analysis/src/splat-analysis/feature-lifting/codebook-query/splat-codebook-parameters.ts'
+  }
+];
+
 /** Audited tier, limits and role; omitted fields carry no inference about unaudited operators. */
 export type OperatorAnnotation = {
   tier?: GPUAnalysisTier;
@@ -69,6 +91,12 @@ const splatTransformRowLimit: GPUAnalysisLimit = {
   maximum: 8388608,
   reason: 'Fits the packed rotations in a 128 MiB storage binding.',
   source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-transform-validity.ts'
+};
+const splatTripletRowLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_TRIPLET_MAXIMUM_ROWS',
+  maximum: 3728270,
+  reason: 'Fits three packed float32x3 positions per splat in a 128 MiB storage binding.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-triplet/splat-triplet-limits.ts'
 };
 const splatSHDegreeLimit: GPUAnalysisLimit = {
   name: 'SPLAT_SH_MAXIMUM_DEGREE',
@@ -480,6 +508,35 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUPoseLeastSquares: {
+    role: 'helper',
+    tier: 'reference',
+    limitation:
+      'One six-component update per independent calibrated pinhole pose. Each retained depth must exceed the configured minimum before and after the trial. Each observation loss is capped at 2^120, and GPU residual components are bounded by 2^126. The caller owns damping feedback and relinearization.',
+    limits: [
+      {
+        name: 'batchCount',
+        maximum: 4096,
+        reason: 'Bounds the GPU batch and work dispatch.',
+        source:
+          'modules/analysis/src/analysis-core/kernels/pose-least-squares/pose-least-squares-parameters.ts'
+      },
+      {
+        name: 'observationCount',
+        maximum: 64,
+        reason: 'Bounds serial accumulation and trial evaluation per GPU pose.',
+        source:
+          'modules/analysis/src/analysis-core/kernels/pose-least-squares/pose-least-squares-parameters.ts'
+      },
+      {
+        name: 'maximumDamping',
+        maximum: 1_000_000,
+        reason: 'Bounds the scaled diagonal addition.',
+        source:
+          'modules/analysis/src/analysis-core/kernels/pose-least-squares/pose-least-squares-parameters.ts'
+      }
+    ]
+  },
   GPUEnsembleKalmanFilter: {
     tier: 'reference',
     limitation:
@@ -508,6 +565,31 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 32,
         reason: 'Bounds complete cyclic Jacobi sweeps per LETKF cell.',
         source: 'modules/analysis/src/analysis-core/ensemble-kalman/ensemble-kalman-parameters.ts'
+      }
+    ]
+  },
+  GPUParticleFilterLocalization: {
+    tier: 'scale',
+    limitation:
+      'One occupancy grid or one landmark range per planar step. MINIMUM_PARTICLE_LOCALIZATION_RANGE_STANDARD_DEVIATION is 2^-16 native units. Float32 underflow can drop tiny weights. Resampling quantizes masses, and ancestor IDs can change near CDF boundaries.',
+    limits: [
+      {
+        name: 'MAXIMUM_PARTICLE_LOCALIZATION_COUNT',
+        maximum: 4096,
+        reason: 'Bounds the uint32 scan while retaining at least 19 bits of peak-mass precision.',
+        source: 'modules/analysis/src/analysis-core/ensemble-kalman/particle-localization/particle-localization-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PARTICLE_LOCALIZATION_GRID_CELL_COUNT',
+        maximum: 16_777_216,
+        reason: 'Fits each packed occupancy or validity field in one 64 MiB storage binding.',
+        source: 'modules/analysis/src/analysis-core/ensemble-kalman/particle-localization/particle-localization-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PARTICLE_LOCALIZATION_LENGTH',
+        maximum: 16_777_216,
+        reason: 'Bounds local positions, motion and range values in native units.',
+        source: 'modules/analysis/src/analysis-core/ensemble-kalman/particle-localization/particle-localization-parameters.ts'
       }
     ]
   },
@@ -615,11 +697,21 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUCellRollup: {
     limitation:
-      'Each output table publishes rowCount in the data and count, overflow and optional requiredCount in status; candidateOverflow preserves final or inherited loss from the source table.'
+      'S2 rollup reads the live prefix of canonical, ascending S2 CellIds at sourceResolution, with 0 ≤ resolution ≤ sourceResolution ≤ 30. ' +
+      'The source rejects status.complete. Each output table publishes rowCount in the data and count, overflow and optional requiredCount in status. ' +
+      'Required candidateOverflow preserves final or inherited source loss, making requiredCount a lower bound after loss.'
   },
   GPUCellPyramid: {
     limitation:
-      'Each level publishes its own count, overflow and optional requiredCount; coarser levels report inherited source loss through candidateOverflow.'
+      'S2 pyramids take pre-keyed rows and strictly decreasing levels in 0–30. Rows coarser than the finest level never enter a later level. ' +
+      'Every level publishes count, overflow and optional requiredCount. Coarser levels carry inherited source loss in candidateOverflow. ' +
+      'The conservative 32,768-command budget includes every level and optional count packing. ' +
+      'Counts and fixed-point sums match direct aggregation when all contributions are retained and no intermediate published sum saturates.'
+  },
+  GPUCellTableCompare: {
+    limitation:
+      'Both input tables must use the same grid family and resolution. Each input rejects status.complete. ' +
+      'The comparison publishes inherited capacity loss from either input in output.status.candidateOverflow.'
   },
   GPUEmergingHotSpots: {
     limitation:
@@ -901,7 +993,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUTerrainNoisePropagation: {
     tier: 'scale',
     limitation:
-      'Uses simplified ISO 9613-2:1996 ground and single-edge screening terms with isotropic sources and straight rays. Bounded profiles can miss narrow obstacles. The model omits reflections and meteorological correction. Non-silent slant paths longer than 1,000 m are extrapolations and can be flagged in the optional outOfRange receiver surface.',
+      'Uses simplified ISO 9613-2:1996 ground and single-edge screening terms with isotropic point sources and straight rays. Source and receiver altitudes use the DEM. An optional co-registered barrier-height band contributes to interior screening only. Invalid contributing barrier corners leave the path unresolved. Bounded profiles can miss narrow obstacles. The model omits reflections and meteorological correction. Non-silent slant paths longer than 1,000 m are extrapolations and can be flagged in the optional outOfRange receiver surface.',
     limits: [
       {
         name: 'GPU_TERRAIN_NOISE_MAXIMUM_SOURCE_COUNT',
@@ -918,8 +1010,15 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       {
         name: 'maximumProfileSamples',
         maximum: 256,
-        reason: 'Bounds the number of interior DEM samples examined per ray.',
+        reason:
+          'Bounds distinct interior positions per ray. Screened rays with a barrier band revisit those positions once to resolve ties.',
         source: 'modules/analysis/src/gpu-terrain/noise-propagation/terrain-noise-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_TERRAIN_NOISE_BARRIER_HEIGHT_METERS',
+        maximum: 2 ** 116,
+        reason: 'Leaves float32 headroom for interval-weighted clearance and octave diffraction.',
+        source: 'modules/analysis/src/gpu-terrain/noise-propagation/terrain-noise-kernels.ts'
       }
     ]
   },
@@ -980,15 +1079,43 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUIncrementalTerrainCastShadow: {
+    tier: 'scale',
+    limitation:
+      'Uses a zero-radius sun and an axis-aligned grid with east-advancing columns and uniform metre spacing. Rays end at the supplied DEM boundary. Solar setting changes require full-grid invalidation. The bounded ray and full-grid hull can rank nearly tied candidates differently in float32.',
+    limits: [
+      {
+        name: 'GPU_INCREMENTAL_TERRAIN_CAST_SHADOW_MAXIMUM_RADIUS',
+        maximum: 256,
+        reason: 'Bounds the inclusive digital ray radius in pixels.',
+        source:
+          'modules/analysis/src/gpu-terrain/incremental-terrain-cast-shadow/incremental-terrain-cast-shadow-parameters.ts'
+      },
+      {
+        name: 'TERRAIN_SWEEP_MAXIMUM_EXTENT',
+        maximum: 32767,
+        reason: 'Bounds each grid axis for signed 32-bit digital-line coordinates.',
+        source: 'modules/analysis/src/gpu-terrain/terrain-illumination/terrain-horizon-sweep.ts'
+      },
+      {
+        name: 'MAXIMUM_SHADOW_CELL_COUNT',
+        maximum: 33554432,
+        reason: 'Keeps a scalar cell plane within a 128 MiB binding. Device limits also apply.',
+        source:
+          'modules/analysis/src/gpu-terrain/incremental-terrain-cast-shadow/gpu-incremental-terrain-cast-shadow.ts'
+      }
+    ]
+  },
   GPUMeanRadiantTemperature: {
     tier: 'scale',
     limitation:
-      'Uses one weather snapshot, spatially uniform sky, ground and wall temperatures, and an equivalent uniform horizon. The urban model applies wall properties to the entire blocked sky fraction in a mixed skyline. Building receivers are masked.',
+      'Uses one weather snapshot and masks building receivers. The uniform mode uses one equivalent horizon, with wall properties for the entire blocked fraction in urban mode. The directional input requires urban mode and six packed float32x4 rows per cell (96 bytes). Combined projected terrain and building fractions are capped at 1 upward and 0.5 per cardinal panel. Wall reflection uses open-sky longwave as its sole source. Device storage limits apply, and supplying both mask validity and horizontal irradiance with directional surfaces requires nine storage bindings.',
     limits: [
       {
         name: 'MAXIMUM_TEMPERATURE_KELVIN',
         maximum: 1000,
-        reason: 'Bounds the sky, ground and wall temperature settings in Kelvin.',
+        reason:
+          'Bounds the weather temperatures, down-panel ground temperature and temperatures for positive directional obstruction fractions in Kelvin.',
         source:
           'modules/analysis/src/gpu-terrain/mean-radiant-temperature/mean-radiant-temperature-parameters.ts'
       },
@@ -998,13 +1125,28 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds each open-site shortwave irradiance setting in W/m².',
         source:
           'modules/analysis/src/gpu-terrain/mean-radiant-temperature/mean-radiant-temperature-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_DIRECTIONAL_SURFACE_BINDING_WORDS',
+        maximum: 4294967295,
+        reason: 'Keeps the aligned binding prefix plus 24 scalar words per cell within uint32.',
+        source:
+          'modules/analysis/src/gpu-terrain/mean-radiant-temperature/mean-radiant-temperature-parameters.ts'
+      },
+      {
+        name: 'horizontalIrradiance',
+        maximum: 20000,
+        reason:
+          'Bounds horizontal beam plus sky diffuse in W/m² when the sun center is above the horizon.',
+        source:
+          'modules/analysis/src/gpu-terrain/mean-radiant-temperature/mean-radiant-temperature-kernels.ts'
       }
     ]
   },
   addMeanRadiantTemperatureRecipe: {
     tier: 'scale',
     limitation:
-      'Samples cell-center geometry with a bounded radius on an axis-aligned DSM or DEM. Standard local windows retain local sweep phase and reference geometry. Seamless oblique cast shadows and latitude-dependent horizon marching require shared source placement in the terrain stages.',
+      'Samples cell-center geometry with a bounded radius on an axis-aligned DSM or DEM. Directional exchange uses caller-supplied projected panel fractions and disk visibility from the selected solar stage. The solar-irradiance route exposes terrain-derived horizontal irradiance as a diagnostic. The packed-view and device limits of the contributor apply, with at most eight exchange storage bindings. Seamless oblique cast shadows and latitude-dependent horizon marching require shared source placement or reference geometry in the terrain stages.',
     limits: [
       {
         name: 'directionCount',
@@ -1050,6 +1192,20 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Keeps the product of zone rows and bins within one packed storage binding.',
         source:
           'modules/analysis/src/raster-analysis/raster-zonal-distribution/raster-zonal-distribution-parameters.ts'
+      }
+    ]
+  },
+  GPURasterQualityMask: {
+    tier: 'scale',
+    limitation:
+      'Requires native integer QA words, identity calibration and caller-defined bit masks. Both masks must be disjoint. The texture route uses one sampled 2D mip and layer plus two scratch planes. Device limits also apply to bindings, dispatches, alignment padding and destination capacity.',
+    limits: [
+      {
+        name: 'MAXIMUM_RASTER_QUALITY_MASK_CELL_COUNT',
+        maximum: 33554432,
+        reason: 'Keeps one packed uint32 cell plane within a 128 MiB storage binding.',
+        source:
+          'modules/analysis/src/raster-analysis/quality-mask/raster-quality-mask-parameters.ts'
       }
     ]
   },
@@ -1136,10 +1292,68 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPURasterOccupancyFrontiers: {
+    tier: 'scale',
+    limitation:
+      'Requires identity-calibrated packed uint32 occupancy or sint32 log odds and explicit 4- or 8-connectivity on one 2D grid. Outside the grid supplies no unknown neighbors. Table overflow retains the lowest representative IDs. Iteration exhaustion can split true regions and leaves the exact count unavailable. The frontier mask stays exact.',
+    limits: [
+      {
+        name: 'MAXIMUM_COMPONENT_ITERATIONS',
+        maximum: 1024,
+        reason: 'Bounds the delegated component solver rounds, with a default of 32.',
+        source: 'modules/analysis/src/analysis-core/kernels/raster-component-forest.ts'
+      },
+      {
+        name: 'MAXIMUM_COMPONENT_CELL_COUNT',
+        maximum: 1073741823,
+        reason:
+          'Bounds uint32 adjacency offsets and table capacity. Device storage and dispatch limits also apply.',
+        source:
+          'modules/analysis/src/raster-analysis/connected-components/connected-components-parameters.ts'
+      }
+    ]
+  },
+  GPURasterSuperpixels: {
+    tier: 'scale',
+    limitation:
+      'One packed grid with identity feature calibration and an anchored 3 by 3 seed-tile search. Compactness is zero or a positive float32 in [2^-58, 2^50]. Near ties can vary across backends. A connectivity budget exit publishes connected groups joined so far. Device storage and dispatch limits also apply.',
+    limits: [
+      {
+        name: 'MAXIMUM_SUPERPIXEL_CELL_COUNT',
+        maximum: 4194304,
+        reason: 'Bounds packed feature and seed-center storage.',
+        source: 'modules/analysis/src/raster-analysis/superpixels/superpixels-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_SUPERPIXEL_FEATURE_COUNT',
+        maximum: 4,
+        reason: 'Fits feature channels in one workgroup reduction vector.',
+        source: 'modules/analysis/src/raster-analysis/superpixels/superpixels-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_SUPERPIXEL_SEED_SPACING',
+        maximum: 32,
+        reason: 'Bounds the scan to a 96 by 96 cell window per seed.',
+        source: 'modules/analysis/src/raster-analysis/superpixels/superpixels-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_SUPERPIXEL_ITERATIONS',
+        maximum: 64,
+        reason: 'Bounds the declared rounds in each iteration stage.',
+        source: 'modules/analysis/src/raster-analysis/superpixels/superpixels-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_SUPERPIXEL_MAGNITUDE',
+        maximum: 2 ** 50,
+        reason: 'Bounds squared feature and weighted spatial distances below float32 overflow.',
+        source: 'modules/analysis/src/raster-analysis/superpixels/superpixels-parameters.ts'
+      }
+    ]
+  },
   addRoadExtractionRecipe: {
     tier: 'scale',
     limitation:
-      'Processes one supplied probability raster. Zhang–Suen thinning can erase isolated 2 × 2 blocks and some two-pixel strokes. CSR costs exclude travel within contracted junctions. Grade separation, travel restrictions and cross-tile stitching require additional application work.',
+      'Processes one supplied probability raster. Zhang–Suen thinning can erase isolated 2 × 2 blocks and some two-pixel strokes. CSR costs exclude travel within contracted junctions. Use the post-closing mask for GPURoadEndpointStitching. Grade inference and travel restrictions require application work.',
     limits: [
       {
         name: 'GPU_RASTER_SKELETON_NETWORK_MAXIMUM_CELLS',
@@ -1159,6 +1373,55 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 1024,
         reason: 'Bounds the number of eight-neighbour reconstruction rounds.',
         source: 'modules/analysis/src/raster-analysis/road-extraction/road-extraction-recipe.ts'
+      }
+    ]
+  },
+  GPURoadEndpointStitching: {
+    tier: 'scale',
+    limitation:
+      'Retraces touching same-grade post-processed masks in their full bounding rectangle. Explicit attachment maps select direct links for the component. A direct seam missing either map publishes a partial result. Grade inference, cross-tile hysteresis and closing, and travel restrictions are separate work. Geographic and Web Mercator weights use approximate midpoint scaling.',
+    limits: [
+      {
+        name: 'GPU_ROAD_ENDPOINT_STITCHING_MAXIMUM_TILES',
+        maximum: 64,
+        reason: 'Bounds construction-side tile layout, dispatches and the tile-count scan.',
+        source:
+          'modules/analysis/src/raster-analysis/road-extraction/endpoint-stitching/road-endpoint-stitching-layout.ts'
+      },
+      {
+        name: 'GPU_ROAD_ENDPOINT_STITCHING_MAXIMUM_CELLS',
+        maximum: 1048576,
+        reason: 'Bounds the tile-cell attachment table to 4 MiB.',
+        source:
+          'modules/analysis/src/raster-analysis/road-extraction/endpoint-stitching/road-endpoint-stitching-layout.ts'
+      },
+      {
+        name: 'GPU_ROAD_ENDPOINT_STITCHING_MAXIMUM_EDGES',
+        maximum: 1048576,
+        reason: 'Bounds planned undirected edges and seam links to 8 MiB per endpoint binding.',
+        source:
+          'modules/analysis/src/raster-analysis/road-extraction/endpoint-stitching/road-endpoint-stitching-layout.ts'
+      },
+      {
+        name: 'GPU_RASTER_SKELETON_NETWORK_MAXIMUM_CELLS',
+        maximum: 262144,
+        reason: 'Bounds each full retracing window and its per-cell workspace.',
+        source:
+          'modules/analysis/src/raster-analysis/skeleton-network/gpu-raster-skeleton-network.ts'
+      },
+      {
+        name: 'GPU_RASTER_SKELETON_NETWORK_MAXIMUM_THINNING_ITERATIONS',
+        maximum: 1024,
+        reason: 'Bounds thinning rounds per retraced component.',
+        source:
+          'modules/analysis/src/raster-analysis/skeleton-network/gpu-raster-skeleton-network.ts'
+      },
+      {
+        name: 'GPU_RASTER_SKELETON_NETWORK_MAXIMUM_ITERATIONS',
+        maximum: 64,
+        reason: 'Bounds spur-pruning rounds per retraced component.',
+        source:
+          'modules/analysis/src/raster-analysis/skeleton-network/gpu-raster-skeleton-network.ts'
       }
     ]
   },
@@ -1201,10 +1464,38 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  addPhysarumTrailNetworkRecipe: {
+    tier: 'scale',
+    limitation:
+      'Consumes one raw float32 trail band. Zero-step snapshots require caller completeness evidence. Zhang–Suen thinning can erase isolated 2 × 2 blocks and some two-pixel strokes. Edge costs exclude travel inside contracted junctions. Device binding, dispatch, affine precision and command budgets apply.',
+    limits: [
+      {
+        name: 'GPU_RASTER_SKELETON_NETWORK_MAXIMUM_CELLS',
+        maximum: 262144,
+        reason: 'Bounds the inherited per-cell thinning and trace workspace.',
+        source:
+          'modules/analysis/src/raster-analysis/skeleton-network/gpu-raster-skeleton-network.ts'
+      },
+      {
+        name: 'GPU_RASTER_SKELETON_NETWORK_MAXIMUM_THINNING_ITERATIONS',
+        maximum: 1024,
+        reason: 'Bounds the thinning schedule.',
+        source:
+          'modules/analysis/src/raster-analysis/skeleton-network/gpu-raster-skeleton-network.ts'
+      },
+      {
+        name: 'GPU_RASTER_SKELETON_NETWORK_MAXIMUM_ITERATIONS',
+        maximum: 64,
+        reason: 'Bounds the spur-pruning schedule.',
+        source:
+          'modules/analysis/src/raster-analysis/skeleton-network/gpu-raster-skeleton-network.ts'
+      }
+    ]
+  },
   GPUTileSeamReconciliation: {
     tier: 'scale',
     limitation:
-      'Tile cores are disjoint on one grid and use a common integer class format. Budget exhaustion publishes connected partial groups. Agreement with untiled connected components requires complete local partitions with the same classes, connectivity and eligibility rules.',
+      'Tile cores are disjoint on one grid and use a common integer class format. Optional evidence must use one mode across all tiles. Label-only local identity preserves mixed-class regions supplied by the caller. The border check still requires equal classes. Snapshot-based rounds can exhaust before confirming convergence and publish connected partial groups.',
     limits: [
       {
         name: 'MAXIMUM_SEAM_TILE_COUNT',
@@ -1365,6 +1656,55 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUDynamicSpatialPanelRegression: {
+    tier: 'reference',
+    limitation:
+      'Balanced, equally spaced panels with one temporal lag, fixed entity CSR and caller-supplied instruments. A successful fit certifies numerical usability. The caller establishes instrument exogeneity. System GMM, automatic instrument selection and robust inference are outside this estimator. Prefer the float64 CPU forms for host arrays.',
+    limits: [
+      {
+        name: 'entityCount * periodCount',
+        maximum: 512,
+        reason: 'Bounds equation assembly and the serial projected solve.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-regression/dynamic-panel/dynamic-panel-parameters.ts'
+      },
+      {
+        name: 'periodCount',
+        maximum: 16,
+        reason: 'Bounds the level and equation layout.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-regression/dynamic-panel/dynamic-panel-parameters.ts'
+      },
+      {
+        name: 'weights.neighbors.length',
+        maximum: 2048,
+        reason: 'Bounds allocated entity CSR slots.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-regression/dynamic-panel/dynamic-panel-parameters.ts'
+      },
+      {
+        name: 'predictorCount',
+        maximum: 4,
+        reason: 'Bounds the projected solve to six coefficients including the two lags.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-regression/dynamic-panel/dynamic-panel-parameters.ts'
+      },
+      {
+        name: 'instrumentCount',
+        maximum: 8,
+        reason: 'Bounds the instrument QR workspace.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-regression/dynamic-panel/dynamic-panel-parameters.ts'
+      },
+      {
+        name: 'consumed input magnitude',
+        maximum: 65536,
+        reason: 'Bounds GPU arithmetic on response, predictors, instruments and weights.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-regression/dynamic-panel/dynamic-panel-parameters.ts'
+      }
+    ]
+  },
   GPUCoregionalizationFit: {
     tier: 'reference',
     limitation:
@@ -1432,6 +1772,124 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds unrolled time-stepping nodes in one graph encoding.',
         source:
           'modules/analysis/src/gpu-terrain/surface-runoff/terrain-surface-runoff-parameters.ts'
+      }
+    ]
+  },
+  createGPUTerrainRunoffCMAESModel: {
+    role: 'helper',
+    tier: 'reference',
+    limitation:
+      'Fits one nonnegative multiplier under a fixed rainfall key. Each observation is a dry-start native fixed-step solve on an orthogonal metre-based pixel-area grid. Refused solves publish nonfinite scores.',
+    limits: [
+      {
+        name: 'parameterCount',
+        maximum: 1,
+        reason: 'The model scales the common scalar rainfall rate by one candidate parameter.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/scenario-evaluator/terrain-runoff-cma-es-model.ts'
+      },
+      {
+        name: 'MAXIMUM_RUNOFF_OBSERVATION_COUNT',
+        maximum: 4,
+        reason: 'Each observation reserves native state and runs from time zero.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/scenario-evaluator/terrain-runoff-scenario-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RUNOFF_SCENARIO_CELL_COUNT',
+        maximum: 65_536,
+        reason: 'Bounds per-observation runoff workspace.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/scenario-evaluator/terrain-runoff-scenario-parameters.ts'
+      },
+      {
+        name: 'GPU_TERRAIN_SURFACE_RUNOFF_MAXIMUM_STEP_COUNT',
+        maximum: 256,
+        reason: 'Bounds the fixed steps in each native solve.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/terrain-surface-runoff-parameters.ts'
+      },
+      {
+        name: 'GPU_MAXIMUM_COMMAND_NODE_COUNT',
+        maximum: 32_768,
+        reason: 'Caps the adapter and enclosing batch command graph.',
+        source: 'modules/analysis/src/analysis-core/kernels/gpu-contributor-utils.ts'
+      }
+    ]
+  },
+  GPUTerrainRunoffMultilevelMonteCarlo: {
+    tier: 'reference',
+    limitation:
+      'Uses two integer-nested metre-based pixel-area grids with synchronized fixed-step observations. Forward evaluation fills the bounded path table eagerly. Estimator cost counts consumed paths and eagerForwardCost counts attempted paths.',
+    limits: [
+      {
+        name: 'MAXIMUM_RUNOFF_PATHS_PER_PHASE',
+        maximum: 8,
+        reason: 'Caps pilot and production paths per term and bounds eager expansion.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/scenario-evaluator/terrain-runoff-scenario-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RUNOFF_OBSERVATION_COUNT',
+        maximum: 4,
+        reason: 'Each observation reserves native state and runs from time zero.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/scenario-evaluator/terrain-runoff-scenario-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RUNOFF_SCENARIO_CELL_COUNT',
+        maximum: 65_536,
+        reason: 'Bounds per-observation runoff workspace at each fidelity.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/scenario-evaluator/terrain-runoff-scenario-parameters.ts'
+      },
+      {
+        name: 'GPU_TERRAIN_SURFACE_RUNOFF_MAXIMUM_STEP_COUNT',
+        maximum: 256,
+        reason: 'Bounds the fixed steps in each native solve.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/terrain-surface-runoff-parameters.ts'
+      },
+      {
+        name: 'GPU_MAXIMUM_COMMAND_NODE_COUNT',
+        maximum: 32_768,
+        reason: 'Caps the eager forward and estimator command graph.',
+        source: 'modules/analysis/src/analysis-core/kernels/gpu-contributor-utils.ts'
+      }
+    ]
+  },
+  GPUTerrainShallowWaterRunoff: {
+    tier: 'scale',
+    limitation:
+      'Uses a piecewise constant float32 bed and split forcing and drag. Dry cells, active dry cardinal neighbors and inadmissible predictors trigger first-order reconstruction on all four edges. Geographic metrics omit curvature forces.',
+    limits: [
+      {
+        name: 'GPU_TERRAIN_SURFACE_RUNOFF_MAXIMUM_CELL_COUNT',
+        maximum: 16777216,
+        reason: 'Bounds cell and face scratch before device binding and dispatch limits apply.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/terrain-surface-runoff-parameters.ts'
+      },
+      {
+        name: 'GPU_TERRAIN_SURFACE_RUNOFF_MAXIMUM_STEP_COUNT',
+        maximum: 256,
+        reason: 'Bounds the number of requested accepted steps per encoding.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/terrain-surface-runoff-parameters.ts'
+      },
+      {
+        name: 'GPU_TERRAIN_SHALLOW_WATER_RUNOFF_MAXIMUM_ITERATIONS',
+        maximum: 264,
+        reason: 'Bounds the number of scheduled trials, including retries.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/shock-flow/shallow-water-runoff-parameters.ts'
+      },
+      {
+        name: 'GPU_TERRAIN_SHALLOW_WATER_RUNOFF_MAXIMUM_RETRIES',
+        maximum: 8,
+        reason: 'Bounds the number of adaptive halvings per physical step.',
+        source:
+          'modules/analysis/src/gpu-terrain/surface-runoff/shock-flow/shallow-water-runoff-parameters.ts'
       }
     ]
   },
@@ -1522,7 +1980,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUTerrainSedimentTransport: {
     tier: 'scale',
     limitation:
-      'Uses first-order advection for one sediment material in a closed domain with prescribed flow. The donor Courant limit is one. Positive sediment face volumes below 2^-126 m³ reject the step. Direct runoff handoff handles one accepted, source-free step with zero starting depth remainder.',
+      'Uses first-order advection for one material on a closed grid of up to 2,097,152 cells and 128 sediment steps. Each sourced handoff requires one accepted runoff step, resolved rates and the matching source order. Donor export must fit the available water up to runoff roundoff. Positive face volumes below 2^-126 m³, sourced rainfall material thickness below 2^-126 m when rain carries sediment, and sourced material-bearing water fractions below 2^-126 reject the step. Sourced depth and mixed thickness are bounded by 10^8 m. The sourced path uses up to eight storage bindings per shader stage and six scratch words per cell.',
     limits: [
       {
         name: 'GPU_TERRAIN_SEDIMENT_TRANSPORT_MAXIMUM_CELL_COUNT',
@@ -1565,7 +2023,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUTerrainRockfallEnsemble: {
     tier: 'scale',
     limitation:
-      'Uses discrete sphere contact and straight center segments. Grazing contact and between-step energy peaks can be missed. Interior gaps, detected stalls and traversal exhaustion leave a realization unresolved.',
+      'Default discrete observation can miss grazing contact. The optional float32 sweep follows straight pose segments through valid terrain coverage and leaves runout after first contact unresolved. Sweep exhaustion retains the checked prefix. Contact time includes rolled-back attempts, and energy interpolates sampled values.',
     limits: [
       {
         name: 'GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_CELL_COUNT',
@@ -1591,7 +2049,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       {
         name: 'GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_SEGMENT_INTERVALS',
         maximum: 256,
-        reason: 'Bounds the half-grid walk between accepted poses.',
+        reason: 'Caps the discrete half-grid walk and the configurable swept-contact interval budget.',
         source:
           'modules/analysis/src/gpu-terrain/rockfall-ensemble/terrain-rockfall-ensemble-parameters.ts'
       },
@@ -1658,6 +2116,20 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUTerrainPourPointSnap: {
+    tier: 'scale',
+    limitation:
+      'Searches one uniform planar tile with packed buffers. Recognized geographic CRSs and angular axes are rejected. Eligible scores use float32 calibration coefficients and must be nonnegative and within the finite float32 range. Reported ground distances round to float32. Device storage-binding limits apply.',
+    limits: [
+      {
+        name: 'GPU_TERRAIN_POUR_POINT_SNAP_MAXIMUM_PIXEL_RADIUS',
+        maximum: 32,
+        reason: 'Bounds each clipped pixel-axis reach and the packed table to at most 4,225 offsets.',
+        source:
+          'modules/analysis/src/gpu-terrain/hydrology/pour-point-snap/pour-point-snap-parameters.ts'
+      }
+    ]
+  },
   GPURasterBlockCodec: {
     tier: 'scale',
     limitation:
@@ -1719,6 +2191,19 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPURasterTemporalWaveletTransform: {
+    tier: 'scale',
+    limitation:
+      'Uses one temporal CDF 5/3 level on dense frame-major sint32 values on a common grid. Frames must be consecutive and equally spaced. The even phase starts at local frame zero. Each lifting result must fit sint32. Device storage and dispatch limits apply.',
+    limits: [
+      {
+        name: 'RASTER_GRID_MAXIMUM_CELL_COUNT',
+        maximum: 4294967295,
+        reason: 'Bounds the full stack and each aligned value binding word count to uint32.',
+        source: 'modules/analysis/src/analysis-core/graph-support/raster-grid-metadata.ts'
+      }
+    ]
+  },
   GPUAnalysisAwareCodecSelection: {
     tier: 'scale',
     limitation:
@@ -1744,13 +2229,20 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds each row-proportional scratch view to 32 MiB.',
         source:
           'modules/analysis/src/raster-analysis/analysis-aware-codec/analysis-aware-codec-parameters.ts'
+      },
+      {
+        name: 'GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_MAXIMUM_RADIUS',
+        maximum: 8,
+        reason: 'Bounds each direct BC4 focal window to 289 cells.',
+        source:
+          'modules/analysis/src/raster-analysis/block-compressed-statistics/block-compressed-statistics-parameters.ts'
       }
     ]
   },
   GPURasterNeuralField: {
     tier: 'scale',
     limitation:
-      'Fits packed float32 bands jointly on a planar grid. Decode shares the training CRS and normalized coordinate frame. Accuracy depends on the model and samples, especially when extrapolating.',
+      'Fits packed float32 bands jointly. Planar decode uses the training CRS and normalized training frame. Unit-sphere SIREN uses WGS84 longitude and latitude in degrees, with cell-center latitude within ±90 degrees and longitude within ±720 degrees after wrapping the first center. Accuracy depends on the model and training samples.',
     limits: [
       {
         name: 'NEURAL_FIELD_MAXIMUM_CELL_COUNT',
@@ -1775,6 +2267,12 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 512,
         reason:
           'Bounds unrolled training alongside the combined command, work and scratch budgets.',
+        source: 'modules/analysis/src/raster-analysis/neural-field/neural-field-parameters.ts'
+      },
+      {
+        name: 'NEURAL_FIELD_MAXIMUM_LONGITUDE',
+        maximum: 720,
+        reason: 'Bounds cell-center longitude in degrees after wrapping the first center.',
         source: 'modules/analysis/src/raster-analysis/neural-field/neural-field-parameters.ts'
       }
     ]
@@ -1894,7 +2392,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPURasterDiffusion: {
     tier: 'scale',
     limitation:
-      'Requires square planar cells. Each cell needs 16 bytes of face weights in one storage binding. The explicit route requires a Courant number of at most 0.25, and the bounded Jacobi route may commit an iterate above tolerance.',
+      'Requires square planar cells and 16 bytes of face weights per cell in one storage binding. Explicit FTCS caps the Courant number at 0.25 and needs seven storage-buffer bindings per shader stage, or eight with state validity and both optional bands. Implicit Jacobi caps the Courant number at 65,536 and needs eight bindings. It rejects positive face weights that round to zero after diagonal scaling and may commit an iterate above tolerance when the update budget is exhausted.',
     limits: [
       {
         name: 'GPU_RASTER_DIFFUSION_MAXIMUM_CELL_COUNT',
@@ -1922,12 +2420,18 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUAcousticWaveField: {
     tier: 'scale',
     limitation:
-      'Requires an orthogonal planar raster, constant density and a fixed time step. Both affine spacings enter the CFL bound, and the shortest declared wavelength spans at least 16 cells on each axis. Invalid initial input refuses the submission. A failed trial preserves the last accepted step.',
+      'Requires an orthogonal planar raster or layered volume, constant density and a fixed time step. The CFL bound includes every active axis, and the shortest declared wavelength spans at least 16 cells on each axis. The propagation budget counts periods at maximumFrequency in 2D and shortest-wavelength travel at the fastest admitted speed in 3D. Invalid initial input refuses the submission. A failed trial preserves the last accepted step.',
     limits: [
       {
         name: 'GPU_ACOUSTIC_WAVE_MAXIMUM_CELL_COUNT',
         maximum: 2 ** 24,
-        reason: 'Fits two float32 face velocities per cell in one baseline WebGPU binding.',
+        reason: 'Fits two float32 face velocities per raster cell in one baseline WebGPU binding.',
+        source: 'modules/analysis/src/raster-analysis/acoustic-wave/acoustic-wave-parameters.ts'
+      },
+      {
+        name: 'GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_CELL_COUNT',
+        maximum: 2 ** 23,
+        reason: 'Fits three float32 face velocities per voxel in one baseline WebGPU binding.',
         source: 'modules/analysis/src/raster-analysis/acoustic-wave/acoustic-wave-parameters.ts'
       },
       {
@@ -1957,13 +2461,19 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       {
         name: 'GPU_ACOUSTIC_WAVE_MAXIMUM_PROPAGATION_WAVELENGTHS',
         maximum: 16,
-        reason: 'Bounds cumulative dispersion over the highest modeled frequency.',
+        reason: 'Bounds the modeled interval in 2D and cumulative travel in 3D to limit dispersion.',
         source: 'modules/analysis/src/raster-analysis/acoustic-wave/acoustic-wave-parameters.ts'
       },
       {
         name: 'GPU_ACOUSTIC_WAVE_MAXIMUM_AMPLITUDE',
         maximum: 2 ** 100,
-        reason: 'Leaves float32 headroom for the stencil and source increments.',
+        reason: 'Leaves float32 headroom for the raster stencil and source increments.',
+        source: 'modules/analysis/src/raster-analysis/acoustic-wave/acoustic-wave-parameters.ts'
+      },
+      {
+        name: 'GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_AMPLITUDE',
+        maximum: 2 ** 40,
+        reason: 'Bounds volume pressure, scaled face velocities and source increments to limit precision loss in the six-face flux balance.',
         source: 'modules/analysis/src/raster-analysis/acoustic-wave/acoustic-wave-parameters.ts'
       }
     ]
@@ -2326,10 +2836,38 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUStreetParcelExtraction: {
+    tier: 'reference',
+    limitation:
+      'The serial degree-one peel is bounded by 8,192 directed slots. Crossings and partial overlaps must be noded after endpoint substitution. Active coordinates must be finite with nonzero magnitudes from 2^-40 to float32(10^12), inclusive. Vertex matching is exact in that range.',
+    limits: [
+      {
+        name: 'network.edges.fromNodes.length',
+        maximum: 4096,
+        reason: 'Bounds stored piece and endpoint-row lookup.',
+        source:
+          'modules/analysis/src/gpu-network/tensor-street-tracing/street-parcel-extraction/gpu-street-parcel-extraction.ts'
+      },
+      {
+        name: 'network.pieces.geometry.positions.length',
+        maximum: 4096,
+        reason: 'Bounds the leaf queue and length of a face walk.',
+        source:
+          'modules/analysis/src/gpu-network/tensor-street-tracing/street-parcel-extraction/gpu-street-parcel-extraction.ts'
+      },
+      {
+        name: 'network.nodes.positions.length',
+        maximum: 8192,
+        reason: 'Bounds the stored endpoint node table.',
+        source:
+          'modules/analysis/src/gpu-network/tensor-street-tracing/street-parcel-extraction/gpu-street-parcel-extraction.ts'
+      }
+    ]
+  },
   GPURasterFireSpread: {
     tier: 'scale',
     limitation:
-      'The discrete stencil approximates a continuous front. Off-stencil spread can be substantially slower at high ellipse ratios. A budget exit can leave tentative arrival times and unreached cells.',
+      'The discrete stencil approximates a continuous front. Off-stencil spread can be substantially slower at high ellipse ratios. A budget exit can leave tentative arrivals. Active-set dispatch is also bounded by the device workgroup and storage limits. On overflow it publishes the last complete round or just ignitions.',
     limits: [
       {
         name: 'GPU_RASTER_FIRE_SPREAD_MAXIMUM_ITERATIONS',
@@ -2348,6 +2886,125 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 1073741824,
         reason: 'Fits four physics words per cell in uint32 addressing before device limits.',
         source: 'modules/analysis/src/raster-analysis/fire-spread/gpu-raster-fire-spread.ts'
+      },
+      {
+        name: 'MAXIMUM_ACTIVE_SET_ROW_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds grid cells in active-set mode before device binding and dispatch limits.',
+        source: 'modules/analysis/src/analysis-core/active-set/active-set-parameters.ts'
+      }
+    ]
+  },
+  GPURasterFireSpreadEnsemble: {
+    tier: 'scale',
+    limitation:
+      'Uses packed zero-offset buffers on one orthogonal grid and runs one world per batch. The fold excludes worlds that fail to converge and clears all validity for a malformed deadline. Arrival-by-deadline fractions describe the supplied worlds. The command budget and device storage, allocation and dispatch limits can lower the bounds.',
+    limits: [
+      {
+        name: 'GPU_RASTER_FIRE_SPREAD_MAXIMUM_ITERATIONS',
+        maximum: 1024,
+        reason: 'Bounds the number of declared relaxation rounds per world.',
+        source: 'modules/analysis/src/raster-analysis/fire-spread/gpu-raster-fire-spread.ts'
+      },
+      {
+        name: 'GPU_RASTER_FIRE_SPREAD_MAXIMUM_LENGTH_TO_BREADTH',
+        maximum: 16,
+        reason: 'Bounds the dynamic range of directional spread rates.',
+        source: 'modules/analysis/src/raster-analysis/fire-spread/fire-spread-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_CELL_COUNT',
+        maximum: 1073741824,
+        reason: 'Bounds whole-grid addressing before device and fold limits.',
+        source: 'modules/analysis/src/raster-analysis/fire-spread/gpu-raster-fire-spread.ts'
+      },
+      {
+        name: 'MAXIMUM_ACTIVE_SET_ROW_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds grid cells in active-set mode before device binding and dispatch limits.',
+        source: 'modules/analysis/src/analysis-core/active-set/active-set-parameters.ts'
+      },
+      {
+        name: 'scenarioCount',
+        maximum: 65535,
+        reason: 'Bounds world count before the command and binding limits.',
+        source:
+          'modules/analysis/src/analysis-core/scenario-ensemble/scenario-ensemble-parameters.ts'
+      },
+      {
+        name: 'estimatedCommandNodeCount',
+        maximum: 32768,
+        reason: 'Bounds the forward and fold commands across all worlds.',
+        source: 'modules/analysis/src/analysis-core/kernels/gpu-contributor-utils.ts'
+      },
+      {
+        name: 'fold.binCount',
+        maximum: 64,
+        reason: 'Bounds the fixed histogram storage per cell.',
+        source: 'modules/analysis/src/analysis-core/ensemble-fold/ensemble-fold-parameters.ts'
+      },
+      {
+        name: 'fold.thresholdCount',
+        maximum: 16,
+        reason: 'Bounds the strict exceedance comparisons per cell.',
+        source: 'modules/analysis/src/analysis-core/ensemble-fold/ensemble-fold-parameters.ts'
+      }
+    ]
+  },
+  GPURasterFireFuel: {
+    tier: 'scale',
+    limitation:
+      'Uses one dead surface-fuel class and fixed weather per downstream arrival solve. The empirical model applies the historical effective-wind cap and a planar ellipse capped at 16. The largest scratch binding uses 16 bytes per cell. Device storage and dispatch limits apply.',
+    limits: [
+      {
+        name: 'MAXIMUM_FIRE_FUEL_CELL_COUNT',
+        maximum: 1073741824,
+        reason: 'Fits four fuel-state words per cell in uint32 addressing before device limits.',
+        source:
+          'modules/analysis/src/raster-analysis/fire-spread/fuel-to-spread-rate/gpu-raster-fire-fuel.ts'
+      },
+      {
+        name: 'FIRE_FUEL_STORAGE_BINDING_COUNT',
+        maximum: 8,
+        reason: 'The directional pass binds the state, parameters, two vectors and four outputs.',
+        source:
+          'modules/analysis/src/raster-analysis/fire-spread/fuel-to-spread-rate/gpu-raster-fire-fuel.ts'
+      }
+    ]
+  },
+  GPUSplineTrajectoryFit: {
+    tier: 'scale',
+    limitation:
+      'Refines one caller-supplied planar spline with fixed endpoints using bounded projected-gradient updates. A clearance check is confined to a 4-by-4 bilinear-cell stencil per interval. Missing support, a stencil overflow, or an inconclusive lower bound leaves the interval unresolved even if sampled residuals are zero.',
+    limits: [
+      {
+        name: 'GPU_SPLINE_TRAJECTORY_MAXIMUM_CONTROL_COUNT',
+        maximum: 32,
+        reason: 'Bounds the control polygon. At least four controls are required.',
+        source:
+          'modules/analysis/src/raster-analysis/cost-distance/spline-trajectory/spline-trajectory-parameters.ts'
+      },
+      {
+        name: 'GPU_SPLINE_TRAJECTORY_MAXIMUM_SAMPLES_PER_SPAN',
+        maximum: 16,
+        reason:
+          'Bounds the fit to 465 sample rows. Four controls and a positive update budget require at least two intervals.',
+        source:
+          'modules/analysis/src/raster-analysis/cost-distance/spline-trajectory/spline-trajectory-parameters.ts'
+      },
+      {
+        name: 'GPU_SPLINE_TRAJECTORY_MAXIMUM_ITERATIONS',
+        maximum: 128,
+        reason: 'Bounds the unrolled graph to three update commands per round.',
+        source:
+          'modules/analysis/src/raster-analysis/cost-distance/spline-trajectory/spline-trajectory-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_CELL_COUNT',
+        maximum: 4194304,
+        reason: 'Bounds the clearance band to 16 MiB and keeps indices exactly representable.',
+        source:
+          'modules/analysis/src/raster-analysis/cost-distance/spline-trajectory/spline-trajectory-parameters.ts'
       }
     ]
   },
@@ -2364,10 +3021,14 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPURasterWalkingCost: {
+    limitation:
+      'The absolute normalized dot product of the pixel axes must be at most 1e-6. Each packed axis must have a finite float32 length and at least one component of magnitude 2^-126 or greater. Uniform mode accepts rotated perpendicular axes. Geographic and Web Mercator modes require axis alignment and finite packed row edges. Invalid live affine or model words block relaxation and set the optional invalidCount to 1. GPU preparation uses seven storage bindings. The command-node budget includes the parameter check and caps maximumIterations at 26,207.'
+  },
   GPUCrowdSimulation: {
     tier: 'scale',
     limitation:
-      'A common navigation field and local force model can stall or leave overlapping agents. Walls constrain agent centers. Visited buckets above the force budget set candidateOverflow.',
+      'Flat or inconsistent navigation fields can stall agents, and local forces can leave overlaps. Walls constrain agent centers. A visited bucket above the shared force budget sets candidateOverflow, including across destination groups.',
     limits: [
       {
         name: 'GPU_CROWD_SIMULATION_MAXIMUM_AGENT_COUNT',
@@ -2403,6 +3064,55 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds raster dispatch dimensions and protects float32 subcell precision.',
         source:
           'modules/analysis/src/raster-analysis/crowd-simulation/crowd-simulation-parameters.ts'
+      },
+      {
+        name: 'GPU_CROWD_SIMULATION_MAXIMUM_DESTINATION_COUNT',
+        maximum: 16,
+        reason: 'Bounds the per-cell scan for shared density validity.',
+        source:
+          'modules/analysis/src/raster-analysis/crowd-simulation/crowd-simulation-parameters.ts'
+      },
+      {
+        name: 'GPU_CROWD_SIMULATION_MAXIMUM_NAVIGATION_CELL_COUNT',
+        maximum: 4194304,
+        reason: 'Caps each packed navigation cost, validity or normalized field binding at 16 MiB.',
+        source:
+          'modules/analysis/src/raster-analysis/crowd-simulation/crowd-simulation-parameters.ts'
+      }
+    ]
+  },
+  GPUMPPIController: {
+    tier: 'scale',
+    limitation:
+      'One finite-sample update for a planar point with component-clamped velocity. The weighted mean can cross obstacles. The sweep rejects ambiguous contacts and uncertainty above 1/8 pixel per axis. Unscaled weighted cost products must fit finite float32.',
+    limits: [
+      {
+        name: 'MAXIMUM_MPPI_ROLLOUT_COUNT',
+        maximum: 8192,
+        reason: 'Bounds rollout scratch and the fixed-order reduction.',
+        source:
+          'modules/analysis/src/raster-analysis/cost-distance/mppi-controller/mppi-controller-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_MPPI_STEP_COUNT',
+        maximum: 128,
+        reason: 'Bounds sequential integration per rollout.',
+        source:
+          'modules/analysis/src/raster-analysis/cost-distance/mppi-controller/mppi-controller-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_MPPI_GRID_AXIS',
+        maximum: 1048576,
+        reason: 'Bounds each grid axis for float32 swept-cell computations.',
+        source:
+          'modules/analysis/src/raster-analysis/cost-distance/mppi-controller/mppi-controller-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_MPPI_STEP_PIXELS',
+        maximum: 4,
+        reason: 'Bounds represented displacement per step on each pixel axis.',
+        source:
+          'modules/analysis/src/raster-analysis/cost-distance/mppi-controller/mppi-controller-parameters.ts'
       }
     ]
   },
@@ -2470,6 +3180,48 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds graph growth from the four GPU-gated component solves.',
         source:
           'modules/analysis/src/raster-analysis/segmentation-topology-cleanup/segmentation-topology-cleanup-parameters.ts'
+      }
+    ]
+  },
+  GPUTiledSegmentationTopologyCleanup: {
+    tier: 'scale',
+    limitation:
+      'Multiple disjoint tile cores require one common explicit evidence mode. Missing samples and gaps are barriers. Prior tile decisions can change global persistence relative to a fresh monolithic run. A failed status certificate or exhausted stage can leave partial output. Tile count and round budget must fit the shared command limit and device limits.',
+    limits: [
+      {
+        name: 'MAXIMUM_SEAM_TILE_COUNT',
+        maximum: 256,
+        reason: 'Bounds the tile ownership sweep and per-tile graph commands.',
+        source:
+          'modules/analysis/src/raster-analysis/tile-seam-reconciliation/tile-seam-parameters.ts'
+      },
+      {
+        name: 'GPU_SEGMENTATION_TOPOLOGY_CLEANUP_MAXIMUM_PADDED_CELL_COUNT',
+        maximum: 262144,
+        reason: 'Includes the exterior halo and bounds persistence storage.',
+        source:
+          'modules/analysis/src/raster-analysis/segmentation-topology-cleanup/gpu-segmentation-topology-cleanup.ts'
+      },
+      {
+        name: 'MAXIMUM_FORBIDDEN_ADJACENCIES',
+        maximum: 32,
+        reason: 'Bounds the class-pair comparisons at each four-edge contact.',
+        source:
+          'modules/analysis/src/raster-analysis/segmentation-topology-cleanup/segmentation-topology-cleanup-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_CLEANUP_ITERATIONS',
+        maximum: 64,
+        reason:
+          'Bounds the per-solve round budget for local masking, seam reconciliation and global cleanup.',
+        source:
+          'modules/analysis/src/raster-analysis/segmentation-topology-cleanup/segmentation-topology-cleanup-parameters.ts'
+      },
+      {
+        name: 'GPU_MAXIMUM_COMMAND_NODE_COUNT',
+        maximum: GPU_MAXIMUM_COMMAND_NODE_COUNT,
+        reason: 'Bounds graph declarations for the chosen tile layout and iteration budget.',
+        source: 'modules/analysis/src/analysis-core/kernels/gpu-contributor-utils.ts'
       }
     ]
   },
@@ -2558,6 +3310,86 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUCostDistance: {
+    limitation:
+      'Opt-in repair reuses certified D8 cost labels after bounded friction or validity edits on the same grid and device with fixed source inputs and cost settings. It requires positive finite cell sizes and separate prior-state storage. Uncertified input, invalid bounds, ineligible cell sizes or latitude edges, or exhausted invalidation fall back to a full solve. Repair adds one float32 scratch word per cell and tile and gate state. The existing device binding and command-node limits apply.',
+    limits: [
+      {
+        name: 'maximumIterations',
+        maximum: 1024,
+        reason: 'Bounds cost relaxation and, separately, the invalidation pass in repair mode.',
+        source: 'modules/analysis/src/raster-analysis/cost-distance/gpu-cost-distance.ts'
+      },
+      {
+        name: 'maximumTieIterations',
+        maximum: 1024,
+        reason: 'Bounds the separate tie-relaxation pass when back-links are requested.',
+        source: 'modules/analysis/src/raster-analysis/cost-distance/gpu-cost-distance.ts'
+      },
+      {
+        name: 'absolute latitude edge (geographic repair)',
+        maximum: 89.95,
+        reason: 'Leaves a margin for float32 latitude interpolation and cosine error.',
+        source: 'modules/analysis/src/raster-analysis/cost-distance/cost-distance-repair-nodes.ts'
+      }
+    ]
+  },
+  GPUMeshSignedDistanceField: {
+    tier: 'reference',
+    limitation:
+      'Uses a dense local Cartesian grid and exhaustive float32 triangle distance and signed winding traversals. The inclusive winding band withholds ambiguous signs on the supplied mesh. Topology and orientation are unchecked. A short tile budget publishes only prefix diagnostics.',
+    limits: [
+      {
+        name: 'GPU_MESH_SIGNED_DISTANCE_FIELD_MAXIMUM_AXIS_CELLS',
+        maximum: 8192,
+        reason: 'Bounds each axis and keeps half-cell shifts exact.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/mesh-signed-distance-field/mesh-signed-distance-field-parameters.ts'
+      },
+      {
+        name: 'GPU_MESH_SIGNED_DISTANCE_FIELD_MAXIMUM_CELL_COUNT',
+        maximum: 65536,
+        reason: 'Bounds dense winding queries and per-cell scratch.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/mesh-signed-distance-field/mesh-signed-distance-field-parameters.ts'
+      },
+      {
+        name: 'GPU_MESH_SIGNED_DISTANCE_FIELD_MAXIMUM_COORDINATE',
+        maximum: 2 ** 40,
+        reason: 'Bounds float32 coordinate differences and distance intermediates.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/mesh-signed-distance-field/mesh-signed-distance-field-parameters.ts'
+      },
+      {
+        name: 'GPU_MESH_SIGNED_DISTANCE_FIELD_MAXIMUM_PAIR_COUNT',
+        maximum: 16777216,
+        reason: 'Bounds the query-triangle pairs in each traversal.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/mesh-signed-distance-field/mesh-signed-distance-field-parameters.ts'
+      },
+      {
+        name: 'GPU_WINDING_NUMBER_MAXIMUM_MESH_POSITION_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds the packed mesh positions view.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/winding-number/winding-number-parameters.ts'
+      },
+      {
+        name: 'GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT',
+        maximum: 16384,
+        reason: 'Bounds the number of indexed triangles.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/winding-number/winding-number-parameters.ts'
+      },
+      {
+        name: 'GPU_WINDING_NUMBER_MAXIMUM_TILE_BUDGET',
+        maximum: 256,
+        reason: 'Bounds the number of 64-triangle passes.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/winding-number/winding-number-parameters.ts'
+      }
+    ]
+  },
   GPUWeightedVoronoiField: {
     tier: 'reference',
     limitation:
@@ -2618,10 +3450,38 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPURasterMaskPolygonSimplification: {
+    tier: 'scale',
+    limitation:
+      'Simplifies within one planar tile. All nonzero packed XY magnitudes must be in [2^-16, 2^22] for a positive-tolerance solve. Unshared boundaries are fixed by default. Pair-list loss or unresolved topology selects the source geometry after four repair rounds and a final check. The default pair capacity is max(256, 4 * input.positions.length). Eight storage bindings per shader stage are required. Scratch and work scale with capacity and device binding and allocation limits apply.',
+    limits: [
+      {
+        name: 'MAXIMUM_VERTEX_CAPACITY',
+        maximum: 1310720,
+        reason: 'Bounds the closed-ring position capacity on each port.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/raster-mask-polygon-simplification/gpu-raster-mask-polygon-simplification.ts'
+      },
+      {
+        name: 'ringOffsets.length - 1 and polygonOffsets.length - 1',
+        maximum: 262144,
+        reason: 'Bounds ring and polygon capacity before the terminal offsets on each port.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/raster-mask-polygon-simplification/gpu-raster-mask-polygon-simplification.ts'
+      },
+      {
+        name: 'GPU_LINE_SIMPLIFICATION_MAXIMUM_ITERATIONS',
+        maximum: 1024,
+        reason: 'Bounds the Douglas–Peucker round budget, which defaults to 64.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/line-simplification/gpu-line-simplification.ts'
+      }
+    ]
+  },
   GPUVolumeIsosurface: {
     tier: 'scale',
     limitation:
-      'Resolves shared-face ambiguity and fills the resulting cube contours independently. Volume boundaries and missing samples can leave open edges.',
+      'MC33 mode falls back to face-decider filling and clears complete for iso-equal corners, exact checkerboard face ties, or unresolved interiors. Float32 positions can collapse or fold, and grid and validity boundaries can leave open edges. Adaptive LOD seams remain open.',
     limits: [
       {
         name: 'GPU_VOLUME_ISOSURFACE_MAXIMUM_SAMPLES',
@@ -2635,6 +3495,21 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 11184810,
         reason: 'Fits packed mesh rows of 12 bytes in the core 128 MiB storage binding.',
         source: 'modules/analysis/src/raster-analysis/volume-isosurface/gpu-volume-isosurface.ts'
+      }
+    ]
+  },
+  GPUVolumeGradient: {
+    tier: 'scale',
+    limitation:
+      'Uses regular Cartesian grids with positive normal float32 spacing. Each original axis is bounded by the device maxTextureDimension3D, and buffer, storage binding and dispatch limits apply. Stencil differences must fit finite float32 before spacing is applied.',
+    limits: [
+      {
+        name: 'GPU_VOLUME_GRADIENT_MAXIMUM_SAMPLES',
+        maximum: 8388608,
+        reason:
+          'Bounds original and padded sample counts so the 16-byte padded gradient rows fit a 128 MiB storage binding.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/volume-gradient/volume-gradient-parameters.ts'
       }
     ]
   },
@@ -2689,6 +3564,105 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUSemanticVoxelFusion: {
+    tier: 'scale',
+    limitation:
+      'Uses calibrated first-visible depth on a fixed dense local Cartesian grid. Optional occupancy stays read-only. The same grid affine and component basis must be used until reset. Frame sums use quantized fixed-point products and recovered residuals. Persistent float32 updates follow submission order and report positive weight rounded away. Invalid global settings and failed upstream certificates preserve the resident state.',
+    limits: [
+      splatImageAxisLimit,
+      {
+        name: 'GPU_VOLUME_VOXELIZATION_MAXIMUM_AXIS_CELLS',
+        maximum: 8192,
+        reason: 'Bounds each axis of the dense voxel grid.',
+        source: 'modules/analysis/src/raster-analysis/voxelization/voxelization-parameters.ts'
+      },
+      {
+        name: 'GPU_SEMANTIC_VOXEL_FUSION_MAXIMUM_PIXEL_COUNT',
+        maximum: 4194304,
+        reason: 'Bounds the point scratch rows and the number of terms in a frame sum.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/semantic-voxel-fusion/semantic-voxel-fusion-parameters.ts'
+      },
+      {
+        name: 'GPU_SEMANTIC_VOXEL_FUSION_MAXIMUM_FEATURE_COUNT',
+        maximum: 1024,
+        reason: 'Bounds the component loop for each observation and voxel.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/semantic-voxel-fusion/semantic-voxel-fusion-parameters.ts'
+      },
+      {
+        name: 'GPU_SEMANTIC_VOXEL_FUSION_MAXIMUM_BINDING_BYTES',
+        maximum: 33554432,
+        reason: 'Caps the packed pixel features and dense frame accumulation separately.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/semantic-voxel-fusion/semantic-voxel-fusion-parameters.ts'
+      },
+      {
+        name: 'GPU_SEMANTIC_VOXEL_FUSION_MAXIMUM_WEIGHT',
+        maximum: 65536,
+        reason: 'Bounds positive observation weights, whose minimum is 2^-16.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/semantic-voxel-fusion/semantic-voxel-fusion-parameters.ts'
+      },
+      {
+        name: 'GPU_SEMANTIC_VOXEL_FUSION_MAXIMUM_ABSOLUTE_FEATURE',
+        maximum: 65536,
+        reason: 'Bounds the absolute component magnitude in weighted products.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/semantic-voxel-fusion/semantic-voxel-fusion-parameters.ts'
+      },
+      {
+        name: 'estimatedCommandNodeCount',
+        maximum: 12,
+        reason:
+          'Bounds the commands for frame validation, unprojection, accumulation and publication.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/semantic-voxel-fusion/gpu-semantic-voxel-fusion.ts'
+      },
+      {
+        name: 'accumulation storage bindings',
+        maximum: 8,
+        reason:
+          'Counts the storage views in the accumulation dispatch with occupancy and pixel weights.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/semantic-voxel-fusion/gpu-semantic-voxel-fusion.ts'
+      }
+    ]
+  },
+  GPUVolumeOccupancyFusion: {
+    tier: 'scale',
+    limitation:
+      'Uses dense cubic cells in local Cartesian coordinates. Both state buffers must be imported into the graph. Preserve placement while accumulating. Per-submission saturation makes results depend on how rays are grouped into submissions.',
+    limits: [
+      {
+        name: 'GPU_VOLUME_VOXELIZATION_MAXIMUM_AXIS_CELLS',
+        maximum: 8192,
+        reason: 'Shares the dense voxelization grid axis limit.',
+        source: 'modules/analysis/src/raster-analysis/voxelization/voxelization-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OCCUPANCY_CELLS',
+        maximum: 4194304,
+        reason: 'Fits two uint32 evidence tallies per cell in one 32 MiB storage binding.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/occupancy-fusion/occupancy-fusion-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OCCUPANCY_RAYS',
+        maximum: 1048576,
+        reason: 'Bounds each cell’s signed evidence sum to 2^30 fixed-point units.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/occupancy-fusion/occupancy-fusion-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OCCUPANCY_CELL_VISITS',
+        maximum: 33554432,
+        reason: 'Bounds rayCount * (width + height + depth - 2) for a single submission.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/occupancy-fusion/occupancy-fusion-parameters.ts'
+      }
+    ]
+  },
   GPUEmptySpaceSkipField: {
     tier: 'scale',
     limitation:
@@ -2714,6 +3688,55 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds each signed endpoint component and keeps coordinate differences in int32.',
         source:
           'modules/analysis/src/raster-analysis/empty-space-skip/empty-space-skip-parameters.ts'
+      }
+    ]
+  },
+  GPUNestedEmptySpaceSkipTraversal: {
+    tier: 'scale',
+    limitation:
+      'Requires a fixed, caller-owned Cartesian brick layout with at most 14 levels. Exact first hits apply to segments quantized to 1/256 cell. Omit input.status and encode unavailable occupancy explicitly. Inspect the packed per-ray completeness and iteration-limit words before interpreting a miss.',
+    limits: [
+      {
+        name: 'GPU_EMPTY_SPACE_SKIP_MAXIMUM_AXIS_CELLS',
+        maximum: 8192,
+        reason: 'Bounds each logical axis and the aligned hierarchy depth.',
+        source:
+          'modules/analysis/src/raster-analysis/empty-space-skip/empty-space-skip-parameters.ts'
+      },
+      {
+        name: 'GPU_EMPTY_SPACE_SKIP_MAXIMUM_CELL_COUNT',
+        maximum: 4194304,
+        reason: 'Bounds the number of cells in the logical grid.',
+        source:
+          'modules/analysis/src/raster-analysis/empty-space-skip/empty-space-skip-parameters.ts'
+      },
+      {
+        name: 'GPU_EMPTY_SPACE_SKIP_MAXIMUM_ENDPOINT_TICKS',
+        maximum: 4194304,
+        reason: 'Bounds the absolute value of each signed endpoint component.',
+        source:
+          'modules/analysis/src/raster-analysis/empty-space-skip/empty-space-skip-parameters.ts'
+      },
+      {
+        name: 'GPU_NESTED_EMPTY_SPACE_SKIP_MAXIMUM_BRICK_CELL_WORD_COUNT',
+        maximum: 4194304,
+        reason: 'Caps the atlas while allowing a separate word per logical cell.',
+        source:
+          'modules/analysis/src/raster-analysis/empty-space-skip/nested-empty-space-skip/nested-empty-space-skip-parameters.ts'
+      },
+      {
+        name: 'GPU_NESTED_EMPTY_SPACE_SKIP_MAXIMUM_BRICK_COUNT',
+        maximum: 8388601,
+        reason: 'Fits a root and whole octets of two-word records in a 64 MiB binding.',
+        source:
+          'modules/analysis/src/raster-analysis/empty-space-skip/nested-empty-space-skip/nested-empty-space-skip-parameters.ts'
+      },
+      {
+        name: 'GPU_NESTED_EMPTY_SPACE_SKIP_MAXIMUM_RAY_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds the four-word result binding at 16 MiB before alignment.',
+        source:
+          'modules/analysis/src/raster-analysis/empty-space-skip/nested-empty-space-skip/nested-empty-space-skip-parameters.ts'
       }
     ]
   },
@@ -3021,6 +4044,56 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPURasterMaskWarp: {
+    tier: 'scale',
+    limitation:
+      'Uses one band on a shared pixel grid and caller-supplied target-to-previous flow and visibility. Nearest preserves uint32 IDs and accepts float32 probabilities. Bilinear requires float32 probabilities and valid positive-weight taps. Device storage binding limits apply.',
+    limits: [
+      {
+        name: 'MAXIMUM_RASTER_MASK_WARP_AXIS',
+        maximum: 8388608,
+        reason:
+          'Keeps signed center offsets and half-pixel bounds exactly representable in float32.',
+        source:
+          'modules/analysis/src/raster-analysis/optical-flow/mask-warp/raster-mask-warp-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RASTER_MASK_WARP_PIXELS',
+        maximum: 16777216,
+        reason: 'Limits each packed 32-bit band to 64 MiB before binding alignment.',
+        source:
+          'modules/analysis/src/raster-analysis/optical-flow/mask-warp/raster-mask-warp-parameters.ts'
+      }
+    ]
+  },
+  GPURasterSceneFlow: {
+    tier: 'scale',
+    limitation:
+      'Requires calibrated metric axial depths, supplied forward flow and caller visibility for known occlusions. Uses inverse-depth resampling. Taps outside the inclusive camera depth limits or rays beyond the float32 envelope yield unknown motion. Binding sizes must fit the device.',
+    limits: [
+      {
+        name: 'MAXIMUM_RASTER_SCENE_FLOW_AXIS',
+        maximum: 8192,
+        reason: 'Keeps integer pixel centres exactly representable.',
+        source:
+          'modules/analysis/src/raster-analysis/optical-flow/scene-flow/scene-flow-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RASTER_SCENE_FLOW_PIXELS',
+        maximum: 8388608,
+        reason: 'Caps packed XYZ output at 96 MiB and the depth scratch at 32 MiB.',
+        source:
+          'modules/analysis/src/raster-analysis/optical-flow/scene-flow/scene-flow-parameters.ts'
+      },
+      {
+        name: 'SCENE_FLOW_MAXIMUM_RAY_COMPONENT',
+        maximum: 2 ** 124,
+        reason: 'Bounds principal coordinates, pixel offsets, rays and camera-space endpoints.',
+        source:
+          'modules/analysis/src/raster-analysis/optical-flow/scene-flow/scene-flow-parameters.ts'
+      }
+    ]
+  },
   GPUVideoPointTracking: {
     tier: 'scale',
     limitation:
@@ -3080,7 +4153,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUImageMultiviewDepth: {
     tier: 'scale',
     limitation:
-      'Uses caller-supplied DA3 Small weights and patch-aligned RGB for the image-only camera decoder. Depth and translations share an arbitrary scale. Invalid RGB or unusable reference metrics, depth or camera predictions invalidate the entire scene.',
+      'Uses caller-supplied DA3 Small weights and patch-aligned RGB. Camera conditioning adds encoder shards and accepts zero-skew intrinsics, rigid OpenCV transforms with an explicit direction and a fixed per-view mask. Depth and translations share the model\'s relative scale. Invalid RGB, unusable reference metrics or numerical failures invalidate the entire scene.',
     limits: [
       {
         name: 'MULTIVIEW_DEPTH_MAXIMUM_VIEWS',
@@ -3093,6 +4166,78 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 518,
         reason: 'Each axis starts at 14 pixels and is divisible by 14, subject to device limits.',
         source: 'modules/analysis/src/raster-analysis/multiview-depth/multiview-depth-parameters.ts'
+      }
+    ]
+  },
+  GPUTwoViewTriangulation: {
+    tier: 'scale',
+    limitation:
+      'Uses caller-calibrated pinhole cameras, undistorted pixel matches and a common local Cartesian frame. A malformed first accepted descriptor withholds seeds. Focal lengths are at least 2^-16 pixels. The largest scratch binding is 36 MiB at the match limit. Device storage and dispatch limits apply.',
+    limits: [
+      {
+        name: 'MAXIMUM_CAMERA_COUNT',
+        maximum: 65536,
+        reason: 'Bounds the packed calibration tables.',
+        source:
+          'modules/analysis/src/raster-analysis/multiview-depth/two-view-triangulation/two-view-triangulation-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PAIR_COUNT',
+        maximum: 65536,
+        reason: 'Bounds the pair descriptors and pair-selection reduction.',
+        source:
+          'modules/analysis/src/raster-analysis/multiview-depth/two-view-triangulation/two-view-triangulation-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_MATCH_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds the match rows and seed capacity, with nine scratch words per match.',
+        source:
+          'modules/analysis/src/raster-analysis/multiview-depth/two-view-triangulation/two-view-triangulation-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PIXEL_MAGNITUDE',
+        maximum: 16777216,
+        reason:
+          'Bounds observations, focal lengths, skew and principal points for float32 ray construction.',
+        source:
+          'modules/analysis/src/raster-analysis/multiview-depth/two-view-triangulation/two-view-triangulation-parameters.ts'
+      }
+    ]
+  },
+  GPUImagePlaneSweepDepth: {
+    tier: 'scale',
+    limitation:
+      'Requires undistorted pinhole views on a common grid and comparable normalized luminance. The fixed fronto-parallel patch and discrete depths limit accuracy on tilted surfaces, at depth boundaries and in weak or repeated texture. A prior only breaks exact score and support ties. Ambiguity compares planes more than one index apart. Float32 camera conditioning can exclude near-coincident centers. Depth planes must be distinct, positive normal float32 values and projected translation divided by the minimum depth must stay finite.',
+    limits: [
+      {
+        name: 'PLANE_SWEEP_MAXIMUM_VIEW_COUNT',
+        maximum: 8,
+        reason: 'Includes the reference and bounds the local array of source costs.',
+        source:
+          'modules/analysis/src/raster-analysis/multiview-depth/plane-sweep/plane-sweep-parameters.ts'
+      },
+      {
+        name: 'PLANE_SWEEP_MAXIMUM_PLANE_COUNT',
+        maximum: 64,
+        reason: 'Bounds per-pixel hypothesis selection.',
+        source:
+          'modules/analysis/src/raster-analysis/multiview-depth/plane-sweep/plane-sweep-parameters.ts'
+      },
+      {
+        name: 'PLANE_SWEEP_MAXIMUM_AXIS_LENGTH',
+        maximum: 2048,
+        reason: 'Bounds image coordinates used in float32 projection.',
+        source:
+          'modules/analysis/src/raster-analysis/multiview-depth/plane-sweep/plane-sweep-parameters.ts'
+      },
+      {
+        name: 'PLANE_SWEEP_MAXIMUM_HYPOTHESIS_COUNT',
+        maximum: 2_097_152,
+        reason:
+          'Caps width × height × planeCount and keeps score and support scratch at or below 16 MiB.',
+        source:
+          'modules/analysis/src/raster-analysis/multiview-depth/plane-sweep/plane-sweep-parameters.ts'
       }
     ]
   },
@@ -3131,6 +4276,45 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 64,
         reason: 'Bounds the number of point tokens in sparse decoder attention.',
         source: 'modules/analysis/src/raster-analysis/segment-anything-2/sam2-parameters.ts'
+      },
+      {
+        name: 'SAM2_DECODER_MAXIMUM_QUERY_KEY_MAGNITUDE',
+        maximum: 1e18,
+        reason: 'Keeps scaled float32 dot-product sums finite for the native decoder heads.',
+        source: 'modules/analysis/src/raster-analysis/segment-anything-2/sam2-parameters.ts'
+      }
+    ]
+  },
+  GPUVideoSegmentAnything2: {
+    tier: 'scale',
+    limitation:
+      'Requires caller-supplied SAM 2.1 Hiera-Tiny weights and raw features on a fixed 1024 × 1024 model canvas. Each bank holds one object and 1–7 committed frames, including the prompt. Propagation requires the next consecutive frame of that object. A known clip length also bounds the committed count. The bank has no eviction. Device limits may further constrain the original grid. Mask cleanup, reverse propagation, trained-checkpoint parity and native-resolution resource measurements remain open.',
+    limits: [
+      {
+        name: 'SAM2_MAXIMUM_GRID_SIDE',
+        maximum: 4096,
+        reason: 'Bounds each original grid axis before checking device and binding limits.',
+        source: 'modules/analysis/src/raster-analysis/segment-anything-2/sam2-parameters.ts'
+      },
+      {
+        name: 'SAM2_MAXIMUM_POINTS',
+        maximum: 64,
+        reason: 'Bounds the number of point tokens in sparse decoder attention.',
+        source: 'modules/analysis/src/raster-analysis/segment-anything-2/sam2-parameters.ts'
+      },
+      {
+        name: 'SAM2_VIDEO_MAXIMUM_MEMORY_CAPACITY',
+        maximum: 7,
+        reason: 'Bounds committed memory slots for the prompt and consecutive past frames.',
+        source:
+          'modules/analysis/src/raster-analysis/segment-anything-2/sam2-video-parameters.ts'
+      },
+      {
+        name: 'SAM2_VIDEO_MAXIMUM_POINTER_FRAMES',
+        maximum: 16,
+        reason: 'Caps the horizon used to normalize pointer age.',
+        source:
+          'modules/analysis/src/raster-analysis/segment-anything-2/sam2-video-parameters.ts'
       },
       {
         name: 'SAM2_DECODER_MAXIMUM_QUERY_KEY_MAGNITUDE',
@@ -3204,7 +4388,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   addPromptExtractionRecipe: {
     tier: 'scale',
     limitation:
-      'Requires matching decoder weights, planar prompts and a valid embedding. Rotated or sheared world boxes can require raster-space envelopes. Polygonization uses four-connectivity and caller-supplied capacities. Text prompts await image-text grounding.',
+      'Requires matching decoder weights, planar prompts and a valid embedding. Rotated or sheared world boxes can require raster-space envelopes. Polygonization uses four-connectivity and caller-supplied capacities. For text-selected detector boxes and instance masks, use addTinyCLIPPromptExtractionRecipe.',
     limits: [
       {
         name: 'MOBILE_SAM_MAXIMUM_IMAGE_SIZE',
@@ -3260,6 +4444,89 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUTinyCLIPEncoder: {
+    tier: 'scale',
+    limitation:
+      'Requires caller-prepared planar RGB crops or token IDs from a matching vocabulary and caller-supplied float32 weights. Replay uses a fixed tower shape. LayerNorm inputs including residuals stay within half the finite float32 maximum. Released checkpoint parity and performance remain open.',
+    limits: [
+      {
+        name: 'TINYCLIP_LIMITS.maximumContextLength',
+        maximum: 77,
+        reason: 'Bounds text positions, including beginning and end tokens.',
+        source:
+          'modules/analysis/src/raster-analysis/prompt-extraction/tinyclip/tinyclip-parameters.ts'
+      },
+      {
+        name: 'TINYCLIP_LIMITS.maximumPatchCount',
+        maximum: 196,
+        reason: 'Bounds image patch rows before the extra class token.',
+        source:
+          'modules/analysis/src/raster-analysis/prompt-extraction/tinyclip/tinyclip-parameters.ts'
+      },
+      {
+        name: 'TINYCLIP_LIMITS.maximumEmbeddingWidth',
+        maximum: 512,
+        reason: 'Bounds the width of the projected and normalized output vectors.',
+        source:
+          'modules/analysis/src/raster-analysis/prompt-extraction/tinyclip/tinyclip-parameters.ts'
+      }
+    ]
+  },
+  GPUTinyCLIPDetectionSelection: {
+    tier: 'scale',
+    limitation:
+      'Requires unit vectors and row-aligned encoder certificates. With detector query IDs, supply original tile-pixel boxes alongside world envelopes. The inclusive cutoff compares the published float32 score. Detector loss, invalid rows and invalid query or cutoff can leave partial results.',
+    limits: [
+      {
+        name: 'MAXIMUM_INSTANCE_SEGMENTATION_PROMPT_COUNT',
+        maximum: 8,
+        reason: 'Reserves one output slot for every detector candidate.',
+        source:
+          'modules/analysis/src/raster-analysis/instance-segmentation/instance-segmentation-parameters.ts'
+      },
+      {
+        name: 'TINYCLIP_LIMITS.maximumEmbeddingWidth',
+        maximum: 512,
+        reason: 'Bounds the dot product width for one text and crop pair.',
+        source:
+          'modules/analysis/src/raster-analysis/prompt-extraction/tinyclip/tinyclip-parameters.ts'
+      }
+    ]
+  },
+  addTinyCLIPPromptExtractionRecipe: {
+    tier: 'reference',
+    limitation:
+      'Requires caller-supplied detector rows, crop and text embeddings, original tile-pixel boxes and MobileSAM weights on an integer-aligned area-pixel grid. Counts the original detector capacity against the inherited prompt budget. Released-model accuracy remains open.',
+    limits: [
+      {
+        name: 'MAXIMUM_INSTANCE_SEGMENTATION_TILE_COUNT',
+        maximum: 4,
+        reason: 'Bounds the number of placed MobileSAM tiles.',
+        source:
+          'modules/analysis/src/raster-analysis/instance-segmentation/instance-segmentation-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_INSTANCE_SEGMENTATION_PROMPT_COUNT',
+        maximum: 8,
+        reason: 'Counts explicit prompts and original detector capacity together.',
+        source:
+          'modules/analysis/src/raster-analysis/instance-segmentation/instance-segmentation-parameters.ts'
+      },
+      {
+        name: 'GPU_RASTER_MASK_POLYGONS_MAXIMUM_CELL_COUNT',
+        maximum: 262144,
+        reason: 'Bounds the common-grid polygon trace workspace.',
+        source: 'modules/analysis/src/raster-analysis/mask-polygons/gpu-raster-mask-polygons.ts'
+      },
+      {
+        name: 'MAXIMUM_DEDUPLICATION_ITERATIONS',
+        maximum: 64,
+        reason: 'Bounds cross-tile component propagation.',
+        source:
+          'modules/analysis/src/raster-analysis/instance-deduplication/instance-deduplication-layout.ts'
+      }
+    ]
+  },
   GPUImageFeatureMatch: {
     tier: 'reference',
     limitation:
@@ -3285,6 +4552,63 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds three-point affine sampling and consensus scoring.',
         source:
           'modules/analysis/src/raster-analysis/image-feature-match/image-feature-match-parameters.ts'
+      }
+    ]
+  },
+  GPUDepthOdometry: {
+    tier: 'scale',
+    limitation:
+      'Requires paired aligned axial depth in common linear units and at least four correspondences with numerically full-rank centered cross-covariance at each fit and support check. Planar or poorly conditioned support is withheld. One trim and refit can fail when outliers dominate the initial estimate.',
+    limits: [
+      {
+        name: 'MAXIMUM_DEPTH_ODOMETRY_MATCH_COUNT',
+        maximum: 4096,
+        reason: 'Bounds each frame’s coordinate list, the matched row columns and moment scratch.',
+        source:
+          'modules/analysis/src/raster-analysis/image-feature-match/depth-odometry/depth-odometry-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_DEPTH_ODOMETRY_IMAGE_AXIS',
+        maximum: 4096,
+        reason: 'Bounds each depth grid axis and each packed depth or mask binding to 64 MiB.',
+        source:
+          'modules/analysis/src/raster-analysis/image-feature-match/depth-odometry/depth-odometry-parameters.ts'
+      }
+    ]
+  },
+  GPUKeyframeSelection: {
+    tier: 'reference',
+    limitation:
+      'Requires rigid supplied poses, stable track rows and one fixed calibration per submission. Angular parallax is quantized. Completeness requires a full frame budget, usable frames, sufficient output capacity and explicit upstream certificates.',
+    limits: [
+      {
+        name: 'MAXIMUM_KEYFRAME_FRAME_COUNT',
+        maximum: 64,
+        reason: 'Bounds the chronological command graph and the frame budget.',
+        source:
+          'modules/analysis/src/raster-analysis/image-feature-match/keyframe-selection/keyframe-selection-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_KEYFRAME_TRACK_COUNT',
+        maximum: 256,
+        reason: 'Fits the track reduction in one workgroup and keeps packed counts exact.',
+        source:
+          'modules/analysis/src/raster-analysis/image-feature-match/keyframe-selection/keyframe-selection-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_KEYFRAME_MATCH_COUNT',
+        maximum: 262144,
+        reason: 'Bounds the optional source match binding and publication dispatch.',
+        source:
+          'modules/analysis/src/raster-analysis/image-feature-match/keyframe-selection/keyframe-selection-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_KEYFRAME_PIXEL_COORDINATE',
+        maximum: 1e9,
+        reason:
+          'Bounds the magnitude of observations and principal-point components before calibration.',
+        source:
+          'modules/analysis/src/raster-analysis/image-feature-match/keyframe-selection/keyframe-selection-parameters.ts'
       }
     ]
   },
@@ -3317,14 +4641,22 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUImageHeightSurface: {
     tier: 'scale',
     limitation:
-      'Consumes supplied predictions. Oblique projection requires a posed camera and a co-datum metre DEM. Relative depth also requires usable, caller-supplied ground controls with a normal float32 predictor span and a positive fit. Containing-cell maxima can leave gaps. Terrain occlusion and interpolation are outside the model.',
+      'Oblique projection requires a posed camera and a co-datum metre DEM. Relative depth needs a positive affine fit with a normal float32 predictor span. Discovery needs caller-supplied ground eligibility and confidence. It uses 3–32 terrain tiles, two candidates per tile and bounded ray traversal. A fit requires at least three controls and a strict majority of populated tiles. Ambiguous crossings, DEM holes and traversal limits can leave visibility unresolved. The bounded search can miss feasible fits. Visibility checks apply to discovered controls. Containing-cell maxima can leave gaps.',
     limits: [
       {
         name: 'GPU_IMAGE_HEIGHT_SURFACE_MAXIMUM_ANCHOR_COUNT',
         maximum: 32,
-        reason: 'Bounds the single-invocation fit and the private correspondence array.',
+        reason: 'Bounds supplied correspondence rows, discovery tiles and the private fit array.',
         source:
           'modules/analysis/src/raster-analysis/image-height-surface/image-height-surface-parameters.ts'
+      },
+      {
+        name: 'GPU_IMAGE_HEIGHT_SURFACE_MAXIMUM_CONTROL_STEPS',
+        maximum: 4096,
+        reason:
+          'Bounds terrain intervals visited per eligible ray, with one possible far-plane owner check.',
+        source:
+          'modules/analysis/src/raster-analysis/image-height-surface/image-height-control-parameters.ts'
       },
       {
         name: 'MAXIMUM_PIXEL_AXIS',
@@ -3338,6 +4670,40 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 4294967295,
         reason: 'Keeps packed raster indices in uint32. Device limits apply separately.',
         source: 'modules/analysis/src/analysis-core/graph-support/raster-grid-metadata.ts'
+      }
+    ]
+  },
+  getGPUImageHeightSurfaceControlParameterValues: {
+    role: 'helper',
+    limitation:
+      'Packs finite minimum confidence in [0, 1] and relative inverse-depth tolerance in [2^-16, 0.5].'
+  },
+  GPURasterSpatialSuperResolution: {
+    tier: 'scale',
+    limitation:
+      'A fixed 3× reference upsampler for one packed float32 band in physical units on an affine area or point grid. Both affines must have finite nonzero determinants. Supply eight gains in [-1, 1] and a nonnegative absolute cap, with zero or normal float32 encodings. The caller supplies any fine-grid comparison band. Usable inserted samples are synthesized.',
+    limits: [
+      {
+        name: 'GPU_RASTER_SPATIAL_SUPER_RESOLUTION_FACTOR',
+        maximum: 3,
+        reason: 'Fixed odd refinement keeps source centers on the finer area or point lattice.',
+        source:
+          'modules/analysis/src/raster-analysis/image-height-surface/spatial-super-resolution/spatial-super-resolution-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_REFINED_CELL_COUNT',
+        maximum: 4294967232,
+        reason:
+          'Keeps refined indices and aligned storage offsets within uint32. Device limits also apply.',
+        source:
+          'modules/analysis/src/raster-analysis/image-height-surface/spatial-super-resolution/spatial-super-resolution-parameters.ts'
+      },
+      {
+        name: 'GPU_REPRESENTATION_ERROR_REPORT_MAXIMUM_TILE_SIZE',
+        maximum: 64,
+        reason: 'Limits each tile side in the optional reference report.',
+        source:
+          'modules/analysis/src/raster-analysis/representation-error/representation-error-parameters.ts'
       }
     ]
   },
@@ -3390,6 +4756,62 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUDFineObjectDetectionHead: {
+    tier: 'scale',
+    limitation:
+      'One planar tile with caller-supplied decoder tensors, encoder references and head weights. Uses the top 300 query/class pairs before clipping and thresholding. Float32 intermediates must remain finite. Image-to-decoder execution and released-checkpoint parity remain open.',
+    limits: [
+      {
+        name: 'grid.width and grid.height',
+        maximum: 640,
+        reason: 'Nano and Small both require exactly 640 pixels per axis.',
+        source:
+          'modules/analysis/src/raster-analysis/object-detection/dfine/dfine-head-parameters.ts'
+      },
+      {
+        name: 'DFINE_HEAD_LAYER_COUNT',
+        maximum: 3,
+        reason: 'Requires three decoder output views with 300 rows and 128 or 256 columns each.',
+        source:
+          'modules/analysis/src/raster-analysis/object-detection/dfine/dfine-head-parameters.ts'
+      },
+      {
+        name: 'DFINE_HEAD_BIN_COUNT',
+        maximum: 33,
+        reason: 'Uses 33 bins for each of four corners.',
+        source:
+          'modules/analysis/src/raster-analysis/object-detection/dfine/dfine-head-parameters.ts'
+      },
+      {
+        name: 'IMAGE_OBJECT_DETECTION_MAXIMUM_CLASS_COUNT',
+        maximum: 256,
+        reason: 'Bounds caller-supplied logit columns.',
+        source:
+          'modules/analysis/src/raster-analysis/object-detection/object-detection-parameters.ts'
+      },
+      {
+        name: 'output.boxes.length',
+        maximum: 300,
+        reason: 'Bounds the live detection capacity within the top-300 selection.',
+        source:
+          'modules/analysis/src/raster-analysis/object-detection/dfine/gpu-d-fine-object-detection-head.ts'
+      },
+      {
+        name: 'DFINE_HEAD_MAXIMUM_WEIGHT_BUFFER_BYTES',
+        maximum: 4 * 1024 * 1024,
+        reason: 'Caps each float32 weight shard. A shard must fit its largest tensor.',
+        source:
+          'modules/analysis/src/raster-analysis/object-detection/dfine/dfine-head-parameters.ts'
+      },
+      {
+        name: 'largestScratchBytes',
+        maximum: 512 * 1024,
+        reason: 'Bounds one planned scratch binding at 300 queries and 256 classes.',
+        source:
+          'modules/analysis/src/raster-analysis/object-detection/dfine/gpu-d-fine-object-detection-head.ts'
+      }
+    ]
+  },
   GPUModelTensorInput: {
     tier: 'scale',
     limitation:
@@ -3419,6 +4841,26 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 1024,
         reason: 'Bounds the number of prediction channels or class names.',
         source: 'modules/analysis/src/raster-analysis/model-tensor/model-capability.ts'
+      },
+      {
+        name: 'MAXIMUM_MODEL_TENSOR_AXIS',
+        maximum: 2 ** 22,
+        reason: 'Bounds raster axes for integer coordinate arithmetic.',
+        source: 'modules/analysis/src/raster-analysis/model-tensor/model-capability.ts'
+      }
+    ]
+  },
+  GPUModelMaskDecoder: {
+    tier: 'scale',
+    limitation:
+      'Decodes batch-one logits with 1 to 32 classes and topK from 1 through classCount. Packed float16 requires shader-f16. Tensor axis, padded tile, element count and device limits apply. Two dispatches use at most eight storage bindings each and one scratch buffer of 4 * cellCount * classCount bytes. Bilinear float32 interpolation is guaranteed finite for otherwise valid taps with magnitudes at most 2^125. Larger finite logits may overflow and yield unknown labels. Nearest accepts the full finite float32 range.',
+    limits: [
+      {
+        name: 'MAXIMUM_CLASS_COUNT',
+        maximum: 32,
+        reason: 'Bounds per-cell ranking and softmax over the logit classes.',
+        source:
+          'modules/analysis/src/raster-analysis/prediction-confidence/prediction-confidence-parameters.ts'
       },
       {
         name: 'MAXIMUM_MODEL_TENSOR_AXIS',
@@ -4177,12 +5619,38 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPURasterBFASTMonitor: {
     limitation:
-      'Asymptotic MOSUM p-values require an intercept-only fit and a calibration row for the prespecified bandwidth and horizon.',
+      'Automatic selection uses reference-tier float32 interval QR and BIC. Each segment needs more usable observations than regression columns. Asymptotic MOSUM p-values require fixed history, an intercept-only fit and a calibration row for the prespecified bandwidth and horizon.',
     limits: [
       {
         name: 'sliceCount',
         maximum: 256,
-        reason: 'Per-thread QR working memory; the history design is bounded at 2048 floats.',
+        reason: 'The monitor uses private per-slice arrays and a 2048-float working-memory cap.',
+        source:
+          'modules/analysis/src/raster-analysis/raster-time-series/gpu-raster-bfast-monitor.ts'
+      },
+      {
+        name: 'historySliceCount (stableHistory)',
+        maximum: 32,
+        reason: 'Bounds per-cell interval fits and private dynamic-programming storage.',
+        source: 'modules/analysis/src/raster-analysis/bfast/bfast-breakpoints-kernel.ts'
+      },
+      {
+        name: 'harmonicCount (stableHistory)',
+        maximum: 3,
+        reason: 'Bounds each interval at eight regression columns with intercept and trend.',
+        source: 'modules/analysis/src/raster-analysis/bfast/bfast-breakpoints-kernel.ts'
+      },
+      {
+        name: 'stableHistory.maximumBreakCount',
+        maximum: 4,
+        reason: 'Bounds per-cell dynamic-programming rows.',
+        source: 'modules/analysis/src/raster-analysis/bfast/bfast-breakpoints-kernel.ts'
+      },
+      {
+        name: 'retained response magnitude (stableHistory)',
+        maximum: 1e16,
+        reason:
+          'Bounds float32 response squaring for usable retained history and monitoring values.',
         source:
           'modules/analysis/src/raster-analysis/raster-time-series/gpu-raster-bfast-monitor.ts'
       },
@@ -4209,19 +5677,19 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         name: 'historySliceCount',
         maximum: 32,
         reason: 'Bounds per-cell interval fits and private dynamic-programming storage.',
-        source: 'modules/analysis/src/raster-analysis/bfast/gpu-raster-bfast-breakpoints.ts'
+        source: 'modules/analysis/src/raster-analysis/bfast/bfast-breakpoints-kernel.ts'
       },
       {
         name: 'harmonicCount',
         maximum: 3,
         reason: 'Bounds each interval at eight regression columns with intercept and trend.',
-        source: 'modules/analysis/src/raster-analysis/bfast/gpu-raster-bfast-breakpoints.ts'
+        source: 'modules/analysis/src/raster-analysis/bfast/bfast-breakpoints-kernel.ts'
       },
       {
         name: 'maximumBreakCount',
         maximum: 4,
         reason: 'Bounds per-cell dynamic-programming rows and the output record width.',
-        source: 'modules/analysis/src/raster-analysis/bfast/gpu-raster-bfast-breakpoints.ts'
+        source: 'modules/analysis/src/raster-analysis/bfast/bfast-breakpoints-kernel.ts'
       }
     ]
   },
@@ -4602,26 +6070,34 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUNetworkTravelTimePercentiles: {
     tier: 'reference',
+    limitation:
+      'Uses one cooperative 64-lane workgroup per departure and declares 2 + departureCount nodes per regular window. Supply prepared windows or timetable legs for schedule mode. The contributor publishes 1–16 ascending percentile levels per vertex.',
     limits: [
       {
         name: 'departureCount',
         maximum: 60,
-        reason:
-          'The per-vertex sort is a private array and each departure is one routing dispatch.',
+        reason: 'Bounds the per-vertex private sort array and the number of routing dispatches.',
         source:
           'modules/analysis/src/gpu-network/network-time-geography/gpu-network-travel-time-percentiles.ts'
       },
       {
         name: 'stateCount',
         maximum: 256,
-        reason: 'Each earliest-arrival solve runs in one invocation over all states.',
+        reason: 'The cooperative solve holds all state labels in one workgroup per departure.',
         source: 'modules/analysis/src/gpu-network/network-optimization/gpu-network-time-routing.ts'
       },
       {
         name: 'transitionCount',
         maximum: 4096,
-        reason: 'Each relaxation round of the single invocation scans every transition.',
+        reason: 'The workgroup scans all transitions in input order on each sweep.',
         source: 'modules/analysis/src/gpu-network/network-optimization/gpu-network-time-routing.ts'
+      },
+      {
+        name: 'schedule.maximumIterations',
+        maximum: 65536,
+        reason: 'Bounds scheduled transition sweeps per departure. Defaults to the state count.',
+        source:
+          'modules/analysis/src/gpu-network/network-optimization/network-time-routing-parameters.ts'
       }
     ]
   },
@@ -4761,6 +6237,62 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUStreetSimplification: {
+    tier: 'scale',
+    limitation:
+      'Contracts eligible degree-two chains in a planar native frame. Each nonzero coordinate magnitude is at least 2^-103. Costs are zero or normal nonnegative float32 through 2^95, with positive infinity permitted for one closed direction. Each of the two doubling stages is bounded by ceil(log2(max(1, edge count))). Device bindings also bound the views. Routing with per-edge float32 rounding uses the original ordered graph and costs.',
+    limits: [
+      {
+        name: 'MAXIMUM_STREET_EDGE_COUNT',
+        maximum: 2 ** 20,
+        reason: 'Bounds physical edge rows, chain capacity and the two half-edge jump tables.',
+        source:
+          'modules/analysis/src/gpu-network/network-capabilities/street-simplification/street-simplification-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_STREET_NODE_COUNT',
+        maximum: 2 ** 22,
+        reason: 'Bounds node rows and the degree and incidence tables.',
+        source:
+          'modules/analysis/src/gpu-network/network-capabilities/street-simplification/street-simplification-parameters.ts'
+      },
+      {
+        name: 'coordinate magnitude',
+        maximum: 2 ** 120,
+        reason: 'Keeps both components of a terminal displacement in the accepted range.',
+        source:
+          'modules/analysis/src/gpu-network/network-capabilities/street-simplification/street-simplification-kernels.ts'
+      },
+      {
+        name: 'finite direction cost',
+        maximum: 2 ** 95,
+        reason: 'Keeps the float32 chain sum finite at the input edge limit.',
+        source:
+          'modules/analysis/src/gpu-network/network-capabilities/street-simplification/street-simplification-kernels.ts'
+      }
+    ]
+  },
+  GPUStreetTurnAngles: {
+    tier: 'scale',
+    limitation:
+      'Evaluates caller-requested pairs in the available chain prefix, in planar radians. A closed direction, missing bearing, mismatched junction or near reversal outside the exact predicate exponent span rejects the pair. Device bindings also bound the views.',
+    limits: [
+      {
+        name: 'MAXIMUM_STREET_TURN_COUNT',
+        maximum: 2 ** 22,
+        reason: 'Bounds pair and group rows, scalar scratch and absolute-angle sums.',
+        source:
+          'modules/analysis/src/gpu-network/network-capabilities/street-simplification/street-simplification-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_STREET_EDGE_COUNT',
+        maximum: 2 ** 20,
+        reason: 'Bounds the input chain column capacity.',
+        source:
+          'modules/analysis/src/gpu-network/network-capabilities/street-simplification/street-simplification-parameters.ts'
+      }
+    ]
+  },
   GPUNetworkFacilityOptimization: {
     tier: 'reference',
     limits: [
@@ -4791,7 +6323,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUCapacitatedPMedian: {
     tier: 'reference',
     limitation:
-      'Uses caller-supplied integer quantity and cost quanta. Joint search can stop with an open gap or no incumbent.',
+      'Uses caller-supplied integer quantity and cost quanta. Fractional joint search can stop with an open gap or no incumbent. The opt-in whole-demand search defaults to 4096 steps and can exhaust its budget before proving a result. Read output.unsplit.search.status for the proof. A proved whole-demand optimum can retain a positive gap to the fractional lower bound.',
     limits: [
       {
         name: 'facilityCount',
@@ -4841,6 +6373,13 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds successive shortest paths in each trial.',
         source:
           'modules/analysis/src/gpu-network/network-optimization/capacitated-p-median/gpu-capacitated-p-median.ts'
+      },
+      {
+        name: 'unsplitSearch.maximumIterations',
+        maximum: 16384,
+        reason: 'Bounds the depth-first whole-demand search steps in a single invocation.',
+        source:
+          'modules/analysis/src/gpu-network/network-optimization/capacitated-p-median/capacitated-p-median-unsplit.ts'
       }
     ]
   },
@@ -4873,6 +6412,96 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 4096,
         reason: 'Explicit bounded reference route.',
         source: 'modules/analysis/src/gpu-network/network-optimization/gpu-network-point-routing.ts'
+      }
+    ]
+  },
+  GPUNetworkDeltaSteppingRouting: {
+    tier: 'scale',
+    limitation:
+      'Requires explicitly sized directed CSR and positive normal float32 delta. A row with bucket overflow, iteration exhaustion or invalid arithmetic may publish tentative costs. Check routingStatus before using a route. Per-binding device limits apply to input, output and scratch. The largest repeated passes visit the source-by-node and source-by-slot tables. Road-network throughput remains unmeasured.',
+    limits: [
+      {
+        name: 'bucketCount',
+        maximum: 16777216,
+        reason: 'Bounds the supported bucket indices. The minimum is 1.',
+        source:
+          'modules/analysis/src/gpu-network/network-optimization/delta-stepping-routing/delta-stepping-routing-parameters.ts'
+      },
+      {
+        name: 'maximumIterations',
+        maximum: 1024,
+        reason:
+          'Bounds the distance phase and tight-path wave sequences separately. Defaults to 64.',
+        source:
+          'modules/analysis/src/gpu-network/network-optimization/delta-stepping-routing/delta-stepping-routing-parameters.ts'
+      },
+      {
+        name: 'sources.length',
+        maximum: 65536,
+        reason: 'Bounds the segmented minimum and per-source control storage.',
+        source:
+          'modules/analysis/src/gpu-network/network-optimization/delta-stepping-routing/delta-stepping-routing-parameters.ts'
+      },
+      {
+        name: 'topology.offsets.length - 1 and sources.length × node count',
+        maximum: 1073741823,
+        reason: 'Four scratch words per batched node must be indexable as uint32.',
+        source:
+          'modules/analysis/src/gpu-network/network-optimization/delta-stepping-routing/delta-stepping-routing-parameters.ts'
+      },
+      {
+        name: 'topology.neighbors.length',
+        maximum: 1431655765,
+        reason: 'Three scratch words per CSR slot must be indexable as uint32.',
+        source:
+          'modules/analysis/src/gpu-network/network-optimization/delta-stepping-routing/delta-stepping-routing-parameters.ts'
+      },
+      {
+        name: 'sources.length × edge slot count',
+        maximum: 2147483647,
+        reason: 'Bounds the linear shader index including the rounded final workgroup.',
+        source:
+          'modules/analysis/src/gpu-network/network-optimization/delta-stepping-routing/delta-stepping-routing-parameters.ts'
+      }
+    ]
+  },
+  GPUPointPatternIndices: {
+    limitation:
+      'Window extents must be finite in float32. The row-sized index retains every eligible point. A walk can visit the entire grid and do quadratic candidate work in a dense cell. Missing neighbors use ID 0xffffffff and a quiet NaN distance. Outputs require disjoint byte ranges, disjoint aligned bindings for nearest IDs and distances, and separate buffers for quadrat counts and statistics.',
+    limits: [
+      {
+        name: 'positions.length',
+        maximum: 16777215,
+        reason:
+          'At least one row is required. The device storage binding may impose a lower limit because the sorted point record uses 12 bytes per row.',
+        source: 'modules/analysis/src/dataframe-analysis/pair-statistics/pair-statistics-grid.ts'
+      },
+      {
+        name: 'gridSize columns * rows',
+        maximum: 16777215,
+        reason: 'Bounds the packed search lattice below 2^24 cells.',
+        source: 'modules/analysis/src/dataframe-analysis/pair-statistics/pair-statistics-grid.ts'
+      },
+      {
+        name: 'GPU_QUADRAT_MAXIMUM_COUNT',
+        maximum: 65536,
+        reason: 'Bounds the number of cells in the quadrat summary.',
+        source:
+          'modules/analysis/src/dataframe-analysis/pair-statistics/point-pattern-indices-parameters.ts'
+      },
+      {
+        name: 'quadratCount * quadratSamples squared',
+        maximum: 16777216,
+        reason: 'Bounds the total number of polygon quadrat area samples.',
+        source:
+          'modules/analysis/src/dataframe-analysis/pair-statistics/gpu-point-pattern-indices.ts'
+      },
+      {
+        name: 'MAXIMUM_SQUARED_DISTANCE',
+        maximum: 3e38,
+        reason: 'Inclusive float32 squared-distance ceiling for nearest-neighbor candidates.',
+        source:
+          'modules/analysis/src/dataframe-analysis/pair-statistics/gpu-point-pattern-indices.ts'
       }
     ]
   },
@@ -4986,7 +6615,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUSegregationChange: {
     tier: 'scale',
     limitation:
-      'Requires aligned support and caller-supplied counterfactuals. Paired and pooled nulls have different exchangeability assumptions. Counts and intermediate totals must stay finite in float32. An undefined endpoint or draw withholds the affected p-value. Graph and device storage limits also apply.',
+      'Requires aligned support and two counterfactual tables. Paired and pooled unit nulls have distinct exchangeability assumptions. The person-allocation reference route requires finite nonnegative integer counts and supports up to 1,024 units and 1,024 people per period. Counts and intermediate totals must stay finite in float32. An undefined endpoint or draw withholds the affected p-value. Graph and device storage limits also apply.',
     limits: [
       {
         name: 'GPU_SEGREGATION_CHANGE_MAXIMUM_UNITS',
@@ -5008,6 +6637,21 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds the repeated GPU evaluations of both endpoints.',
         source:
           'modules/analysis/src/gpu-spatial-analysis/segregation-change/gpu-segregation-change.ts'
+      }
+    ]
+  },
+  GPUSegregationCounterfactualTables: {
+    tier: 'reference',
+    limitation:
+      'Requires aligned support and two groups with positive regional totals in both periods. Two serial quadratic dispatches each use six scratch floats per unit. Float32 counts and totals must remain finite. Share mode with zero mapped mass returns NaN for that column. Subtraction in composition mode can round small complements to zero.',
+    limits: [
+      {
+        name: 'SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT',
+        maximum: 2048,
+        reason:
+          'Bounds serial insertion sorting, rank scanning and scratch per replacement direction.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/segregation-counterfactual-stages/segregation-counterfactual-parameters.ts'
       }
     ]
   },
@@ -5089,6 +6733,27 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUPoissonDiskSampleElimination: {
+    tier: 'reference',
+    limitation:
+      'Uses native planar candidates and a dense pair-weight matrix of at most 64 KiB, with at most 2.5 KiB of scores. The greedy spacing objective depends on the supplied cloud. Float32 pair evaluation can merge near ties or round weights near the cutoff to zero.',
+    limits: [
+      {
+        name: 'POISSON_DISK_SAMPLE_ELIMINATION_MAXIMUM_CANDIDATE_COUNT',
+        maximum: 128,
+        reason: 'Bounds the candidate and requested counts and removal budget.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/poisson-disk-sample/sample-elimination/sample-elimination-parameters.ts'
+      },
+      {
+        name: 'POISSON_MAXIMUM_CELL_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds the common capacity of the two compact outputs.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/poisson-disk-sample/poisson-disk-sample-parameters.ts'
+      }
+    ]
+  },
   GPUKrigingVarianceReduction: {
     tier: 'reference',
     limitation:
@@ -5124,6 +6789,41 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUKrigingMutualInformation: {
+    tier: 'reference',
+    limitation:
+      'Uses a fixed planar target list. Exact repeated targets are deduplicated and exact noiseless revelation can yield infinite gain. Unresolved nonstructural float32 pivots clear validity. Near ties and near-singular designs can differ from the float64 host form.',
+    limits: [
+      {
+        name: 'GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_DENSE_MATRIX_SIZE',
+        maximum: 32,
+        reason: 'Bounds the number of observation conditioning rounds and the joint covariance.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/variance-reduction-design/variance-reduction-parameters.ts'
+      },
+      {
+        name: 'GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_CANDIDATE_COUNT',
+        maximum: 128,
+        reason: 'Bounds the joint covariance, candidate score projections and greedy argmax.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/variance-reduction-design/variance-reduction-parameters.ts'
+      },
+      {
+        name: 'GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_TARGET_COUNT',
+        maximum: 256,
+        reason: 'Bounds the joint covariance and dense target factor.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/variance-reduction-design/variance-reduction-parameters.ts'
+      },
+      {
+        name: 'GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_ITERATIONS',
+        maximum: 32,
+        reason: 'Bounds the statically declared pick rounds and command-node count.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/variance-reduction-design/variance-reduction-parameters.ts'
+      }
+    ]
+  },
   GPUSpatialBalancedSample: {
     tier: 'reference',
     limits: [
@@ -5140,6 +6840,27 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'The per-stratum selection pass is serial.',
         source:
           'modules/analysis/src/gpu-spatial-analysis/point-process/gpu-spatial-balanced-sample.ts'
+      }
+    ]
+  },
+  GPUContinuousSurveyResponse: {
+    tier: 'reference',
+    limitation:
+      'Uses the ordered usable wave prefix. Finite inclusion probabilities must be supplied for the response policy. Storage truncation, or an incomplete input with an unresolved quota, withholds probabilities.',
+    limits: [
+      {
+        name: 'waves times capacity',
+        maximum: 1024,
+        reason: 'Bounds serial selection and finite-identity comparisons across the pool.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/point-process/survey-response/continuous-survey-response-layout.ts'
+      },
+      {
+        name: 'stratumCount',
+        maximum: 64,
+        reason: 'Bounds the two per-stratum quota tables in private GPU storage.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/point-process/survey-response/continuous-survey-response-layout.ts'
       }
     ]
   },
@@ -5183,6 +6904,8 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
     ]
   },
   GPUSpatialCrossValidation: {
+    limitation:
+      "The opt-in 'continuous-range' kNNDM route tests planar square side lengths from caller-supplied variogram bounds and can select seeded balanced random folds through a one-sided KS test. Parallel distance construction feeds a serial search capped at 64 sample rows, 256 prediction rows, 16 folds and 129 evaluations. The pre-buffer objective ranks evaluated feasible ranges. Search spacing and budget status describe the sampled grid.",
     tier: 'reference',
     limits: [
       {
@@ -5497,6 +7220,14 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
           'modules/analysis/src/raster-analysis/similarity-registration/similarity-registration-parameters.ts'
       },
       {
+        name: 'MAXIMUM_SIMILARITY_REGISTRATION_PYRAMID_LEVELS',
+        maximum: 5,
+        reason:
+          'Includes the input grid and keeps the coarsest short side at least 32 cells. Each Gaussian level has at most six local refinement rounds.',
+        source:
+          'modules/analysis/src/raster-analysis/similarity-registration/similarity-registration-parameters.ts'
+      },
+      {
         name: 'MAXIMUM_SIMILARITY_REGISTRATION_TILE_COUNT',
         maximum: 16,
         reason: 'Each named tile adds a separately declared phase and diagnostic graph.',
@@ -5561,6 +7292,30 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
     ],
     limitation:
       'Consumes precomputed coverage with no inherited zone-times-cell cap. Uniform area uses planar coordinate units squared; geographic/web-mercator modes use ground square meters and require an axis-aligned grid. Explicit positive finite cellAreas require uniform cellSizeMode and exactly grid.width * grid.height rows, and cannot be combined with ground modes. Invalid support or unrepresentable aggregates suppress affected zones with NaNs and validity zero. Coverage construction defaults to bounds-indexed tiled candidates; only explicit brute-force coverage has the 4,194,304 pair ceiling. The 16-byte zone summary permits at most 8,388,608 zones at a 128 MiB binding limit.'
+  },
+  GPURasterFractionalZonalDistribution: {
+    limitation:
+      'Optional output.zoneStatus fields publish one uint32 flag per zone alongside the required packed status. Both quantile methods select the recorded positive-weight maximum at probability 1. GPU storage-binding limits still apply. Exact first-moment recovery makes one additional pass over the affected zone and uses 288 bytes of integer arrays per active invocation. An anchored variance residual that rounds to zero for a value distinct from the published mean sets nonFiniteResult and clears validity. Each requested flag adds one publication node to the GPU command estimate.',
+    limits: [
+      {
+        name: 'coverage.zoneIds length',
+        maximum: 65536,
+        reason: 'Bounds GPU sort scratch and the per-zone walks.',
+        source: 'modules/analysis/src/raster-analysis/gpu-raster-fractional-zonal-distribution.ts'
+      },
+      {
+        name: 'zoneCount',
+        maximum: 65536,
+        reason: 'Bounds the GPU per-zone schedule and zone-major outputs.',
+        source: 'modules/analysis/src/raster-analysis/gpu-raster-fractional-zonal-distribution.ts'
+      },
+      {
+        name: 'probabilities length',
+        maximum: 32,
+        reason: 'Bounds the number of GPU histogram walks per zone.',
+        source: 'modules/analysis/src/raster-analysis/gpu-raster-fractional-zonal-distribution.ts'
+      }
+    ]
   },
   GPUTerrainBreach: {
     limitation:
@@ -5641,6 +7396,35 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUSplatBlockedTransportMorph: {
+    tier: 'scale',
+    limitation:
+      'The caller supplies compatibility blocks in a common local Cartesian frame. Pair evaluation is exhaustive within each block. Costs divided by epsilon must be at most 1024. Subnormal probabilities are zeroed, weighted coordinates can flush to zero, and rendered alpha depends on compositing. Device storage and dispatch limits apply.',
+    limits: [
+      {
+        name: 'GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCK_ROWS',
+        maximum: 128,
+        reason: 'Bounds each side of a block and its pair table to 16,384 pairs.',
+        source:
+          'modules/analysis/src/splat-analysis/transport-morph/splat-transport-morph-parameters.ts'
+      },
+      {
+        name: 'GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCKS',
+        maximum: 64,
+        reason: 'Bounds the scene-wide eligible-count reduction and independent solver chains.',
+        source:
+          'modules/analysis/src/splat-analysis/transport-morph/splat-transport-morph-parameters.ts'
+      },
+      {
+        name: 'GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ITERATIONS',
+        maximum: 256,
+        reason: 'Bounds the number of log-domain Sinkhorn sweeps per two-sided block.',
+        source:
+          'modules/analysis/src/splat-analysis/transport-morph/splat-transport-morph-parameters.ts'
+      },
+      splatCommandNodeLimit
+    ]
+  },
   GPUSplatChangeDetection: {
     tier: 'scale',
     limitation:
@@ -5662,6 +7446,48 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-change-detection.ts'
       }
     ]
+  },
+  GPUSplatClearanceCorridor: {
+    tier: 'scale',
+    limitation:
+      'Tests five enclosing spheres per path section exhaustively in local meters. Long sections can need loose envelopes. Malformed eligible rows or unresolved collision evidence can stop certification. Waypoints must have finite coordinates within ±65,536 m on each axis.',
+    limits: [
+      {
+        name: 'GPU_SPLAT_CLEARANCE_CORRIDOR_MAXIMUM_WAYPOINTS',
+        maximum: 4097,
+        reason: 'Bounds path and candidate scratch, including for an empty scene.',
+        source:
+          'modules/analysis/src/splat-analysis/walkable-surface/clearance-corridor/splat-clearance-corridor-parameters.ts'
+      },
+      {
+        name: 'GPU_SPLAT_CLEARANCE_CORRIDOR_MAXIMUM_COLLISION_PAIRS',
+        maximum: 262144,
+        reason: 'Bounds per-pair contact work and scratch across all five clearance levels.',
+        source:
+          'modules/analysis/src/splat-analysis/walkable-surface/clearance-corridor/splat-clearance-corridor-parameters.ts'
+      }
+    ]
+  },
+  GPUSplatCodebookEncode: {
+    tier: 'scale',
+    limitation:
+      'One packed binding per view. The device binding limit also bounds the product of scene rows and feature width. Supplied mask and validity words must be nonzero, and supplied visibility weights must be positive and finite. The vectors must be finite with at least one normal float32 component. Codes approximate the original features.',
+    limits: [
+      ...splatCodebookLimits,
+      {
+        name: 'MAXIMUM_PACKED_FEATURE_WORD_COUNT',
+        maximum: 4294967232,
+        reason: 'Reserves a storage-alignment prefix within uint32 feature component addresses.',
+        source:
+          'modules/analysis/src/splat-analysis/feature-lifting/codebook-query/splat-codebook-parameters.ts'
+      }
+    ]
+  },
+  GPUSplatCodebookQuery: {
+    tier: 'scale',
+    limitation:
+      'One packed binding per view, subject to the device limit. Use the same dictionary order and feature basis as the encoder. A finite query with a normal float32 component scores one codebook; scores are float32 cosines of the decoded representation. Recall against original features depends on the dictionary.',
+    limits: splatCodebookLimits
   },
   GPUSplatClustering: {
     tier: 'scale',
@@ -5687,7 +7513,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUSplatCollisionQuery: {
     tier: 'scale',
     limitation:
-      'Tests every eligible pair. A pair is unresolved when its shape or score exceeds the supported numerical range or the centre-rounding guard crosses the contact threshold.',
+      'Exhaustive search tests every eligible pair. Nonempty indexed batches require eight storage buffer bindings per shader stage. Indexed walks visit up to 63 nodes and test up to 32 leaves each. Pruning requires centre magnitudes through 2^30 and effective radii from 2^-20 to 2^30 with a radius ratio of at most four including rounding allowance. Uncertified branches use the same ellipsoid test. A pair is unresolved when its shape or score exceeds the supported numerical range or the score interval includes the contact threshold.',
     limits: [
       {
         name: 'GPU_SPLAT_COLLISION_QUERY_MAXIMUM_ROWS',
@@ -5699,13 +7525,20 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       {
         name: 'GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS',
         maximum: 1048576,
-        reason: 'Bounds each of the three pair scratch columns to 4 MiB.',
+        reason: 'Bounds each exhaustive pair scratch column to 4 MiB.',
         source: 'modules/analysis/src/splat-analysis/collision-query/gpu-splat-collision-query.ts'
+      },
+      {
+        name: 'GPU_SPLAT_COLLISION_QUERY_MAXIMUM_INDEX_TASKS',
+        maximum: 1048576,
+        reason: 'Bounds the pose/subtree walks, their four-word records and the uint32 diagnostic sum.',
+        source:
+          'modules/analysis/src/splat-analysis/collision-query/splat-collision-query-parameters.ts'
       },
       {
         name: 'GPU_SPLAT_COLLISION_QUERY_MAXIMUM_ITERATIONS',
         maximum: 32,
-        reason: 'Bounds the golden-section search within each pair invocation.',
+        reason: 'Bounds the golden-section search within each non-sphere pair evaluation.',
         source:
           'modules/analysis/src/splat-analysis/collision-query/splat-collision-query-parameters.ts'
       }
@@ -5763,6 +7596,17 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
     limitation:
       'Every depth product uses the final minimumOpacity gate. Ray-maximum depth can fall back to center depth when the float32 ray metric is unusable. In orthographic views, adding the camera translation can erase small displacements before the pixel offset is subtracted.',
     limits: [splatImageAxisLimit, splatTileEdgeLimit, splatTileWalkLimit, splatCommandNodeLimit]
+  },
+  GPUSplatDepthCamera: {
+    tier: 'scale',
+    limitation:
+      'One selected return per ray, using matching distances and normals from the same origin-direction batch. Single packed views in local Cartesian units. Finite nonzero vectors are required. The closed float32 clipping interval is bounded by approximately 1e-4 and 1e7. Camera settings require seven uint32 words. The measurement pass uses eight storage bindings. The status and optional axial projection passes each use four. Calibration to real scanners remains open.',
+    limits: [
+      {
+        ...splatRayCountLimit,
+        reason: 'Bounds the measurement dispatch and the packed direction and measurement columns.'
+      }
+    ]
   },
   GPUSplatDepthToPointCloud: {
     tier: 'scale',
@@ -5854,10 +7698,16 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUSplatFromTriplet: {
+    tier: 'scale',
+    limitation:
+      'Uses local float32 edges with nonzero maximum absolute components in [2^-63, 2^63]. A zero edge or angle sine at most 2^-12 is degenerate. Packed covariance can fail even for usable tilted triangles if a principal minor is negative, no 2×2 principal minor is positive, or the determinant sign is uncertified.',
+    limits: [splatTripletRowLimit]
+  },
   GPUSplatMeasurement: {
     tier: 'scale',
     limitation:
-      'Classic marching cubes samples a resident grid and can leave open edges. Capacity loss can leave partial measurements. The scene-dependent density floor, float32 ambiguity and bounded BVH walks limit usable distances.',
+      'Classic marching cubes samples a resident grid and can leave open edges. Capacity loss can leave partial measurements. The scene-dependent density floor, float32 ambiguity and bounded BVH walks limit usable distances. Paged scenes require caller-supplied unique finest-level ownership and stage multiple nonempty pages to one packed batch per surface. Packed parity requires equal declared row capacity, including masked rows, and equivalent eligible rows for each surface.',
     limits: [
       {
         name: 'SPLAT_MEASUREMENT_MAXIMUM_CELLS',
@@ -5886,8 +7736,15 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       {
         name: 'GPU_SPLAT_MAXIMUM_VOXEL_SCENE_ROWS',
         maximum: 8388608,
-        reason: 'Fits a packed quaternion column in the core 128 MiB storage binding.',
+        reason:
+          'Fits a packed quaternion column in 128 MiB and includes masked rows across all pages of one scene.',
         source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-to-voxel-grid.ts'
+      },
+      {
+        name: 'SPLAT_MEASUREMENT_MAXIMUM_PAGES',
+        maximum: 256,
+        reason: 'Bounds page port maps and staging to 512 command nodes per surface.',
+        source: 'modules/analysis/src/splat-analysis/measurement/splat-measurement-pages.ts'
       }
     ]
   },
@@ -6020,6 +7877,29 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 32,
         reason: 'Bounds the class filter walk per row.',
         source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-selection.ts'
+      }
+    ]
+  },
+  GPUSplatSemanticComponents: {
+    tier: 'scale',
+    limitation:
+      'Uses one packed page and its supplied scene-order neighbor support. Converged IDs are minimum row indices within that page. A round-budget exit publishes a provisional partition whose IDs can depend on scheduling. Score mode supports normal float32 values in [-1, 1] and signed zeros. Invalid runtime cutoffs exclude all rows and clear completeness. Nonempty inputs require 256 invocations and an X workgroup size limit of at least 256.',
+    limits: [
+      splatNeighborLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ROWS',
+        maximum: 524288,
+        reason: 'Fits the filtered 64-slot adjacency in one 128 MiB binding.',
+        source:
+          'modules/analysis/src/splat-analysis/feature-lifting/semantic-components/gpu-splat-semantic-components.ts'
+      },
+      {
+        name: 'GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ITERATIONS',
+        maximum: 64,
+        reason: 'Bounds the unrolled weak-component solver schedule.',
+        source:
+          'modules/analysis/src/splat-analysis/feature-lifting/semantic-components/gpu-splat-semantic-components.ts'
       }
     ]
   },
@@ -6219,6 +8099,12 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUSplatToTriplet: {
+    tier: 'scale',
+    limitation:
+      'Omits the shortest axis variance. Use a local origin with float32 spacing well below the retained scales. At stored point precision each edge must have a maximum absolute component in [2^-63, 2^63] and the angle sine must exceed 2^-12. Triangle validity certifies usability at stored precision.',
+    limits: [splatTripletRowLimit]
+  },
   GPUSplatToVoxelGrid: {
     tier: 'scale',
     limitation:
@@ -6238,6 +8124,44 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 8,
         reason: 'Bounds the per-row footprint to 17 candidate cells along each axis.',
         source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-to-voxel-grid.ts'
+      }
+    ]
+  },
+  GPUSplatTrainingProjection: {
+    tier: 'scale',
+    limitation:
+      'Uses local Cartesian pinhole projection and first-order screen covariance with no low-pass term. Depth must exceed 1/256 scene units and lie strictly inside the clip interval. Rejected or unencodable rows publish NaN weights and depth.',
+    limits: [
+      {
+        name: 'GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS',
+        maximum: 256,
+        reason: 'Matches the projected trainer and bounds the invalid-row reduction.',
+        source: 'modules/analysis/src/splat-analysis/training/projection/splat-training-projection-parameters.ts'
+      }
+    ]
+  },
+  GPUSplatTrainingProjectionAdjoint: {
+    tier: 'scale',
+    limitation:
+      'Differentiates the linearized projection with clip, validity, support membership and depth order held fixed. A rejected row clears completeness and withholds the shared camera gradient.',
+    limits: [
+      {
+        name: 'GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS',
+        maximum: 256,
+        reason: 'Bounds the camera reduction and its largest scratch view at 11 KiB.',
+        source: 'modules/analysis/src/splat-analysis/training/projection/splat-training-projection-parameters.ts'
+      },
+      {
+        name: 'PROJECTION_MAXIMUM_PULLBACK_EXPONENT',
+        maximum: 126,
+        reason: 'Leaves float32 headroom for the largest estimated derivative intermediate.',
+        source: 'modules/analysis/src/splat-analysis/training/projection/splat-training-projection-parameters.ts'
+      },
+      {
+        name: 'PROJECTION_MAXIMUM_CAMERA_GRADIENT_MAGNITUDE',
+        maximum: 2 ** 118,
+        reason: 'Keeps the rounded sum finite even if all camera terms have the same sign.',
+        source: 'modules/analysis/src/splat-analysis/training/projection/splat-training-projection-parameters.ts'
       }
     ]
   },
@@ -6394,6 +8318,52 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUVolumeSplatFitSequence: {
+    tier: 'reference',
+    limitation:
+      'Frames share one local Cartesian grid and axis-aligned Gaussian slots. The sequence shares one command-node budget. Any flagged tile or potential subnormal whole-frame RMSE makes the whole-frame error metrics unavailable.',
+    limits: [
+      splatVoxelAxisLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES',
+        maximum: 32,
+        reason: 'Bounds frame subgraphs and caller-owned output sets per encoding.',
+        source:
+          'modules/analysis/src/splat-analysis/volume-fit/sequence/gpu-volume-splat-fit-sequence.ts'
+      },
+      {
+        name: 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS',
+        maximum: 64,
+        reason: 'Bounds the Gaussian walk per sampled or measured voxel.',
+        source: 'modules/analysis/src/splat-analysis/volume-fit/volume-fit-parameters.ts'
+      },
+      {
+        name: 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS',
+        maximum: 1048576,
+        reason: 'Bounds voxel allocations and reconstruction work per frame.',
+        source: 'modules/analysis/src/splat-analysis/volume-fit/volume-fit-parameters.ts'
+      },
+      {
+        name: 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_BATCH_SIZE',
+        maximum: 256,
+        reason: 'Bounds the reduction over minibatch rows.',
+        source: 'modules/analysis/src/splat-analysis/volume-fit/volume-fit-parameters.ts'
+      },
+      {
+        name: 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_ITERATIONS',
+        maximum: 128,
+        reason: 'Bounds the optimizer graph and sampled evaluations per frame.',
+        source: 'modules/analysis/src/splat-analysis/volume-fit/volume-fit-parameters.ts'
+      },
+      {
+        name: 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_DENSITY',
+        maximum: 1.0000000150474662e30,
+        reason: 'Keeps scaled summed contributions in the finite float32 range.',
+        source: 'modules/analysis/src/splat-analysis/volume-fit/volume-fit-parameters.ts'
+      }
+    ]
+  },
   GPUSplatWalkableSurface: {
     tier: 'scale',
     limitation:
@@ -6508,7 +8478,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUPointCloudNeighborhoods: {
     limitation:
-      'cooperative-wide retains up to 256 slots per query. Indexed wide search requires finite float32 offsets from the local grid origin. Statistical filtering, features and normal-scale consumers retain their 64-slot limits.',
+      'Serial and cooperative retain up to 64 slots per query, and cooperative-wide retains up to 256. Statistical filtering, features and normal-scale consumers retain their 64-slot limits.',
     limits: [
       {
         name: 'capacity',
@@ -6534,13 +8504,20 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUPointCloudNormalOrientation: {
     tier: 'scale',
     limitation:
-      'Certifies convergence on the supplied usable graph. The caller supplies any Euclidean backbone. Each component preserves the input sign at its smallest source row. Float32 angular affinities can tie, and packed device storage binding limits apply.',
+      'Certifies convergence on the selected usable graph. The supplied graph uses float32 angular affinities. The automatic graph tests all pairs, requires finite XYZ coordinates of magnitude at most 2^61, and uses exact radius admission and rounded float32 distance keys. Each tree keeps the input sign of its smallest source row. Device storage binding limits apply.',
     limits: [
       {
         name: 'neighbors.capacity',
         maximum: 64,
         reason: 'Bounds the fixed-stride neighbor slots per source point.',
         source: 'modules/analysis/src/pointcloud-analysis/operations/pointcloud-limits.ts'
+      },
+      {
+        name: 'GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_AUTOMATIC_POINT_COUNT',
+        maximum: 1024,
+        reason: 'Bounds automatic all-pairs edge scratch to 4 MiB.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/normal-orientation/normal-orientation-parameters.ts'
       },
       {
         name: 'GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_ITERATIONS',
@@ -6630,7 +8607,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUPointCloudICP: {
     limitation:
-      'Trimming requires unweighted point-to-point ICP and the requested overlap. Global initialization samples at most 16 eligible points per cloud and can miss overlap or choose an ambiguous pose. A large common offset can disable PCA unless positions are origin-relative.',
+      'Trimming requires unweighted point-to-point ICP and the requested overlap. Global initialization samples at most 16 eligible points per cloud and can miss overlap or choose an ambiguous pose. A large common offset can disable PCA unless positions are origin-relative. Generalized ICP is local, requires positive definite covariances on both clouds and supports Huber or Tukey weighting with a dimensionless scale. Trimming and coarse initialization are unavailable in generalized mode. Pairs with an unweighted whitened component above 2^63 are excluded before weighting. Device limits can constrain the 100-byte per-source-row scratch view.',
     limits: [
       {
         name: 'maximumIterations',
@@ -6643,6 +8620,19 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 134217728,
         reason: 'Without a target grid every source point tests every target point.',
         source: 'modules/analysis/src/pointcloud-analysis/operations/pointcloud-limits.ts'
+      },
+      {
+        name: 'source.length for generalized ICP',
+        maximum: 16777216,
+        reason: 'Preserves exact float32 history counts for generalized ICP source rows.',
+        source: 'modules/analysis/src/pointcloud-analysis/operations/gpu-pointcloud-icp.ts'
+      },
+      {
+        name: 'target.length for generalized ICP',
+        maximum: 715827872,
+        reason:
+          'Six covariance words per target row plus an aligned-binding prefix fit in uint32 addressing.',
+        source: 'modules/analysis/src/pointcloud-analysis/operations/gpu-pointcloud-icp.ts'
       },
       {
         name: 'source.length for overlapRatio',
@@ -6664,6 +8654,43 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         name: 'cutCells',
         maximum: 32,
         reason: 'Cut radius in cells.',
+        source: 'modules/analysis/src/pointcloud-analysis/operations/pointcloud-limits.ts'
+      }
+    ]
+  },
+  GPUPointCloudClothGround: {
+    tier: 'scale',
+    limitation:
+      'Packed XYZ in a common native planar frame with calibrated positive-up Z. Float32 relative heights and a four-neighbor cloth estimate limit resolution and accuracy. Budget exhaustion publishes provisional labels. Steep terrain, wide gaps and low outliers can affect classification. Real-scene parameter calibration remains open.',
+    limits: [
+      {
+        name: 'GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS',
+        maximum: 256,
+        reason: 'Bounds the unrolled sweep, convergence reduction and decision graph.',
+        source: 'modules/analysis/src/pointcloud-analysis/cloth-ground/cloth-ground-parameters.ts'
+      },
+      {
+        name: 'GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ELEVATION_MAGNITUDE',
+        maximum: 2 ** 120,
+        reason: 'Leaves finite float32 headroom for relative elevations and spring forces.',
+        source: 'modules/analysis/src/pointcloud-analysis/cloth-ground/cloth-ground-parameters.ts'
+      },
+      {
+        name: 'POINT_CLOUD_CLOTH_GROUND_MAXIMUM_POINT_COUNT',
+        maximum: 1431655743,
+        reason: 'Bounds packed XYZ addressing before device limits.',
+        source: 'modules/analysis/src/pointcloud-analysis/cloth-ground/cloth-ground-parameters.ts'
+      },
+      {
+        name: 'GPU_POINT_CLOUD_MAXIMUM_GRID_AXIS_CELLS',
+        maximum: 16777216,
+        reason: 'Keeps cell indices representable in float32 before device limits.',
+        source: 'modules/analysis/src/pointcloud-analysis/operations/pointcloud-limits.ts'
+      },
+      {
+        name: 'GPU_POINT_CLOUD_MAXIMUM_GRID_CELLS',
+        maximum: 4294967294,
+        reason: 'Reserves a uint32 sentinel for missing cells before device limits.',
         source: 'modules/analysis/src/pointcloud-analysis/operations/pointcloud-limits.ts'
       }
     ]
@@ -6734,6 +8761,10 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUSpatialLagImpacts: {
+    limitation:
+      'The GPU evaluates 1–256 powers in one dispatch. The optional parameters input is exactly one packed float32 rhoBound word and is mutually exclusive with the scalar. Admission compares the exact product abs(rho) * infinityNorm with the exclusive float32 bound. The geometric tail bound requires scaled magnitude below one. A subnormal indirect impact can publish as zero. When both full impacts overflow with the same sign, an exactly zero or float32-overflowing indirect impact can publish as NaN.'
+  },
   GPUSpatialPanelLagMaximumLikelihood: {
     limitation:
       'Auto selects tiled unit effects when entity eigenvalues are supplied. Tiled fits support 1,024 entities and 16,777,216 total rows, subject to device bindings; reference fits retain 32 entities and 32 periods.',
@@ -6770,6 +8801,8 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
     ]
   },
   GPUProbitRegression: {
+    limitation:
+      'The optional per-submission parameters input is one packed float32 convergence threshold and overrides the scalar tolerance. The packer accepts finite positive requests up to 1e-2, defaults to 1e-5, and clamps the effective float32 threshold to the range from 2^-126 to float32(1e-5). The same threshold applies to the accepted and full Fisher steps for every coefficient.',
     limits: [
       {
         name: 'rows',
@@ -6915,6 +8948,22 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
           'modules/analysis/src/gpu-spatial-analysis/spatial-regression/mgwr-bandwidth-selection.ts'
       },
       {
+        name: 'coefficientConfidenceInterval.responses.length',
+        maximum: 32,
+        reason:
+          'Coefficient percentile intervals require 2–32 fixed-design response draws. Each refit reselects all component bandwidths on the original complete-case sample.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-regression/mgwr-coefficient-confidence-intervals/mgwr-coefficient-confidence-interval-parameters.ts'
+      },
+      {
+        name: 'coefficientConfidenceInterval work',
+        maximum: 268435456,
+        reason:
+          'GPU admission bounds draws × response rows squared × design columns × maximum sweeps × (1 + bandwidth evaluations). The combined fit and refits also share the 32768 command-node budget.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-regression/gpu-multiscale-geographically-weighted-regression.ts'
+      },
+      {
         name: 'inferenceRows',
         maximum: 128,
         reason:
@@ -6997,6 +9046,22 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
           'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/gpu-local-kriging.ts'
       },
       {
+        name: "variableCount (co-kriging, layout 'extended')",
+        maximum: 8,
+        reason:
+          'The extended layout supports 2–8 variables and up to eight ordinary constraints. The standard layout supports 2–4 variables.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/gpu-local-kriging.ts'
+      },
+      {
+        name: "covarianceStructureCount (co-kriging, layout 'extended')",
+        maximum: 8,
+        reason:
+          'The extended layout accepts 1–8 structures from a supplied model, packed parameters or a resident fit. The standard layout accepts 1–4 structures.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/gpu-local-kriging.ts'
+      },
+      {
         name: 'positions.length (default exhaustive scan)',
         maximum: 4096,
         reason:
@@ -7032,6 +9097,41 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds the fixed graph of gated PCG iterations.',
         source:
           'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/global-rbf/gpu-global-rbf.ts'
+      }
+    ]
+  },
+  GPUGlobalKriging: {
+    tier: 'unknown',
+    limitation:
+      'Native planar float32 with a known mean and compact spherical covariance. Either support relation overflowing withholds predictions. Numeric-domain and precision refusals are reported in the scalar fit code. Residual-budget exits can publish the last iterate. Output is a latent point mean.',
+    limits: [
+      {
+        name: 'GPU_GLOBAL_KRIGING_MAXIMUM_SAMPLE_COUNT',
+        maximum: 2048,
+        reason: 'Bounds the sparse training system and degenerate dense support work.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/global-kriging/gpu-global-kriging.ts'
+      },
+      {
+        name: 'GPU_GLOBAL_KRIGING_MAXIMUM_QUERY_COUNT',
+        maximum: 4096,
+        reason: 'Bounds the search and scratch for query predictions.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/global-kriging/gpu-global-kriging.ts'
+      },
+      {
+        name: 'GPU_GLOBAL_KRIGING_MAXIMUM_PAIR_CAPACITY',
+        maximum: 131072,
+        reason: 'Caps each directed support relation. The training diagonal has separate slots.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/global-kriging/gpu-global-kriging.ts'
+      },
+      {
+        name: 'GPU_GLOBAL_KRIGING_MAXIMUM_ITERATIONS',
+        maximum: 128,
+        reason: 'Bounds the graph of GPU-gated PCG iterations.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/global-kriging/gpu-global-kriging.ts'
       }
     ]
   },
@@ -7220,6 +9320,90 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUFlowRibbonFrames: {
+    tier: 'scale',
+    limitation:
+      'Uses open float32 Cartesian trajectories with a shared linear axis unit. Mask gaps and nonfinite coordinates split runs. Stationary runs and edges with subnormal displacements, overflow or coincident endpoints are unresolved. Turns near a reversal use a cusp policy. Closed-loop seam correction, self-intersection checks and adaptive seed insertion are outside the operator contract.',
+    limits: [
+      {
+        name: 'GPU_FLOW_RIBBON_FRAMES_MAXIMUM_VERTEX_COUNT',
+        maximum: 3728270,
+        reason: 'Fits three packed 12-byte frame vectors per input slot in a core 128 MiB binding.',
+        source:
+          'modules/analysis/src/raster-analysis/flow-pathlines/ribbon-frames/flow-ribbon-frames-parameters.ts'
+      }
+    ]
+  },
+  GPUDifferentiableFieldSampling: {
+    tier: 'scale',
+    limitation:
+      'Uses a signed planar float32 raster with half-open bounds and constant outer half-cell strips. Interior centre knots use the increasing-index derivative. Every footprint corner needs valid finite components within ±2^126, including zero-weight corners. Each cell size has magnitude at least 1e-12 in float32.',
+    limits: [
+      {
+        name: 'MAXIMUM_FIELD_DIMENSION',
+        maximum: 65535,
+        reason: 'Bounds the grid along each index axis.',
+        source:
+          'modules/analysis/src/raster-analysis/flow-texture/differentiable-field-sampling/field-sampling-views.ts'
+      },
+      {
+        name: 'MAXIMUM_FIELD_CELL_COUNT',
+        maximum: 16777216,
+        reason: 'Fits packed velocity pairs in a core 128 MiB storage binding.',
+        source:
+          'modules/analysis/src/raster-analysis/flow-texture/differentiable-field-sampling/field-sampling-views.ts'
+      },
+      {
+        name: 'MAXIMUM_SAMPLE_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds the position and Jacobian rows of one sampling pass.',
+        source:
+          'modules/analysis/src/raster-analysis/flow-texture/differentiable-field-sampling/gpu-differentiable-field-sampling.ts'
+      }
+    ]
+  },
+  GPUFlowParameterInverse: {
+    tier: 'scale',
+    limitation:
+      'Fits one local scalar lag in a single planar displacement with the sampler’s field limits. Every unmasked row must be usable at the initial lag and trials losing a row are rejected. Lag is within ±1e6. Direction, observation and prediction components are within ±1e12, as are usable one-sided lag derivatives. Each nonzero residual vector needs a component of magnitude at least 2^-50. Rank is local and rounded loss words may tie after an accepted trial.',
+    limits: [
+      {
+        name: 'MAXIMUM_FIELD_DIMENSION',
+        maximum: 65535,
+        reason: 'Bounds the grid along each index axis.',
+        source:
+          'modules/analysis/src/raster-analysis/flow-texture/differentiable-field-sampling/field-sampling-views.ts'
+      },
+      {
+        name: 'MAXIMUM_FIELD_CELL_COUNT',
+        maximum: 16777216,
+        reason: 'Fits packed velocity pairs in a core 128 MiB storage binding.',
+        source:
+          'modules/analysis/src/raster-analysis/flow-texture/differentiable-field-sampling/field-sampling-views.ts'
+      },
+      {
+        name: 'MAXIMUM_OBSERVATION_COUNT',
+        maximum: 16384,
+        reason: 'Bounds the per-row scratch and fixed-order segmented sums.',
+        source:
+          'modules/analysis/src/raster-analysis/flow-texture/differentiable-field-sampling/gpu-flow-parameter-inverse.ts'
+      },
+      {
+        name: 'MAXIMUM_ITERATIONS',
+        maximum: 128,
+        reason: 'Bounds the unrolled trial graph and loss history.',
+        source:
+          'modules/analysis/src/raster-analysis/flow-texture/differentiable-field-sampling/gpu-flow-parameter-inverse.ts'
+      },
+      {
+        name: 'MAXIMUM_FLOW_PARAMETER',
+        maximum: 1000000,
+        reason: 'Bounds the lag displacement in the fit numeric range.',
+        source:
+          'modules/analysis/src/raster-analysis/flow-texture/differentiable-field-sampling/field-sampling-parameters.ts'
+      }
+    ]
+  },
   GPULagrangianVortexBoundaries: {
     tier: 'scale',
     limitation:
@@ -7265,7 +9449,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUVariationalHyperbolicLCS: {
     tier: 'scale',
     limitation:
-      'Uses a planar affine and sampled finite differences. Short, bounded traces can stop at invalid stencils, unresolved axes or float32 stalls. Extreme stretch ratios can lose the smaller eigenvalue if the device flushes subnormals. Curve-wide ranking and deduplication remain outside the operation.',
+      'Uses a planar affine and sampled finite differences. Short, bounded traces can stop at invalid stencils, unresolved axes or float32 stalls. Extreme stretch ratios can lose the smaller eigenvalue if the device flushes subnormals. Optional ranking is a reference-tier route with a quadratic seed-pair sweep and a greedy representative pass. Each pair comparison is linear in the stored vertices. Exact corner certification can retain redundant vertices for subnormal coordinates or extreme exponent spans. Positive-tolerance decisions are sensitive to float32 rounding near the cutoff. An edge lost to cumulative-length rounding leaves both curves distinct unless exact corner matching succeeds. Device binding limits apply.',
     limits: [
       {
         name: 'grid.width and grid.height',
@@ -7303,6 +9487,20 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Caps compact float32x2 output vertices.',
         source:
           'modules/analysis/src/raster-analysis/variational-lcs/gpu-variational-hyperbolic-lcs.ts'
+      },
+      {
+        name: 'seeds.length and ranking.output.sourceFeatureRows.length with ranking enabled',
+        maximum: 128,
+        reason: 'Bounds the exhaustive seed-pair table to 64 KiB and caps ranked line capacity.',
+        source:
+          'modules/analysis/src/raster-analysis/variational-lcs/ranking/variational-lcs-ranking-parameters.ts'
+      },
+      {
+        name: 'ranking.output.positions.length',
+        maximum: 65664,
+        reason: 'Fits the seed and up to 256 accepted RK2 vertices per direction for 128 lines.',
+        source:
+          'modules/analysis/src/raster-analysis/variational-lcs/ranking/variational-lcs-ranking-parameters.ts'
       }
     ]
   },
@@ -7368,7 +9566,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUParticleFootprint: {
     tier: 'scale',
     limitation:
-      'Reverses deterministic planar advection with midpoint steps. Dwell follows the supported prefix of each straight step chord in 1/65536-step quanta. An invalid velocity stencil or unresolved crossing ends that trajectory.',
+      'Reverses deterministic planar advection with midpoint steps. Dwell follows the supported prefix of each straight step chord in 1/65536-step quanta. An invalid velocity stencil or unresolved crossing ends that trajectory. Optional composition budgets position discrepancy from direct RK2, including terminal float32 encoding. The budget covers numerical path positions only. Rejected queries fall back to direct integration.',
     limits: [
       {
         name: 'maximumSteps',
@@ -7424,9 +9622,31 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         source: 'modules/analysis/src/raster-analysis/particle-footprint/gpu-particle-footprint.ts'
       },
       {
+        name: 'originAttribution.regionCount',
+        maximum: 5792,
+        reason: 'Fits the dense uint32 transition matrix and two counters in one core storage binding. Device binding limits also apply.',
+        source:
+          'modules/analysis/src/raster-analysis/particle-footprint/particle-footprint-origin-attribution.ts'
+      },
+      {
         name: 'GPU_PARTICLE_FOOTPRINT_MAXIMUM_VISITS',
         maximum: 4294967295,
         reason: 'Keeps the worst-case supported visit total within uint32.',
+        source:
+          'modules/analysis/src/raster-analysis/particle-footprint/particle-footprint-parameters.ts'
+      },
+      {
+        name: 'GPU_PARTICLE_FOOTPRINT_MAXIMUM_COMPOSITION_ROWS',
+        maximum: 16777216,
+        reason:
+          'Fits width * height * maximumSteps + 4 * particleCount float32x2 rows for short maps and diagnostics in one core storage binding. Device binding limits also apply.',
+        source:
+          'modules/analysis/src/raster-analysis/particle-footprint/particle-footprint-parameters.ts'
+      },
+      {
+        name: 'maximumError',
+        maximum: 1048576,
+        reason: 'The packed composition budget is zero or a positive normal float32 in pixels.',
         source:
           'modules/analysis/src/raster-analysis/particle-footprint/particle-footprint-parameters.ts'
       }
@@ -7461,19 +9681,21 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUKernelFlowSmoothing: {
     tier: 'reference',
+    limitation:
+      'Uses the reference route through 1,024 zones and tiled evaluation through 2,048. Dense matrices must fit device bindings. In-range compact pairs in the live prefix must be distinct. Planar coordinate magnitudes up to 2^62 avoid overflow in the float32 distance norm, and very small separations can round to zero.',
     limits: [
       {
         name: 'zoneCount',
-        maximum: 1024,
+        maximum: 2048,
         reason:
-          'Neighbourhood radii and both smoothing passes sum over all zones for each flow (cubic in zone count).',
+          'Bounds each dense float32 matrix to 16 MiB and both weighted passes to 2 × 2048³ neighbour terms before excluding zero-weight ranges.',
         source: 'modules/analysis/src/gpu-network/flow-aggregation/gpu-kernel-flow-smoothing.ts'
       }
     ]
   },
   GPURankMarkov: {
     limitation:
-      'Average ties require full-rank mode and use twice the rank as a state ID. Interior interpolation requires finite endpoints. GPU rank ordering is portable for zero and normal float32 values. Dense transition outputs must fit device bindings.',
+      'Average ties require full-rank mode and use twice the rank as a state ID. Interior interpolation requires finite endpoints. GPU rank ordering is portable for zero and normal float32 values. Diagnostics tile above 64 transition states. Dense transition outputs and diagnostic scratch must fit device binding and allocation limits. The tiled steady-state solve adds one binding of 4 * stateCount^2 bytes and reserves 16 + 5 * (stateCount - 1) command nodes. Sparsity alone reserves 16 diagnostic nodes.',
     tier: 'scale',
     limits: [
       {
@@ -7496,10 +9718,11 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
           'modules/analysis/src/gpu-spatial-analysis/distribution-dynamics/rank-markov-routes.ts'
       },
       {
-        name: 'transition states with diagnostics',
-        maximum: 64,
-        reason: 'The GPU diagnostic solver bounds the state count, including unused ranks.',
-        source: 'modules/analysis/src/gpu-spatial-analysis/distribution-dynamics/gpu-rank-markov.ts'
+        name: 'estimated command node count',
+        maximum: GPU_MAXIMUM_COMMAND_NODE_COUNT,
+        reason:
+          'Bounds the selected ranking and diagnostic schedule, including the tiled steady-state solve.',
+        source: 'modules/analysis/src/analysis-core/kernels/gpu-contributor-utils.ts'
       }
     ]
   },
@@ -7637,8 +9860,73 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  CPUPairwiseResistanceOperation: {
+    tier: 'reference',
+    limitation:
+      'Requires a caller-supplied undirected conductance network. Disconnected pairs are resolved with NaN resistance and zero validity. Unresolved rows can contain finite candidates. Use validity to select certified results. The stage emits a focal-pair table.',
+    limits: [
+      {
+        name: 'vertexCount',
+        maximum: 1048576,
+        reason: 'Bounds the CPU vertex arrays used by the grounded solve.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/resistance-parameters.ts'
+      },
+      {
+        name: 'edgeCount',
+        maximum: 2097152,
+        reason: 'Bounds the packed edges and conductance inputs.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/resistance-parameters.ts'
+      },
+      {
+        name: 'focalCount',
+        maximum: 32,
+        reason: 'Bounds the strict upper triangle to 496 rows.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/cpu-pairwise-resistance-operation.ts'
+      },
+      {
+        name: 'pairCount * maximumIterations * (edgeCount + vertexCount)',
+        maximum: 67108864,
+        reason: 'Bounds the combined serial iteration work for the focal batch.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/cpu-pairwise-resistance-operation.ts'
+      }
+    ]
+  },
+  CPUResistanceConnectivityOperation: {
+    tier: 'reference',
+    limitation:
+      'Grounds the sink and checks current balance from the published float32 voltages. Tight tolerances or float32 range limits can withhold certification. Potentials may still contain candidates when currents and resistance are masked.',
+    limits: [
+      {
+        name: 'vertexCount',
+        maximum: 1048576,
+        reason: 'Bounds live vertex arrays to about 48 MiB.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/resistance-parameters.ts'
+      },
+      {
+        name: 'edgeCount',
+        maximum: 2097152,
+        reason: 'Bounds the packed edge and conductance inputs to 24 MiB.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/resistance-parameters.ts'
+      },
+      {
+        name: 'maximumIterations * (edgeCount + vertexCount)',
+        maximum: 67108864,
+        reason: 'Bounds serial iteration work.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/resistance-parameters.ts'
+      }
+    ]
+  },
   addResistanceConnectivityRecipe: {
     tier: 'reference',
+    limitation:
+      'The bound-view command graph retains the original float32 shader, node IDs, stopping rule and masks. Named mixed graphs use binary64 grounded conjugate gradients and check balance from published float32 voltages. Both overloads retain the dense size bounds and a maximum of 4,096 iterations.',
     limits: [
       {
         name: 'vertexCount',
@@ -7832,6 +10120,27 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUPointCloudSinkhorn: {
+    tier: 'scale',
+    limitation:
+      'Fits balanced native-planar point masses with float32 factors. Positive-mass coordinates must be zero or normal float32 with magnitude at most 2^48 per axis. Nonzero component displacements below 2^-63 and scaled squared costs above 16,384 invalidate the solve. Tight tolerances suit scaled costs near or below 1,000. Subnormal total ground costs publish as zero. Pair work grows with the product of the cloud sizes, and browser throughput awaits qualification.',
+    limits: [
+      {
+        name: 'GPU_POINT_CLOUD_SINKHORN_MAXIMUM_POINT_COUNT',
+        maximum: 16384,
+        reason: 'Caps each cloud and bounds streamed work to 16 tiles per workgroup.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/optimal-transport/point-cloud-sinkhorn/point-cloud-sinkhorn-parameters.ts'
+      },
+      {
+        name: 'GPU_POINT_CLOUD_SINKHORN_MAXIMUM_ITERATIONS',
+        maximum: 1000,
+        reason: 'Bounds the number of unrolled graph nodes for complete Sinkhorn sweeps.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/optimal-transport/point-cloud-sinkhorn/point-cloud-sinkhorn-parameters.ts'
+      }
+    ]
+  },
   GPUCartogramQualityReport: {
     tier: 'scale',
     limitation:
@@ -7939,19 +10248,26 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUIslandAttachment: {
     limitation:
-      'Automatic scan/grid crossover is 4,096 rows; forced scan supports at most 65,535 rows. Grid requires rows * 16 <= 4,294,967,295 candidate slots and an admissible command schedule and device bindings. The arithmetic ceiling of 268,435,455 rows already fails scheduling; it is not an admitted grid maximum. Offer grid only when its plan fits.',
+      'Automatic scan/grid crossover is 4,096 rows. Forced scan supports at most 65,535 rows. Planar grid requires rows * 16 <= 4,294,967,295 and an admissible schedule. Its 268,435,455-row arithmetic ceiling exceeds the schedule, which admits up to 100,663,290 rows before device limits. Geographic grid visits up to nine periodic cells with at most 32 representatives per cell and admits up to 98,304 rows before device limits. Geographic cooperative scan and fallback batch up to 128 queries by 8,192 representatives. Float32 great-circle angles can round tiny separations to zero and change near-tie ordering. CSR edge-count and device binding limits apply to both metrics.',
     limits: [
       {
         name: 'candidate slots (grid rows * 16)',
         maximum: 4294967295,
         reason:
-          'Necessary uint32 candidate-addressing bound; command scheduling and device bindings must also fit.',
+          'Necessary uint32 candidate-addressing bound for the planar grid. Command scheduling and device bindings must also fit.',
         source: 'modules/analysis/src/gpu-spatial-analysis/spatial-weights/gpu-island-attachment.ts'
       },
       {
         name: 'positions.length (scan)',
         maximum: 65535,
-        reason: 'Explicit exhaustive scan reference.',
+        reason: 'Explicit exhaustive scan in either metric.',
+        source: 'modules/analysis/src/gpu-spatial-analysis/spatial-weights/gpu-island-attachment.ts'
+      },
+      {
+        name: 'positions.length (geographic grid)',
+        maximum: 98304,
+        reason:
+          'The geographic grid seed and cooperative fallback batches must fit the whole-plan command budget. CSR and device limits can lower the feasible row count.',
         source: 'modules/analysis/src/gpu-spatial-analysis/spatial-weights/gpu-island-attachment.ts'
       }
     ]
@@ -8043,6 +10359,76 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds the number of optional power evaluations.',
         source:
           'modules/analysis/src/gpu-network/graph-signal-filter/graph-signal-filter-parameters.ts'
+      }
+    ]
+  },
+  GPUGraphFourier: {
+    tier: 'scale',
+    limitation:
+      'Requires caller-supplied modes of the same weighted undirected graph in signal vertex order. Checks individual squared norms within a float32 tolerance of 1e-4. Mutual orthogonality and graph provenance are caller guarantees. Supports 1–16,384 vertices, 1–vertexCount modes, at most 4,194,304 packed basis elements and signal magnitude up to 2^60. Device buffer and binding limits apply. Requires 256 lanes along X and per workgroup, 3 KiB of workgroup storage and six storage bindings per shader stage, or seven with a basis certificate.',
+    limits: [
+      {
+        name: 'GPU_GRAPH_FOURIER_MAXIMUM_VERTEX_COUNT',
+        maximum: 16384,
+        reason: 'Bounds the number of vertices in each supplied mode.',
+        source:
+          'modules/analysis/src/gpu-network/graph-signal-filter/graph-fourier/graph-fourier-parameters.ts'
+      },
+      {
+        name: 'GPU_GRAPH_FOURIER_MAXIMUM_BASIS_ELEMENT_COUNT',
+        maximum: 4194304,
+        reason: 'Caps the dense basis and its squared-terms scratch view at 16 MiB each.',
+        source:
+          'modules/analysis/src/gpu-network/graph-signal-filter/graph-fourier/graph-fourier-parameters.ts'
+      }
+    ]
+  },
+  GPUGraphNeuralOperator: {
+    tier: 'scale',
+    limitation:
+      'Runs one float32 inference layer with supplied weights. Uses sorted, unique receiver-major CSR with positive weights in [2^-40, 2^40]. The vertex mask applies to sources and receivers. Retained vertices without retained neighbors receive the self update and bias. Malformed CSR, a supplied topology certificate other than one, rejected operands or a nonfinite stored intermediate suppress the inference. Device limits and the command-node budget can reduce the admissible shape.',
+    limits: [
+      {
+        name: 'GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_VERTEX_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds vertex rows before device binding checks.',
+        source:
+          'modules/analysis/src/gpu-network/graph-signal-filter/graph-signal-filter-parameters.ts'
+      },
+      {
+        name: 'GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_EDGE_COUNT',
+        maximum: 8388608,
+        reason: 'Bounds stored CSR slots before device binding checks.',
+        source:
+          'modules/analysis/src/gpu-network/graph-signal-filter/graph-signal-filter-parameters.ts'
+      },
+      {
+        name: 'GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_ROW_LENGTH',
+        maximum: 256,
+        reason: 'Bounds normalized message aggregation and the CSR admission walk.',
+        source:
+          'modules/analysis/src/gpu-network/graph-signal-filter/graph-signal-filter-parameters.ts'
+      },
+      {
+        name: 'GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_WEIGHT',
+        maximum: 2 ** 40,
+        reason: 'Bounds each positive weight before normalization. The inclusive minimum is 2^-40.',
+        source:
+          'modules/analysis/src/gpu-network/graph-signal-filter/graph-signal-filter-parameters.ts'
+      },
+      {
+        name: 'GPU_GRAPH_NEURAL_OPERATOR_MAXIMUM_CHANNEL_COUNT',
+        maximum: 64,
+        reason: 'Bounds each channel width, the dense maps and the channel-wise CSR passes.',
+        source:
+          'modules/analysis/src/gpu-network/graph-signal-filter/graph-neural-operator/graph-neural-operator-parameters.ts'
+      },
+      {
+        name: 'GPU_GRAPH_NEURAL_OPERATOR_MAXIMUM_OPERAND_MAGNITUDE',
+        maximum: 2 ** 32,
+        reason: 'Leaves float32 exponent headroom for sums and products of admitted operands.',
+        source:
+          'modules/analysis/src/gpu-network/graph-signal-filter/graph-neural-operator/graph-neural-operator-parameters.ts'
       }
     ]
   },
@@ -8275,7 +10661,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUStreamingWindowAggregation: {
     tier: 'scale',
     limitation:
-      'Uses packed Int64 times and signed 32-bit observations in dense groups. Both window edges must advance or hold steady between commits unless reset. Future rows or insufficient resident capacity refuse the entire update. Requires eight storage bindings per shader stage and every packed view must fit the device binding limit.',
+      'Uses packed Int64 times and Int32 or Float32 observations in dense groups. Both window edges must advance or hold steady between commits unless reset. Float32 excludes nonfinite rows before timestamp checks and reports them in invalidCount. A checked row after the window end or insufficient resident capacity refuses the entire update. On Float32, sumOverflow also refuses the entire update when the sum or sum of squares of an in-capacity group would round to infinity. Requires eight storage bindings per shader stage and every packed view must fit the device binding limit.',
     limits: [
       {
         name: 'groupCount',
@@ -8397,6 +10783,26 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUA5PointToCell: {
+    tier: 'scale',
+    limitation:
+      'Uses one packed chunk per port at resolutions 0–29 of A5 0.8. The search stays within one face and quintant and can withhold keys near seams and pentagon edges. Exact poles resolve only at resolution 0.',
+    limits: [
+      {
+        name: 'positions.length',
+        maximum: 1048576,
+        reason: 'Bounds each packed position or key plane at 8 MiB and caps the reduction work.',
+        source:
+          'modules/analysis/src/geospatial-analysis/a5-cells/point-to-cell/gpu-a5-point-to-cell.ts'
+      },
+      {
+        name: 'resolution',
+        maximum: 29,
+        reason: 'Bounds lookup to the globally uniform A5 0.8 key layouts.',
+        source: 'modules/analysis/src/geospatial-analysis/a5-cells/a5-key-layout.ts'
+      }
+    ]
+  },
   GPUA5CellAggregation: {
     tier: 'scale',
     limitation:
@@ -8413,7 +10819,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUAdaptiveS2PredicateFilter: {
     tier: 'scale',
     limitation:
-      'Certifies relations on the supplied binary32 directions. The mixed CPU resolver returns zero for exact coplanarity. Symbolic S2 Sign tie-breaking remains outside this contract.',
+      'Certifies relations on supplied binary32 directions. The mixed operation reads back the band and any GPU-resident directions needed by the CPU resolver. The geometric default gives exact coplanar orientation zero. Opt-in S2 symbolic tie-breaking applies only to exact zero determinants on CPU fallback rows.',
     limits: [
       {
         name: 'MAXIMUM_S2_PREDICATE_ROWS',
@@ -8434,6 +10840,35 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds the sort and per-level passes over the supplied cell union.',
         source:
           'modules/analysis/src/geospatial-analysis/s2-adaptive/cpu-s2-covering-minimization-operation.ts'
+      }
+    ]
+  },
+  GPUS2CoveringMinimization: {
+    tier: 'reference',
+    limitation:
+      'One ordered GPU lane normalizes and coarsens one complete S2 cell union. Exterior promotion can add area and a clipped prefix can omit coverage. Interior mode preserves the input union when complete. Region-aware optimal covering remains open.',
+    limits: [
+      {
+        name: 'inputCapacity',
+        maximum: 4096,
+        reason:
+          'Bounds the ordered scan over the packed input at each of at most 30 parent levels.',
+        source:
+          'modules/analysis/src/geospatial-analysis/s2-adaptive/s2-covering-minimization-parameters.ts'
+      },
+      {
+        name: 'maximumCellCount',
+        maximum: 65536,
+        reason: 'Bounds the length of the zero-padded published CellId buffer.',
+        source:
+          'modules/analysis/src/geospatial-analysis/s2-adaptive/s2-covering-minimization-parameters.ts'
+      },
+      {
+        name: 'minimumLevel',
+        maximum: 30,
+        reason: 'The S2 hierarchy has levels 0 through 30.',
+        source:
+          'modules/analysis/src/geospatial-analysis/s2-adaptive/s2-covering-minimization-parameters.ts'
       }
     ]
   },
@@ -8526,7 +10961,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUPointToCell: {
     limitation:
-      'GraphVectorView positions, aligned masks and output rows support chunked input; cell parameters remain shared.'
+      'GraphVectorView positions, aligned masks and output rows support chunked input with shared cell parameters. S2 defaults to float32 at levels 0–30. Double-single accepts levels 26–30 and retains float32 positions. A float32-rounded dominant-component gap or normalized st edge distance at most 2^-38 withholds the key and clears validity. The optional one-row unresolvedCount excludes masked and non-finite rows and uses one graph-owned flag word per input row plus a hierarchical sum.'
   },
   GPUPointInPolygonJoin: {
     limitation:
@@ -8546,11 +10981,53 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUPointDensity: {
     limitation:
-      'Chunked positions and weights use fixed tile scratch for packed hexagon/masked routes, controlled by scratchTileSize. Shared grid outputs remain packed; fixed-point scale and counts span all chunks.'
+      'Chunked positions and weights use fixed tile scratch for packed hexagon and masked routes, controlled by scratchTileSize. Shared outputs remain packed. At a finite float32 endpoint magnitude of at least 2^125, rectangular counts and sums share row-major keys with exact edge comparisons on wide axes. GPU bounds select the route per frame. Explicit atomic uses fixed-order grouped sums on wide frames. Deterministic sums retain the 12-byte-per-cell scratch limit. Aligned bindings must fit the device and the command estimate must fit 32,768 nodes.'
+  },
+  GPUProgressiveDensity: {
+    tier: 'scale',
+    limitation:
+      'Packed planar batches use the unsmoothed rectangular count or atomic-sum route and the upstream float32 cell assignment. Ordered submissions on one queue share caller-owned non-transient state. Float32 bounds must remain below the wide-bound threshold. Packed views and scratch must fit device limits.',
+    limits: [
+      {
+        name: 'populationRowCount',
+        maximum: 16777216,
+        reason: 'Keeps population counts exact in float32.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/point-density/progressive-density/progressive-density-parameters.ts'
+      },
+      {
+        name: 'gridSize[0] * gridSize[1]',
+        maximum: 16777216,
+        reason: 'Keeps rectangular grid dimensions exactly representable in float32.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/point-density/progressive-density/progressive-density-parameters.ts'
+      },
+      {
+        name: 'populationRowCount * maximumContribution',
+        maximum: 16777216,
+        reason: 'Keeps observed and possible census totals exactly representable in float32.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/point-density/progressive-density/progressive-density-parameters.ts'
+      },
+      {
+        name: 'storage bindings per shader stage',
+        maximum: 7,
+        reason: 'The progress publication pass binds the state, decision and scalar outputs.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/point-density/progressive-density/gpu-progressive-density.ts'
+      },
+      {
+        name: 'command nodes per batch',
+        maximum: 11,
+        reason: 'Covers weighted accumulation with the literal bounds upload.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/point-density/progressive-density/gpu-progressive-density.ts'
+      }
+    ]
   },
   GPUKernelDensity: {
     limitation:
-      'Explicit method binned accepts aligned chunked positions and weights. Corrected-weight scalar scratch splits when a global binding cannot fit; split totals use fixed-point accumulation. Exact and auto retain packed indexed inputs, and shared grid outputs must fit.'
+      'Exact and explicit Gaussian binned accept chunked positions with optional weights and mask of matching topology, including explicit singleton vectors. Gaussian auto requires packed input. Zero masks exclude rows from density and bandwidth eligibility. Chunked exact uses one local index and raster accumulator in a common planar frame. Each aligned binding and the shared index grid must fit the device. Logical rows fit uint32, each exact chunk is capped at 2^31 rows and the binned or chunked exact command estimate is capped at 32,768. Chunk subtotals can change the last float32 bits. An encoded exact support radius at or above 2^64 yields NaN density.'
   },
   GPUBoundsFilter: {
     limitation:
@@ -8562,7 +11039,8 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUCellAggregation: {
     limitation:
-      'Aligned chunked inputs use fixed tile sorting scratch controlled by scratchTileSize. Aggregate padded tile rows are at most 4,294,967,295; packed global aggregate outputs remain device-binding bounded.',
+      'Aggregation accepts pre-keyed S2 CellIds at levels 0–30. Invalid keys and keys coarser than the output level are skipped. ' +
+      'Aligned chunked inputs use fixed tile sorting scratch controlled by scratchTileSize. Aggregate padded tile rows are at most 4,294,967,295 and packed global aggregate outputs remain device-binding bounded.',
     limits: [
       {
         name: 'aggregate padded tile rows',
@@ -8653,7 +11131,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPULocalRegressionPrediction: {
     tier: 'reference',
     limitation:
-      'Dense training-by-query traversal. GWR supports 1–11 predictors and adaptive neighborhoods up to 128 training rows. MGWR supports 1–24 predictors and fixed distance bandwidths per component. The caller matches the fitted model’s coordinate context and Gaussian cutoff.',
+      'Dense training-by-query traversal subject to GPU storage-binding limits. GWR supports 1–11 predictors and adaptive neighborhoods up to 128 training rows. MGWR supports 1–24 predictors and fixed distance bandwidths per component. GTWR supports 1–11 predictors, fixed distance or adaptive counts from 1 to 128, and planar native coordinates with shared float32-relative training and query times. The caller matches the fitted model’s coordinate context and Gaussian cutoff.',
     limits: [
       {
         name: 'GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_TRAINING_ROW_COUNT',
@@ -8765,11 +11243,11 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUColumnQuantiles: {
     limitation:
-      'GraphVectorView values and aligned masks support chunked input; histogram ranks merge across chunks. Rational probabilities without filter outputs allow up to 2,147,483,647 logical rows; float32 filter/rank routes retain 16,777,216.'
+      'GraphVectorView values, aligned masks and aligned output masks support chunking. With rationalProbabilities the logical total is capped at 2,147,483,647 rows with either, both or neither filter output. Without rationalProbabilities the cap is 16,777,216. On the rational route above 16,777,216 valid rows, both filter ranks use exact products of the valid count and the packed float32 endpoints. Up to 64 quantiles. Device bindings and command budgets apply.'
   },
   GPUClassBreaks: {
     limitation:
-      'GraphVectorView values and aligned masks support chunked classification when the compiled methods exclude maximum-breaks and any exact or monotone natural breaks. For packed input, when natural-breaks is compiled the source limit is 1,024 source rows with exact materialized storage, 8,192 with exact recompute, 16,384 with exact divide-and-conquer, or 262,144 on the approximate monotone route. These limits count masked and missing rows. The divide-and-conquer route admits 128 classes when only natural breaks is explicitly compiled and 64 otherwise. Device bindings and command budgets also apply.',
+      'GraphVectorView values and aligned masks support chunked classification when the compiled methods exclude maximum-breaks and any exact or monotone natural breaks. Compiling only quantile allows 2,147,483,647 logical rows and up to 64 classes. Above 16,777,216 valid rows that route selects ranks with integer arithmetic before float32 interpolation. Other method sets allow up to 16,777,216 logical rows subject to smaller method-specific limits. For packed input, when natural-breaks is compiled the source limit is 1,024 source rows with exact materialized storage, 8,192 with exact recompute, 16,384 with exact divide-and-conquer, or 262,144 on the approximate monotone route. These limits count masked and missing rows. The divide-and-conquer route admits 128 classes when only natural breaks is explicitly compiled and 64 otherwise. Device bindings, packed integer conversion scratch and command budgets also apply.',
     limits: [
       {
         name: 'source rows (natural-breaks exact materialized)',
@@ -8949,7 +11427,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUSpatialPanelErrorMaximumLikelihood: {
     limitation:
-      'Tiled moments and reductions support 16,777,216 total rows, subject to device bindings. Panel period count is bounded by the total row count.',
+      'Complete balanced panels up to 16,777,216 rows and 15 predictors, subject to device bindings and graph command limits. GPU time and two-way effects require predictorCount + periodCount - 1 <= 15. Optional slope-only CR0 conditions on fitted lambda and uses one entity or period clustering axis. Labels, when supplied, index that axis and can group whole entities or periods. GPU covariance requires the unscaled slope rows of the inverse filtered Gram to fit in float32.',
     limits: [
       {
         name: 'periodCount',
@@ -9042,6 +11520,65 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds the coarse spill graph in host memory.',
         source:
           'modules/analysis/src/gpu-terrain/paged-depression-fill/terrain-depression-spill-graph.ts'
+      }
+    ]
+  },
+  TerrainPagedD8Accumulation: {
+    tier: 'reference',
+    limitation:
+      'Unit cell counts on acyclic, pre-routed ESRI D8 input. Two row-major host passes require the same source snapshot. One transfer per tile perimeter cell. Float32 words match the resident D8 cell-count Euler tour, which requires eight bytes per grid cell in one storage binding. The float32 pull path can round differently above 16,777,216 contributing cells.',
+    limits: [
+      {
+        name: 'grid cell count',
+        maximum: 4294967295,
+        reason: 'The raster grid uses the shared uint32 cell-count bound.',
+        source: 'modules/analysis/src/raster-analysis/raster-band-utils.ts'
+      },
+      {
+        name: 'tileSize',
+        maximum: 1024,
+        reason: 'Bounds the per-tile arrays to 1,048,576 cells.',
+        source:
+          'modules/analysis/src/gpu-terrain/paged-depression-fill/terrain-paged-depression-fill.ts'
+      },
+      {
+        name: 'sum of tile perimeter cell counts',
+        maximum: 1048576,
+        reason: 'Bounds the number of positions in the host boundary solve.',
+        source:
+          'modules/analysis/src/gpu-terrain/paged-depression-fill/terrain-depression-spill-graph.ts'
+      }
+    ]
+  },
+  TerrainPagedBranchingFlow: {
+    limitation:
+      'Pre-routed float32 transport uses one padded WebGPU page and 41 host scratch bytes per perimeter position. Page buffers must fit device limits. Cycles and exhausted seam sweeps can leave cells unresolved. The sink may already contain earlier pages if a later write fails.',
+    limits: [
+      {
+        name: 'grid cell count',
+        maximum: 4294967295,
+        reason: 'The raster grid uses the shared uint32 cell-count bound.',
+        source: 'modules/analysis/src/raster-analysis/raster-band-utils.ts'
+      },
+      {
+        name: 'tileSize',
+        maximum: 32,
+        reason: 'At most 1,024 owned cells fit within the resident local sweep cap.',
+        source:
+          'modules/analysis/src/gpu-terrain/terrain-processing/branching-flow-paging/terrain-paged-branching-flow-parameters.ts'
+      },
+      {
+        name: 'sum of tile perimeter cell counts',
+        maximum: 1048576,
+        reason: 'Bounds the host arrays for routing and finalized seam values.',
+        source:
+          'modules/analysis/src/gpu-terrain/terrain-processing/branching-flow-paging/terrain-paged-branching-flow-parameters.ts'
+      },
+      {
+        name: 'maximumIterations',
+        maximum: 1024,
+        reason: 'Bounds the number of host seam sweeps before page publication.',
+        source: 'modules/analysis/src/raster-analysis/cost-distance/raster-relaxation.ts'
       }
     ]
   },
@@ -9152,6 +11689,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUPointCloudHeight: {
     limitation:
+      'Extreme interpolation retains float32 rounding and cancellation limits. Status 4 writes zero height when scaled IDW over nonconstant terrain loses the previous total during rescaling or either positive addend in the combined weight. It also applies to scaled bilinear interpolation with mixed-sign support, a nonzero tap smaller than one float32 endpoint ULP in magnitude, and a residual smaller than that ULP in the original units. ' +
       'Height queries and aligned outputs accept chunked GraphVectorView input. Height sampling settings are runtime inputs; grid axes and float32 support bounds are validated at construction.'
   },
   GPUPointCloudGroundHeight: {
@@ -9297,6 +11835,8 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       'For n input positions, T=max(0,2*n-5). Fixed layout reserves groupCount*T triangles and three edges per triangle; packed layout reserves T triangles total and three edges per triangle, with separate compact lists and groupCount triangle/edge offset/count rows. Both layouts require groupCount convergence rows and suppress nonconverged groups. Packed count/requiredCount count boundary edges; overflow is zero with the required full reservation.'
   },
   GPUVoronoiDiagram: {
+    limitation:
+      'The optional polygon output requires strictly increasing rectangular bounds, planar float32 sites and bounds with normal values or zeros, and complete ungrouped Delaunay topology when triangles are present. One distinct site owns the rectangle, and exactly collinear sites use consecutive neighbors when the triangle count is zero. Lowest input rows own duplicate sites. A cell can use up to 64 neighbors and 69 vertices including closure. Device binding limits apply to ring and neighbor scratch. Float32 clipping can leave cells unresolved or introduce roundoff at shared boundaries. Polygon completeness and final capacities are independent of edge publication. Both outputs consume supplied triangle capacity, convergence and completeness evidence.',
     limits: [
       {
         name: 'segmentCount',
@@ -9311,6 +11851,20 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Twelve candidate endpoint words per triangle.',
         source:
           'modules/analysis/src/gpu-spatial-analysis/delaunay-tessellation/gpu-voronoi-diagram.ts'
+      },
+      {
+        name: 'VORONOI_POLYGON_MAXIMUM_NEIGHBOR_COUNT',
+        maximum: 64,
+        reason: 'Bounds per-site traversal of distinct neighboring sites.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/delaunay-tessellation/voronoi-polygon-parameters.ts'
+      },
+      {
+        name: 'VORONOI_POLYGON_MAXIMUM_VERTEX_COUNT',
+        maximum: 69,
+        reason: 'Four rectangle vertices, up to one extra vertex per clip, and explicit closure.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/delaunay-tessellation/voronoi-polygon-parameters.ts'
       }
     ]
   },
@@ -9401,6 +11955,49 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUMeshHelmholtzHodge: {
+    tier: 'scale',
+    limitation:
+      'Requires complete, numerically supported assembly of a Cartesian XYZ triangle mesh in one linear unit. Open boundaries use natural co-normal flux matching and each component pins its lowest vertex ID. A finite PCG budget exit publishes a provisional projection. Component exhaustion, invalid inputs and solver failure publish NaNs and a status code. Binding sizes must fit the device.',
+    limits: [
+      {
+        name: 'vertexCount',
+        maximum: 65535,
+        reason: 'Keeps packed CSR keys and their distinct sentinel in uint32.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/mesh-differential/mesh-differential-parameters.ts'
+      },
+      {
+        name: 'triangleCount',
+        maximum: 131072,
+        reason:
+          'Bounds packed assembly storage to at most vertexCount + 9 × triangleCount entries.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/mesh-differential/mesh-differential-parameters.ts'
+      },
+      {
+        name: 'incident triangles per vertex',
+        maximum: 128,
+        reason: 'Bounds the serial local stiffness and incidence walks.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/mesh-differential/mesh-differential-parameters.ts'
+      },
+      {
+        name: 'component labeling rounds',
+        maximum: 32,
+        reason: 'Bounds the GPU work for identifying one gauge vertex per component.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/mesh-differential/mesh-component-labeling.ts'
+      },
+      {
+        name: 'maximumIterations',
+        maximum: 128,
+        reason: 'Bounds the scalar-gated Jacobi PCG solve.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/mesh-differential/mesh-differential-parameters.ts'
+      }
+    ]
+  },
   GPUMultimodalAnalogueSearch: {
     tier: 'reference',
     limitation:
@@ -9460,7 +12057,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUProbabilisticGeometry: {
     tier: 'scale',
     limitation:
-      'Planar, isotropic Gaussian point error. Capsule bounds use rectangles. Polygon intervals cover per-row sampling error. A malformed hierarchy invalidates its operand batch, and coarse float32 coordinates can leave draws unresolved.',
+      'Planar, isotropic Gaussian point error. Capsule bounds use rectangles. Single-operand polygon containment supports independent vertex-axis errors or a joint covariance factor with up to 16 columns. Polygon intervals cover per-row sampling error. A malformed hierarchy invalidates its operand batch. On the vertex-sampling route, coarse float32 spacing and uncertified contacts can leave draws unresolved. Any invalid or unresolved draw withholds the pair estimate.',
     limits: [
       {
         name: 'MAXIMUM_PROBABILISTIC_GEOMETRY_PAIR_COUNT',
@@ -9510,6 +12107,13 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds edges visited by the upstream classifier for one draw.',
         source:
           'modules/analysis/src/gpu-spatial-analysis/probabilistic-geometry/probabilistic-geometry-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PROBABILISTIC_GEOMETRY_COVARIANCE_FACTORS',
+        maximum: 16,
+        reason: 'Bounds the number of covariance loadings accumulated per vertex coordinate.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/probabilistic-geometry/probabilistic-geometry-parameters.ts'
       }
     ]
   },
@@ -9542,23 +12146,58 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
     ]
   },
   GPURedcapSSDRegions: {
-    tier: 'reference',
+    tier: 'scale',
     limitation:
-      'Enumerates up to 32,768 edge-cut masks of the constructed forest. Near ties are float32-sensitive. Extreme scaled differences can withhold the partition, and the published raw SSD can overflow.',
+      'Enumerates up to 32,768 edge-cut masks through 16 rows. Above 16 rows, explicit first-order single linkage scores zero or one removed edge of a CSR minimum spanning forest. Device binding limits apply. Near ties are float32-sensitive, extreme scaled differences can withhold a result, and the published SSD can overflow.',
     limits: [
       {
         name: 'GPU_REDCAP_SSD_MAXIMUM_ROWS',
         maximum: 16,
-        reason: 'Bounds the serial linkage matrix and the exhaustive forest cut search.',
+        reason: 'Bounds the reference linkage matrix and exhaustive forest cut search.',
         source:
           'modules/analysis/src/gpu-spatial-analysis/redcap-regions/ssd-regions/redcap-ssd-parameters.ts'
       },
       {
+        name: 'GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_ROWS',
+        maximum: 1048576,
+        reason: 'Bounds the explicit first-order single-linkage route.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/redcap-regions/ssd-forest-cut/redcap-ssd-forest-cut-parameters.ts'
+      },
+      {
+        name: 'REDCAP_FIRST_ORDER_MAXIMUM_SLOTS',
+        maximum: 1073741823,
+        reason: 'Leaves room for the CSR sentinel and uint32 midpoint arithmetic.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/redcap-regions/ssd-regions/redcap-first-order-nodes.ts'
+      },
+      {
         name: 'columnCount',
         maximum: 32,
-        reason: 'Bounds the width of the row-major attributes and per-pair score walks.',
+        reason: 'Bounds the width of the row-major scoring attributes.',
         source:
           'modules/analysis/src/gpu-spatial-analysis/redcap-regions/ssd-regions/gpu-redcap-ssd-regions.ts'
+      }
+    ]
+  },
+  GPURedcapSSDForestCut: {
+    tier: 'scale',
+    limitation:
+      'The requested count is the input component count or one more. Every resulting region meets the row floor. Attributes and scratch must fit device storage bindings. Float32 rounding can change near-ties, unresolved scores withhold the partition, and the objective can overflow after rescaling.',
+    limits: [
+      {
+        name: 'GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_ROWS',
+        maximum: 1048576,
+        reason: 'Bounds the packed attribute binding and keeps row counts exact in float32.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/redcap-regions/ssd-forest-cut/redcap-ssd-forest-cut-parameters.ts'
+      },
+      {
+        name: 'columnCount',
+        maximum: 32,
+        reason: 'Bounds the width of each tile’s centered moments.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/redcap-regions/ssd-forest-cut/gpu-redcap-ssd-forest-cut.ts'
       }
     ]
   },
@@ -9621,7 +12260,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPURobustFacilityChoice: {
     tier: 'scale',
     limitation:
-      'Compares only supplied decisions, with equally probable scenarios. Costs must be zero or finite normal float32 with bounded magnitude. Alpha must be in [0, 1) as float32. Subnormal outputs become positive zero, and exact published score ties select the lowest decision index.',
+      'Compares supplied decisions across equally probable scenarios. Costs are zero or finite normal float32 values of bounded magnitude. With allowInfeasibleCosts, positive infinity excludes its decision across all scenarios while preserving row positions. An empty feasible set clears completeness. Alpha must be in [0, 1) as float32. Subnormal outputs become positive zero, and exact published score ties select the lowest decision index.',
     limits: [
       {
         name: 'GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_DECISION_COUNT',
@@ -9643,6 +12282,69 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Keeps scenario cost differences and unnormalized sums in range.',
         source:
           'modules/analysis/src/gpu-spatial-analysis/robust-facility/robust-facility-parameters.ts'
+      }
+    ]
+  },
+  GPUFacilityScenarioEvaluation: {
+    tier: 'scale',
+    limitation:
+      'Evaluates caller-supplied, uncapacitated facility sets over equally probable scenarios. Demand scoring uses fixed travel costs, flushes subnormal products to positive zero and sums in a fixed float32 tree. Positive infinity marks unreachable travel or, with an explicit opt-in, excludes a decision in a supplied cost matrix. Malformed cells and failed upstream certificates suppress rankings. Alpha must be in [0, 1) as float32.',
+    limits: [
+      {
+        name: 'GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_DECISION_COUNT',
+        maximum: 2047,
+        reason: 'Bounds the literal descriptor count in the published segmented sort.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/robust-facility/robust-facility-parameters.ts'
+      },
+      {
+        name: 'GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_SCENARIO_COUNT',
+        maximum: 256,
+        reason: 'Bounds the scenario segment width and cost reduction.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/robust-facility/robust-facility-parameters.ts'
+      },
+      {
+        name: 'GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_ABSOLUTE_COST',
+        maximum: 2 ** 118,
+        reason: 'Bounds generated cost sums and the absolute magnitude of finite supplied costs.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/robust-facility/robust-facility-parameters.ts'
+      },
+      {
+        name: 'GPU_FACILITY_SCENARIO_MAXIMUM_FACILITY_COUNT',
+        maximum: 32,
+        reason: 'Fits facility membership and duplicate detection in one uint32.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/robust-facility/scenario-evaluation/facility-scenario-parameters.ts'
+      },
+      {
+        name: 'GPU_FACILITY_SCENARIO_MAXIMUM_SELECT_COUNT',
+        maximum: 8,
+        reason: 'Bounds the nearest selected facility scan for each demand term.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/robust-facility/scenario-evaluation/facility-scenario-parameters.ts'
+      },
+      {
+        name: 'GPU_FACILITY_SCENARIO_MAXIMUM_DEMAND_COUNT',
+        maximum: 256,
+        reason: 'Gives the segmented reduction at most one term per workgroup lane.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/robust-facility/scenario-evaluation/facility-scenario-parameters.ts'
+      },
+      {
+        name: 'GPU_FACILITY_SCENARIO_MAXIMUM_TERM_COUNT',
+        maximum: 1048576,
+        reason: 'Caps each demand term and term status binding at 4 MiB.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/robust-facility/scenario-evaluation/facility-scenario-parameters.ts'
+      },
+      {
+        name: 'GPU_FACILITY_SCENARIO_MAXIMUM_INPUT',
+        maximum: 2 ** 59,
+        reason: 'Keeps individual demand and travel products within the selector cost ceiling.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/robust-facility/scenario-evaluation/facility-scenario-parameters.ts'
       }
     ]
   },
@@ -9808,6 +12510,34 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUSpatialInterferenceSensitivity: {
+    tier: 'reference',
+    limitation:
+      'GPU accepts 1–16 mappings, 4–256 units, 2–128 periods and 1 through unitCount × (unitCount − 1) neighbor slots per mapping. The float64 CPU forms accept any nonempty mapping array within uint32 layout bounds. Separate effects need both treatment levels and sufficient within-group exposure variation. CR1 assumes independent clusters.',
+    limits: [
+      {
+        name: 'SPATIAL_INTERFERENCE_MAXIMUM_CONFIGURATION_COUNT',
+        maximum: 16,
+        reason: 'Bounds the number of reference fits in one GPU graph.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/synthetic-control/interference-sensitivity/interference-sensitivity-parameters.ts'
+      },
+      {
+        name: 'SPATIAL_DID_MAXIMUM_UNIT_COUNT',
+        maximum: 256,
+        reason: 'Bounds within-group fit and cluster-score scratch.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/synthetic-control/spatial-causal-parameters.ts'
+      },
+      {
+        name: 'SPATIAL_CAUSAL_MAXIMUM_PERIOD_COUNT',
+        maximum: 128,
+        reason: 'Bounds the per-unit panel scans.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/synthetic-control/spatial-causal-parameters.ts'
+      }
+    ]
+  },
   GPUObjectLineage: {
     tier: 'scale',
     limitation:
@@ -9853,8 +12583,15 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUGeometryQuantization: {
     tier: 'reference',
     limitation:
-      'Tile-local planar coordinates only. Lossy simplification and snapping can alter topology. Continuous boundary Hausdorff uses float32 event calculations, with root and distance rounding and possible subnormal flushing.',
+      'Tile-local planar coordinates only. Default simplification and snapping can alter topology. Coverage mode requires edge-matched polygons with one shell followed by optional holes and normal float32 or zero coordinates. It counts closing rows in the tile and feature limits, withholds any level that fails the topology checks, and marks the result incomplete when a published level exceeds tolerance. Continuous boundary Hausdorff uses float32 event calculations, with root and distance rounding and possible subnormal flushing.',
     limits: [
+      {
+        name: 'GPU_GEOMETRY_QUANTIZATION_MAXIMUM_COVERAGE_VERTICES',
+        maximum: 96,
+        reason: 'Bounds exhaustive segment and ring-pair checks across a coverage tile.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/geometry-quantization/geometry-quantization-parameters.ts'
+      },
       {
         name: 'GPU_GEOMETRY_QUANTIZATION_MAXIMUM_VERTICES',
         maximum: 32767,
@@ -10056,7 +12793,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPULinearNetworkConflation: {
     tier: 'scale',
     limitation:
-      'Planar float32 geometry uses finite source strips with flat ends. Nonzero segments with both axis deltas below 2^-63 invalidate the frame. More than 32 candidate intervals in a local overlap window leaves deviation unresolved. Candidate overflow can leave provisional assignments.',
+      'Planar float32 geometry uses finite source strips with flat ends. Nonzero segments with both axis deltas below 2^-63 invalidate the frame. More than 32 candidate intervals in a local overlap window leaves deviation unresolved. Candidate overflow can leave corridor assignments provisional. Opt-in reference-tier topology search uses the smaller edge, path, storage and work limits below. Incomplete topology search reports unresolved path states, and any retained paths are provisional.',
     limits: [
       {
         name: 'features per network',
@@ -10085,6 +12822,56 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Keeps squared segment deltas and total line lengths within float32 range.',
         source:
           'modules/analysis/src/gpu-spatial-analysis/network-conflation/network-conflation-parameters.ts'
+      },
+      {
+        name: 'NETWORK_CONFLATION_TOPOLOGY_LIMITS.maximumSourceEdgeCount',
+        maximum: 32,
+        reason: 'Bounds the number of source road features in the topology search.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/network-conflation/network-conflation-topology-parameters.ts'
+      },
+      {
+        name: 'NETWORK_CONFLATION_TOPOLOGY_LIMITS.maximumTargetEdgeCount',
+        maximum: 16,
+        reason: 'Bounds the number of target road features and the assignment stack.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/network-conflation/network-conflation-topology-parameters.ts'
+      },
+      {
+        name: 'topology.maximumPathEdgeCount',
+        maximum: 4,
+        reason: 'Accepts 1 through 4 source edges per path and fixes the output stride.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/network-conflation/network-conflation-topology-parameters.ts'
+      },
+      {
+        name: 'NETWORK_CONFLATION_TOPOLOGY_LIMITS.maximumPathOptionCount',
+        maximum: 32,
+        reason: 'Bounds the number of retained path options per target.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/network-conflation/network-conflation-topology-parameters.ts'
+      },
+      {
+        name: 'NETWORK_CONFLATION_TOPOLOGY_LIMITS.maximumEvidencePairCount',
+        maximum: 256,
+        reason: 'Bounds the accepted segment pairs that certify evidence per feature pair.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/network-conflation/network-conflation-topology-parameters.ts'
+      },
+      {
+        name: 'NETWORK_CONFLATION_TOPOLOGY_LIMITS.maximumPathEnumerationIterations',
+        maximum: 4096,
+        reason: 'Bounds path enumeration work per target.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/network-conflation/network-conflation-topology-parameters.ts'
+      },
+      {
+        name: 'topology.maximumIterations',
+        maximum: 4096,
+        reason:
+          'Bounds global option trials and backtracks. Accepts 0 through 4096 and defaults to 1024.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/network-conflation/network-conflation-topology-parameters.ts'
       }
     ]
   },
@@ -10152,21 +12939,71 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUMapBufferClosing: {
+    tier: 'reference',
+    limitation:
+      'Requires valid simple polygons in one planar frame. Round-arc segmentation and snap rounding can change narrow gaps, holes and small positive-area membership overlaps. Both stages use a bounded float32 feasibility check for shrinking convex rings. A detached output polygon without source overlap clears the membership certificate while geometry can remain complete.',
+    limits: [
+      {
+        name: 'MAXIMUM_SOURCE_FEATURES',
+        maximum: 32,
+        reason: 'Bounds the source footprint table and the source side of the membership index.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/map-generalization/gpu-map-buffer-closing.ts'
+      },
+      {
+        name: 'MAXIMUM_POLYGON_RINGS',
+        maximum: 64,
+        reason: 'Bounds the source polygon and ring tables and each buffer stage’s ring storage.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/map-generalization/gpu-map-buffer-closing.ts'
+      },
+      {
+        name: 'MAXIMUM_POLYGON_VERTICES',
+        maximum: 1024,
+        reason: 'Bounds the source, expansion and contraction vertex storage.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/map-generalization/gpu-map-buffer-closing.ts'
+      },
+      {
+        name: 'MAXIMUM_INTERSECTIONS',
+        maximum: 16384,
+        reason: 'Bounds intersection storage independently in each overlay stage.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/map-generalization/gpu-map-buffer-closing.ts'
+      },
+      {
+        name: 'MAXIMUM_NODED_SEGMENTS',
+        maximum: 16384,
+        reason: 'Bounds noded segment and boundary storage independently in each overlay stage.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/map-generalization/gpu-map-buffer-closing.ts'
+      },
+      {
+        name: 'output.membership.leftRows.length',
+        maximum: 2048,
+        reason: 'The final ring capacity times the source feature count bounds the pair views.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/map-generalization/gpu-map-buffer-closing.ts'
+      }
+    ]
+  },
   addGPUPredictionReconciliationPolygonInput: {
     role: 'helper',
-    limitation: 'The caller supplies the live polygon count and rebuilds the graph when it changes.'
+    limitation:
+      'A numeric count fixes the prefix at graph construction. A packed one-row uint32 GPU count enables replay with capacity-sized views. Both forms cap the adapted feature capacity at 16,384.'
   },
   GPUPredictionReconciliation: {
     tier: 'scale',
     limitation:
-      'Requires valid simple rings in one native planar frame. Mutual-best matching is one-to-one. Below a normal float32 area ratio, smaller-footprint coverage is undefined. Uncertified polygon translations or raster edge comparisons withhold zone summaries. Device storage and dispatch limits also apply.',
+      'Requires valid simple rings in one native planar frame. Mutual-best matching is one-to-one. Live replay uses fixed-capacity views and a count above capacity withholds results. Below a normal float32 area ratio, smaller-footprint coverage is undefined. Uncertified polygon translations or raster edge comparisons withhold zone summaries. With competing overlap edges and a finite round budget, iteration and stopping diagnostics can vary with scheduling. Device storage and dispatch limits also apply.',
     limits: [
       {
         name: 'MAXIMUM_FEATURES_PER_SIDE',
         maximum: 16384,
         reason: 'Bounds polygon preparation, the candidate index and the feature outputs.',
         source:
-          'modules/analysis/src/gpu-spatial-analysis/prediction-reconciliation/gpu-prediction-reconciliation.ts'
+          'modules/analysis/src/gpu-spatial-analysis/prediction-reconciliation/prediction-reconciliation-parameters.ts'
       },
       {
         name: 'maximumVerticesPerFeature',
@@ -10260,6 +13097,21 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUBufferSurfaceWithMembership: {
+    tier: 'reference',
+    limitation:
+      'Uses valid planar predicate-join geometry. The relation compares snap-rounded output polygons with the original sources. Independent buffering runs one arrangement per allocated source feature, with each source bounded by the output ring and vertex capacities. Dissolve reserves a grouped workspace at those capacities per source and also has device binding limits.',
+    limits: [
+      {
+        name: 'estimatedCommandNodeCount',
+        maximum: 32768,
+        reason:
+          'Bounds the combined buffer arrangements, optional dissolve, membership join and publication.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/geometry-capabilities/buffer-provenance/gpu-buffer-surface-with-membership.ts'
+      }
+    ]
+  },
   GPUAntimeridianLineCut: {
     tier: 'scale',
     limitation:
@@ -10288,6 +13140,8 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUSegmentRingAssembly: {
     limitation:
+      'Finite coordinate spans above float32 range can be assembled. A non-finite endpoint sets status.overflow and excludes its segment from matching and cancellation. ' +
+      'An exact area outside float32 range sets status.overflow and clamps the signed area while retaining the ring within capacity. Equal published areas can tie after rounding or clamping. ' +
       "Optional polygons.shellGroups holds each polygon's shell input group. vertexTolerance must round to positive finite float32 (at least 2^-149); caller and scratch bindings are checked before graph declarations."
   },
   GPUOutlineGeometry: {
@@ -10505,6 +13359,25 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUAsOfJoin: {
+    tier: 'scale',
+    limitation:
+      'Eligible right times must be nondecreasing within each group, or across the right view without groups. Each left lookup uses at most three binary searches of at most 31 steps each. Caller views and packed scratch must fit the device buffer and storage binding limits. Dispatches use at most eight storage bindings.',
+    limits: [
+      {
+        name: 'left rows',
+        maximum: 2147483616,
+        reason: 'Packed two-word timestamps with binding alignment padding must fit uint32 indexing.',
+        source: 'modules/analysis/src/dataframe-analysis/asof-join/asof-join-parameters.ts'
+      },
+      {
+        name: 'right rows',
+        maximum: 2147483616,
+        reason: 'Packed two-word timestamps with binding alignment padding must fit uint32 indexing.',
+        source: 'modules/analysis/src/dataframe-analysis/asof-join/asof-join-parameters.ts'
+      }
+    ]
+  },
   GPUEmpiricalBayesRates: {
     limitation:
       'Integer population counts support up to 4,294,967,039 rows, subject to device bindings and dispatch padding.',
@@ -10547,6 +13420,35 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         name: 'priors.length × epochCount',
         maximum: 1048576,
         reason: 'Bounds the packed posterior to 16 MiB and the segmented scans to three levels.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/bayesian-change/bayesian-change-parameters.ts'
+      }
+    ]
+  },
+  GPUObjectLineageChange: {
+    tier: 'scale',
+    limitation:
+      'Uses caller-calibrated detection and miss likelihoods with conditionally independent features under a fixed hypothesis. Coverage gaps contribute neutral evidence. Association across geometric gaps and change transitions require separate models. Products of two positive factors must be normal in float32. Nonempty and empty batches require eight and five storage bindings, respectively. Device limits apply.',
+    limits: [
+      {
+        name: 'epochCount',
+        maximum: 64,
+        reason: 'Uses the lineage epoch limit to pack object and epoch lookup keys.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/object-lineage/object-lineage-parameters.ts'
+      },
+      {
+        name: 'lineage.history.objectIds.length',
+        maximum: 262144,
+        reason: 'Bounds the source observation history and packed lookup keys.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/object-lineage/object-lineage-parameters.ts'
+      },
+      {
+        name: 'objectIds.length × epochCount',
+        maximum: 1048576,
+        reason:
+          'Bounds the packed posterior to 16 MiB and the delegated segmented scans to three levels.',
         source:
           'modules/analysis/src/gpu-spatial-analysis/bayesian-change/bayesian-change-parameters.ts'
       }

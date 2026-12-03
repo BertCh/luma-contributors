@@ -8,9 +8,9 @@ import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {getWGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   FOREST_DYADIC_COORDINATES_WGSL,
-  FOREST_EDGE_ENDPOINTS_WGSL,
   FOREST_POINT_WORDS_WGSL
-} from './point-spanning-forest-kernels';
+} from '../../analysis-core/kernels/exact-planar-squared-distance-wgsl';
+import {FOREST_EDGE_ENDPOINTS_WGSL} from './point-spanning-forest-kernels';
 import {POINT_SPANNING_FOREST_OPERATION} from './point-spanning-forest-parameters';
 
 type WordView = GraphDataView<'uint32'>;

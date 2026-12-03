@@ -19,6 +19,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {
+  createWGSLDispatchGate,
   createWGSLKernelNode,
   getWGSLFloatLiteral,
   type WGSLKernelBinding
@@ -30,12 +31,27 @@ import {
   type GPUSpatialContextSupport
 } from '../contracts/spatial-context';
 
-import {IS_FINITE_VALUE_WGSL} from '../kernels/wgsl-common';
 import {getRingQuantizerWGSL} from './ring-vertex-quantizer';
-import {getRingShellIndexNodes, RING_SHELL_RECORD_WORDS} from './ring-shell-index';
+import {
+  getRingShellIndexNodes,
+  RING_SHELL_EXACT_FLAG,
+  RING_SHELL_KIND_MASK,
+  RING_SHELL_RECORD_WORDS
+} from './ring-shell-index';
 import {EXACT_ORIENTATION_WGSL} from '../kernels/exact-orientation-wgsl';
 import {EXACT_GEOMETRY_WGSL, getExactRingWindingWGSL} from '../kernels/exact-geometry-wgsl';
 import {snapshotConstructionSpatialContext} from '../kernels/construction-snapshot';
+import {
+  RING_COUNTER_ORIGIN_ROW,
+  RING_COUNTER_QUARTER_EXTENT,
+  RING_COUNTER_WIDE_FRAME,
+  RING_COUNTER_WORDS,
+  RING_RANGE_WGSL,
+  RING_WIDE_AREA_WGSL,
+  RING_WIDE_ARITHMETIC_WGSL,
+  RING_WIDE_ORDER_WGSL
+} from './ring-wide-arithmetic-wgsl';
+import {RING_WIDE_SHELL_WGSL} from './ring-wide-shell-wgsl';
 
 /** Planar coordinates, or longitude-latitude positions that only need a cos(latitude) turn scale. */
 const GPU_RING_ASSEMBLY_SPATIAL_CONTEXT_SUPPORT: GPUSpatialContextSupport = {
@@ -46,6 +62,27 @@ const GPU_RING_ASSEMBLY_SPATIAL_CONTEXT_SUPPORT: GPUSpatialContextSupport = {
 const OPERATION = 'GPUSegmentRingAssembly';
 /** Lanes per workgroup; a workgroup owns this many rings and sums its larger rings cooperatively. */
 const RING_LANES = 64;
+
+/** Allocate newly introduced ring scratch without reserving IDs in the caller's graph. */
+function declareRingScratch<Resource>(
+  label: string,
+  create: (resourceId: string) => Resource
+): Resource {
+  for (let suffix = 0; ; suffix++) {
+    const resourceId = suffix === 0 ? label : `${label}-${suffix}`;
+    try {
+      return create(resourceId);
+    } catch (error) {
+      // Duplicate registration leaves the graph unchanged, so the next name can be tried.
+      if (
+        !(error instanceof Error) ||
+        error.message !== `GPUCommandGraph resource id "${resourceId}" is already in use`
+      ) {
+        throw error;
+      }
+    }
+  }
+}
 
 /** Sentinel for "no ring", "no segment" and "no shell" in uint32 outputs (`0xffffffff`). */
 export const GPU_SEGMENT_RING_ASSEMBLY_NONE = 0xffffffff;
@@ -80,8 +117,9 @@ export type {
  * `vertexTolerance`, found through a sort of quantized vertex hashes and a 3 x 3 neighborhood
  * lookup). Cells depend on the matching tolerance and the float32 spacing at each coordinate.
  * With an explicit tolerance, distant groups leave local cells unchanged. Candidate coordinate
- * differences are checked against the true tolerance. Non-finite offsets from the first vertex
- * set `output.status.overflow`.
+ * differences are checked against the tolerance. Finite coordinates retain their original
+ * positions even when the extent between them exceeds float32 range. Non-finite inputs set
+ * `output.status.overflow`.
  * At a vertex shared by several rings (cells touching at a corner) the continuation is
  * the outgoing segment that turns tightest toward the interior side (the face-traversal rule, a
  * bijection on planar boundaries), which keeps regions that touch only at a point as separate
@@ -100,8 +138,9 @@ export type {
  * are exactly parallel go to the lowest index. The same order holds for longitude/latitude
  * input: its turns are measured with longitude differences scaled by the cosine of the latitude,
  * a positive scale of one axis that changes no orientation sign, so the exact tests run on the
- * degrees as they are. Only non-finite coordinates are ordered by an f32 pseudo-angle (of the
- * scaled differences for longitude/latitude). Where a choice is still taken twice the lowest segment
+ * degrees as they are. The ordinary path uses an f32 pseudo-angle when its bounded exact
+ * predicates cannot certify the order. Turns with extreme or subnormal endpoints use the
+ * full-range integer direction predicate. Where a choice is still taken twice the lowest segment
  * index wins, the loser is marked
  * {@link GPU_SEGMENT_RING_ASSEMBLY_FLAG_CONFLICT} and left open. That rule makes holes that touch at a
  * corner (or a hole pinched to its shell) one self-touching ring, so a second tracing pass
@@ -128,8 +167,8 @@ export type {
  * Limits: matching is geometric, so shared vertices must agree within the tolerance (exact for
  * Quadbin, within f32 round-off for H3); rings that span the antimeridian keep the longitudes of
  * the input. Prepare global or antimeridian-crossing rings with `GPULonLatPolygonPreparation`
- * before polygon consumers. Area uses f32 arithmetic relative to each ring's first vertex; it is
- * reported, and decides nothing except the order of two shells with equal bounding boxes.
+ * before polygon consumers. At extreme magnitudes the shoelace sum uses exact integer products
+ * of the stored significands. The reported area retains its sign at both float32 range limits.
  */
 export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
@@ -187,7 +226,7 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
     const duplicateOwner = props.pairedOpposites ? u32('duplicate-owner') : undefined;
     const claim = u32('claim');
     const cancelOpposing = Boolean(props.cancelOpposingSegments);
-    const counters = u32('counters', 6);
+    const counters = u32('counters', RING_COUNTER_WORDS);
     const next = u32('next');
     const alternatives = u32('alternatives');
     const swapped = u32('swapped');
@@ -209,12 +248,52 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
     const toleranceLiteral = getWGSLFloatLiteral(tolerance);
     const toleranceWGSL =
       props.vertexTolerance === undefined
-        ? `fn ringTolerance() -> f32 { return ringFrameExtent() * ${getWGSLFloatLiteral(2 ** -21)}; }`
+        ? 'fn ringTolerance() -> f32 { return ringDefaultTolerance(); }'
         : `fn ringTolerance() -> f32 { return ${toleranceLiteral}; }`;
     // counters[4] holds the frame extent (f32 bits); counters[5] holds the valid row count so that
     // the match kernel can read both from one binding and stay within 8 storage buffers.
-    const hashFunctions = getRingQuantizerWGSL(toleranceLiteral, false, 4);
-    const atomicHashFunctions = getRingQuantizerWGSL(toleranceLiteral, true, 4);
+    const hashFunctions = getRingQuantizerWGSL(
+      toleranceLiteral,
+      false,
+      4,
+      RING_COUNTER_QUARTER_EXTENT,
+      true
+    );
+    const atomicHashFunctions = getRingQuantizerWGSL(
+      toleranceLiteral,
+      true,
+      4,
+      RING_COUNTER_QUARTER_EXTENT,
+      true
+    );
+    const storedEndpointsWGSL = /* wgsl */ `
+fn ringEndpointWords(relative: u32) -> vec2u {
+  return vec2u(endpoints[endpointsOffset + relative], endpoints[endpointsOffset + relative + 1u]);
+}
+fn ringEndpointValue(words: vec2u) -> vec2f {
+  return vec2f(bitcast<f32>(words.x), bitcast<f32>(words.y));
+}
+fn ringStart(row: u32) -> vec2f { return ringEndpointValue(ringEndpointWords(4u * row)); }
+fn ringEnd(row: u32) -> vec2f { return ringEndpointValue(ringEndpointWords(4u * row + 2u)); }
+fn ringEndpointFinite(words: vec2u) -> bool {
+  return (words.x & 0x7f800000u) != 0x7f800000u && (words.y & 0x7f800000u) != 0x7f800000u;
+}
+fn ringSegmentFinite(row: u32) -> bool {
+  return ringEndpointFinite(ringEndpointWords(4u * row)) && ringEndpointFinite(ringEndpointWords(4u * row + 2u));
+}`;
+    const wideMatchingWGSL = /* wgsl */ `
+fn ringPointsEqual(first: vec2f, second: vec2f) -> bool {
+  return ringWidePointsEqual(first, second);
+}
+fn ringMatchWithin(first: vec2f, second: vec2f) -> bool {
+  let toleranceBits = ringCellToleranceBits();
+  if (ringNeedsExactPoint(first) || ringNeedsExactPoint(second) ||
+      (toleranceBits != 0u && toleranceBits < 0x00800000u)) {
+    return ringWideDistanceWithin(first.x, second.x, toleranceBits) &&
+      ringWideDistanceWithin(first.y, second.y, toleranceBits);
+  }
+  return abs(first.x - second.x) <= ringTolerance() && abs(first.y - second.y) <= ringTolerance();
+}`;
     const validRows = (name: string) => `min(${name}[${name}Offset], ${segments}u)`;
     const countBinding: WGSLKernelBinding[] = props.count
       ? [{name: 'rowCount', view: props.count, type: 'u32', access: 'read'}]
@@ -247,8 +326,8 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
 
     const nodes: GPUCommandNode<Parameters>[] = [];
 
-    // 0. Measure the frame extent from the first vertex. Non-finite relative coordinates
-    // contribute to counters[3], which is published as overflow.
+    // 0. Measure the frame extent from the first finite live segment's start. Store potentially
+    // overflowing differences in quarter units and convert their contribution at read time.
     nodes.push(
       kernel(
         'quantize-init',
@@ -259,27 +338,68 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
   counters[countersOffset + 2u] = 0u;
   counters[countersOffset + 3u] = 0u;
   counters[countersOffset + 4u] = 0u;
-  counters[countersOffset + 5u] = ${validRowsExpression};`
+  counters[countersOffset + 5u] = ${validRowsExpression};
+  counters[countersOffset + ${RING_COUNTER_QUARTER_EXTENT}u] = 0u;
+  counters[countersOffset + ${RING_COUNTER_WIDE_FRAME}u] = 0u;
+  counters[countersOffset + ${RING_COUNTER_ORIGIN_ROW}u] = ${none};`
       ),
+      ...(props.vertexTolerance === undefined
+        ? [
+            kernel(
+              'quantize-origin',
+              [
+                read('endpoints', props.endpoints),
+                ...countBinding,
+                {name: 'counters', view: counters, type: 'atomic<u32>', access: 'read_write'}
+              ],
+              segments,
+              `if (index >= ${validRowsExpression}) { return; }
+  // A finite row zero wins outright. Only invalid prefixes need the parallel minimum.
+  if (index != 0u && ringSegmentFinite(0u)) { return; }
+  if (ringSegmentFinite(index)) { atomicMin(&counters[countersOffset + ${RING_COUNTER_ORIGIN_ROW}u], index); }`,
+              storedEndpointsWGSL
+            )
+          ]
+        : []),
       kernel(
         'quantize-extent',
         [
-          read('endpoints', props.endpoints, 'f32'),
+          read('endpoints', props.endpoints),
           ...countBinding,
           {name: 'counters', view: counters, type: 'atomic<u32>', access: 'read_write'}
         ],
         segments,
         `if (index >= ${validRowsExpression}) { return; }
-  let origin = vec2f(endpoints[endpointsOffset], endpoints[endpointsOffset + 1u]);
-  let start = vec2f(endpoints[endpointsOffset + 4u * index], endpoints[endpointsOffset + 4u * index + 1u]) - origin;
-  let end = vec2f(endpoints[endpointsOffset + 4u * index + 2u], endpoints[endpointsOffset + 4u * index + 3u]) - origin;
-  if (!isFiniteValue(start.x) || !isFiniteValue(start.y) || !isFiniteValue(end.x) || !isFiniteValue(end.y)) {
+  let startWords = ringEndpointWords(4u * index);
+  let endWords = ringEndpointWords(4u * index + 2u);
+  if (!ringEndpointFinite(startWords) || !ringEndpointFinite(endWords)) {
     atomicAdd(&counters[countersOffset + 3u], 1u);
     return;
   }
-  let extent = max(max(abs(start.x), abs(start.y)), max(abs(end.x), abs(end.y)));
+  if (ringNeedsExactWord(startWords.x) || ringNeedsExactWord(startWords.y) ||
+      ringNeedsExactWord(endWords.x) || ringNeedsExactWord(endWords.y)) {
+    atomicOr(&counters[countersOffset + ${RING_COUNTER_WIDE_FRAME}u], 1u);
+  }
+  ${props.vertexTolerance === undefined
+    ? `let originRow = atomicLoad(&counters[countersOffset + ${RING_COUNTER_ORIGIN_ROW}u]);
+  if (originRow == ${none}) { return; }`
+    : 'let originRow = 0u;'}
+  let originWords = ringEndpointWords(4u * originRow);
+  if (!ringEndpointFinite(originWords)) { return; }
+  let origin = ringEndpointValue(originWords);
+  let start = ringEndpointValue(startWords);
+  let end = ringEndpointValue(endWords);
+  if (ringExtentNeedsScaling(origin, start) || ringExtentNeedsScaling(origin, end)) {
+    let scaledOrigin = ringQuarterPoint(origin);
+    let scaled = max(abs(ringQuarterPoint(start) - scaledOrigin), abs(ringQuarterPoint(end) - scaledOrigin));
+    atomicMax(&counters[countersOffset + ${RING_COUNTER_QUARTER_EXTENT}u], bitcast<u32>(max(scaled.x, scaled.y)));
+    return;
+  }
+  let relativeStart = start - origin;
+  let relativeEnd = end - origin;
+  let extent = max(max(abs(relativeStart.x), abs(relativeStart.y)), max(abs(relativeEnd.x), abs(relativeEnd.y)));
   atomicMax(&counters[countersOffset + 4u], bitcast<u32>(extent));`,
-        IS_FINITE_VALUE_WGSL
+        `${RING_RANGE_WGSL}\n${storedEndpointsWGSL}`
       )
     );
 
@@ -288,7 +408,7 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
       kernel(
         'hash',
         [
-          read('endpoints', props.endpoints, 'f32'),
+          read('endpoints', props.endpoints),
           ...countBinding,
           ...groupBinding,
           write('keys', keys),
@@ -302,12 +422,13 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
   claim[claimOffset + index] = 0xffffffffu;
   var key = 0xffffffffu;
   if (index < ${validRowsExpression}) {
-    let start = vec2f(endpoints[endpointsOffset + 4u * index], endpoints[endpointsOffset + 4u * index + 1u]);
+    let start = ringStart(index);
     let origin = ringOrigin();
     key = ringHash(ringQuantize(start.x, origin.x), ringQuantize(start.y, origin.y), ${groupOf('index')});
   }
   keys[keysOffset + index] = key;`,
-        hashFunctions
+        `${hashFunctions}
+${storedEndpointsWGSL}`
       )
     );
     nodes.push(
@@ -330,7 +451,7 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
         kernel(
           'duplicate-owners',
           [
-            read('endpoints', props.endpoints, 'f32'),
+            read('endpoints', props.endpoints),
             read('counters', counters),
             ...groupBinding,
             read('sortedKeys', sortedKeys),
@@ -341,6 +462,7 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
           `duplicateOwner[duplicateOwnerOffset + index] = index;
   let valid = min(counters[countersOffset + 5u], ${segments}u);
   if (index >= valid) { return; }
+  if (!ringSegmentFinite(index)) { return; }
   let start = ringStart(index);
   let end = ringEnd(index);
   let group = ${groupOf('index')};
@@ -372,24 +494,20 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
         position++;
         if (candidate >= valid || candidate >= owner) { continue; }
         if (${hasGroups ? `groups[groupsOffset + candidate] != group` : 'false'}) { continue; }
+        if (!ringSegmentFinite(candidate)) { continue; }
         let candidateStart = ringStart(candidate);
         let candidateEnd = ringEnd(candidate);
         // Exact stored-coordinate equality makes owner identity transitive, so propagation never
         // depends on another duplicate being written in the same dispatch.
-        if (any(candidateStart != start) || any(candidateEnd != end)) { continue; }
+        if (!ringWidePointsEqual(candidateStart, start) || !ringWidePointsEqual(candidateEnd, end)) { continue; }
         owner = candidate;
       }
     }
   }
   duplicateOwner[duplicateOwnerOffset + index] = owner;`,
           `${hashFunctions}
-${toleranceWGSL}
-fn ringStart(row: u32) -> vec2f {
-  return vec2f(endpoints[endpointsOffset + 4u * row], endpoints[endpointsOffset + 4u * row + 1u]);
-}
-fn ringEnd(row: u32) -> vec2f {
-  return vec2f(endpoints[endpointsOffset + 4u * row + 2u], endpoints[endpointsOffset + 4u * row + 3u]);
-}`
+${RING_WIDE_ORDER_WGSL}
+${storedEndpointsWGSL}`
         )
       );
     }
@@ -400,7 +518,7 @@ fn ringEnd(row: u32) -> vec2f {
         kernel(
           'cancel',
           [
-            read('endpoints', props.endpoints, 'f32'),
+            read('endpoints', props.endpoints),
             ...countBinding,
             ...groupBinding,
             read('sortedKeys', sortedKeys),
@@ -417,16 +535,15 @@ fn ringEnd(row: u32) -> vec2f {
     atomicAdd(&counters[countersOffset + 2u], 1u);
   }`,
           `${atomicHashFunctions}
+${RING_RANGE_WGSL}
+${RING_WIDE_ARITHMETIC_WGSL}
 ${toleranceWGSL}
-fn ringStart(row: u32) -> vec2f {
-  return vec2f(endpoints[endpointsOffset + 4u * row], endpoints[endpointsOffset + 4u * row + 1u]);
-}
-fn ringEnd(row: u32) -> vec2f {
-  return vec2f(endpoints[endpointsOffset + 4u * row + 2u], endpoints[endpointsOffset + 4u * row + 3u]);
-}
+${wideMatchingWGSL}
+${storedEndpointsWGSL}
 // Lowest segment that starts where 'index' ends and ends where it starts.
 fn findReverse(index: u32) -> u32 {
   let valid = ${validRowsExpression};
+  if (!ringSegmentFinite(index)) { return ${none}; }
   let origin = ringStart(index);
   let vertex = ringEnd(index);
   let group = ${groupOf('index')};
@@ -455,10 +572,10 @@ fn findReverse(index: u32) -> u32 {
         let candidate = sortedIds[sortedIdsOffset + position];
         position++;
         if (candidate >= valid || candidate == index) { continue; }
+        if (!ringSegmentFinite(candidate)) { continue; }
         let candidateStart = ringStart(candidate);
         let candidateEnd = ringEnd(candidate);
-        if (abs(candidateStart.x - vertex.x) > ringTolerance() || abs(candidateStart.y - vertex.y) > ringTolerance()) { continue; }
-        if (abs(candidateEnd.x - origin.x) > ringTolerance() || abs(candidateEnd.y - origin.y) > ringTolerance()) { continue; }
+        if (!ringMatchWithin(candidateStart, vertex) || !ringMatchWithin(candidateEnd, origin)) { continue; }
         if (${hasGroups ? `groups[groupsOffset + candidate] != group` : 'false'}) { continue; }
         best = min(best, candidate);
       }
@@ -491,7 +608,7 @@ fn findReverse(index: u32) -> u32 {
       kernel(
         'match',
         [
-          read('endpoints', props.endpoints, 'f32'),
+          read('endpoints', props.endpoints),
           read('counters', counters),
           ...groupBinding,
           read('sortedKeys', sortedKeys),
@@ -514,17 +631,23 @@ fn findReverse(index: u32) -> u32 {
   }
   let valid = min(counters[countersOffset + 5u], ${segments}u);
   if (index >= valid) { return; }
+  if (!ringSegmentFinite(index)) {
+    atomicStore(&flags[flagsOffset + index], ${GPU_SEGMENT_RING_ASSEMBLY_FLAG_DANGLING}u);
+    return;
+  }
   let origin = ringStart(index);
   let vertex = ringEnd(index);
+  let wideIncoming = ringNeedsExactPoint(origin) || ringNeedsExactPoint(vertex);
   // A zero-length segment has no direction, so no turn can be ordered against it: it takes no
   // continuation here and is no candidate below. Left in, it reads as straight on, and with a
   // lower index than the real segment into its vertex it takes that segment's continuation.
-  if (all(origin == vertex)) {
+  if (ringPointsEqual(origin, vertex)) {
     atomicStore(&flags[flagsOffset + index], ${GPU_SEGMENT_RING_ASSEMBLY_FLAG_DANGLING}u);
     return;
   }
   let group = ${groupOf('index')};
-  let incoming = ringScaled(vertex - origin, vertex.y);
+  var incoming = vec2f(0.0);
+  if (!wideIncoming) { incoming = ringScaled(vertex - origin, vertex.y); }
   let cellOrigin = ringOrigin();
   let qx = ringQuantize(vertex.x, cellOrigin.x);
   let qy = ringQuantize(vertex.y, cellOrigin.y);
@@ -536,17 +659,20 @@ fn findReverse(index: u32) -> u32 {
   var first = ${none};
   var second = ${none};
   // Exact choice, used when every candidate starts exactly at this segment's end vertex.
-  var exactUsable = true;
+  // The wide direction predicate covers both shared and tolerance-matched endpoints.
+  var exactUsable = !wideIncoming;
   var exactBest = ${none};
   var exactBestClass = 0;
   var exactBestEnd = vec2f(0.0);
   // The same choice on the exact directions of the segments, used when a candidate starts
   // within the tolerance of this segment's end vertex but not on it.
-  var directionUsable = true;
+  var directionCertified = true;
   var directionBest = ${none};
   var directionBestClass = 0;
   var directionBestStart = vec2f(0.0);
   var directionBestEnd = vec2f(0.0);
+  var wideBest = false;
+  var wideTurn = wideIncoming;
   for (var dy = -1; dy <= 1; dy++) {
     for (var dx = -1; dx <= 1; dx++) {
       let hash = ringHash(qx + bitcast<u32>(dx), qy + bitcast<u32>(dy), group);
@@ -568,25 +694,29 @@ fn findReverse(index: u32) -> u32 {
         if (candidate >= valid || candidate == index) { continue; }
         ${duplicateOwner ? 'if ((atomicLoad(&flags[flagsOffset + candidate]) & 0x80000000u) != 0u) { continue; }' : ''}
         ${cancelOpposing ? `if ((atomicLoad(&flags[flagsOffset + candidate]) & ${GPU_SEGMENT_RING_ASSEMBLY_FLAG_CANCELLED}u) != 0u) { continue; }` : ''}
+        if (!ringSegmentFinite(candidate)) { continue; }
         let candidateStart = ringStart(candidate);
-        if (abs(candidateStart.x - vertex.x) > ringTolerance() || abs(candidateStart.y - vertex.y) > ringTolerance()) { continue; }
-        if (all(ringEnd(candidate) == candidateStart)) { continue; }
+        let turnEnd = ringEnd(candidate);
+        if (!ringMatchWithin(candidateStart, vertex) || ringPointsEqual(turnEnd, candidateStart)) { continue; }
         ${
           props.pairedOpposites
-            ? `let candidateEnd = ringEnd(candidate);
-        if (abs(candidateEnd.x - origin.x) <= ringTolerance() && abs(candidateEnd.y - origin.y) <= ringTolerance()) { continue; }`
+            ? 'if (ringMatchWithin(turnEnd, origin)) { continue; }'
             : ''
         }
         if (${hasGroups ? `groups[groupsOffset + candidate] != group` : 'false'}) { continue; }
         matches++;
         if (first == ${none}) { first = candidate; } else if (second == ${none}) { second = candidate; }
-        let outgoing = ringScaled(ringEnd(candidate) - candidateStart, vertex.y);
-        let turn = ringTurnKey(SIDE * (incoming.x * outgoing.y - incoming.y * outgoing.x), dot(incoming, outgoing));
-        if (best == ${none} || turn > bestTurn || (turn == bestTurn && candidate < best)) {
-          best = candidate;
-          bestTurn = turn;
+        let wideCandidate = ringNeedsExactPoint(candidateStart) || ringNeedsExactPoint(turnEnd);
+        wideTurn = wideTurn || wideCandidate;
+        if (wideCandidate) { exactUsable = false; }
+        if (!wideIncoming && !wideCandidate) {
+          let outgoing = ringScaled(turnEnd - candidateStart, vertex.y);
+          let turn = ringTurnKey(SIDE * (incoming.x * outgoing.y - incoming.y * outgoing.x), dot(incoming, outgoing));
+          if (best == ${none} || turn > bestTurn || (turn == bestTurn && candidate < best)) {
+            best = candidate;
+            bestTurn = turn;
+          }
         }
-        let turnEnd = ringEnd(candidate);
         if (exactUsable) {
           // Both exact decisions share one call chain. The second sign is evaluated only when
           // the classes tie, preserving the original uncertainty and fallback choices.
@@ -611,10 +741,10 @@ fn findReverse(index: u32) -> u32 {
             if (exact.uncertain) { exactUsable = false; break; }
             if (orientationStep == 1u) { candidateSide = exact.signs.x; break; }
             turnClass = ringExactTurnClass(origin, vertex, turnEnd, exact.signs.x);
-            if (any(candidateStart != vertex) || exactBest == ${none} || turnClass != exactBestClass || turnClass == 1) { break; }
+            if (!ringPointsEqual(candidateStart, vertex) || exactBest == ${none} || turnClass != exactBestClass || turnClass == 1) { break; }
             orientationStep = 1u;
           }
-          if (any(candidateStart != vertex) || !exactUsable) {
+          if (!ringPointsEqual(candidateStart, vertex) || !exactUsable) {
             exactUsable = false;
           } else if (exactBest == ${none}) {
             exactBest = candidate;
@@ -634,41 +764,39 @@ fn findReverse(index: u32) -> u32 {
             }
           }
         }
-        if (directionUsable) {
-          let turnClass = ringSegmentTurnClass(origin, vertex, candidateStart, turnEnd);
-          if (turnClass < 0) {
-            directionUsable = false;
-          } else if (directionBest == ${none}) {
-            directionBest = candidate;
-            directionBestClass = turnClass;
-            directionBestStart = candidateStart;
-            directionBestEnd = turnEnd;
-          } else {
-            var order = turnClass - directionBestClass;
-            if (order == 0 && turnClass != 1) {
-              // Same half-plane: the direction further round toward the interior side turns
-              // further (counter-clockwise for the interior on the left).
-              let side = ringCrossSign(candidateStart, turnEnd, directionBestStart, directionBestEnd);
-              if (side == 2) { directionUsable = false; }
-              order = -side * SIDE_ORDER;
-            }
-            if (order > 0 || (order == 0 && candidate < directionBest)) {
-              directionBest = candidate;
-              directionBestClass = turnClass;
-              directionBestStart = candidateStart;
-              directionBestEnd = turnEnd;
-            }
+        let wideDirection = wideIncoming || wideCandidate;
+        var turnSide = ringCrossSign(origin, vertex, candidateStart, turnEnd, wideDirection);
+        if (turnSide == 2) {
+          directionCertified = false;
+          turnSide = ringWideCross(origin, vertex, candidateStart, turnEnd);
+        }
+        let turnClass = ringSegmentTurnClass(origin, vertex, candidateStart, turnEnd, turnSide, wideDirection);
+        var order = turnClass - directionBestClass;
+        if (directionBest != ${none} && order == 0 && turnClass != 1) {
+          // Same half-plane: the direction further round toward the interior side turns further.
+          var side = ringCrossSign(candidateStart, turnEnd, directionBestStart, directionBestEnd, wideDirection || wideBest);
+          if (side == 2) {
+            directionCertified = false;
+            side = ringWideCross(candidateStart, turnEnd, directionBestStart, directionBestEnd);
           }
+          order = -side * SIDE_ORDER;
+        }
+        if (directionBest == ${none} || order > 0 || (order == 0 && candidate < directionBest)) {
+          directionBest = candidate;
+          directionBestClass = turnClass;
+          directionBestStart = candidateStart;
+          directionBestEnd = turnEnd;
+          wideBest = wideCandidate;
         }
       }
     }
   }
-  // The f32 pseudo-angle decides only where an exact sign cannot be certified (non-finite
-  // coordinates). The exact orders hold for longitude/latitude input too: the cos(latitude)
+  // Keep the ordinary f32 fallback when the bounded predicate cannot certify the sign.
+  // The exact orders hold for longitude/latitude input too: the cos(latitude)
   // scale of the longitude differences is positive and changes no orientation sign.
   if (exactUsable && exactBest != ${none}) {
     best = exactBest;
-  } else if (directionUsable && directionBest != ${none}) {
+  } else if ((directionCertified || wideTurn) && directionBest != ${none}) {
     best = directionBest;
   }
   next[nextOffset + index] = best;
@@ -678,7 +806,10 @@ fn findReverse(index: u32) -> u32 {
   if (matches == 0u) { flagBits = ${GPU_SEGMENT_RING_ASSEMBLY_FLAG_DANGLING}u; }
   atomicStore(&flags[flagsOffset + index], flagBits);`,
         `${hashFunctions}
+${RING_RANGE_WGSL}
+${RING_WIDE_ARITHMETIC_WGSL}
 ${toleranceWGSL}
+${wideMatchingWGSL}
 const SIDE: f32 = ${sideSign};
 const SIDE_ORDER: i32 = ${interiorSide === 'left' ? 1 : -1};
 // Monotone in the turn angle from the incoming to the outgoing direction, positive toward the
@@ -692,12 +823,7 @@ fn ringTurnKey(cross: f32, dot: f32) -> f32 {
   if (dot >= 0.0) { return ratio; }
   return select(-2.0, 2.0, cross >= 0.0) - ratio;
 }
-fn ringStart(row: u32) -> vec2f {
-  return vec2f(endpoints[endpointsOffset + 4u * row], endpoints[endpointsOffset + 4u * row + 1u]);
-}
-fn ringEnd(row: u32) -> vec2f {
-  return vec2f(endpoints[endpointsOffset + 4u * row + 2u], endpoints[endpointsOffset + 4u * row + 3u]);
-}
+${storedEndpointsWGSL}
 fn ringScaled(delta: vec2f, latitude: f32) -> vec2f {
   ${geographic ? 'return vec2f(delta.x * max(cos(radians(latitude)), 0.01), delta.y);' : 'return delta;'}
 }
@@ -974,11 +1100,11 @@ ${RING_EXACT_TURN_WGSL}`
       kernel(
         'write',
         [
-          read('endpoints', props.endpoints, 'f32'),
+          read('endpoints', props.endpoints),
           ...(duplicateOwner ? [read('duplicateOwner', duplicateOwner)] : []),
           read('segmentVertices', segmentVertices),
           read('closeVertices', closeVertices),
-          write('positions', output.positions, 'f32')
+          write('positions', output.positions)
         ],
         segments,
         `let slot = segmentVertices[segmentVerticesOffset + index];
@@ -1019,6 +1145,9 @@ ${RING_EXACT_TURN_WGSL}`
     const needsShells = Boolean(output.ringShells ?? output.polygons);
     // Lowest vertex row of every ring (smallest y, then x, then row), for the exact orientation.
     const ringLowestVertices = u32('ring-lowest-vertices', ringCapacity);
+    const wideRings = declareRingScratch(`${id}-internal-wide-rings`, resourceId =>
+      createTransientView(graph, resourceId, 'uint32', ringCapacity)
+    );
     // Ring bounds let the shell search reject a shell with four comparisons instead of walking it.
     const ringBounds = needsShells
       ? createTransientView(graph, `${id}-ring-bounds`, 'float32', ringCapacity * 4)
@@ -1036,10 +1165,11 @@ ${RING_EXACT_TURN_WGSL}`
         variant: 'ring-stats',
         bindings: [
           read('ringOffsets', output.ringOffsets),
-          read('positions', output.positions, 'f32'),
+          read('positions', output.positions),
           read('ringCount', ringCount),
           write('areas', ringAreas, 'f32'),
           write('lowestVertices', ringLowestVertices),
+          write('wideRings', wideRings),
           ...(ringBounds ? [write('bounds', ringBounds, 'f32')] : [])
         ],
         invocationCount: Math.ceil(ringCapacity / RING_LANES) * RING_LANES,
@@ -1047,7 +1177,9 @@ ${RING_EXACT_TURN_WGSL}`
         guardIndex: false,
         declarations: `const RING_CAPACITY: u32 = ${ringCapacity}u;
 const RING_LANES: u32 = ${RING_LANES}u;
-const BOUNDS_LARGE: f32 = 3.0e38;
+const BOUNDS_LARGE: f32 = 3.402823466e38;
+${RING_RANGE_WGSL}
+${RING_WIDE_ORDER_WGSL}
 var<workgroup> largeBits: array<atomic<u32>, 2>;
 var<workgroup> largeBitsCopy: array<u32, 2>;
 var<workgroup> largeFirst: array<u32, ${RING_LANES}>;
@@ -1056,8 +1188,13 @@ var<workgroup> partialSum: array<f32, ${RING_LANES}>;
 var<workgroup> partialMinimum: array<vec2f, ${RING_LANES}>;
 var<workgroup> partialMaximum: array<vec2f, ${RING_LANES}>;
 var<workgroup> partialLowest: array<u32, ${RING_LANES}>;
+var<workgroup> partialWide: array<u32, ${RING_LANES}>;
 fn getVertex(vertex: u32) -> vec2f {
-  return vec2f(positions[positionsOffset + 2u * vertex], positions[positionsOffset + 2u * vertex + 1u]);
+  return vec2f(bitcast<f32>(positions[positionsOffset + 2u * vertex]), bitcast<f32>(positions[positionsOffset + 2u * vertex + 1u]));
+}
+fn ringVertexNeedsExact(vertex: u32) -> bool {
+  return ringNeedsExactWord(positions[positionsOffset + 2u * vertex]) ||
+    ringNeedsExactWord(positions[positionsOffset + 2u * vertex + 1u]);
 }
 // Lexicographic (y, x, row) order of vertex rows: the lowest vertex is an extreme point of the ring.
 fn isLowerVertex(vertex: u32, other: u32) -> bool {
@@ -1065,10 +1202,19 @@ fn isLowerVertex(vertex: u32, other: u32) -> bool {
   let q = getVertex(other);
   return p.y < q.y || (p.y == q.y && (p.x < q.x || (p.x == q.x && vertex < other)));
 }
-fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32) {
+fn ringBoundsMinimum(first: vec2f, second: vec2f) -> vec2f {
+  if (ringNeedsExactPoint(first) || ringNeedsExactPoint(second)) { return ringWideMinimumPoint(first, second); }
+  return min(first, second);
+}
+fn ringBoundsMaximum(first: vec2f, second: vec2f) -> vec2f {
+  if (ringNeedsExactPoint(first) || ringNeedsExactPoint(second)) { return ringWideMaximumPoint(first, second); }
+  return max(first, second);
+}
+fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32, wide: u32) {
   let area = 0.5 * sum;
   areas[areasOffset + ring] = area;
   lowestVertices[lowestVerticesOffset + ring] = lowest;
+  wideRings[wideRingsOffset + ring] = wide;
   ${ringBounds ? 'bounds[boundsOffset + 4u * ring] = minimum.x; bounds[boundsOffset + 4u * ring + 1u] = minimum.y; bounds[boundsOffset + 4u * ring + 2u] = maximum.x; bounds[boundsOffset + 4u * ring + 3u] = maximum.y;' : ''}
 }`,
         body: `let lane = localInvocationIndex;
@@ -1077,12 +1223,13 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32)
   // Phase 1: this lane's own ring, serially when small; larger rings are queued for phase 2.
   if (ownRing < RING_CAPACITY) {
     if (ownRing >= ringCount[ringCountOffset]) {
-      publishRing(ownRing, 0.0, vec2f(0.0), vec2f(0.0), 0u);
+      publishRing(ownRing, 0.0, vec2f(0.0), vec2f(0.0), 0u, 0u);
     } else {
       let first = ringOffsets[ringOffsetsOffset + ownRing];
       let last = ringOffsets[ringOffsetsOffset + ownRing + 1u];
       if (last - first <= RING_LANES) {
         let origin = getVertex(first);
+        var wide = ringVertexNeedsExact(first);
         var sum = 0.0;
         var minimum = origin;
         var maximum = origin;
@@ -1090,14 +1237,17 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32)
         for (var vertex = first; vertex + 1u < last; vertex++) {
           let p = getVertex(vertex);
           let q = getVertex(vertex + 1u);
-          minimum = min(minimum, q);
-          maximum = max(maximum, q);
+          minimum = ringBoundsMinimum(minimum, q);
+          maximum = ringBoundsMaximum(maximum, q);
           if (isLowerVertex(vertex + 1u, lowest)) { lowest = vertex + 1u; }
-          let a = p - origin;
-          let b = q - origin;
-          sum += a.x * b.y - b.x * a.y;
+          wide = wide || ringVertexNeedsExact(vertex) || ringVertexNeedsExact(vertex + 1u);
+          if (!wide) {
+            let a = p - origin;
+            let b = q - origin;
+            sum += a.x * b.y - b.x * a.y;
+          }
         }
-        publishRing(ownRing, sum, minimum, maximum, lowest);
+        publishRing(ownRing, sum, minimum, maximum, lowest, select(0u, 1u, wide));
       } else {
         largeFirst[lane] = first;
         largeLast[lane] = last;
@@ -1120,6 +1270,7 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32)
       let first = workgroupUniformLoad(&largeFirst[slot]);
       let last = workgroupUniformLoad(&largeLast[slot]);
       let origin = getVertex(first);
+      var wide = ringVertexNeedsExact(first);
       var sum = 0.0;
       var minimum = vec2f(BOUNDS_LARGE);
       var maximum = vec2f(-BOUNDS_LARGE);
@@ -1127,23 +1278,28 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32)
       for (var vertex = first + lane; vertex + 1u < last; vertex += RING_LANES) {
         let p = getVertex(vertex);
         let q = getVertex(vertex + 1u);
-        minimum = min(minimum, q);
-        maximum = max(maximum, q);
+        minimum = ringBoundsMinimum(minimum, q);
+        maximum = ringBoundsMaximum(maximum, q);
         if (isLowerVertex(vertex + 1u, lowest)) { lowest = vertex + 1u; }
-        let a = p - origin;
-        let b = q - origin;
-        sum += a.x * b.y - b.x * a.y;
+        wide = wide || ringVertexNeedsExact(vertex) || ringVertexNeedsExact(vertex + 1u);
+        if (!wide) {
+          let a = p - origin;
+          let b = q - origin;
+          sum += a.x * b.y - b.x * a.y;
+        }
       }
       partialSum[lane] = sum;
       partialMinimum[lane] = minimum;
       partialMaximum[lane] = maximum;
       partialLowest[lane] = lowest;
+      partialWide[lane] = select(0u, 1u, wide);
       workgroupBarrier();
       for (var stride = RING_LANES / 2u; stride > 0u; stride = stride / 2u) {
         if (lane < stride) {
           partialSum[lane] += partialSum[lane + stride];
-          partialMinimum[lane] = min(partialMinimum[lane], partialMinimum[lane + stride]);
-          partialMaximum[lane] = max(partialMaximum[lane], partialMaximum[lane + stride]);
+          partialMinimum[lane] = ringBoundsMinimum(partialMinimum[lane], partialMinimum[lane + stride]);
+          partialMaximum[lane] = ringBoundsMaximum(partialMaximum[lane], partialMaximum[lane + stride]);
+          partialWide[lane] |= partialWide[lane + stride];
           if (isLowerVertex(partialLowest[lane + stride], partialLowest[lane])) {
             partialLowest[lane] = partialLowest[lane + stride];
           }
@@ -1151,13 +1307,96 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32)
         workgroupBarrier();
       }
       if (lane == 0u) {
-        publishRing(ringBase + slot, partialSum[0], min(partialMinimum[0], origin), max(partialMaximum[0], origin), partialLowest[0]);
+        publishRing(ringBase + slot, partialSum[0], ringBoundsMinimum(partialMinimum[0], origin), ringBoundsMaximum(partialMaximum[0], origin), partialLowest[0], partialWide[0]);
       }
     }
   }`
       })
     );
-    // Rule 1: a ring's orientation is the exact turn at its lowest vertex (an extreme point, so the
+    // Area needs the same full exponent range as wide turns. Keep the normal frame's existing
+    // reduction unchanged and launch the integer reduction only when a wide coordinate was read.
+    // Cap workgroups before multiplying by the group width to keep linear invocation IDs in u32.
+    const wideAreaWorkgroups = Math.min(ringCapacity, Math.floor(0xffffffff / RING_LANES));
+    const wideAreaInvocationCount = wideAreaWorkgroups * RING_LANES;
+    const wideAreaGate = declareRingScratch(`${id}-internal-wide-area-dispatch`, resourceId =>
+      createWGSLDispatchGate<Parameters>(graph, {
+        id: resourceId,
+        operation: OPERATION,
+        shapes: [[wideAreaInvocationCount, RING_LANES]]
+      })
+    );
+    nodes.push(
+      kernel(
+        'arm-wide-area',
+        [read('counters', counters), wideAreaGate.binding],
+        1,
+        `${wideAreaGate.armWGSL}
+  if (counters[countersOffset + ${RING_COUNTER_WIDE_FRAME}u] == 0u) { ${wideAreaGate.disarmWGSL} }`
+      ),
+      createWGSLKernelNode<Parameters>(graph, {
+        id: `${id}-ring-wide-area`,
+        operation: OPERATION,
+        variant: 'ring-wide-area',
+        bindings: [
+          read('ringOffsets', output.ringOffsets),
+          read('positions', output.positions),
+          read('wideRings', wideRings),
+          write('areas', ringAreas, 'f32'),
+          {name: 'counters', view: counters, type: 'atomic<u32>', access: 'read_write'}
+        ],
+        invocationCount: wideAreaInvocationCount,
+        workgroupSize: RING_LANES,
+        guardIndex: false,
+        ...wideAreaGate.getGate(0),
+        declarations: `${RING_WIDE_ARITHMETIC_WGSL}
+${RING_WIDE_AREA_WGSL}
+const RING_LANES: u32 = ${RING_LANES}u;
+const RING_CAPACITY: u32 = ${ringCapacity}u;
+const AREA_WORKGROUPS: u32 = ${wideAreaWorkgroups}u;
+var<workgroup> areaRange: vec2u;
+var<workgroup> areaSums: array<RingWideSum, ${RING_LANES}>;
+fn getVertex(vertex: u32) -> vec2f {
+  return bitcast<vec2f>(vec2u(positions[positionsOffset + 2u * vertex], positions[positionsOffset + 2u * vertex + 1u]));
+}`,
+        body: `let lane = localInvocationIndex;
+  if (workgroupIndex >= AREA_WORKGROUPS) { return; }
+  for (var ring = workgroupIndex; ring < RING_CAPACITY; ring += AREA_WORKGROUPS) {
+    if (lane == 0u) {
+      areaRange = vec2u(0u);
+      if (wideRings[wideRingsOffset + ring] != 0u) {
+        areaRange = vec2u(ringOffsets[ringOffsetsOffset + ring], ringOffsets[ringOffsetsOffset + ring + 1u]);
+      }
+    }
+    let vertexRange = workgroupUniformLoad(&areaRange);
+    if (vertexRange.x == vertexRange.y) {
+      if (RING_CAPACITY - ring <= AREA_WORKGROUPS) { break; }
+      continue;
+    }
+    var sum: RingWideSum;
+    for (var relative = lane; relative + 1u < vertexRange.y - vertexRange.x; relative += RING_LANES) {
+      let vertex = vertexRange.x + relative;
+      ringWideAddEdge(&sum, getVertex(vertex), getVertex(vertex + 1u), false);
+    }
+    areaSums[lane] = sum;
+    workgroupBarrier();
+    for (var stride = RING_LANES / 2u; stride > 0u; stride /= 2u) {
+      if (lane < stride) {
+        var other = areaSums[lane + stride];
+        ringWideMerge(&sum, &other);
+        areaSums[lane] = sum;
+      }
+      workgroupBarrier();
+    }
+    if (lane == 0u) {
+      let area = ringWideArea(&sum);
+      areas[areasOffset + ring] = bitcast<f32>(area.x);
+      if (area.y != 0u) { atomicOr(&counters[countersOffset + 3u], 1u); }
+    }
+    if (RING_CAPACITY - ring <= AREA_WORKGROUPS) { break; }
+  }`
+      })
+    );
+    // Rule 1 on the ordinary path: a ring's orientation is the exact turn at its lowest vertex (an extreme point, so the
     // turn there is the ring's winding for any ring that does not pass it twice), not the sign of
     // the f32 shoelace sum, which a thin or near-degenerate ring can get wrong. Neighbors equal to
     // the lowest vertex are skipped; a zero turn (a spike, or a ring with fewer than three distinct
@@ -1171,6 +1410,7 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32)
           read('ringCount', ringCount),
           write('areas', ringAreas, 'f32'),
           read('lowestVertices', ringLowestVertices),
+          write('wideRings', wideRings),
           write('isHole', ringIsHole)
         ],
         ringCapacity,
@@ -1180,6 +1420,13 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32)
   let last = ringOffsets[ringOffsetsOffset + index + 1u];
   let area = areas[areasOffset + index];
   var orientation = i32(sign(area));
+  if (wideRings[wideRingsOffset + index] != 0u) {
+    let hole = select(0u, 1u, orientation * ${shellSign} < 0);
+    isHole[isHoleOffset + index] = hole;
+    // The area pass has consumed the flag. Reuse its word to carry the shell-record kind.
+    wideRings[wideRingsOffset + index] = hole | ${RING_SHELL_EXACT_FLAG}u;
+    return;
+  }
   // Closed ring: rows [first, last - 1) are its distinct vertex slots, row last - 1 repeats first.
   if (last >= first + 4u) {
     let slots = last - first - 1u;
@@ -1219,7 +1466,9 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32)
       if (passes == 1u) { areas[areasOffset + index] = f32(turn) * 1.17549435e-38; }
     }
   }
-  isHole[isHoleOffset + index] = select(0u, 1u, orientation * ${shellSign} < 0);`,
+  let hole = select(0u, 1u, orientation * ${shellSign} < 0);
+  isHole[isHoleOffset + index] = hole;
+  wideRings[wideRingsOffset + index] = hole;`,
         `${EXACT_ORIENTATION_WGSL}
 ${EXACT_GEOMETRY_WGSL}
 fn getRingVertex(row: u32) -> vec2f {
@@ -1255,7 +1504,7 @@ fn getRingVertex(row: u32) -> vec2f {
         operation: OPERATION,
         bounds: ringBounds as GraphDataView<'float32'>,
         areas: ringAreas,
-        isHole: ringIsHole,
+        isHole: wideRings,
         count: ringCount,
         groups: ringGroups
       });
@@ -1266,7 +1515,7 @@ fn getRingVertex(row: u32) -> vec2f {
           'ring-shells',
           [
             read('ringOffsets', output.ringOffsets),
-            read('positions', output.positions, 'f32'),
+            read('positions', output.positions),
             read('ringBounds', ringBounds as GraphDataView<'float32'>, 'f32'),
             read('records', shellIndex.records),
             read('nodeMinima', bvh.nodeMinima, 'f32'),
@@ -1277,7 +1526,8 @@ fn getRingVertex(row: u32) -> vec2f {
           ringCapacity,
           `shells[shellsOffset + index] = ${none};
   // The records pass marks rows beyond the live count, freeing the count binding for bounds.
-  let kind = records[recordsOffset + RECORD_WORDS * index + 1u];
+  let packedKind = records[recordsOffset + RECORD_WORDS * index + 1u];
+  let kind = packedKind & ${RING_SHELL_KIND_MASK}u;
   if (kind == 2u) { return; }
   if (kind == 0u) {
     shells[shellsOffset + index] = index;
@@ -1288,92 +1538,86 @@ fn getRingVertex(row: u32) -> vec2f {
   let b = getRingVertex(first + 1u);
   // The probe is the symbolic point infinitesimally beside the midpoint of the hole's first edge,
   // on the side away from the hole's interior (left of a clockwise hole), so it lies in the face
-  // the hole bounds even when that edge runs along another ring. Every decision below is exact.
+  // the hole bounds even when that edge runs along another ring.
   // Holes wind against the shells (exact orientation), so a hole is clockwise exactly when shells
   // are counter-clockwise.
-  let probe = ExactProbe(0.5 * (a + b), a, b, ${shellSign > 0 ? 1 : -1});
+  let holeBounds = getRingBounds(index);
+  let wideHole = (packedKind & ${RING_SHELL_EXACT_FLAG}u) != 0u;
+  var probe = ExactProbe(vec2f(0.0), a, b, ${shellSign > 0 ? 1 : -1});
+  if (!wideHole) { probe.point = 0.5 * (a + b); }
   var best = ${none};
   var bestArea = 0.0;
   var bestBounds = vec4f(0.0);
-  let holeBounds = getRingBounds(index);
+  var bestWide = false;
   var node = 0u;
   loop {
     let hit = findShell(node, holeBounds);
     let shell = hit.x;
     if (shell == ${none}) { break; }
     node = hit.y;
-    if (shell >= RING_CAPACITY || records[recordsOffset + RECORD_WORDS * shell + 1u] != 0u) { continue; }
+    if (shell >= RING_CAPACITY) { continue; }
+    let shellKind = records[recordsOffset + RECORD_WORDS * shell + 1u];
+    if ((shellKind & ${RING_SHELL_KIND_MASK}u) != 0u) { continue; }
     if (records[recordsOffset + RECORD_WORDS * shell + 2u] != records[recordsOffset + RECORD_WORDS * index + 2u]) { continue; }
     // A shell around the hole is around the hole's bounding box. The boxes are exact (minima and
     // maxima of stored vertices), where the f32 areas of a thin shell and its hole can come out
     // equal or in the wrong order. A bidirected boundary produces a reverse walk of the same box
     // for the unbounded side: the probe, which lies outside that walk, keeps it from owning itself.
     let shellBounds = getRingBounds(shell);
-    if (!boundsContain(shellBounds, holeBounds)) { continue; }
+    let wideShell = (shellKind & ${RING_SHELL_EXACT_FLAG}u) != 0u;
+    let wideProbe = wideHole || wideShell;
+    if (wideProbe) {
+      if (!ringWideBoundsContain(shellBounds, holeBounds)) { continue; }
+    } else if (!boundsContain(shellBounds, holeBounds)) { continue; }
     let area = abs(bitcast<f32>(records[recordsOffset + RECORD_WORDS * shell]));
     if (best != ${none}) {
       // Two shells around one point of a planar boundary are nested, and the inner one has its box
       // inside the other's. Only shells whose boxes are equal or do not nest are ordered by their
-      // f32 areas (smaller first, lowest index on ties).
-      let insideBest = boundsContain(bestBounds, shellBounds);
-      let aroundBest = boundsContain(shellBounds, bestBounds);
+      // published area (smaller first, lowest index on ties). This includes saturation ties.
+      var insideBest = boundsContain(bestBounds, shellBounds);
+      var aroundBest = boundsContain(shellBounds, bestBounds);
+      if (wideShell || bestWide) {
+        insideBest = ringWideBoundsContain(bestBounds, shellBounds);
+        aroundBest = ringWideBoundsContain(shellBounds, bestBounds);
+      }
       if (aroundBest && !insideBest) { continue; }
       if (insideBest == aroundBest && (area > bestArea || (area == bestArea && shell > best))) { continue; }
     }
     // A probe outside the shell's bounding box (or left of it, where a closed ring crosses the ray
     // an even number of times) cannot be inside: skip the vertex walk.
     let point = probe.point;
-    if (point.y < shellBounds.y || point.y > shellBounds.w || point.x < shellBounds.x || point.x > shellBounds.z) { continue; }
+    if (!wideProbe && (point.y < shellBounds.y || point.y > shellBounds.w || point.x < shellBounds.x || point.x > shellBounds.z)) { continue; }
     let shellFirst = ringOffsets[ringOffsetsOffset + shell];
     let shellLast = ringOffsets[ringOffsetsOffset + shell + 1u];
-    let inside = (getShellWinding(probe, shellFirst, shellLast).x & 1) != 0;
+    var inside = false;
+    if (wideProbe) {
+      inside = ringWideContainsProbe(probe, shellFirst, shellLast);
+    } else {
+      inside = (getShellWinding(probe, shellFirst, shellLast).x & 1) != 0;
+    }
     if (inside) {
       best = shell;
       bestArea = area;
       bestBounds = shellBounds;
+      bestWide = wideShell;
     }
   }
   shells[shellsOffset + index] = best;`,
           `const RECORD_WORDS: u32 = ${RING_SHELL_RECORD_WORDS}u;
 const RING_CAPACITY: u32 = ${ringCapacity}u;
-const INTERNAL_NODE_COUNT: u32 = ${bvh.internalNodeCount}u;
+${shellIndex.candidateTraversalWGSL}
 ${EXACT_ORIENTATION_WGSL}
 ${EXACT_GEOMETRY_WGSL}
+${RING_WIDE_ARITHMETIC_WGSL}
+${RING_WIDE_SHELL_WGSL}
 fn getRingVertex(row: u32) -> vec2f {
-  return vec2f(positions[positionsOffset + 2u * row], positions[positionsOffset + 2u * row + 1u]);
+  return vec2f(bitcast<f32>(positions[positionsOffset + 2u * row]), bitcast<f32>(positions[positionsOffset + 2u * row + 1u]));
 }
 // (minimum x, minimum y, maximum x, maximum y) of a ring's vertices.
 fn getRingBounds(ring: u32) -> vec4f {
   return vec4f(
     ringBounds[ringBoundsOffset + 4u * ring], ringBounds[ringBoundsOffset + 4u * ring + 1u],
     ringBounds[ringBoundsOffset + 4u * ring + 2u], ringBounds[ringBoundsOffset + 4u * ring + 3u]);
-}
-// Whether box 'outer' contains box 'inner' (edges may coincide).
-fn boundsContain(outer: vec4f, inner: vec4f) -> bool {
-  return outer.x <= inner.x && outer.y <= inner.y && outer.z >= inner.z && outer.w >= inner.w;
-}
-// Stackless traversal: return a leaf and the cursor immediately after it. Rejected candidates
-// can continue the caller's loop without revisiting a node, including the final leaf.
-fn findShell(startNode: u32, holeBounds: vec4f) -> vec2u {
-  var node = startNode;
-  while (node != ${none}) {
-    let minimum = vec2f(nodeMinima[nodeMinimaOffset + 2u * node], nodeMinima[nodeMinimaOffset + 2u * node + 1u]);
-    let maximum = vec2f(nodeMaxima[nodeMaximaOffset + 2u * node], nodeMaxima[nodeMaximaOffset + 2u * node + 1u]);
-    let contains = boundsContain(vec4f(minimum, maximum), holeBounds);
-    if (contains && node < INTERNAL_NODE_COUNT) {
-      node = 2u * node + 1u;
-      continue;
-    }
-    var shell = ${none};
-    if (contains) { shell = leafIds[leafIdsOffset + node - INTERNAL_NODE_COUNT]; }
-    loop {
-      if (node == 0u || (node & 1u) == 1u) { break; }
-      node = (node - 1u) / 2u;
-    }
-    node = select(node + 1u, ${none}, node == 0u);
-    if (shell != ${none}) { return vec2u(shell, node); }
-  }
-  return vec2u(${none});
 }
 ${getExactRingWindingWGSL('getShellWinding', 'getRingVertex')}`
         )
@@ -1518,9 +1762,9 @@ ${getExactRingWindingWGSL('getShellWinding', 'getRingVertex')}`
           [
             read('sortedIds', sortedPolygonIds),
             read('ringOffsets', output.ringOffsets),
-            read('positions', output.positions, 'f32'),
+            read('positions', output.positions),
             read('ringOffsetsOut', polygons.ringOffsets),
-            write('positionsOut', polygons.positions, 'f32')
+            write('positionsOut', polygons.positions)
           ],
           vertexCapacity,
           `if (index >= ringOffsetsOut[ringOffsetsOutOffset + ${ringCapacity}u]) { return; }

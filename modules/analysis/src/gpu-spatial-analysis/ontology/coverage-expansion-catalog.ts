@@ -143,6 +143,7 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
         'GPULocalKriging',
         'GPULocalRBF',
         'GPUGlobalRBF',
+        'GPUGlobalKriging',
         'GPUNaturalNeighbor',
         'GPUConditionalGaussianSimulation'
       ],
@@ -218,6 +219,7 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
         'GPUSpatialBalancedSample',
         'GPUSpatialSampleLocalVariance',
         'GPUContinuousSpatialSample',
+        'GPUContinuousSurveyResponse',
         'GPUOPTICS'
       ],
       limitation:
@@ -477,7 +479,7 @@ const GEOMETRY_OPERATOR_OVERRIDES: Readonly<Record<string, Partial<CoverageOpera
     readback: 'none',
     status: ['count', 'requiredCount', 'overflow', 'iterationLimitReached'],
     summary:
-      'Node raw offsets, remove portions inside the source-distance band, select the requested side and compact multipart components. The decoder reports packed status word 6 (zero-based) as iterationLimitReached.',
+      'Nodes aligned raw offsets, trims the source-distance band and assembles directed components in stable fragment order using exact endpoint equality. Optional maximumIterations accepts 0 through 4,294,967,295 fragment commits and defaults to the reserved fragment count. Exhaustion sets packed word 6 (zero-based) and clears both written counts. Reservations of 8,192 through 131,072 fragments use up to 32 rounds per workgroup dispatch and at most 1,024 rows per lane per scan. Larger reservations use split dispatches. The indirect gate launches zero traversal workgroups after completion or exhaustion, with gate updates and indirect commands still encoded by the host.',
     tests: `${TEST_ROOT}/geometry-refinement/geometry-advanced.spec.ts`
   },
   GPUVectorStraightSkeleton: {
@@ -530,6 +532,18 @@ const COVERAGE_STATUS_OVERRIDES: Readonly<Record<string, Partial<CoverageOperato
       'Global planar radial basis interpolation with optional smoothing and a bounded GPU PCG solve.',
     tests: `${TEST_ROOT}/spatial-interpolation/in05-rbf.spec.ts`
   },
+  GPUGlobalKriging: {
+    ...GPU_ANALYSIS_OPERATOR_KIND_RECORDS['GPUGlobalKriging'],
+    dimensionality: '2d',
+    topology: 'fixed',
+    cardinality: 'source-sized',
+    semantics: 'approximate',
+    readback: 'none',
+    status: ['candidateOverflow', 'complete', 'converged', 'iterationLimitReached'],
+    summary:
+      'Predicts latent point means from one indexed spherical covariance solve with a supplied mean and a recomputed squared residual.',
+    tests: `${TEST_ROOT}/spatial-interpolation/global-kriging/global-kriging.spec.ts`
+  },
   GPUSpatialBalancedSample: {
     summary:
       'Selects a finite-frame probability sample and optionally publishes ordered same-stratum reserves and applies a response mask.',
@@ -549,6 +563,25 @@ const COVERAGE_STATUS_OVERRIDES: Readonly<Record<string, Partial<CoverageOperato
       'Local-neighborhood design variance of a Horvitz–Thompson total for one finite stratum.',
     tests: `${TEST_ROOT}/point-process/survey-sample-operation.spec.ts`
   },
+  GPUContinuousSurveyResponse: {
+    ...GPU_ANALYSIS_OPERATOR_KIND_RECORDS['GPUContinuousSurveyResponse'],
+    coordinateModels: ['planar'],
+    dimensionality: '2d',
+    topology: 'fixed',
+    cardinality: 'capacity-bounded',
+    semantics: 'exact',
+    deterministic: true,
+    readback: 'none',
+    status: [
+      'count',
+      'requiredCount',
+      'overflow',
+      'complete',
+      'unresolvedCount',
+      'inputIncomplete'
+    ],
+    tests: `${TEST_ROOT}/point-process/survey-response/continuous-survey-response.spec.ts`
+  },
   // Result-wide certificate for shared-path adjacency, not a stage or row mask.
   addBuildingAdjacencyRecipe: {
     status: ['complete'],
@@ -557,13 +590,21 @@ const COVERAGE_STATUS_OVERRIDES: Readonly<Record<string, Partial<CoverageOperato
   },
   // Writes `candidateOverflow` as 0: no capacity-bounded candidate stage.
   GPUFuzzyContiguity: {status: ['requiredCount', 'overflow']},
-  // CSR link scope: optional count is the emitted link count (offsets[rows]); requiredCount
-  // and overflow describe final capacity. Optional candidateOverflow is cleared on loss-free
-  // inputs and reduces inherited final/candidate loss; uncertainCount counts fallback rows.
+  // CSR link counts and final capacity describe the emitted result. Inherited loss and
+  // completeness are qualified independently against live input evidence on each submission.
   GPUIslandAttachment: {
-    status: ['count', 'requiredCount', 'overflow', 'candidateOverflow', 'uncertainCount'],
+    coordinateModels: ['planar', 'topological', 'spherical'],
+    status: [
+      'count',
+      'requiredCount',
+      'overflow',
+      'candidateOverflow',
+      'uncertainCount',
+      'complete',
+      'inputIncomplete'
+    ],
     summary:
-      'Attaches islands to spatial weights. Final-capacity status describes CSR links: optional count is the emitted link count, requiredCount and overflow describe final capacity, optional candidateOverflow forwards inherited final/candidate loss (zero on loss-free input), and uncertainCount counts islands resolved by bounded cooperative fallback.'
+      'Attaches original empty CSR rows to the nearest usable representative by planar or great-circle distance. The optional count is the emitted link count. The requiredCount and overflow fields describe final capacity. The candidateOverflow field forwards input loss flags and detects input requiredCount above the terminal CSR offset, even when the count is supplied alone. The uncertainCount field counts grid queries resolved by fallback and is zero on scan. When an input certificate is supplied, outputWeights.status.complete requires a positive certificate and both loss flags clear. Optional output.status.inputIncomplete flags a zero input certificate.'
   },
   // Optional one-row destinations under `output.ports.status`.
   GPUOPTICS: {

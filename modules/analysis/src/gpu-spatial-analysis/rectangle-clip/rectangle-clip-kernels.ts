@@ -8,89 +8,215 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
+import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {FIND_LINE_WGSL} from '../line-segmentize/line-segmentize-kernels';
 import {GPU_LINE_NO_SOURCE} from '../line-segmentize/line-segmentize-types';
+import {RECTANGLE_CROSSING_WGSL} from './rectangle-crossing-wgsl';
 
 /** Number of float32 elements in a `GPURectangleClip` parameter buffer. */
 export const GPU_RECTANGLE_CLIP_PARAMETER_LENGTH = 4;
 
 /**
  * WGSL helpers for line clipping over the bound `positions`, `lineOffsets`, `parameters` and the
- * constants `LINE_COUNT` and `ROW_COUNT`: `getClip(row)` returns `(t0, t1, kept)` for the segment
- * starting at `row` (Liang-Barsky), and `isContinuation(row)` whether the clipped segment extends
- * the clipped segment before it (same line, previous kept and unclipped at its end, this one
- * unclipped at its start).
+ * constants `LINE_COUNT` and `ROW_COUNT`. Track Liang-Barsky faces separately from their rounded
+ * parameters so a parameter equal to an endpoint never determines whether pieces join.
  *
  * @internal
  */
 const LINE_CLIP_WGSL = /* wgsl */ `
 ${FIND_LINE_WGSL}
+${RECTANGLE_CROSSING_WGSL}
+
+const NO_CLIP_FACE = 4u;
+
+struct LineClip {
+  startParameter: f32,
+  endParameter: f32,
+  startFace: u32,
+  endFace: u32,
+  kept: u32,
+  recoverStart: u32,
+  recoverEnd: u32,
+}
 
 fn getPosition(row: u32) -> vec2<f32> {
   return vec2<f32>(positions[positionsOffset + 2u * row], positions[positionsOffset + 2u * row + 1u]);
 }
 
-fn getClip(row: u32) -> vec3<f32> {
-  let line = findLine(row);
-  if (line == NO_LINE || row + 1u >= min(lineOffsets[lineOffsetsOffset + line + 1u], ROW_COUNT)) {
-    return vec3<f32>(0.0);
+fn getLineClipBounds() -> vec4<f32> {
+  return vec4<f32>(parameters[parametersOffset], parameters[parametersOffset + 1u],
+    parameters[parametersOffset + 2u], parameters[parametersOffset + 3u]);
+}
+
+fn isOutsideClipFace(order: i32, face: u32) -> bool {
+  return select(order > 0i, order < 0i, face < 2u);
+}
+
+fn getOutsideFaces(point: vec2<f32>, bounds: vec4<f32>) -> u32 {
+  return u32(compareClipCoordinates(point.x, bounds.x) < 0i) |
+    (u32(compareClipCoordinates(point.y, bounds.y) < 0i) << 1u) |
+    (u32(compareClipCoordinates(point.x, bounds.z) > 0i) << 2u) |
+    (u32(compareClipCoordinates(point.y, bounds.w) > 0i) << 3u);
+}
+
+// Compare the crossing on one face against the coordinate of another face. The exact
+// comparison distinguishes a genuine corner touch from a short interval with equal f32 times.
+fn compareClipFaces(
+  first: vec2<f32>, second: vec2<f32>, bounds: vec4<f32>, face: u32, otherFace: u32
+) -> i32 {
+  let axis = face & 1u;
+  if (axis == (otherFace & 1u)) {
+    return compareClipCoordinates(bounds[face], bounds[otherFace]);
   }
-  let a = getPosition(row);
-  let d = getPosition(row + 1u) - a;
-  let lower = vec2<f32>(parameters[parametersOffset], parameters[parametersOffset + 1u]);
-  let upper = vec2<f32>(parameters[parametersOffset + 2u], parameters[parametersOffset + 3u]);
-  var t0 = 0.0;
-  var t1 = 1.0;
-  var p = array<f32, 4>(-d.x, d.x, -d.y, d.y);
-  var q = array<f32, 4>(a.x - lower.x, upper.x - a.x, a.y - lower.y, upper.y - a.y);
+  let firstOrdered = select(first, first.yx, axis == 1u);
+  let secondOrdered = select(second, second.yx, axis == 1u);
+  let reversed = compareClipCoordinates(firstOrdered.x, secondOrdered.x) > 0i;
+  return compareRectangleCrossing(select(firstOrdered, secondOrdered, reversed),
+    select(secondOrdered, firstOrdered, reversed), bounds[face], bitcast<u32>(bounds[otherFace]), false);
+}
+
+fn getExactClipFace(first: vec2<f32>, second: vec2<f32>, bounds: vec4<f32>, outside: u32) -> u32 {
+  var selected = NO_CLIP_FACE;
+  // Every face in this mask excludes the same endpoint. A crossing that still violates
+  // another face has entered too early or exited too late, so that other face takes over.
+  for (var face = 0u; face < 4u; face++) {
+    if ((outside & (1u << face)) == 0u) { continue; }
+    if (selected == NO_CLIP_FACE) {
+      selected = face;
+    } else if (isOutsideClipFace(compareClipFaces(first, second, bounds, selected, face), face)) {
+      selected = face;
+    }
+  }
+  return selected;
+}
+
+fn refineLineClip(
+  first: vec2<f32>, second: vec2<f32>, bounds: vec4<f32>,
+  outsideStart: u32, outsideEnd: u32, rounded: LineClip, forceRecovery: bool
+) -> LineClip {
+  let startFace = getExactClipFace(first, second, bounds, outsideStart);
+  let endFace = getExactClipFace(first, second, bounds, outsideEnd);
+  var kept = false;
+  if (startFace == NO_CLIP_FACE) {
+    // The first endpoint is already inside. Reject if the exit is that same endpoint.
+    kept = compareClipCoordinates(first[endFace & 1u], bounds[endFace]) != 0i;
+  } else if (endFace == NO_CLIP_FACE) {
+    kept = compareClipCoordinates(second[startFace & 1u], bounds[startFace]) != 0i;
+  } else {
+    let order = compareClipFaces(first, second, bounds, startFace, endFace);
+    kept = order != 0i && !isOutsideClipFace(order, endFace);
+  }
+  let collapsed = rounded.startParameter >= rounded.endParameter;
+  return LineClip(rounded.startParameter, rounded.endParameter, startFace, endFace, u32(kept),
+    u32(forceRecovery || collapsed || rounded.recoverStart != 0u || startFace != rounded.startFace),
+    u32(forceRecovery || collapsed || rounded.recoverEnd != 0u || endFace != rounded.endFace));
+}
+
+fn clipParametersAreClose(first: f32, second: f32) -> bool {
+  // With normal interior ratios, leave room for both subtractions and division to round.
+  let firstWord = bitcast<u32>(first);
+  let secondWord = bitcast<u32>(second);
+  return max(firstWord, secondWord) - min(firstWord, secondWord) <= 16u;
+}
+
+fn getClip(row: u32) -> LineClip {
+  let line = findLine(row);
+  let rejected = LineClip(0.0, 1.0, NO_CLIP_FACE, NO_CLIP_FACE, 0u, 0u, 0u);
+  if (line == NO_LINE || row + 1u >= min(lineOffsets[lineOffsetsOffset + line + 1u], ROW_COUNT)) {
+    return rejected;
+  }
+  let first = getPosition(row);
+  let second = getPosition(row + 1u);
+  if (!isFiniteValue(first.x) || !isFiniteValue(first.y) ||
+    !isFiniteValue(second.x) || !isFiniteValue(second.y)) {
+    return rejected;
+  }
+  let bounds = getLineClipBounds();
+  let outsideStart = getOutsideFaces(first, bounds);
+  let outsideEnd = getOutsideFaces(second, bounds);
+  if ((outsideStart & outsideEnd) != 0u) { return rejected; }
+  var clip = LineClip(0.0, 1.0, NO_CLIP_FACE, NO_CLIP_FACE, 1u, 0u, 0u);
+  let outside = outsideStart | outsideEnd;
+  if (outside == 0u) { return clip; }
+  if (hasWideClipCoordinates(first, second) ||
+    hasSubnormalClipPosition(first) || hasSubnormalClipPosition(second)) {
+    return refineLineClip(first, second, bounds, outsideStart, outsideEnd, clip, true);
+  }
+
+  let delta = second - first;
+  var ambiguous = false;
+  // Visit faces in the original Liang-Barsky order: left, right, bottom, top.
   for (var side = 0u; side < 4u; side++) {
-    if (p[side] == 0.0) {
-      if (q[side] < 0.0) {
-        return vec3<f32>(0.0);
+    let face = (side >> 1u) + 2u * (side & 1u);
+    let faceBit = 1u << face;
+    if ((outside & faceBit) == 0u) { continue; }
+    let axis = face & 1u;
+    let difference = delta[axis];
+    if (!isClipDivisionInRange(difference) || isSubnormalClipCoordinate(bounds[face])) {
+      return refineLineClip(first, second, bounds, outsideStart, outsideEnd, clip, true);
+    }
+    let parameter = (bounds[face] - first[axis]) / difference;
+    ambiguous = ambiguous || !isInteriorClipParameter(parameter);
+    if ((outsideStart & faceBit) != 0u) {
+      clip.recoverStart = u32(clip.startFace != NO_CLIP_FACE &&
+        clipParametersAreClose(parameter, clip.startParameter));
+      if (clip.startFace == NO_CLIP_FACE || parameter > clip.startParameter) {
+        clip.startFace = face;
+        clip.startParameter = parameter;
       }
     } else {
-      let r = q[side] / p[side];
-      if (p[side] < 0.0) {
-        if (r > t1) {
-          return vec3<f32>(0.0);
-        }
-        t0 = max(t0, r);
-      } else {
-        if (r < t0) {
-          return vec3<f32>(0.0);
-        }
-        t1 = min(t1, r);
+      clip.recoverEnd = u32(clip.endFace != NO_CLIP_FACE &&
+        clipParametersAreClose(parameter, clip.endParameter));
+      if (clip.endFace == NO_CLIP_FACE || parameter < clip.endParameter) {
+        clip.endFace = face;
+        clip.endParameter = parameter;
       }
     }
   }
-  // A single touching point is not a segment, except a genuinely zero-length input segment.
-  if (t1 < t0 || (t1 == t0 && (d.x != 0.0 || d.y != 0.0))) {
-    return vec3<f32>(0.0);
+  if (ambiguous || clip.recoverStart != 0u || clip.recoverEnd != 0u ||
+    clipParametersAreClose(clip.startParameter, clip.endParameter)) {
+    return refineLineClip(first, second, bounds, outsideStart, outsideEnd, clip, false);
   }
-  return vec3<f32>(t0, t1, 1.0);
+  clip.kept = u32(clip.startParameter < clip.endParameter);
+  return clip;
 }
 
 fn getLineStart(row: u32) -> u32 {
   return lineOffsets[lineOffsetsOffset + findLine(row)];
 }
 
-fn isContinuation(row: u32, clip: vec3<f32>) -> bool {
-  if (clip.z == 0.0 || row == 0u || row <= getLineStart(row)) {
+fn isContinuation(row: u32, clip: LineClip) -> bool {
+  if (clip.kept == 0u || clip.startFace != NO_CLIP_FACE || row == 0u || row <= getLineStart(row)) {
     return false;
   }
   let previous = getClip(row - 1u);
-  return previous.z != 0.0 && previous.y == 1.0 && clip.x == 0.0;
+  return previous.kept != 0u && previous.endFace == NO_CLIP_FACE;
 }
+`;
 
-fn getClippedStart(row: u32, clip: vec3<f32>) -> vec2<f32> {
-  let a = getPosition(row);
-  return select(a + (getPosition(row + 1u) - a) * clip.x, a, clip.x == 0.0);
-}
+const LINE_CLIP_EMIT_WGSL = /* wgsl */ `
+fn getClippedCrossing(row: u32, parameter: f32, face: u32, recover: bool) -> vec2<f32> {
+  let first = getPosition(row);
+  let second = getPosition(row + 1u);
+  let bounds = getLineClipBounds();
+  let axis = face & 1u;
+  let bound = bounds[face];
+  if (recover || !isInteriorClipParameter(parameter)) {
+    return getExactRectangleCrossing(first, second, bound, axis);
+  }
 
-fn getClippedEnd(row: u32, clip: vec3<f32>) -> vec2<f32> {
-  let a = getPosition(row);
-  let b = getPosition(row + 1u);
-  return select(a + (b - a) * clip.y, b, clip.y == 1.0);
+  let point = first + (second - first) * parameter;
+  let otherAxis = axis ^ 1u;
+  if (compareClipCoordinates(point[otherAxis], bounds[otherAxis]) < 0i ||
+    compareClipCoordinates(point[otherAxis], bounds[otherAxis + 2u]) > 0i) {
+    return getExactRectangleCrossing(first, second, bound, axis);
+  }
+  // Correct a rounded constrained coordinate only when it falls outside the rectangle.
+  if (compareClipCoordinates(point[axis], bounds[axis]) < 0i ||
+    compareClipCoordinates(point[axis], bounds[axis + 2u]) > 0i) {
+    return select(vec2<f32>(bound, point.y), vec2<f32>(point.x, bound), axis == 1u);
+  }
+  return point;
 }
 `;
 
@@ -138,8 +264,8 @@ export function createLineClipCountNode<Parameters>(
     declarations: getLineClipDeclarations(props),
     body: `let clip = getClip(index);
   let continues = isContinuation(index, clip);
-  counts[countsOffset + index] = select(0u, select(2u, 1u, continues), clip.z != 0.0);
-  startFlags[startFlagsOffset + index] = select(0u, 1u, clip.z != 0.0 && !continues);`
+  counts[countsOffset + index] = select(0u, select(2u, 1u, continues), clip.kept != 0u);
+  startFlags[startFlagsOffset + index] = select(0u, 1u, clip.kept != 0u && !continues);`
   });
 }
 
@@ -179,6 +305,7 @@ export function createLineClipEmitNode<Parameters>(
     bindings,
     invocationCount: props.positions.length,
     declarations: `${getLineClipDeclarations(props)}
+${LINE_CLIP_EMIT_WGSL}
 const CAPACITY: u32 = ${capacity}u;
 const LINE_CAPACITY: u32 = ${lineCapacity}u;
 fn writeVertex(slot: u32, p: vec2<f32>) {
@@ -188,7 +315,7 @@ fn writeVertex(slot: u32, p: vec2<f32>) {
   }
 }`,
     body: `let clip = getClip(index);
-  if (clip.z == 0.0) {
+  if (clip.kept == 0u) {
     return;
   }
   let continues = isContinuation(index, clip);
@@ -199,10 +326,18 @@ fn writeVertex(slot: u32, p: vec2<f32>) {
   if (!continues) {
     outLineOffsets[outLineOffsetsOffset + lineIndex] = min(slot, CAPACITY);
     ${props.outputSourceLineIndices ? 'outSourceLineIndices[outSourceLineIndicesOffset + lineIndex] = findLine(index);' : ''}
-    writeVertex(slot, getClippedStart(index, clip));
+    if (clip.startFace == NO_CLIP_FACE) {
+      writeVertex(slot, getPosition(index));
+    } else {
+      writeVertex(slot, getClippedCrossing(index, clip.startParameter, clip.startFace, clip.recoverStart != 0u));
+    }
     slot += 1u;
   }
-  writeVertex(slot, getClippedEnd(index, clip));`
+  if (clip.endFace == NO_CLIP_FACE) {
+    writeVertex(slot, getPosition(index + 1u));
+  } else {
+    writeVertex(slot, getClippedCrossing(index, clip.endParameter, clip.endFace, clip.recoverEnd != 0u));
+  }`
   });
 }
 
@@ -332,10 +467,41 @@ export type PolygonStageInputs = {
   positions: GraphDataView<'float32x2'>;
   ringOffsets: GraphDataView<'uint32'>;
   parameters: GraphDataView<'float32'>;
+  /** Optional input-ring mask for rings with nonfinite vertices. */
+  invalidRings?: GraphDataView<'uint32'>;
 };
+
+/** Marks rings that contain a nonfinite vertex. The graph clears the mask before this dispatch. @internal */
+export function createPolygonInvalidRingsNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: Pick<PolygonStageInputs, 'id' | 'operation' | 'positions' | 'ringOffsets'> & {
+    invalidRings: GraphDataView<'uint32'>;
+  }
+): GPUCommandNode<Parameters> {
+  return createWGSLKernelNode<Parameters>(graph, {
+    id: props.id,
+    operation: props.operation,
+    variant: 'polygon-invalid-rings',
+    bindings: [
+      {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
+      {name: 'lineOffsets', view: props.ringOffsets, type: 'u32', access: 'read'},
+      {name: 'invalidRings', view: props.invalidRings, type: 'atomic<u32>', access: 'read_write'}
+    ],
+    invocationCount: props.positions.length,
+    declarations: `const LINE_COUNT: u32 = ${props.ringOffsets.length - 1}u;
+${FIND_LINE_WGSL}
+${IS_FINITE_VALUE_WGSL}`,
+    body: `let word = positionsOffset + 2u * index;
+  if (!isFiniteValue(positions[word]) || !isFiniteValue(positions[word + 1u])) {
+    let ring = findLine(index);
+    if (ring != NO_LINE) { atomicStore(&invalidRings[invalidRingsOffset + ring], 1u); }
+  }`
+  });
+}
 
 const POLYGON_STAGE_WGSL = /* wgsl */ `
 ${FIND_LINE_WGSL}
+${RECTANGLE_CROSSING_WGSL}
 
 fn getPosition(row: u32) -> vec2<f32> {
   return vec2<f32>(positions[positionsOffset + 2u * row], positions[positionsOffset + 2u * row + 1u]);
@@ -349,36 +515,14 @@ fn getBound() -> f32 {
 }
 
 fn isInside(p: vec2<f32>) -> bool {
-  let bound = getBound();
-  switch (BOUNDARY) {
-    case 0u: { return p.x >= bound; }
-    case 1u: { return p.x <= bound; }
-    case 2u: { return p.y >= bound; }
-    default: { return p.y <= bound; }
-  }
-}
-
-// Crossing of edge s -> e with the stage's boundary line. The interpolation always runs from the
-// lexicographically smaller endpoint (x, then y), whichever way the ring walks the edge: two
-// polygons that share an edge walk it in opposite directions, and interpolating from each one's
-// own start gave clip points one f32 step apart, which breaks exact vertex matching downstream.
-fn getIntersection(s: vec2<f32>, e: vec2<f32>) -> vec2<f32> {
-  let bound = getBound();
-  let swap = e.x < s.x || (e.x == s.x && e.y < s.y);
-  let first = select(s, e, swap);
-  let second = select(e, s, swap);
-  if (BOUNDARY < 2u) {
-    let t = (bound - first.x) / (second.x - first.x);
-    return vec2<f32>(bound, first.y + t * (second.y - first.y));
-  }
-  let t = (bound - first.y) / (second.y - first.y);
-  return vec2<f32>(first.x + t * (second.x - first.x), bound);
+  let order = compareClipCoordinates(p[BOUNDARY >> 1u], getBound());
+  return select(order <= 0i, order >= 0i, (BOUNDARY & 1u) == 0u);
 }
 
 // Previous vertex of the ring that owns \`row\`, or false when the row is outside every ring.
 fn getRingPrevious(row: u32) -> vec3<f32> {
   let ring = findLine(row);
-  if (ring == NO_LINE) {
+  if (ring == NO_LINE || isInvalidRing(ring)) {
     return vec3<f32>(0.0);
   }
   let start = lineOffsets[lineOffsetsOffset + ring];
@@ -388,10 +532,45 @@ fn getRingPrevious(row: u32) -> vec3<f32> {
 }
 `;
 
+const POLYGON_STAGE_EMIT_WGSL = /* wgsl */ `
+// Keep the original lexicographic interpolation direction for both windings: shared edges
+// must produce matching positions even when adjacent rings walk in opposite directions.
+fn getIntersection(start: vec2<f32>, end: vec2<f32>) -> vec2<f32> {
+  let bound = getBound();
+  let axis = BOUNDARY >> 1u;
+  let otherAxis = axis ^ 1u;
+  let horizontalOrder = compareClipCoordinates(end.x, start.x);
+  let swap = horizontalOrder < 0i ||
+    (horizontalOrder == 0i && compareClipCoordinates(end.y, start.y) < 0i);
+  let first = select(start, end, swap);
+  let second = select(end, start, swap);
+  if (hasWideClipCoordinates(first, second) || hasSubnormalClipPosition(first) ||
+    hasSubnormalClipPosition(second) || isSubnormalClipCoordinate(bound)) {
+    return getExactRectangleCrossing(first, second, bound, axis);
+  }
+  let difference = second[axis] - first[axis];
+  if (!isClipDivisionInRange(difference)) {
+    return getExactRectangleCrossing(first, second, bound, axis);
+  }
+  let parameter = (bound - first[axis]) / difference;
+  if (!isInteriorClipParameter(parameter)) {
+    return getExactRectangleCrossing(first, second, bound, axis);
+  }
+  let freeCoordinate = first[otherAxis] + parameter * (second[otherAxis] - first[otherAxis]);
+  if (losesPolygonCrossingPrecision(first, second, bound, axis, parameter, freeCoordinate)) {
+    return getExactRectangleCrossing(first, second, bound, axis);
+  }
+  return select(vec2<f32>(bound, freeCoordinate), vec2<f32>(freeCoordinate, bound), axis == 1u);
+}
+`;
+
 function getStageDeclarations(props: PolygonStageInputs): string {
   return `const BOUNDARY: u32 = ${props.boundary}u;
 const LINE_COUNT: u32 = ${props.ringOffsets.length - 1}u;
 const INPUT_ROWS: u32 = ${props.positions.length}u;
+fn isInvalidRing(ring: u32) -> bool {
+  ${props.invalidRings ? 'return invalidRings[invalidRingsOffset + ring] != 0u;' : 'return false;'}
+}
 ${
   props.positionTurns
     ? POLYGON_STAGE_WGSL.replace(
@@ -407,6 +586,16 @@ function getStageBindings(props: PolygonStageInputs): WGSLKernelBinding[] {
     {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
     {name: 'lineOffsets', view: props.ringOffsets, type: 'u32', access: 'read'},
     {name: 'parameters', view: props.parameters, type: 'f32', access: 'read'},
+    ...(props.invalidRings
+      ? [
+          {
+            name: 'invalidRings',
+            view: props.invalidRings,
+            type: 'u32' as const,
+            access: 'read' as const
+          }
+        ]
+      : []),
     ...(props.positionTurns
       ? [
           {
@@ -478,6 +667,7 @@ export function createPolygonStageEmitNode<Parameters>(
     ],
     invocationCount: props.positions.length,
     declarations: `${getStageDeclarations(props)}
+${POLYGON_STAGE_EMIT_WGSL}
 const CAPACITY: u32 = ${capacity}u;
 fn writeVertex(slot: u32, p: vec2<f32>) {
   if (slot < CAPACITY) {

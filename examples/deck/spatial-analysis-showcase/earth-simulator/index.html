@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-FileCopyrightText: Copyright (c) vis.gl contributors -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Earth Simulator | Spatial Analysis</title>
+    <link rel="stylesheet" href="./earth-simulator.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <a href="../">Spatial Analysis Showcase</a>
+        <h1>Earth Simulator</h1>
+        <p>Follow water, suspended sediment, and a passive tracer through one accepted step on a closed synthetic catchment.</p>
+      </header>
+      <form id="simulation-controls">
+        <fieldset>
+          <legend>Step controls</legend>
+          <label>Tracer release
+            <select id="tracer-release">
+              <option value="upstream">Upstream pool</option>
+              <option value="tributary">Tributary</option>
+            </select>
+          </label>
+          <label>Requested timestep (s)
+            <input id="time-step" type="number" min="0.01" max="0.5" step="0.01" value="0.50" required />
+          </label>
+          <button type="submit">Run one step</button>
+        </fieldset>
+      </form>
+      <p id="simulation-status" role="status">Uses WebGPU. Each run starts from the original terrain and water.</p>
+      <section id="simulation-results" hidden aria-labelledby="accepted-step">
+        <h2 id="accepted-step"></h2>
+        <div class="maps" id="simulation-maps"></div>
+        <h2>Mass ledgers</h2>
+        <p>Positive bed change is deposition. The complete material budget includes the bed and suspension. Tracer mass is in arbitrary units.</p>
+        <div class="ledgers" id="simulation-ledgers"></div>
+      </section>
+      <footer>
+        <p id="terrain-source"></p>
+        <p>One-meter cells, closed boundaries, no rainfall or infiltration. Erosion uses the accepted runoff without feeding the new bed back into that step.</p>
+      </footer>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

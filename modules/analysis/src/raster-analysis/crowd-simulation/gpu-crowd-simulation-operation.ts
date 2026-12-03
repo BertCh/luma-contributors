@@ -7,12 +7,14 @@ import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-u
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   captureCrowdGrid,
+  captureCrowdNavigationStack,
   CROWD_STATUS_KEYS,
   GPUCrowdSimulation,
   validateCrowdAgentCount,
   validateCrowdBandMetadata,
   validateCrowdOptions,
   validateCrowdStatus,
+  type CrowdNavigationStack,
   type GPUCrowdSimulationProps,
   type GPUCrowdSimulationStatus
 } from './gpu-crowd-simulation';
@@ -37,7 +39,8 @@ export type CrowdSimulationOperationProps = Pick<
   positions: string;
   velocities: string;
   goals: string;
-  navigation: CrowdOperationBand<'float32'>;
+  /** A shared raster band or a destination stack with logical graph-value names. */
+  navigation: CrowdOperationBand<'float32'> | CrowdNavigationStack<string, string>;
   passability: CrowdOperationBand<'uint32'>;
   parameters: string;
   output: {
@@ -75,7 +78,12 @@ export class GPUCrowdSimulationOperation extends GPUContributorOperation {
     validateCrowdGridCRS(id, grid, spatialContext.frame);
     const {agentCount, maximumSteps, cellSizeMode} = captured;
     validateCrowdAgentCount(id, agentCount);
-    const navigation = snapshotOperationBand(id, 'navigation', captured.navigation, 'float32');
+    const cellCount = grid.width * grid.height;
+    const inputNavigation = captured.navigation;
+    const navigation =
+      inputNavigation && typeof inputNavigation === 'object' && 'kind' in inputNavigation
+        ? captureCrowdNavigationStack(id, inputNavigation, cellCount)
+        : snapshotOperationBand(id, 'navigation', inputNavigation, 'float32');
     const passability = snapshotOperationBand(id, 'passability', captured.passability, 'uint32');
 
     validateRequirement(
@@ -100,7 +108,6 @@ export class GPUCrowdSimulationOperation extends GPUContributorOperation {
     const density = captureConstructionFields(output.density, ['values', 'validity']);
     validateCrowdStatus(id, output.status);
     const status = captureConstructionFields(output.status, CROWD_STATUS_KEYS);
-    const cellCount = grid.width * grid.height;
     super({
       id,
       inputs: {
@@ -108,8 +115,9 @@ export class GPUCrowdSimulationOperation extends GPUContributorOperation {
         initialVelocities: captured.velocities,
         goals: captured.goals,
         parameters: captured.parameters,
-        navigation: navigation.storage.values,
+        navigation: 'kind' in navigation ? navigation.values : navigation.storage.values,
         passability: passability.storage.values,
+        ...('kind' in navigation ? {agentDestinationRows: navigation.agentDestinationRows} : {}),
         ...(navigation.validity === undefined ? {} : {navigationValidity: navigation.validity}),
         ...(passability.validity === undefined ? {} : {passabilityValidity: passability.validity})
       },
@@ -140,14 +148,26 @@ export class GPUCrowdSimulationOperation extends GPUContributorOperation {
           velocities: getView('initialVelocities', 'float32x2'),
           goals: getView('goals', 'float32x2'),
           parameters: getView('parameters', 'float32'),
-          navigation: {
-            ...navigation,
-            storage: {kind: 'buffer', values: getView('navigation', 'float32')},
-            validity:
-              navigation.validity === undefined
-                ? undefined
-                : getView('navigationValidity', 'uint32')
-          },
+          navigation:
+            'kind' in navigation
+              ? {
+                  kind: navigation.kind,
+                  count: navigation.count,
+                  agentDestinationRows: getView('agentDestinationRows', 'uint32'),
+                  values: getView('navigation', 'float32'),
+                  validity:
+                    navigation.validity === undefined
+                      ? undefined
+                      : getView('navigationValidity', 'uint32')
+                }
+              : {
+                  ...navigation,
+                  storage: {kind: 'buffer', values: getView('navigation', 'float32')},
+                  validity:
+                    navigation.validity === undefined
+                      ? undefined
+                      : getView('navigationValidity', 'uint32')
+                },
           passability: {
             ...passability,
             storage: {kind: 'buffer', values: getView('passability', 'uint32')},

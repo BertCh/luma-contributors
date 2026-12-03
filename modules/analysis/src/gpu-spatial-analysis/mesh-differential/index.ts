@@ -24,3 +24,14 @@ export {
 } from './mesh-differential-parameters';
 export {GPUMeshDifferentialOperatorsOperation} from './gpu-mesh-differential-operators-operation';
 export type {MeshDifferentialOperatorsOperationProps} from './gpu-mesh-differential-operators-operation';
+export {
+  GPUMeshHelmholtzHodge,
+  GPUMeshHelmholtzHodgeOperation,
+  MESH_HODGE_CODE
+} from './helmholtz-hodge/index';
+export type {
+  GPUMeshHelmholtzHodgeOutput,
+  GPUMeshHelmholtzHodgeProps,
+  GPUMeshHelmholtzHodgeStatus,
+  MeshHelmholtzHodgeOperationProps
+} from './helmholtz-hodge/index';

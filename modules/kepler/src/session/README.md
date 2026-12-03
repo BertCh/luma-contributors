@@ -82,3 +82,11 @@ pull, a first-batch pause and a bounded original-source preview. It rejects the
 random-access Arrow file format instead of silently materializing it. The user
 explicitly finishes at end of input, then the host attaches the completed snapshot
 without reimporting it. Unfinished previews remain outside native analysis/export.
+
+## Submission-aware session explorers
+
+Pass `submissionAware: true` to `session.openExplorer(id, options)` to use the
+[submission-aware predicate API](../../README.md#submission-aware-predicates). A dataset replacement
+during the synchronous `submitFrame` callback makes the session explorer abandon that frame. A
+replacement also invalidates pending inspection results from the retired handle. Open a new explorer
+for the replacement and supply a completion fence when closing the previous handle.

@@ -11,8 +11,8 @@ import {
 
 export const VOLUME_ISOSURFACE_ID = 'gpu-volume-isosurface';
 
-/** Bounds the vertex-slot scratch (three edge slots per sample plus one slot per cell) below
- * 128 MiB per scan binding and keeps the maximum of 12 triangles per cell below uint32 overflow. */
+/** Bounds the vertex-slot scratch (three edge slots per sample plus one count slot per cell)
+ * below 128 MiB per scan binding. The MC33 ceiling of 36 triangles per cell fits uint32. */
 export const GPU_VOLUME_ISOSURFACE_MAXIMUM_SAMPLES = 2 ** 23;
 
 /** Length of the packed origin xyz, spacing xyz and isovalue parameter view. */

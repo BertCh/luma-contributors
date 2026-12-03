@@ -2,17 +2,21 @@
 
 <a id="bounded-gpu-interpolation-and-simulation"></a>
 
-These contributors keep observations, fitting, prediction and simulation on the GPU. All graph views are packed, caller-owned, and belong to the target graph. Capacities specialize a graph. `GPULocalKriging` covariance models and parameters always come from a runtime buffer; input buffer contents can change between encodings. Outputs must have distinct buffers and must not alias inputs. Coordinates are native planar coordinates; project longitude/latitude before using these APIs.
+These contributors keep observations, fitting, prediction and simulation on the GPU. All graph views are packed, caller-owned, and belong to the target graph. Capacities specialize a graph. `GPULocalKriging` reads covariance parameters from a runtime buffer or prepares them from a [resident fit](#extended-co-kriging-and-resident-fits). Input buffer contents can change between encodings. Outputs must have distinct buffers and must not alias inputs. Coordinates are native planar coordinates; project longitude/latitude before using these APIs.
+
+The [global kriging port contract](#gpuglobalkriging-indexed-global-covariance-kriging) allows
+disjoint output views to share a buffer across publication passes.
 
 Constructors capture compile-time options, including nested covariance, loading arrays, contexts and output routing. Mutating the original options after construction does not change graph declaration. Graph views retain their identity and buffer contents remain live; use runtime parameter buffers or the documented setters for per-frame updates. The graph operation forms also capture options before deferred lowering.
 
 | Contributor | Contract | Explicit capacity |
 | --- | --- | --- |
 | `GPUVariogramModelFit` | Spherical, exponential, Gaussian and Matérn 3/2 and 5/2 empirical-bin fitting, pair/unweighted/Cressie weights | 5 model candidates, 3–1024 ladder points, 0–64 refinement iterations |
-| `GPULocalKriging` | Simple, ordinary, universal/custom drift, external drift and multivariate LMC co-kriging; spherical, exponential, Gaussian and Matérn (smoothness 1/2, 3/2, 5/2) covariances in a runtime parameter buffer | 32 private or 48 tiled neighbors, 8 drift columns, 64 weighted quadrature points; 4 variables and 4 PSD structures |
+| `GPULocalKriging` | Simple, ordinary, universal/custom drift, external drift and multivariate LMC co-kriging with spherical, exponential, Gaussian or Matérn (smoothness 1/2, 3/2, 5/2) covariance. Extended co-kriging can use a resident fit. | 32 private or 48 tiled neighbors, 8 drift columns and 64 weighted quadrature points. Standard co-kriging supports 2–4 variables and 1–4 PSD structures. Extended co-kriging supports 2–8 variables and 1–8 PSD structures. |
 | `GPUSpaceTimeKriging` | Local simple or ordinary space-time kriging, five covariance families, metric/octant/staged neighbor search, per-frame parameters | 32 retained neighbors, 8 per octant, 64 staged candidates; O(queries · samples) scan |
 | `GPULocalRBF` | Eight SciPy kernels, scalar/per-sample smoothing, resident fixed-width or CSR neighborhoods | 32 nearest observations, polynomial degree −1 through 2 subject to kernel constraints |
 | `GPUGlobalRBF` | One planar radial-basis fit with Gaussian, inverse multiquadric or inverse quadratic kernels and optional smoothing | 1024 allocated observations and 128 PCG iterations |
+| `GPUGlobalKriging` | One known-mean planar spherical covariance fit with separate observation error | 2,048 samples, 4,096 queries, 131,072 directed candidates per relation and 128 PCG iterations |
 | `GPUConditionalGaussianSimulation` | Exact joint conditional Gaussian realizations with known mean | 4096 observation and query rows combined; dense factor and realization batch must fit device storage bindings |
 | `GPUNaturalNeighbor` | Sibson stolen-Voronoi-area interpolation | 64 local sites and 64 polygon vertices; indexed Delaunay cavities over up to 2²⁴ sites |
 
@@ -72,9 +76,9 @@ Candidates come from caller `neighborhoods` (fixed rows or CSR) when supplied. O
 | `ordinary` | Unknown constant mean with one unbiasedness constraint. |
 | `universal` | Defaults to an unknown affine trend `[1, x, y]` with locally centered/scaled coordinates. Supplying `sampleDrift` and `queryDrift` selects an arbitrary caller-defined design with 1–8 columns; rank-deficient designs fail explicitly. |
 | `external-drift` | Caller supplies 1–8 columns in `sampleDrift` and support-averaged `queryDrift`. Flat `float32` stores row-major `driftCount` columns; `float32x4` remains available for up to 4 columns. Include an intercept explicitly. The caller computes support-averaged drift using the same quadrature weights; missing query drift invalidates prediction. |
-| `co-kriging` | Set `variableCount` to 2–4 and select `targetVariable`. `coKrigingMean: "known"` uses supplied means; `"ordinary"` imposes a separate unknown intercept per variable. `coregionalizationModels` supplies 1–4 structures, each with its own covariance and square row-major loading factors, so `C_ab(h)=Σ_s (L_s L_sᵀ)_ab C_s(h)` is PSD. The original 2×2 `coregionalization` shortcut remains supported. With `"ordinary"`, a secondary variable that has no sample in a neighbourhood drops out of that neighbourhood's system (its constraint is vacuous), so with every secondary variable absent the prediction is ordinary kriging of the target. The system needs at least as many retained samples as kept constraints (one for the target plus one per secondary variable present), so a neighbourhood with fewer samples than `variableCount` predicts as long as that holds: one target sample alone predicts its value. A neighbourhood without a sample of the target variable has no unbiased predictor: it reports status 1 when it retains fewer samples than kept constraints and status 2 otherwise. |
+| `co-kriging` | Select `targetVariable`. `layout: 'standard'` supports 2–4 variables and 1–4 structures. `layout: 'extended'` supports 2–8 variables and 1–8 structures. `coKrigingMean: 'known'` uses supplied means. `'ordinary'` imposes a separate unknown intercept per variable. `coregionalizationModels` supplies each structure's covariance and square row-major loading factors, so `C_ab(h)=Σ_s (L_s L_sᵀ)_ab C_s(h)` is PSD. The original 2×2 `coregionalization` shortcut remains supported. With `'ordinary'`, each absent secondary variable drops out of the local system. The system needs at least as many retained samples as kept constraints, so one target sample alone predicts its value. Without a target sample, the query reports status 1 when it retains fewer samples than kept constraints and status 2 otherwise. |
 
-Covariance values always use the layout from `getGPULocalKrigingParameterValues`. Pass a caller-owned `parameters` view and write its `GPUParameterBuffer` between frames, or keep the convenience `covariance`, `coregionalization` and `coregionalizationModels` props as initial values and call `setCovariance(settings)` to change them. Model family, nugget, sill, range and loadings change without recompiling; variable and structure counts stay fixed. Submit preceding encodings before updating parameters. Each compiled graph owns its convenience parameter upload buffer and releases it on destruction; the contributor needs no separate cleanup. On devices where adding the runtime buffer would exceed the storage-binding limit, the convenience path appends parameters to a transient copy of the observation table, preserving the existing drift/weights configurations. That copy must fit one storage binding. Initialized zero-loading co-kriging models use normalization scale 1, keeping zero process variance distinct from an unwritten parameter buffer. With known means and positive observation error, such a model predicts the target mean with latent variance zero; an unwritten all-zero buffer still reports status 1.
+Supplied covariance values use the layout from `getGPULocalKrigingParameterValues`. Pass a caller-owned `parameters` view and write its `GPUParameterBuffer` between frames, or keep the convenience `covariance`, `coregionalization` and `coregionalizationModels` props as initial values and call `setCovariance(settings)` to change them. Model family, nugget, sill, range and loadings change without recompiling; variable and structure counts stay fixed. Submit preceding encodings before updating parameters. Each compiled graph owns its convenience parameter upload buffer and releases it on destruction; the contributor needs no separate cleanup. On devices where adding the runtime buffer would exceed the storage-binding limit, the convenience path appends parameters to a transient copy of the observation table, preserving the existing drift/weights configurations. That copy must fit one storage binding. Initialized zero-loading co-kriging models use normalization scale 1, keeping zero process variance distinct from an unwritten parameter buffer. With known means and positive observation error, such a model predicts the target mean with latent variance zero; an unwritten all-zero buffer still reports status 1.
 
 The local kriging, RBF, space-time kriging and Vecchia kernels use the analysis-core LU factorization and substitution. The prediction adapter retains four sequential symmetric Ruiz passes and the existing pivot thresholds, so conditioning remains comparable to earlier results within float32 tolerance.
 
@@ -131,6 +135,64 @@ word from uint32 or byte readback, including an optional row argument.
 Covariance packers publish only their selected record prefix, preserving following arena records.
 A rejected update leaves the entire destination unchanged. Co-kriging requires each float32
 `L Lᵀ` coefficient and normalization scale to be finite; zero-loading covariances remain legal.
+
+### Extended co-kriging and resident fits
+
+Set `mode: 'co-kriging'` and `layout: 'extended'` for up to eight variables and eight
+structures. Ordinary co-kriging can use up to eight mean constraints. Both solvers accept
+up to 64 quadrature points per support. The default private solve accepts 32 neighbors and
+reads extended coefficients from storage. The tiled solve accepts 48 neighbors.
+
+For a supplied model, pass `coregionalizationModels` with the covariance and square loading
+factors for each structure, or write a `parameters` view using
+`getGPULocalKrigingParameterValues({layout: 'extended', variableCount, coregionalizationModels})`.
+With a caller-owned packed view, set `variableCount` and `covarianceStructureCount` to match
+its shape. With convenience models, `setCovariance` updates values between submissions and
+preserves the layout and counts. Each extended structure requires a positive finite float32
+range and a positive finite float32 sum of nugget and sill. The convenience packer rejects
+violations. The extended packed reader reports status 1 for an unusable range, an unusable
+total sill or a fractional model code. Keep total sill representable in float32 for standard
+models as well.
+
+For a [resident GPU fit](../dataframe-analysis/coregionalization-fit.md#extended-layout), add the
+fit before the predictor in the same command graph and pass `coregionalizationFit: fit.props`
+as the sole covariance source. The predictor takes its counts from the fit unless explicitly
+set, in which case they must agree. One GPU command per submission reads the fit's
+`[tolerance, modelCode, nugget, sill, range, …]` parameter prefix and fitted matrices packed by
+structure and row. It prepares a prediction parameter block shared by all query chunks. The
+binding layout may require a second command to pack observations with the parameters. All
+buffers remain subject to device binding limits.
+
+Prediction uses fits with `validity = 1`, `converged = 1` and `iterationLimitReached = 0`.
+An invalid, unconverged or exhausted fit gives status 1, NaN prediction and variance, and zero
+weights. An unreliable local solve gives status 2. Candidate loss still takes precedence with
+status 3. Fit and prediction can replay with updated buffer contents.
+
+The standard layout retains its parameter offsets and default private solver. The extended
+layout uses the same offset formulas. At eight variables and eight structures the fit uses
+33 parameter words and 512 matrix words. Prediction uses a four-word header, 32 structure words
+and 512 coefficient words.
+
+### GPULocalKrigingOperation
+
+Import `GPULocalKrigingOperation` from `@luma-contributors/analysis/gpu-spatial-analysis`.
+Name the packed graph values for `positions` (`float32x2`), `observations` (`float32x4`) and
+`supports` (`float32x2` or `float32x4`). Set `queryCount` to declare the output row count and
+provide exactly `queryCount * supportCount` support rows. Each named value resolves to one
+packed chunk. Optional named inputs include `parameters`, drift views and candidate views.
+For resident CSR candidates, name `neighborhoods` and `neighborhoodOffsets` and optionally
+`neighborhoodStatus.overflow` and `neighborhoodStatus.candidateOverflow`. A supplied
+`neighborhoodStatus.complete` graph name is rejected at construction.
+
+Name `output.values` for `queryCount` `float32x4` rows carrying prediction, latent variance,
+pivot ratio and retained neighbor count. Name `output.status` for one `uint32` code per query.
+Optional `output.weights` uses `queryCount * neighborCount` `float32` rows in query-major
+order, with neighbors ranked by distance and source row.
+
+To compose GPU graph forms, pass the `CoregionalizationFitOperationProps` object as the
+predictor's `coregionalizationFit` and set the predictor's `layout: 'extended'`. Add the fit
+operation before the prediction operation. Destroy the compiled graph before destroying its
+operations.
 
 ### Conditioning of smooth covariances
 
@@ -252,6 +314,93 @@ Parameter-buffer settings packed by `getGPUGlobalRBFParameterValues`:
 |---|---|---|
 | `epsilon` (optional) | `number` | Multiplier of native planar separation. Default 1. |
 | `smoothing` (optional) | `number` | Nonnegative diagonal regularizer for every usable sample. Default 0. |
+
+{/* /parameters */}
+
+## GPUGlobalKriging: indexed global covariance kriging
+
+Use `graph.add(new GPUGlobalKriging(props))` from
+`@luma-contributors/analysis/gpu-spatial-analysis` to solve one known-mean covariance
+system and predict the latent point mean at independent planar queries.
+
+| Port | Packed format and size |
+| --- | --- |
+| `positions` | `float32x2`, 1–2,048 sample rows |
+| `observations` | `float32x2`, one `[value, independent observation-error variance]` per sample |
+| `mask` | Optional `uint32`, one per sample. Nonzero includes the row if its inputs are finite and its error variance is nonnegative. |
+| `queries` | `float32x2`, 0–4,096 native planar points |
+| `parameters` | Optional `float32` view with exactly eight words from `getGPUGlobalKrigingParameterValues`. Supply this view or supply `covariance` and optional `mean`. |
+| `output.values`, `output.validity` | `float32` and `uint32`. Both cover the query count. The contributor writes the query-length prefix. |
+| `output.residualSquared` | One `float32` with the independently recomputed squared residual, or NaN on failure |
+| `output.status` | One `uint32` row each for `code`, `complete`, `converged`, `iterationLimitReached` and `candidateOverflow` |
+
+Allocate output buffers separately from input buffers. The status and prediction passes can write
+logically disjoint views that share a buffer. Output views used in the same pass also need disjoint
+aligned binding ranges.
+
+For Euclidean distance `h` and range `r`, the spherical covariance is
+`sill * (1 - h/r)^2 * (1 + h/(2r))` for `h < r` and zero at and beyond `r`.
+The process nugget contributes covariance at coincident coordinates, including between distinct
+observations. Independent observation error contributes only to the corresponding training
+diagonal. The solver centers observations by the supplied mean `m`, solves `A α = y - m`
+with `GPUJacobiPCG` and predicts `m + C(query, samples) α`.
+
+Two grid radius joins build the training and prediction support. A small float32 radius
+margin keeps borderline candidates eligible for covariance evaluation. Omitted entries have
+zero covariance in the supported model. `samplePairCapacity` and `queryPairCapacity`
+each accept 1–131,072 directed candidates. The training diagonal has separate slots. A
+cutoff candidate can take a slot even when its covariance is zero. Either relation overflowing
+sets `candidateOverflow` and withholds all predictions. Device dispatch and binding limits apply.
+
+`maximumIterations` accepts 1–128 and defaults to 64. `toleranceSquared` is an absolute
+squared residual budget and defaults to `1e-12`. The constructor rejects budgets that round
+to float32 values in `[2^63, 1e21)` because the installed PCG encoder emits these values as
+out-of-range WGSL integer literals. Both `complete` and `converged`
+are 1 when the support is complete and both the recursive PCG residual and the independently
+recomputed float32 `||y - m - Aα||²` meet the budget. Prediction validity is per query.
+A finite query with empty support returns `m` after a usable solve. Nonfinite queries and
+nonfinite predictions write NaN and validity 0.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Finite solve with no detected failure. On iteration exhaustion, `iterationLimitReached` is 1 and predictions use the last iterate. |
+| 1 | No usable observations. |
+| 2 | Invalid model buffer, included coordinate outside the numeric domain or nonrepresentable centered value or diagonal. |
+| 3 | PCG breakdown or invalid residual. Duplicate noiseless observations can cause breakdown. |
+| 4 | Capacity loss in the indexed support. |
+| 5 | The recursive residual met the budget and the recomputed residual exceeded it. The last iterate is available with both convergence flags and `iterationLimitReached` cleared. |
+| 6 | Float32 centering absorbs a nonzero observation or introduces a detected error larger than `2^-20` times its magnitude. |
+| 7 | Positive observation-error variance rounds away from the float32 training diagonal. This code takes precedence when both precision losses occur. |
+
+Codes 1–4, 6 and 7 suppress predictions. The independent candidate overflow flag can
+also report capacity loss when a separate input refusal supplies the fit code.
+
+Included sample coordinates must lie in `[-2^60, 2^60]` per axis. The covariance range
+lies in `[2^-32, 2^60]` in native planar units. Sill and nugget are nonnegative and their
+float32 sum must be normal and finite. Mean and nugget default to zero. Use a caller-owned
+`GPUParameterBuffer<'float32'>` to update covariance and mean between submissions.
+Positions, observations, queries and mask contents can also change. Port shapes and presence,
+spatial context, capacities, iteration count and tolerance are fixed at construction.
+Unknown-mean kriging, other covariance models and predictive uncertainty require separate
+solve or output contracts.
+
+{/* lens:GPUGlobalKriging */}
+
+{/* parameters: GPUGlobalKriging generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUGlobalKriging` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGlobalKriging`.
+
+- Packer: `getGPUGlobalKrigingParameterValues({covariance, mean = 0}, id?)`, writes `GPU_GLOBAL_KRIGING_PARAMETER_LENGTH` (8) `float32` values.
+  - `id` (`string`)
+
+Parameter-buffer settings packed by `getGPUGlobalKrigingParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `covariance` | `GPUGlobalKrigingCovariance` | - |
+| `mean` (optional) | `number` | - |
 
 {/* /parameters */}
 

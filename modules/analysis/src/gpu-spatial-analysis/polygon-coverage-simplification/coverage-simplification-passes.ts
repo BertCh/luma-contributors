@@ -43,8 +43,11 @@ export function createKeepMaskNode<Parameters>(
     ],
     invocationCount: pointIds.length,
     body: `let pointId = pointIds[pointIdsOffset + index];
-  keepMask[keepMaskOffset + index] =
-    select(0u, keepPoint[keepPointOffset + pointId], pointId != ${INVALID});`
+  var keep = 0u;
+  if (pointId != ${INVALID}) {
+    keep = keepPoint[keepPointOffset + pointId];
+  }
+  keepMask[keepMaskOffset + index] = keep;`
   });
 }
 

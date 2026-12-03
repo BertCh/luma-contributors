@@ -16,7 +16,9 @@
  *   literal strings starting with `~` are escaped as `~~…`), and every graph object is written as
  *   an array of its values headed by its key list (`encoding.shapes`, written `~:<base36>`);
  *   packed arrays of at least {@link MINIMUM_LIST_LENGTH} JSON characters that repeat (bindings,
- *   dispatch shapes, edges) are stored once (`encoding.lists`, written `~^<base36>`).
+ *   dispatch shapes, edges) are stored once (`encoding.lists`, written `~^<base36>`);
+ * - per-node metric tables can use tagged rows with shared field lists (`rows:1`). Each row
+ *   keeps its node id and uses a field-list index followed by the unchanged field values.
  */
 
 const BASE64_PREFIX = 'b64:';
@@ -24,6 +26,7 @@ const RUN_PREFIX = 'rle:';
 const SAME_PREFIX = 'same:';
 const MINIMUM_RUN_WORDS = 16;
 const CAPTURE_LISTS = ['snapshots', 'stamps', 'replays'] as const;
+const METRIC_ROWS_TAG = 'rows:1';
 
 /** Tables shared by the compacted parts of one envelope. */
 export type LensRecordEncoding = {
@@ -44,6 +47,7 @@ export function compactLensRecordEnvelope(envelope: JSONObject): JSONObject {
   const record = {...(envelope['record'] as JSONObject)};
   const encoding: LensRecordEncoding = {};
   compactCaptureValues(record);
+  transformMetricNodes(record, packMetricNodes);
   const sourceLines = compactSourceTexts(record);
   if (sourceLines) encoding.sourceLines = sourceLines;
   if (Array.isArray(record['graphs'])) {
@@ -66,6 +70,7 @@ export function expandLensRecordEnvelope(envelope: JSONObject): JSONObject {
   if (!isObject(encoding)) throw new Error('Invalid lens record encoding');
   const record = {...(rest['record'] as JSONObject)};
   if (Array.isArray(record['graphs'])) record['graphs'] = unpackGraphs(record['graphs'], encoding);
+  transformMetricNodes(record, unpackMetricNodes);
   if (encoding.sourceLines !== undefined) {
     if (!isStringArray(encoding.sourceLines))
       throw new Error('Invalid lens record encoding sourceLines');
@@ -73,6 +78,68 @@ export function expandLensRecordEnvelope(envelope: JSONObject): JSONObject {
   }
   expandCaptureValues(record);
   return {...rest, record};
+}
+
+// Metrics
+
+function transformMetricNodes(record: JSONObject, transform: (nodes: unknown) => unknown): void {
+  const metrics = record['metrics'];
+  if (!Array.isArray(metrics)) return;
+  record['metrics'] = metrics.map((measurement: unknown) => {
+    if (!isObject(measurement) || !Object.hasOwn(measurement, 'nodes')) return measurement;
+    const nodes = transform(measurement['nodes']);
+    return nodes === measurement['nodes'] ? measurement : {...measurement, nodes};
+  });
+}
+
+function packMetricNodes(nodes: unknown): unknown {
+  if (!isObject(nodes)) return nodes;
+  const shapes: string[][] = [];
+  const shapeIndices = new Map<string, number>();
+  const rows: unknown[][] = [];
+  for (const [nodeId, measurement] of Object.entries(nodes)) {
+    if (!isObject(measurement)) return nodes;
+    const keys = Object.keys(measurement).filter(key => measurement[key] !== undefined);
+    const shapeKey = JSON.stringify(keys);
+    let shapeIndex = shapeIndices.get(shapeKey);
+    if (shapeIndex === undefined) {
+      shapeIndex = shapes.length;
+      shapes.push(keys);
+      shapeIndices.set(shapeKey, shapeIndex);
+    }
+    rows.push([nodeId, shapeIndex, ...keys.map(key => measurement[key])]);
+  }
+  const packed = [METRIC_ROWS_TAG, shapes, rows];
+  return JSON.stringify(packed).length < JSON.stringify(nodes).length ? packed : nodes;
+}
+
+function unpackMetricNodes(nodes: unknown): unknown {
+  if (!Array.isArray(nodes)) return nodes;
+  const [tag, shapes, rows] = nodes;
+  if (nodes.length !== 3 || tag !== METRIC_ROWS_TAG || !Array.isArray(rows))
+    throw new Error('Invalid lens record metric nodes: expected rows:1, shapes and rows');
+  if (
+    !Array.isArray(shapes) ||
+    !shapes.every(keys => isStringArray(keys) && new Set(keys).size === keys.length)
+  )
+    throw new Error('Invalid lens record metric nodes: shapes must contain unique field names');
+  const nodeIds = new Set<string>();
+  return Object.fromEntries(
+    rows.map((row: unknown) => {
+      if (!Array.isArray(row) || typeof row[0] !== 'string')
+        throw new Error('Invalid lens record metric nodes: row must start with a node id');
+      const [nodeId, shapeIndex, ...values] = row;
+      const keys: string[] | undefined = Number.isSafeInteger(shapeIndex)
+        ? shapes[shapeIndex]
+        : undefined;
+      if (keys === undefined || values.length !== keys.length)
+        throw new Error('Invalid lens record metric nodes: row must match a declared shape');
+      if (nodeIds.has(nodeId))
+        throw new Error(`Invalid lens record metric nodes: duplicate node id ${nodeId}`);
+      nodeIds.add(nodeId);
+      return [nodeId, Object.fromEntries(keys.map((key, index) => [key, values[index]]))] as const;
+    })
+  );
 }
 
 // Captures

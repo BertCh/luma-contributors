@@ -6,6 +6,8 @@ import {naturalBreaks} from '@kepler.gl/utils';
 import {getResidentHoverIdentity} from './resident-hover-identity';
 
 import {LayerClasses, type LayerClassesType, type Layer as KeplerLayer} from '@kepler.gl/layers';
+import type {GpuFilter} from '@kepler.gl/table';
+import type {BindedLayerCallbacks} from '@kepler.gl/types';
 import type {Layer, PickingInfo} from '@deck.gl/core';
 import {PathLayer} from '@deck.gl/layers';
 import {GPUScatterplotLayer, GPUSolidPolygonLayer} from '../gpu-layers/index';
@@ -50,6 +52,49 @@ export type ResidentAggregationLayerOptions = {
     }
   ): void;
 };
+
+type FormatLayerDataParameters = Parameters<KeplerLayer['formatLayerData']>;
+type KeplerHoverParameters = Parameters<KeplerLayer['getHoverData']>;
+type ResidentPickingInfo = NonNullable<KeplerHoverParameters[4]> & {
+  layer?: PickingInfo['layer'] | {props?: {nativeSourceRowIndex?: (index: number) => number}};
+};
+type GetHoverDataParameters = [
+  pickedObject: KeplerHoverParameters[0],
+  dataContainer: KeplerHoverParameters[1],
+  fields?: KeplerHoverParameters[2],
+  animationConfig?: KeplerHoverParameters[3],
+  pickingInfo?: ResidentPickingInfo
+];
+type NativeFormattedLayerData = Partial<Parameters<KeplerLayer['hasLayerData']>[0]> & {
+  readonly residentAggregation?: never;
+};
+type FormattedAggregationLayerData = NativeFormattedLayerData | typeof RESIDENT_AGGREGATION_DATA;
+
+interface ResidentAggregationLayerMethods {
+  hasLayerData(layerData: FormattedAggregationLayerData | null | undefined): boolean;
+  formatLayerData(...parameters: FormatLayerDataParameters): FormattedAggregationLayerData;
+  getHoverData(...parameters: GetHoverDataParameters): unknown;
+  renderLayer(renderOptions: HostRenderOptions): Layer[];
+}
+
+type NativeAggregationLayerClasses = Pick<LayerClassesType, 'grid' | 'hexagon' | 'cluster'>;
+type ResidentAggregationLayer<Kind extends keyof NativeAggregationLayerClasses> = Omit<
+  InstanceType<NativeAggregationLayerClasses[Kind]>,
+  keyof ResidentAggregationLayerMethods
+> &
+  ResidentAggregationLayerMethods;
+type ResidentAggregationLayerClasses = {
+  [Kind in keyof NativeAggregationLayerClasses]: Omit<
+    NativeAggregationLayerClasses[Kind],
+    'prototype'
+  > & {
+    new (
+      ...parameters: ConstructorParameters<NativeAggregationLayerClasses[Kind]>
+    ): ResidentAggregationLayer<Kind>;
+    readonly prototype: ResidentAggregationLayer<Kind>;
+  };
+};
+
 interface NativeClusterLayer
   extends Omit<
     InstanceType<LayerClassesType['cluster']>,
@@ -57,32 +102,29 @@ interface NativeClusterLayer
   > {
   type: 'cluster';
   getColorRange(colorRange: unknown): readonly (readonly number[])[];
-  hasLayerData(layerData: unknown): boolean;
-  formatLayerData(...parameters: Parameters<KeplerLayer['formatLayerData']>): object;
+  hasLayerData(layerData: NativeFormattedLayerData): boolean;
+  formatLayerData(...parameters: FormatLayerDataParameters): FormattedAggregationLayerData;
   updateLayerMeta(
     ...parameters: Parameters<InstanceType<LayerClassesType['grid']>['updateLayerMeta']>
   ): void;
-  getHoverData(
-    ...parameters: Parameters<KeplerLayer['getHoverData']>
-  ): ReturnType<KeplerLayer['getHoverData']>;
+  getHoverData(...parameters: GetHoverDataParameters): ReturnType<KeplerLayer['getHoverData']>;
   renderLayer(
     ...parameters: Parameters<KeplerLayer['renderLayer']>
   ): ReturnType<KeplerLayer['renderLayer']>;
 }
 // Native aggregate classes narrow Deck return types; plugin rendering accepts any Deck layer.
 interface NativeLayer
-  extends Omit<InstanceType<LayerClassesType['grid' | 'hexagon']>, 'renderLayer' | 'type'> {
+  extends Omit<
+    InstanceType<LayerClassesType['grid' | 'hexagon']>,
+    'renderLayer' | 'type' | 'hasLayerData' | 'formatLayerData' | 'getHoverData'
+  > {
   type: 'grid' | 'hexagon';
-  hasLayerData(
-    layerData: Parameters<KeplerLayer['hasLayerData']>[0] | typeof RESIDENT_AGGREGATION_DATA
-  ): boolean;
-  formatLayerData(...parameters: Parameters<KeplerLayer['formatLayerData']>): object;
+  hasLayerData(layerData: NativeFormattedLayerData): boolean;
+  formatLayerData(...parameters: FormatLayerDataParameters): FormattedAggregationLayerData;
   updateLayerMeta(
     ...parameters: Parameters<InstanceType<LayerClassesType['grid']>['updateLayerMeta']>
   ): void;
-  getHoverData(
-    ...parameters: Parameters<KeplerLayer['getHoverData']>
-  ): ReturnType<KeplerLayer['getHoverData']>;
+  getHoverData(...parameters: GetHoverDataParameters): ReturnType<KeplerLayer['getHoverData']>;
   renderLayer(
     ...parameters: Parameters<KeplerLayer['renderLayer']>
   ): ReturnType<KeplerLayer['renderLayer']>;
@@ -101,12 +143,22 @@ type RenderOptions = {
   interactionConfig?: {brush?: {enabled?: boolean}; tooltip?: {enabled?: boolean}};
   objectHovered?: {index?: number; picked?: boolean; layer?: {props?: {id?: string}}} | null;
 };
-const RESIDENT_AGGREGATION_DATA = Object.freeze({residentAggregation: true});
+// Dataset ownership is decided at runtime, so a host call must also support native delegation.
+type HostRenderOptions = RenderOptions & {
+  /** Position in Kepler's native layer list, used to route Deck picks. */
+  idx: number;
+  data: object;
+  gpuFilter: Pick<GpuFilter, 'filterRange' | 'filterValueUpdateTriggers'>;
+  mapState: {zoom: number; width: number; height: number};
+  layerCallbacks: BindedLayerCallbacks;
+  animationConfig?: FormatLayerDataParameters[2];
+};
+const RESIDENT_AGGREGATION_DATA = Object.freeze({residentAggregation: true as const});
 
 /** Merge these native layer overrides after createResidentLayerClasses. */
 export function createResidentAggregationLayerClasses(
   options: ResidentAggregationLayerOptions
-): Pick<LayerClassesType, 'grid' | 'hexagon' | 'cluster'> {
+): ResidentAggregationLayerClasses {
   const diagnostics = new Map<string, string | null>();
   const isResident = (layer: NativeLayer): boolean =>
     Boolean(layer.config.dataId && options.isResidentDataset(layer.config.dataId));
@@ -218,17 +270,15 @@ export function createResidentAggregationLayerClasses(
   };
   const GridBase: new (props: ConstructorParameters<LayerClassesType['grid']>[0]) => NativeLayer =
     LayerClasses.grid;
-  class ResidentGridLayer extends GridBase {
-    override hasLayerData(
-      layerData: Parameters<KeplerLayer['hasLayerData']>[0] | typeof RESIDENT_AGGREGATION_DATA
-    ): boolean {
+  class ResidentGridLayer extends GridBase implements ResidentAggregationLayerMethods {
+    override hasLayerData(layerData: FormattedAggregationLayerData | null | undefined): boolean {
       return isResident(this)
         ? layerData === RESIDENT_AGGREGATION_DATA
         : Boolean(layerData && 'data' in layerData && super.hasLayerData(layerData));
     }
     override formatLayerData(
-      ...parameters: Parameters<InstanceType<LayerClassesType['grid']>['formatLayerData']>
-    ): object {
+      ...parameters: FormatLayerDataParameters
+    ): FormattedAggregationLayerData {
       if (!isResident(this)) return super.formatLayerData(...parameters);
       updateMetadata(this);
       return RESIDENT_AGGREGATION_DATA;
@@ -239,9 +289,7 @@ export function createResidentAggregationLayerClasses(
       if (isResident(this)) updateMetadata(this);
       else super.updateLayerMeta(...parameters);
     }
-    override getHoverData(
-      ...parameters: Parameters<InstanceType<LayerClassesType['grid']>['getHoverData']>
-    ) {
+    override getHoverData(...parameters: GetHoverDataParameters) {
       return isResident(this)
         ? getResidentHoverIdentity(parameters)
         : super.getHoverData(...parameters);
@@ -253,17 +301,15 @@ export function createResidentAggregationLayerClasses(
   const HexagonBase: new (
     props: ConstructorParameters<LayerClassesType['hexagon']>[0]
   ) => NativeLayer = LayerClasses.hexagon;
-  class ResidentHexagonLayer extends HexagonBase {
-    override hasLayerData(
-      layerData: Parameters<KeplerLayer['hasLayerData']>[0] | typeof RESIDENT_AGGREGATION_DATA
-    ): boolean {
+  class ResidentHexagonLayer extends HexagonBase implements ResidentAggregationLayerMethods {
+    override hasLayerData(layerData: FormattedAggregationLayerData | null | undefined): boolean {
       return isResident(this)
         ? layerData === RESIDENT_AGGREGATION_DATA
         : Boolean(layerData && 'data' in layerData && super.hasLayerData(layerData));
     }
     override formatLayerData(
-      ...parameters: Parameters<InstanceType<LayerClassesType['hexagon']>['formatLayerData']>
-    ): object {
+      ...parameters: FormatLayerDataParameters
+    ): FormattedAggregationLayerData {
       if (!isResident(this)) return super.formatLayerData(...parameters);
       updateMetadata(this);
       return RESIDENT_AGGREGATION_DATA;
@@ -274,9 +320,7 @@ export function createResidentAggregationLayerClasses(
       if (isResident(this)) updateMetadata(this);
       else super.updateLayerMeta(...parameters);
     }
-    override getHoverData(
-      ...parameters: Parameters<InstanceType<LayerClassesType['hexagon']>['getHoverData']>
-    ) {
+    override getHoverData(...parameters: GetHoverDataParameters) {
       return isResident(this)
         ? getResidentHoverIdentity(parameters)
         : super.getHoverData(...parameters);
@@ -388,13 +432,15 @@ export function createResidentAggregationLayerClasses(
       })
     ];
   };
-  class ResidentClusterLayer extends ClusterBase {
-    override hasLayerData(layerData: unknown): boolean {
+  class ResidentClusterLayer extends ClusterBase implements ResidentAggregationLayerMethods {
+    override hasLayerData(layerData: FormattedAggregationLayerData | null | undefined): boolean {
       return isResidentCluster(this)
         ? layerData === RESIDENT_AGGREGATION_DATA
-        : Boolean(layerData && 'data' in (layerData as object) && super.hasLayerData(layerData));
+        : Boolean(layerData && 'data' in layerData && super.hasLayerData(layerData));
     }
-    override formatLayerData(...parameters: Parameters<KeplerLayer['formatLayerData']>): object {
+    override formatLayerData(
+      ...parameters: FormatLayerDataParameters
+    ): FormattedAggregationLayerData {
       if (!isResidentCluster(this)) return super.formatLayerData(...parameters);
       const bounds = this.config.dataId ? options.getBounds?.(this.config.dataId) : undefined;
       if (bounds) this.meta = {...this.meta, bounds};
@@ -405,7 +451,7 @@ export function createResidentAggregationLayerClasses(
     ): void {
       if (!isResidentCluster(this)) super.updateLayerMeta(...parameters);
     }
-    override getHoverData(...parameters: Parameters<KeplerLayer['getHoverData']>) {
+    override getHoverData(...parameters: GetHoverDataParameters) {
       return isResidentCluster(this)
         ? getResidentHoverIdentity(parameters)
         : super.getHoverData(...parameters);
@@ -420,5 +466,5 @@ export function createResidentAggregationLayerClasses(
     grid: ResidentGridLayer,
     hexagon: ResidentHexagonLayer,
     cluster: ResidentClusterLayer
-  } as unknown as Pick<LayerClassesType, 'grid' | 'hexagon' | 'cluster'>;
+  } as unknown as ResidentAggregationLayerClasses;
 }

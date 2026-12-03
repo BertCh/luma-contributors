@@ -109,6 +109,46 @@ it('rejects retired drive-time columns and unwritten status before committing gr
   }
 });
 
+it('checks late drive-time destinations while leaving declared metadata unread', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = {...createRecipeProps(graph), id: 'drive-time-status-capture'};
+    const converged = createTransientView(graph, 'converged', 'uint32', 1);
+    const complete = createTransientView(graph, 'complete', 'uint32', 1);
+    const read = vi.fn(() => {
+      Object.assign(mutatingStatus, {complete});
+      return converged;
+    });
+    const mutatingStatus = {
+      get serviceAreaConverged() {
+        return read();
+      }
+    };
+    const add = vi.spyOn(graph, 'add');
+    expect(() =>
+      addDriveTimeCatchmentRecipe(graph, {...props, output: {status: mutatingStatus}})
+    ).toThrow('drive-time-status-capture output.status.complete was added or removed');
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(add).not.toHaveBeenCalled();
+
+    const readComplete = vi.fn(() => complete);
+    const proxyStatus = new Proxy(
+      {serviceAreaConverged: converged, complete: 'label'},
+      {
+        get(record, field, receiver) {
+          return field === 'complete' ? readComplete() : Reflect.get(record, field, receiver);
+        }
+      }
+    );
+    const result = addDriveTimeCatchmentRecipe(graph, {...props, output: {status: proxyStatus}});
+    expect(result.status.serviceAreaConverged).toBe(converged);
+    expect(readComplete).not.toHaveBeenCalled();
+  } finally {
+    device.destroy();
+  }
+});
+
 it('validates snapping status destinations and accepts plain metadata', () => {
   const device = createNullWebGPUDevice();
   try {

@@ -9,6 +9,15 @@ import {GPU_RANK_MARKOV_ROUTES} from '../../distribution-dynamics/rank-markov-ro
 import {GPU_SPATIAL_INTERACTION_ROUTES} from '../../spatial-interaction/spatial-interaction-routes';
 import {GPU_GEOGRAPHIC_DISTRIBUTION_ROUTES} from '../../geographic-distribution/geographic-distribution-routes';
 import {GPU_CELL_PYRAMID_LIMITS} from '../../cell-aggregation/cell-pyramid-planning';
+import {CLASS_BREAKS_LIMITS} from '../../../dataframe-analysis/column-classification/class-breaks-planning';
+import {
+  CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS,
+  CLASSIFICATION_MAXIMUM_INTEGER_RANK_ROWS
+} from '../../../dataframe-analysis/column-classification/order-statistic-wgsl';
+import {
+  PERSON_ALLOCATION_MAXIMUM_POPULATION,
+  PERSON_ALLOCATION_MAXIMUM_UNITS
+} from '../../segregation-change/person-allocation-parameters';
 
 const SOURCE_ROOT = 'modules/analysis/src/';
 const SPATIAL = '@luma-contributors/analysis/gpu-spatial-analysis:';
@@ -35,6 +44,36 @@ export const OPERATOR_ROUTES: Readonly<Record<string, readonly GPUAnalysisRoute[
   [`${SPATIAL}GPUGeographicDistribution`]: GPU_GEOGRAPHIC_DISTRIBUTION_ROUTES,
   [`${SPATIAL}GPUSpatialPredicateJoin`]: GPU_SPATIAL_PREDICATE_JOIN_ROUTES,
   [`${SPATIAL}GPUNeighborSearch`]: GPU_NEIGHBOR_SEARCH_ROUTES,
+  [`${SPATIAL}GPUSegregationChange`]: [
+    {
+      name: 'person-allocation',
+      tier: 'reference',
+      kind: 'hard-limit',
+      quantity: 'unitCount',
+      unit: 'rows',
+      maximum: PERSON_ALLOCATION_MAXIMUM_UNITS,
+      appliesWhen: "randomization.model === 'person-allocation'",
+      scope: 'domain',
+      accuracyImplications:
+        'Bounds the serial unit walk. Each draw preserves every unit size and group total within its observed period.',
+      source:
+        `${SOURCE_ROOT}gpu-spatial-analysis/segregation-change/person-allocation-parameters.ts`
+    },
+    {
+      name: 'person-allocation-population',
+      tier: 'reference',
+      kind: 'hard-limit',
+      quantity: 'people per endpoint',
+      unit: 'elements',
+      maximum: PERSON_ALLOCATION_MAXIMUM_POPULATION,
+      appliesWhen: "randomization.model === 'person-allocation'",
+      scope: 'domain',
+      accuracyImplications:
+        'Bounds the serial person walk. Invalid count cells or a population above the cap make the endpoint unusable for allocation.',
+      source:
+        `${SOURCE_ROOT}gpu-spatial-analysis/segregation-change/person-allocation-parameters.ts`
+    }
+  ],
   [`${SPATIAL}GPUCellPyramid`]: [
     ...GPU_CELL_PYRAMID_LIMITS,
     {
@@ -71,7 +110,7 @@ export const OPERATOR_ROUTES: Readonly<Record<string, readonly GPUAnalysisRoute[
       scope: 'binding',
       alternative: 'atomic',
       accuracyImplications:
-        'Atomic float accumulation is order dependent; workgroup fixed-point sums are deterministic.',
+        'Workgroup fixed-point sums are deterministic. Explicit atomic uses order-dependent float accumulation on ordinary rectangular frames and fixed-order grouped sums on wide rectangular frames.',
       source: `${SOURCE_ROOT}gpu-spatial-analysis/point-density/gpu-point-density.ts`
     }
   ],
@@ -97,6 +136,13 @@ export const OPERATOR_ROUTES: Readonly<Record<string, readonly GPUAnalysisRoute[
     }
   ],
   [`${DATAFRAME}GPUClassBreaks`]: [
+    ...CLASS_BREAKS_LIMITS.filter(route => route.name === 'quantile-rows').map(route => ({
+      ...route,
+      planner: {
+        package: '@luma-contributors/analysis/dataframe-analysis' as const,
+        exportName: 'GPUClassBreaks'
+      }
+    })),
     {
       name: 'materialized',
       planner: {
@@ -149,6 +195,31 @@ export const OPERATOR_ROUTES: Readonly<Record<string, readonly GPUAnalysisRoute[
       accuracyImplications:
         'Exhaustive Fisher-Jenks uses double-single interval costs and scores. Near ties can differ from float64.',
       source: `${SOURCE_ROOT}dataframe-analysis/column-classification/natural-breaks-limits.ts`
+    }
+  ],
+  [`${DATAFRAME}GPUColumnQuantiles`]: [
+    {
+      name: 'float-probability-rows',
+      kind: 'hard-limit',
+      quantity: 'values rows',
+      unit: 'rows',
+      maximum: CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS,
+      appliesWhen: 'rationalProbabilities is omitted, including when filter outputs are requested',
+      scope: 'domain',
+      alternative: 'supply rationalProbabilities',
+      source: `${SOURCE_ROOT}dataframe-analysis/column-classification/gpu-column-quantiles.ts`
+    },
+    {
+      name: 'rational-probability-rows',
+      kind: 'hard-limit',
+      quantity: 'values rows',
+      unit: 'rows',
+      maximum: CLASSIFICATION_MAXIMUM_INTEGER_RANK_ROWS,
+      appliesWhen: 'rationalProbabilities is supplied, with or without percentile filter outputs',
+      scope: 'domain',
+      accuracyImplications:
+        'Quantile ranks use rational integer arithmetic. Filter ranks use exact products with the packed float32 endpoints above 2^24 valid rows.',
+      source: `${SOURCE_ROOT}dataframe-analysis/column-classification/gpu-column-quantiles.ts`
     }
   ],
   [`${SPATIAL}GPUExpectationBasedSpaceTimeScan`]: [

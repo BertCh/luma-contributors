@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GET_NAN_WGSL, IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {
+  GET_NAN_WGSL,
+  IS_FINITE_FLOAT_WGSL,
+  IS_FINITE_VALUE_WGSL
+} from '../../analysis-core/kernels/wgsl-common';
+import {GRAPH_SIGNAL_CSR_EDGE_WGSL, GRAPH_SIGNAL_CSR_ROW_WGSL} from './graph-signal-csr-wgsl';
 import {
   GRAPH_SIGNAL_FILTER_KINDS,
   GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_POLYNOMIAL_DEGREE,
   GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_ROW_LENGTH,
   GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_SCALE,
   GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_SIGNAL_MAGNITUDE,
-  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_WEIGHT,
   GPU_GRAPH_SIGNAL_FILTER_MINIMUM_SCALE,
-  GPU_GRAPH_SIGNAL_FILTER_MINIMUM_WEIGHT,
   type GPUGraphSignalFilterBand
 } from './graph-signal-filter-parameters';
 
@@ -28,24 +31,21 @@ const BOUND_PADDING: f32 = 1.0009765625;
 `;
 
 export const VALIDATE_GRAPH_SIGNAL_WGSL = /* wgsl */ `
-${IS_FINITE_FLOAT_WGSL}
-const MAXIMUM_ROW_LENGTH: u32 = ${GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_ROW_LENGTH}u;
+${IS_FINITE_VALUE_WGSL}
+${GRAPH_SIGNAL_CSR_ROW_WGSL}
 const MAXIMUM_SIGNAL_MAGNITUDE: f32 = ${GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_SIGNAL_MAGNITUDE}.0;
-override VERTEX_COUNT: u32;
-override EDGE_COUNT: u32;
 `;
 
 export const VALIDATE_WEIGHTED_GRAPH_SIGNAL_WGSL = /* wgsl */ `
 ${VALIDATE_GRAPH_SIGNAL_WGSL}
-const MINIMUM_WEIGHT: f32 = ${GPU_GRAPH_SIGNAL_FILTER_MINIMUM_WEIGHT};
-const MAXIMUM_WEIGHT: f32 = ${GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_WEIGHT}.0;
+${GRAPH_SIGNAL_CSR_EDGE_WGSL}
 const MAXIMUM_RECIPROCAL_COMPARISONS: u32 =
   ${1 + Math.ceil(Math.log2(GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_ROW_LENGTH))}u;
 
 fn hasReciprocal(row: u32, neighbor: u32, weight: f32) -> bool {
   var first = offsets[offsetsOffset + neighbor];
   var last = offsets[offsetsOffset + neighbor + 1u];
-  if (first > last || last > EDGE_COUNT || last - first > MAXIMUM_ROW_LENGTH) {
+  if (!isCSRSpanInRange(first, last)) {
     return false;
   }
   let end = last;
@@ -73,9 +73,8 @@ export function getValidateGraphSignalBody(
   let value = signal[signalOffset + index];
   let first = offsets[offsetsOffset + index];
   let last = offsets[offsetsOffset + index + 1u];
-  var valid = isFiniteFloat(value) && abs(value) <= MAXIMUM_SIGNAL_MAGNITUDE &&
-    first <= last && last <= EDGE_COUNT && last - first <= MAXIMUM_ROW_LENGTH &&
-    (index != 0u || first == 0u) && (index + 1u != VERTEX_COUNT || last == EDGE_COUNT);
+  var valid = isFiniteValue(value) && abs(value) <= MAXIMUM_SIGNAL_MAGNITUDE &&
+    isCSRRowAdmitted(index, first, last);
   ${writeRowData ? 'var degree = 0.0; var offDiagonalDegree = 0.0;' : ''}
   ${
     hasEdges
@@ -86,8 +85,7 @@ export function getValidateGraphSignalBody(
       let edge = first + slot;
       let neighbor = neighbors[neighborsOffset + edge];
       let weight = weights[weightsOffset + edge];
-      if (neighbor >= VERTEX_COUNT || (slot != 0u && neighbor <= previousNeighbor) ||
-          !isFiniteFloat(weight) || weight < MINIMUM_WEIGHT || weight > MAXIMUM_WEIGHT ||
+      if (!isCSREdgeAdmitted(slot, neighbor, previousNeighbor, weight) ||
           !hasReciprocal(index, neighbor, weight)) {
         valid = false;
         break;

@@ -24,11 +24,13 @@ import {
   DEFAULT_FLOW_CARTOGRAM_EDGE_SUBDIVISION_COUNT,
   getMeshDifferentialEntryCapacity,
   GPUMeshDifferentialOperators,
+  GPUMeshHelmholtzHodge,
   MESH_DIFFERENTIAL_MAXIMUM_ITERATIONS,
   MESH_DIFFERENTIAL_MAXIMUM_TRIANGLE_COUNT,
   MESH_DIFFERENTIAL_MAXIMUM_VERTEX_COUNT,
   MESH_DIFFERENTIAL_PARAMETER_LENGTH,
   GPUAntimeridianLineCut,
+  GPUBufferSurfaceWithMembership,
   GPUPolygonOverlayWithMembership,
   GPUCartogramQualityReport,
   GPUFeatureConflation,
@@ -44,6 +46,7 @@ import {
   GPU_GEOMETRY_QUANTIZATION_MAXIMUM_LEVELS,
   GPU_GEOMETRY_QUANTIZATION_MAXIMUM_VERTICES,
   GPU_GEOMETRY_QUANTIZATION_WORDS_PER_VERTEX,
+  GPUMapBufferClosing,
   GPUMapGeneralization,
   GPULabelConflictGraph,
   GPULinearNetworkConflation,
@@ -61,6 +64,7 @@ import {
   GPU_LABEL_CONFLICT_GRAPH_MAXIMUM_CANDIDATE_COUNT,
   GPU_LABEL_CONFLICT_GRAPH_MAXIMUM_PAIRS,
   GPU_LABEL_CONFLICT_GRAPH_PARAMETER_LENGTH,
+  GPU_MAP_BUFFER_CLOSING_PARAMETER_LENGTH,
   GPU_MAP_GENERALIZATION_PARAMETER_LENGTH,
   GPU_POINT_LABEL_PLACEMENT_PARAMETER_LENGTH,
   GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_ITERATIONS,
@@ -106,6 +110,7 @@ import {
   makeCutOutput,
   makeOverlayOutput
 } from '../../gpu-spatial-analysis/geometry-capabilities/geometry-capabilities-fixtures';
+import {makeBufferMembershipOutput} from '../../gpu-spatial-analysis/geometry-capabilities/buffer-provenance-fixture';
 
 const cases: KernelAuditCase[] = [];
 function add(exportName: string, name: string, build: KernelAuditCase['build']) {
@@ -692,6 +697,16 @@ for (const configuration of [
     context.graph.add(context.construct(GPUPredictionReconciliation, props));
   });
 }
+add('GPUPredictionReconciliation', 'maximum prediction capacity with a live count', context => {
+  const props = reconciliationProps(context, 16384, 'polygons');
+  props.predictionCount = context.view('uint32', 1);
+  context.graph.add(context.construct(GPUPredictionReconciliation, props));
+});
+add('GPUPredictionReconciliation', 'live prediction count above one row', context => {
+  const props = reconciliationProps(context, 1);
+  props.predictionCount = context.view('uint32', 2);
+  context.construct(GPUPredictionReconciliation, props);
+});
 add('GPUPredictionReconciliation', 'candidate capacity above the maximum', context => {
   const props = reconciliationProps(context, 1);
   props.candidateCapacity = 262145;
@@ -1011,6 +1026,59 @@ for (const mode of ['typification', 'aggregation', 'collapse'] as const) {
     }
   );
 }
+add('GPUMapBufferClosing', 'maximum buffer capacities and all membership ports', context => {
+  const {graph, view} = context;
+  const sourceFeatures = 32;
+  const rings = 64;
+  const vertices = 1024;
+  const pairCapacity = rings * sourceFeatures;
+  const overlayCapacity = {intersections: 16384, nodedSegments: 16384};
+  const scalar = () => view('uint32', 1);
+  const geometry = (features: number) => ({
+    kind: 'polygons' as const,
+    positions: view('float32x2', vertices),
+    featureOffsets: view('uint32', features + 1),
+    polygonOffsets: view('uint32', rings + 1),
+    ringOffsets: view('uint32', rings + 1)
+  });
+  graph.add(
+    context.construct(GPUMapBufferClosing, {
+      geometry: geometry(sourceFeatures),
+      parameters: view('float32', GPU_MAP_BUFFER_CLOSING_PARAMETER_LENGTH),
+      vertexTolerance: 2 ** -16,
+      capacity: {
+        expansion: {...overlayCapacity, vertices, rings},
+        contraction: overlayCapacity
+      },
+      output: {
+        geometry: geometry(rings),
+        membership: {
+          leftRows: view('uint32', pairCapacity),
+          rightRows: view('uint32', pairCapacity),
+          status: {
+            count: scalar(),
+            requiredCount: scalar(),
+            overflow: scalar(),
+            candidateOverflow: scalar(),
+            unresolvedCount: scalar(),
+            complete: scalar()
+          }
+        },
+        status: {
+          count: scalar(),
+          ringCount: scalar(),
+          requiredRingCount: scalar(),
+          overflow: scalar(),
+          candidateOverflow: scalar(),
+          unresolvedCount: scalar(),
+          approximation: scalar(),
+          complete: scalar()
+        }
+      }
+    })
+  );
+});
+
 const probabilisticGeometryCases = [
   {kind: 'distance', name: 'distance at maximum pair count'},
   {kind: 'half-plane', name: 'half-plane at maximum pair count'},
@@ -1250,6 +1318,52 @@ add(
     );
   }
 );
+for (const {name, vertexCount, triangleCount, maximumIterations} of [
+  {name: 'default solve with padded views', vertexCount: 5, triangleCount: 4},
+  {
+    name: 'maximum PCG budget and multiple SpMV row blocks with padded views',
+    vertexCount: 4097,
+    triangleCount: 4096,
+    maximumIterations: MESH_DIFFERENTIAL_MAXIMUM_ITERATIONS
+  }
+]) {
+  add('GPUMeshHelmholtzHodge', name, ({graph, buffer, construct}) => {
+    const allocate = <Format extends 'float32' | 'float32x3' | 'uint32' | 'uint32x3'>(
+      name: string,
+      format: Format,
+      length: number
+    ) => {
+      const byteOffset = 268;
+      const bytesPerRow = format === 'float32x3' || format === 'uint32x3' ? 12 : 4;
+      return graph.createDataView(buffer(byteOffset + bytesPerRow * length, name), {
+        format,
+        length,
+        byteOffset
+      });
+    };
+    graph.add(
+      construct(GPUMeshHelmholtzHodge, {
+        positions: allocate('positions', 'float32x3', vertexCount),
+        triangles: allocate('triangles', 'uint32x3', triangleCount),
+        faceVectors: allocate('face-vectors', 'float32x3', triangleCount),
+        maximumIterations,
+        output: {
+          potential: allocate('potential', 'float32', vertexCount),
+          gradient: allocate('gradient', 'float32x3', triangleCount),
+          residual: allocate('residual', 'float32x3', triangleCount),
+          residualSquared: allocate('residual-squared', 'float32', 1),
+          status: {
+            code: allocate('code', 'uint32', 1),
+            complete: allocate('complete', 'uint32', 1),
+            converged: allocate('converged', 'uint32', 1),
+            iterationLimitReached: allocate('iteration-limit-reached', 'uint32', 1)
+          }
+        }
+      })
+    );
+  });
+}
+
 add('GPUPolygonOverlayWithMembership', 'binary overlay with two pages per operand', context => {
   const packed = () => ({...polygons(context, 8), kind: 'polygons' as const});
   const allocate = <Format extends 'uint32' | 'float32x2' | 'float32x4'>(
@@ -1269,6 +1383,60 @@ add('GPUPolygonOverlayWithMembership', 'binary overlay with two pages per operan
     })
   );
 });
+
+add('GPUBufferSurfaceWithMembership', 'independent polygon buffers with dissolve and provenance', context => {
+  const allocate = <Format extends 'uint32' | 'float32x2' | 'float32x4'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => context.view(format, length, name);
+  context.graph.add(
+    context.construct(GPUBufferSurfaceWithMembership, {
+      geometry: {
+        kind: 'polygons',
+        positions: context.view('float32x2', 16, 'positions'),
+        featureOffsets: context.view('uint32', 5, 'feature-offsets'),
+        polygonOffsets: context.view('uint32', 5, 'polygon-offsets'),
+        ringOffsets: context.view('uint32', 5, 'ring-offsets'),
+        sourceIds: context.view('uint32', 4, 'source-ids')
+      },
+      parameters: context.view('float32', 4, 'parameters'),
+      distances: context.view('float32', 4, 'distances'),
+      dissolve: true,
+      joinStyle: 'mitre',
+      vertexTolerance: 1 / 64,
+      capacity: {intersections: 256, nodedSegments: 512},
+      output: makeBufferMembershipOutput(allocate)
+    })
+  );
+});
+add('GPUBufferSurfaceWithMembership', 'undissolved multiline buffers with square caps and small destinations', context => {
+  const allocate = <Format extends 'uint32' | 'float32x2' | 'float32x4'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => context.view(format, length, name);
+  context.graph.add(
+    context.construct(GPUBufferSurfaceWithMembership, {
+      geometry: {
+        kind: 'lines',
+        positions: context.view('float32x2', 6, 'positions'),
+        featureOffsets: context.view('uint32', 3, 'feature-offsets'),
+        lineOffsets: context.view('uint32', 4, 'line-offsets'),
+        sourceIds: context.view('uint32', 2, 'source-ids')
+      },
+      parameters: context.view('float32', 4, 'parameters'),
+      distances: context.view('float32', 2, 'distances'),
+      dissolve: false,
+      joinStyle: 'mitre',
+      capStyle: 'square',
+      vertexTolerance: 1 / 64,
+      capacity: {intersections: 256, nodedSegments: 512},
+      output: makeBufferMembershipOutput(allocate, 2, 5)
+    })
+  );
+});
+
 add(
   'GPUAntimeridianLineCut',
   'packed line cutting with hierarchical scans and bounded outputs',

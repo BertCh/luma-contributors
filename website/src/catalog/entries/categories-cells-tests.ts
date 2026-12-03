@@ -860,6 +860,144 @@ graph.add(new GPUBayesianChangeAccumulation({
     maturity: 'experimental'
   },
   {
+    id: 'object-lineage-change',
+    symbol: 'GPUObjectLineageChange',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Object-linked Bayesian change',
+    summary:
+      'Updates disappearance and modification probabilities over successive surveys for selected persistent object IDs.',
+    explanation:
+      'Join a live lineage to per-observation semantic labels and detection-weighted appearance evidence. A surveyed miss uses the probability of no detection. A gap in survey coverage carries the previous odds forward.',
+    interpretation: {
+      summary:
+        'Each slot identifies the observation state and reports the posterior for unchanged, disappearance, modification and any change.',
+      cautions: [
+        {
+          text: 'Supply semantic likelihoods per observation and the probability of no detection per series, both in hypothesis order.'
+        },
+        {
+          text: 'Supports 1–64 epochs, 262,144 source observations and 1,048,576 selected object–epoch slots. Device limits apply. Nonempty and empty batches require eight and five storage bindings, respectively.'
+        },
+        {
+          text: 'Likelihoods are caller-calibrated and the model assumes one fixed hypothesis per ID. A reappearance with a new lineage ID starts a new series. Onset, reversal and latent occlusion require separate models.'
+        },
+        {
+          text: 'A product of two positive observed factors must be normal in float32. The Bayesian scan quantizes log evidence. An incomplete lineage makes otherwise valid posteriors provisional.'
+        }
+      ]
+    },
+    dataTypes: {input: ['time-series', 'table'], output: ['table']},
+    useCases: ['detect-change'],
+    domains: ['remote-sensing', 'spatial-statistics'],
+    params: [
+      {
+        name: 'epochCount',
+        type: 'number',
+        required: true,
+        description: 'Ordinal epochs in the source lineage, from 1 to 64.'
+      },
+      {
+        name: 'lineage',
+        type: "GPUObjectLineageChangeProps['lineage']",
+        required: true,
+        description: 'Sorted object, observation and epoch views plus the lineage completeness flag.'
+      },
+      {
+        name: 'objectIds',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One selected persistent ID per series. Repeated IDs request independent series.'
+      },
+      {
+        name: 'priors',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Per-series weights in unchanged, disappearance and modification order.'
+      },
+      {
+        name: 'semanticLabels',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Categories in epoch and feature order. Use 0xffffffff for a missing category.'
+      },
+      {
+        name: 'appearanceEvidence',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Detection probability × conditional appearance likelihood for each hypothesis.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Survey coverage in series-major order. Zero indicates a coverage gap.'
+      },
+      {
+        name: 'output',
+        type: 'GPUObjectLineageChangeOutput',
+        required: true,
+        description: 'Caller-owned observation, posterior, validity and status destinations.'
+      }
+    ],
+    moreRequired: ['missedLikelihoods', 'semanticLikelihoods'],
+    outputs: [
+      {
+        name: 'observationRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Source observation row for each slot, or 0xffffffff.'
+      },
+      {
+        name: 'observationStates',
+        type: "GraphDataView<'uint32'>",
+        description: 'Unknown ID, pre-birth, occlusion, surveyed miss or observation per slot.'
+      },
+      {
+        name: 'semanticLabels',
+        type: "GraphDataView<'uint32'>",
+        description: 'Gathered category per slot, or 0xffffffff.'
+      },
+      {
+        name: 'appearanceEvidence',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Original detection-weighted appearance words, with zeros outside observed slots.'
+      },
+      {
+        name: 'posterior',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Unchanged, disappearance, modification and any-change probabilities per slot.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a defined posterior.'
+      },
+      {
+        name: 'status',
+        type: "GPUObjectLineageChangeOutput['status']",
+        description: 'Scalar views for invalidCount, complete, inputIncomplete and approximation.'
+      }
+    ],
+    example: `${GRAPH_IMPORT}
+import {GPUObjectLineage, GPUObjectLineageChange} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device);
+graph.add(new GPUObjectLineage(lineageProps));
+graph.add(new GPUObjectLineageChange({
+  epochCount: lineageProps.epochs.length,
+  lineage: lineageProps.output,
+  objectIds, priors, missedLikelihoods, mask,
+  semanticLabels, semanticLikelihoods, appearanceEvidence, output
+}));`,
+    preview: {
+      kind: 'time-series',
+      caption: 'Follow a split, merge, coverage gap, surveyed miss and return under a new ID.'
+    },
+    related: ['object-lineage', 'bayesian-change-accumulation', 'feature-conflation'],
+    reference: 'api/gpu-spatial-analysis/change-points-and-expectation-based-scan',
+    maturity: 'experimental'
+  },
+  {
     id: 'redcap-single-linkage',
     symbol: 'GPUConstrainedSingleLinkageRegions',
     kind: 'class',
@@ -963,12 +1101,14 @@ parametersBuffer.write(getGPUConstrainedSingleLinkageRegionsParameterValues({reg
     title: 'REDCAP regions with minimum-SSD cuts',
     summary: 'Partitions a contiguity-constrained linkage forest into a fixed number of regions.',
     explanation:
-      'Compare single, average, complete and full-order Ward linkage on a small contiguity graph. The reference implementation finds a minimum-SSD cut of the chosen forest with a region-size floor. It supports 16 rows, 32 attribute columns and 32,768 candidate masks.',
+      'Through 16 rows, the reference route searches up to 32,768 masks. Above 16 rows, explicit first-order single linkage scores zero or one removed edge up to 1,048,576 rows and 1,073,741,823 CSR slots, subject to device binding limits. Both routes support 32 attribute columns and enforce the row floor on every region.',
     interpretation: {
       summary: 'Each label is the smallest member row of a contiguous region.',
       cautions: [
         {text: 'The optimum is over edge cuts of the constructed forest.'},
-        {text: 'Near ties are float32-sensitive. Check completion before interpreting a partition.'}
+        {text: 'Near ties are float32-sensitive, and the objective can overflow when rescaled.'},
+        {text: 'On larger inputs, nonzero link differences outside 2^-63 to 2^60 withhold the cut.'},
+        {text: 'Check completion before interpreting a partition.'}
       ]
     },
     dataTypes: {input: ['polygons', 'spatial-weights', 'table'], output: ['table']},
@@ -979,7 +1119,7 @@ parametersBuffer.write(getGPUConstrainedSingleLinkageRegionsParameterValues({reg
         name: 'weights',
         type: 'GPUSpatialWeights',
         required: true,
-        description: 'Symmetric contiguity CSR, with at most 16 rows.'
+        description: 'Symmetric contiguity CSR. Above 16 rows, use first-order single linkage.'
       },
       {
         name: 'values',
@@ -1066,7 +1206,106 @@ parametersBuffer.write(getGPURedcapSSDParameterValues({regionCount: 2, minimumRe
       seed: 3112,
       caption: 'Contiguous regions on a four-area cycle.'
     },
-    related: ['redcap-single-linkage', 'skater-regions', 'ward-regions'],
+    related: ['redcap-ssd-forest-cut', 'redcap-single-linkage', 'skater-regions', 'ward-regions'],
+    reference: 'api/gpu-spatial-analysis/geographical-detector-redcap-entropy',
+    maturity: 'experimental'
+  },
+  {
+    id: 'redcap-ssd-forest-cut',
+    symbol: 'GPURedcapSSDForestCut',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'REDCAP SSD forest cut',
+    summary: 'Scores zero or one removed edge of a supplied spanning forest at an exact region count.',
+    explanation:
+      'Pass a contiguity spanning forest in depth-first preorder and attributes in the desired scoring scale. Request the original component count or one more, with a row floor on every resulting region. The limits are 1,048,576 rows and 32 columns, subject to device storage binding limits.',
+    interpretation: {
+      summary: 'Each label is the smallest original row in its region.',
+      cautions: [
+        {text: 'Equal float32 gains choose the earliest child in preorder.'},
+        {text: 'Near ties can reorder and the objective can overflow after rescaling.'},
+        {text: 'Nonzero scaled deviations below 2^-60 or eligible mean gaps below 2^-63 withhold the result.'},
+        {text: 'Check completion before using labels.'}
+      ]
+    },
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['find-patterns', 'classify'],
+    domains: ['spatial-statistics', 'demographics'],
+    params: [
+      {
+        name: 'forest',
+        type: 'GPURedcapSSDForestCutProps["forest"]',
+        required: true,
+        description: 'Packed preorder row IDs, parent positions, subtree ends and optional status.'
+      },
+      {
+        name: 'values',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed row-major scoring attributes in original row order.'
+      },
+      {
+        name: 'columnCount',
+        type: 'number',
+        default: '1',
+        description: 'Number of scoring attributes per row, from 1 to 32.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Two replayable words, regionCount and minimumRegionSize.'
+      },
+      {
+        name: 'output',
+        type: 'GPURedcapSSDForestCutOutput',
+        required: true,
+        description: 'Labels and optional count, objective and status destinations.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'labels',
+        type: 'GraphDataView<"uint32">',
+        description: 'Smallest original row per region, or 0xffffffff when unavailable.'
+      },
+      {
+        name: 'regionCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'Exact requested count, or zero when unavailable.'
+      },
+      {
+        name: 'objective',
+        type: 'GraphDataView<"float32">',
+        description: 'Within-region SSD in the supplied scale, or NaN when unavailable.'
+      },
+      {
+        name: 'status',
+        type: 'GPURedcapSSDForestCutOutput["status"]',
+        description: 'Completion, input completeness, invalid cells and unresolved scoring.'
+      }
+    ],
+    example: `${GRAPH_IMPORT}
+import {getGPURedcapSSDForestCutParameterValues, GPURedcapSSDForestCut} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'redcap-ssd-forest-cut'});
+// The supplied preorder forest has two components.
+graph.add(
+  new GPURedcapSSDForestCut({
+    forest: {rowOrder, parentPositions, subtreeEnds},
+    values: attributes,
+    columnCount: 2,
+    parameters,
+    output: {labels, objective, status: {complete}}
+  })
+);
+parametersBuffer.write(getGPURedcapSSDForestCutParameterValues({regionCount: 3, minimumRegionSize: 2}));`,
+    preview: {
+      kind: 'classification',
+      seed: 3112,
+      caption: 'One path can split while the separate island stays connected.'
+    },
+    related: ['redcap-ssd-regions', 'skater-regions', 'spatial-weights-minimum-spanning-tree'],
     reference: 'api/gpu-spatial-analysis/geographical-detector-redcap-entropy',
     maturity: 'experimental'
   },
@@ -1273,6 +1512,134 @@ parametersBuffer.write(
     related: ['distance-field', 'change-detection', 'spatial-pearson'],
     reference: 'api/gpu-spatial-analysis/sinkhorn-divergence',
     maturity: 'stable'
+  },
+  {
+    id: 'point-cloud-sinkhorn',
+    symbol: 'GPUPointCloudSinkhorn',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Point-cloud Sinkhorn transport',
+    summary: 'Fits a balanced transport coupling between two weighted planar point clouds.',
+    explanation:
+      'Compare or transfer mass between independently located clouds with up to 16,384 points each and 1,000 sweeps, using factorized output and independently normalized weights. Positive-mass coordinates must be zero or normal float32 with magnitude at most 2^48 per axis, nonzero component displacements must be at least 2^-63, and scaled squared costs are capped at 16,384. Epsilon is in [2^-126, 2^126], tight tolerances suit scaled costs near or below 1,000, and subnormal total costs publish as zero.',
+    interpretation: {
+      summary: 'Read the larger L1 marginal error and convergence status with the ground cost.',
+      cautions: [
+        {text: 'Pair work grows with the product of the cloud sizes and device storage limits apply.'},
+        {text: 'Browser throughput and semi-discrete capacity allocation remain open.'}
+      ]
+    },
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['measure', 'relate'],
+    domains: ['spatial-statistics', 'cartography'],
+    params: [
+      {
+        name: 'sourcePositions',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Packed planar coordinates, one row per source point.'
+      },
+      {
+        name: 'targetPositions',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Packed planar coordinates, one row per target point.'
+      },
+      {
+        name: 'sourceMass',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Finite nonnegative source masses, normalized to total one.'
+      },
+      {
+        name: 'targetMass',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Finite nonnegative target masses, normalized to total one.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed epsilon, L1 tolerance, float32 reciprocal of epsilon and zero.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Shared planar context, with distance in native coordinate units.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '100',
+        description: 'Complete row and column sweeps, from 1 to 1,000.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointCloudSinkhornOutput',
+        required: true,
+        description: 'Caller-owned destinations for factors, marginals and diagnostics.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'sourceLogMass / targetLogMass',
+        type: 'GraphDataView<"float32">',
+        description: 'Normalized log masses, with a sentinel marking zero weights.'
+      },
+      {
+        name: 'sourcePotential / targetPotential',
+        type: 'GraphDataView<"float32">',
+        description: 'Dimensionless dual potentials for reconstructing the coupling.'
+      },
+      {
+        name: 'sourceMarginal / targetMarginal',
+        type: 'GraphDataView<"float32">',
+        description: 'Row and column sums of the returned coupling.'
+      },
+      {
+        name: 'transportCost',
+        type: 'GraphDataView<"float32">',
+        description: 'Expected squared transport distance in squared native units.'
+      },
+      {
+        name: 'marginalError',
+        type: 'GraphDataView<"float32">',
+        description: 'The larger L1 discrepancy from the two normalized input masses.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a usable coupling, including a valid iteration-budget exit.'
+      },
+      {
+        name: 'status',
+        type: 'GPUPointCloudSinkhornOutput["status"]',
+        description: 'Convergence, sweep count, budget exhaustion and malformed row count.'
+      }
+    ],
+    example: `${GRAPH_IMPORT}
+import {
+  getGPUPointCloudSinkhornParameterValues,
+  GPUPointCloudSinkhorn
+} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'point-cloud-sinkhorn'});
+parameterBuffer.write(getGPUPointCloudSinkhornParameterValues({epsilon: 3}));
+graph.add(new GPUPointCloudSinkhorn({
+  sourcePositions, targetPositions, sourceMass, targetMass,
+  parameters: parameterBuffer.importToGraph(graph),
+  maximumIterations: 100,
+  output
+}));`,
+    preview: {
+      kind: 'points',
+      seed: 3112,
+      caption: 'Drag a target point to see how mass redistributes between the clouds.'
+    },
+    related: ['sinkhorn-divergence', 'transport-morph'],
+    reference: 'api/gpu-spatial-analysis/sinkhorn-divergence',
+    maturity: 'experimental'
   },
   {
     id: 'transport-morph',

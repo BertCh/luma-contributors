@@ -26,12 +26,12 @@ import {
   getGraphOutputViews as getRasterPreflightOutputViews
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  createRasterGateSlotTable,
-  createRasterIterationGroupGateNode,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  getRasterIterationCondition
-} from '../cost-distance/raster-relaxation';
+  createIterationGateSlotTable,
+  createIterationGroupGateNode,
+  createIterationResetNode,
+  createIterationState,
+  getIterationCondition
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {getFieldSamplingWGSL} from '../vector-field-common/vector-field-sampling';
 import {PHILOX_WGSL} from '../../analysis-core/kernels/philox-random';
 import {
@@ -568,9 +568,9 @@ fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32,
     // zeroes it once a round accepted no line (which, since the highest surviving line is always
     // accepted, means no line is undecided), so the remaining rounds cost no GPU work instead of
     // clearing the grid and sweeping every seed for nothing.
-    const iteration = createRasterIterationState(graph, `${id}-rounds`, OPERATION, seedCount, id);
+    const iteration = createIterationState(graph, `${id}-rounds`, OPERATION, seedCount, id);
     nodes.push(
-      createRasterIterationResetNode<Parameters>(graph, {
+      createIterationResetNode<Parameters>(graph, {
         id: `${id}-rounds-reset`,
         operation: OPERATION,
         state: iteration
@@ -579,7 +579,7 @@ fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32,
     // One gate per round: the decide kernel already uses all 8 storage bindings, so it cannot bind
     // a gate slot word, and with a group of one every round records its change in bit 0. The gate
     // is a one-thread kernel next to three seed-wide dispatches per round.
-    const gateSlots = createRasterGateSlotTable<Parameters>(graph, {
+    const gateSlots = createIterationGateSlotTable<Parameters>(graph, {
       id: `${id}-round-gate`,
       operation: OPERATION,
       contributorId: id,
@@ -589,15 +589,15 @@ fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32,
     // The gated dispatch has one thread per seed, so the grid clear strides over the grid.
     const clearStride = Math.ceil(seedCount / 256) * 256;
     for (let round = 0; round < maximumIterations; round++) {
-      const claimGate = getRasterIterationCondition<Parameters>(
+      const claimGate = getIterationCondition<Parameters>(
         iteration,
         `${id}-round-${round}-claim`
       );
-      const decideGate = getRasterIterationCondition<Parameters>(
+      const decideGate = getIterationCondition<Parameters>(
         iteration,
         `${id}-round-${round}-decide`
       );
-      const clearGate = getRasterIterationCondition<Parameters>(
+      const clearGate = getIterationCondition<Parameters>(
         iteration,
         `${id}-round-${round}-clear`
       );
@@ -761,7 +761,7 @@ fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32,
         })
       );
       nodes.push(
-        createRasterIterationGroupGateNode<Parameters>(graph, {
+        createIterationGroupGateNode<Parameters>(graph, {
           id: `${id}-round-gate-${round}`,
           operation: OPERATION,
           state: iteration,

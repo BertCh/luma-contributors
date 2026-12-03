@@ -57,6 +57,50 @@ not supply GPU timestamps.
 
 Adjacent operations have different capacities (a kernel density grid can emit more cells than Getis-Ord Gi\* accepts). Before a step runs, the runner checks each input against the consumer's declared kinds, row capacity and vertex capacity, and refuses with a message that names the port, the limit and the actual count. The planner reports the same pairs earlier as notes when the producer's declared maximum exceeds the consumer's.
 
+## Resident raster handoff
+
+`WorkflowRunner` can reuse GPU buffers when two `curated-surface-preparation` steps are
+adjacent in topological order on the run’s GPU device. Connect the producer’s
+`prepared-surface` output to the consumer’s `surface` input. The producer must have exactly
+one outgoing connection, and the consumer must have exactly one input connection. The
+planner selects disjoint pairs. Both steps must use the canonical binding in automatic
+engine mode, be selected for the run and need computation. An excluded or cached member
+leaves the ordinary decoded raster path available. Use `runner.run({residentHandoff: false})`
+to compare with a CPU raster handoff between the two GPU steps. Use fresh runners or set
+`force: true` to compute both steps in each comparison. The option preserves step content keys.
+
+The consumer borrows two packed, row-major storage buffers. Each buffer starts at byte offset
+zero and has a four-byte stride. At index `row * width + column`, the value is a `float32` and
+validity is a `uint32`. The producer retains eight bytes per cell, up to 524,288 bytes. Each
+step requires a complete raster and is subject to the binding’s caps of 65,536 cells and
+16,777,216 search samples, computed as `width * height * (2 * maximumDistance + 1) ** 2`.
+The resident producer and the ordinary binding use the same upload helper to encode source
+nodata in validity and choose the GPU scalar format.
+
+Each step submits separately, checks cancellation and has its own completion fence and run
+record. The producer reads back the final prepared band for publication and caching,
+including the grid, CRS and band index. Both steps produce decoded rasters, provenance
+tables, summaries and diagnostics. The resident consumer reads the producer’s two buffers directly and skips
+uploading the intermediate band. The workflow owns the retained buffers and releases each
+once. Cancellation can release an idle pair while display retirement is pending. After
+the consumer borrows the buffers, they stay live until its GPU session settles, including
+after cancellation or readback failure. Concurrent `destroy()` calls share a disposal
+promise. The cache holds decoded results.
+
+`estimateWorkflowPreflight` reports potential pairs between ready steps in the cold plan
+as `residentCandidate` on a CPU raster boundary, with eight retained bytes per cell. Pass
+`residentHandoff: false` in its options to suppress candidates. Scratch bytes and command-node
+counts remain unknown for this recipe. When a consumer submits work using the retained band,
+its `WorkflowRunRecordStep.inputs` entry adds `residentRaster` with the width, height and
+retained byte length alongside the usual lineage. The computation view and Markdown run
+report show recorded residency.
+
+Inverse-distance fill requires the accumulated weighted numerator to stay finite in
+float32. Donor magnitudes up to `1e35` are a conservative bound at the maximum fill distance
+of 16 cells, with at most 1,088 candidate offsets and weights at most one. Larger donor
+values can overflow even when the mathematical mean fits in float32. Affected cells can
+be published invalid and counted in `unresolvedCount` on either route.
+
 ## Files
 
 | File | Holds |
@@ -86,7 +130,7 @@ A host supplies `WorkflowHost`: the GPU device and the datasets it can offer (`l
 
 ## Limits
 
-- Hand-off is by table on the CPU, within the catalog capacities (1 to 100,000 features per input, depending on the operation). There is no GPU-resident hand-off between steps; `WorkflowData` is where one would be added.
+- CPU handoffs carry tables or decoded raster bands within each binding’s capacity. The supported GPU-resident handoff is described under [Resident raster handoff](#resident-raster-handoff).
 - Operations are whole catalog analyses; a workflow is not fused into one GPU graph.
 - No iterators, branches or step-output parameter bindings. Composition is by copy: a workflow or a saved template is inlined into another (`insertWorkflowSteps`), not referenced, so later edits to the original do not propagate.
 - A table whose column names are integer-like strings (`"10"`, `"2"`) lists those columns first in numeric order, because tables are keyed objects. `workflow-table-operations.node.spec.ts` records this as an expected failure.

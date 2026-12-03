@@ -205,7 +205,8 @@ function executeKernel(
 function executeWeightedMeans(
   matrix: Float32Array,
   kernelWeights: Float32Array,
-  positions: number[]
+  positions: number[],
+  invocationCount = matrix.length
 ) {
   const device = createNullWebGPUDevice();
   const context = createOracleContext(device);
@@ -222,19 +223,19 @@ function executeWeightedMeans(
       output: {smoothed: output('smoothed', 'float32', matrix.length)}
     }).getCommandNodes(graph);
     const sources = getParsedKernelSources(nodes);
-    executeKernel(sources.get('kernel-flow-smoothing-rows')!, matrix.length, {
+    executeKernel(sources.get('kernel-flow-smoothing-rows')!, invocationCount, {
       kernelWeights,
       matrix,
       rowSmoothed
     });
-    executeKernel(sources.get('kernel-flow-smoothing-columns')!, matrix.length, {
+    executeKernel(sources.get('kernel-flow-smoothing-columns')!, invocationCount, {
       kernelWeights,
       rowSmoothed,
       smoothed
     });
     return {
-      rowWords: Array.from(new Uint32Array(rowSmoothed.buffer)),
-      columnWords: Array.from(new Uint32Array(smoothed.buffer))
+      rowWords: Array.from(new Uint32Array(rowSmoothed.buffer, 0, invocationCount)),
+      columnWords: Array.from(new Uint32Array(smoothed.buffer, 0, invocationCount))
     };
   } finally {
     context.destroy();
@@ -255,6 +256,23 @@ it('preserves ordinary float32 output words in both weighted means', () => {
     0x4261ed09, 0x418340a5, 0x40dbda13, 0x41956eea, 0x40fa33e3, 0x41952eea, 0x3fef47cb, 0x408ef0db,
     0x41d3c9d3
   ]);
+});
+
+it('preserves the reference weighted-mean words at the 1,024-zone route boundary', () => {
+  const zoneCount = 1024;
+  const matrix = new Float32Array(zoneCount ** 2);
+  matrix.set([8, -2]);
+  matrix.set([2, 10], zoneCount);
+  const kernelWeights = new Float32Array(matrix.length);
+  kernelWeights.set([1, 0.5]);
+  kernelWeights[zoneCount + 1] = 1;
+  // The incumbent first pass produces (8 + 2/2)/1.5 and (-2 + 10/2)/1.5.
+  // The next pass makes them (6 + 2/2)/1.5 and 2. Only those two shader lanes need execution.
+  const {rowWords, columnWords} = executeWeightedMeans(
+    matrix, kernelWeights, Array<number>(2 * zoneCount).fill(0), 2
+  );
+  expect(rowWords).toEqual([0x40c00000, 0x40000000]);
+  expect(columnWords).toEqual([0x40955555, 0x40000000]);
 });
 
 const LARGE_FLOW = 2 ** 127;

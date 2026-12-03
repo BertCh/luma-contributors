@@ -108,12 +108,17 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 
 - [Monocular depth](./monocular-depth.md)
 - [Multiview depth](./multiview-depth.md)
+- [Calibrated plane-sweep depth](./plane-sweep-depth.md)
 
 - [Promptable image segmentation](./segment-anything.md)
 - [SAM 2.1 promptable image segmentation](./segment-anything-2.md)
+- [SAM 2.1 promptable video segmentation](./segment-anything-2.md#gpuvideosegmentanything2)
 - [Promptable video segmentation](./segment-anything.md#gpuvideosegmentanything)
 - [Tiled instance segmentation](./segment-anything.md#addinstancesegmentationrecipe)
+- [TinyCLIP text and image embeddings](./segment-anything.md#gputinyclipencoder)
+- [Text-grounded instance extraction](./segment-anything.md#addtinyclippromptextractionrecipe)
 - [Sparse image feature matching](./image-feature-match.md)
+- [Depth-assisted frame odometry](./depth-odometry.md)
 - [Monocular metric image geometry](./image-geometry.md)
 - [Dense image features](./image-dense-features.md)
 - [Image skyline detection](./image-skyline.md)
@@ -244,6 +249,10 @@ untouched. Read inputs and write outputs use distinct physical buffers within ea
 binding ranges must be disjoint. One device storage binding must cover each view including its
 aligned prefix. Use independent tiles for rasters that exceed a binding limit.
 
+The [reconstruction error lens](./representation-error.md#comparing-codec-size-and-error)
+compares block and neural tile codec payload sizes and reconstruction error on one synthetic
+raster.
+
 [bc4-format]: https://learn.microsoft.com/en-us/windows/win32/direct3d10/d3d10-graphics-programming-guide-resources-block-compression#bc4
 [wgsl-floating-point]: https://www.w3.org/TR/2026/CRD-WGSL-20261021/#floating-point-evaluation
 
@@ -325,6 +334,40 @@ and command-node limits also apply. Grid, candidate layout, payload sizes and ad
 fixed. Raster content, task input values and tolerance may change between submissions. Results apply
 to the supplied raster and task. Use a fresh graph if an adapter throws or exceeds its node
 allowance during declaration, because some transient IDs may already be reserved.
+
+### Direct BC4 focal tasks
+
+Set `task.compressedFocal` to `{radius: 1, statistic: 'minimum'}` or choose `'maximum'` to
+score BC4 candidates directly from their encoded blocks. Set `task.kind` to `'statistic'` and
+`task.rowCount` to `grid.width * grid.height`. The radius and statistic are fixed at graph
+construction. The integer radius ranges from 0 to 8 pixels, for up to 289 cells per window.
+Omitting `task.compressedFocal` selects the decode-then-evaluate route for BC4.
+
+Write one result per grid cell in row-major order. The square window clips to the supplied
+grid and skips cells with zero validity or nonfinite values. A missing center can have a valid
+extremum when a neighbor participates. An empty window has zero validity. The selector scores
+every center in the supplied grid, including any halo centers.
+
+Keep `task.getCommandNodes` for the dense source and any caller-supplied decoded candidates.
+Evaluate the same statistic over the same windows, preserve the original binary32 extrema
+including subnormals, and publish `result.status.complete` each submission. A dense GPU adapter
+can preserve subnormal extrema by comparing ordered integer keys and writing the selected word.
+
+Give each direct BC4 candidate its own packed one-row `uint32` `status.complete`. Publish it
+before the selector reads it on each submission. Write 1 when the dense adapter would complete
+on that candidate's decoded band and 0 otherwise. A fixed 1 works for an adapter guaranteed to
+complete. This certificate is separate from the source task's completion word and also gates
+scoring on the decode-then-evaluate route when supplied. A failed certificate yields NaN task
+error and zero count, validity and `withinTolerance` for that candidate.
+
+The selector passes the encoded words and per-block error evidence to
+[`GPURasterBlockCompressedStatistics`](./operations-analysis.md#gpurasterblockcompressedstatistics).
+It scores the requested extremum and row validity against the dense task result using the same
+exact tolerance comparison, candidate order and selection status as on the decode route.
+The measured task error comes from comparing the task results. The direct route skips allocating
+a decoded band and allocates all six full-grid focal summary views. It requires eight storage
+buffer bindings per shader stage and is subject to the selector's cell, row, candidate,
+storage and command-node limits above.
 
 {/* lens:GPUAnalysisAwareCodecSelection */}
 

@@ -8,7 +8,7 @@
 import {GPUProbitRegression} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
 
-import {mergeText} from '../../text';
+import {createChartAxes, getChartRectangle, mergeText} from '../../text/index';
 import {parameters} from './probit-regression.parameters';
 import {
   COEFFICIENT_RANGE,
@@ -32,10 +32,21 @@ const ITERATION_BANDS = [
   [0.8, 8]
 ] as const;
 const MARGINAL_RECTANGLE = [MAP_SHARE + 0.08, 0.08, 0.97, 0.34] as const;
+const MARGINAL_LIMIT = COEFFICIENT_RANGE[1] / 4;
+
+/** Axes drawn with the run's marginal effects. */
+export function createProbitMarginalAxes(world: {width: number; height: number}) {
+  return createChartAxes({
+    rectangle: getChartRectangle(world, MARGINAL_RECTANGLE),
+    x: {categories: ['x1', 'x2']},
+    y: {range: [-MARGINAL_LIMIT, MARGINAL_LIMIT], ticks: [-0.5, 0, 0.5]}
+  });
+}
 
 export default defineOperationRun({
   parameters,
-  caption: 'Fitted probabilities (left) and probit coefficients against the truth (right).',
+  caption:
+    'Fitted probabilities (left), probit coefficients against the truth (upper right), and marginal effects on probability (lower right).',
   createInputs: ({random, world}) => createRegressionInputs(random, world),
   build(builder, inputs, values) {
     const rowCount = inputs.tracts.count;
@@ -111,33 +122,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs, world, theme}) => {
-    const titles = mergeText({
-      labels: [
-        {
-          text: 'fitted probability of 1',
-          at: [inputs.mapWidth / 2, world.height],
-          offset: [0, -12],
-          role: 'label',
-          priority: 4
-        },
-        {
-          text: 'coefficients (dot: latent truth)',
-          at: [(MAP_SHARE + 0.08) * world.width, 0.9 * world.height],
-          anchor: 'bottom-left',
-          offset: [0, 3],
-          role: 'label',
-          priority: 4
-        },
-        {
-          text: 'marginal effects',
-          at: [(MAP_SHARE + 0.08) * world.width, MARGINAL_RECTANGLE[3] * world.height],
-          anchor: 'bottom-left',
-          offset: [0, 3],
-          role: 'label',
-          priority: 4
-        }
-      ]
-    });
+    const marginalAxes = createProbitMarginalAxes(world);
     return [
       ...drawTractMap(inputs, outputs.mesh, outputs.fitted, {ramp: 'sequential', range: [0, 1]}),
       // The observed 0/1 outcomes at the tract centers, on the fitted probability's scale.
@@ -154,9 +139,39 @@ export default defineOperationRun({
         world,
         ink: theme.ink
       }),
-      ...drawSignedBars(outputs.marginalEffects, MARGINAL_RECTANGLE, COEFFICIENT_RANGE[1] / 4),
+      {layer: 'text', ...marginalAxes.grid},
+      ...drawSignedBars(outputs.marginalEffects, MARGINAL_RECTANGLE, MARGINAL_LIMIT),
       drawZeroLine(outputs.panel.zeros, MARGINAL_RECTANGLE),
-      {layer: 'text', ...titles}
+      {
+        layer: 'text',
+        ...mergeText(marginalAxes, {
+          labels: [
+            {
+              text: 'P(y = 1)',
+              at: [inputs.mapWidth / 2, world.height],
+              offset: [0, -8],
+              role: 'label',
+              priority: 4
+            },
+            {
+              text: 'Probit fit',
+              at: [(MAP_SHARE + 0.08) * world.width, world.height],
+              anchor: 'top-left',
+              offset: [0, -4],
+              role: 'label',
+              priority: 4
+            },
+            {
+              text: 'Marginal effects',
+              at: [(MAP_SHARE + 0.08) * world.width, MARGINAL_RECTANGLE[3] * world.height],
+              anchor: 'bottom-left',
+              offset: [0, 3],
+              role: 'label',
+              priority: 4
+            }
+          ]
+        })
+      }
     ];
   }
 });

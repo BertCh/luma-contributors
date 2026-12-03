@@ -33,11 +33,20 @@ recompiling.
   level of raw marching-squares segments, and `GPUTerrainContours` (see
   [GPU Terrain](/docs/api/gpu-terrain)) for elevation levels with one overflow flag.
 - `GPUVolumeIsosurface` extracts an indexed triangle mesh at one level of a regular 3D scalar grid.
+- `GPUVolumeGradient` computes signed metric derivatives and validity on a regular 3D scalar grid.
+- [`GPUMeshSignedDistanceField`](../gpu-spatial-analysis/operators-geometry.md#gpumeshsigneddistancefield)
+  samples distance and winding from an indexed triangle mesh on a regular 3D grid.
 - `GPUVolumeVoxelization` builds packed occupancy and density volumes from extruded polygons,
   triangle meshes or points.
+- [`GPUVolumeOccupancyFusion`](#gpuvolumeoccupancyfusion) integrates depth or range rays into
+  a persistent grid of free, occupied, and unobserved cells.
+- [`GPUSemanticVoxelFusion`](#gpusemanticvoxelfusion) integrates features from calibrated depth
+  frames into a persistent dense semantic volume.
 - `GPUTensorFieldStreetTracing` turns a designed tensor field into separated street centerlines and a
   routable street network, with optional slope and water constraints.
 - [`GPURasterMaskPolygons`](#gpurastermaskpolygons) traces cell-edge polygons from a categorical mask.
+- [`GPURasterMaskPolygonSimplification`](../gpu-spatial-analysis/operators-geometry.md#gpurastermaskpolygonsimplification)
+  simplifies shared boundaries in the polygonizer's live output.
 - `GPURasterPredictionConfidence` maps classification confidence and ensemble disagreement and measures
   calibration against reference labels.
 - [`GPULabelSurfaceNets`](./label-surface-nets.md) extracts shared triangle interfaces between labels in a 3D categorical grid.
@@ -47,6 +56,8 @@ recompiling.
   when you only need the histogram.
 - `GPURasterWaveletTransform` separates approximation and detail bands and reconstructs a selected
   resolution of a dense integer raster.
+- [`GPURasterTemporalWaveletTransform`](#gpurastertemporalwavelettransform) separates temporal
+  approximation and detail frames and reconstructs a dense integer raster sequence.
 - `GPURasterZonalStatistics` reduces a raster band over a pre-rasterized grid of zone IDs. Use
   `GPUZonalStatistics` from [GPU Spatial Analysis](/docs/api/gpu-spatial-analysis) when the input
   is points and polygon features instead of a raster.
@@ -344,6 +355,16 @@ Set the restart word whenever an input changes. `output.status` is cumulative, t
 follows the cumulative count, and `output.costs` stays NaN for passable cells until the converging
 execution. Poll `converged` and submit again until it is 1. Not supported with `output.backLinks`.
 
+`maximumIterations` accepts 1 to 1,024 rounds per execution. Cost relaxation uses
+256-invocation workgroups and checks the shared gate after groups of up to four rounds. Rounds
+remaining in the group can still dispatch after the first unchanged round. Closing the gate
+suppresses all later relaxation groups in that execution.
+
+With continuation, the gate compares the cumulative count against the absolute limit for the
+current submission, computed by adding `maximumIterations` to the starting count. Construction
+rejects graph transients for `continuation.state`, `continuation.values` and `output.settledAt`
+when supplied.
+
 Back-links are cycle-safe across zero-cost plateaus: a cell links to its strictly cheaper tight
 neighbor or, when it was reached only across zero-cost moves, to the equal-cost neighbor one tie
 level closer to a strict entry or a source. The tie phase runs only when `output.backLinks` is
@@ -367,6 +388,47 @@ result.
 Relaxes accumulated travel cost outward from a source cell over a friction raster until no cell improves.
 
 ::lens{scenario=gpu-raster.cost-distance rung=result caption="Accumulated cost from Greenville; water is impassable and stays unreached."}
+
+##### Incremental repair
+
+Pass `repair` to `GPUCostDistance` to reuse a converged D8 cost field after a bounded edit to
+friction or validity. The optional input takes three packed graph views.
+
+| Field | Type | Contents |
+|---|---|---|
+| `previousCosts` | `GraphDataView<'float32'>` | One previously published cost per cell. |
+| `previousConverged` | `GraphDataView<'uint32'>` | The preceding solve's one-word `output.status.converged` certificate. Reuse requires `1`. |
+| `editBounds` | `GraphDataView<'uint32'>` | Four words `[column, row, width, height]` describing a half-open rectangle in native raster order. An in-bounds rectangle with either extent zero represents an unchanged field. |
+
+Keep the device, grid, `cellSizeMode`, source inputs and cost settings the same. Enclose every
+change to effective friction or validity in `editBounds`, including changes from calibration.
+Use separate buffers for the repair inputs and `output.costs`, and keep the repair views disjoint
+from writable outputs. To chain submissions, publish `output.costs` and `output.status.converged`
+to persistent caller-owned buffers and import them as the next repair's prior inputs. To replay a
+compiled graph, update the contents of its bound input buffers between submissions. Supply at most
+one of `repair` and `continuation`.
+
+Repair conservatively clears potential dependents by propagating from edited cells across finite,
+nondecreasing previous cost labels. This includes equal labels when positive moves round back to
+the previous float32 cost. The regular cost relaxation starts at edited and cleared tiles and
+seeds sources that the edit made passable. Unchanged, reused labels have `settledAt = 0`.
+`iterationCount` counts the new cost relaxation rounds. The regular back-link and band stages
+consume the new field. Full and repaired GPU solves use the same legacy four-ULP relative
+tightness tolerance for back-links. A tight move from a lower-cost neighbor takes precedence
+over a source root, even if the recomputed move exceeds the surviving seed by one float32 word.
+
+Invalidation and the new cost relaxation each have their own `maximumIterations` budget
+(1–1024, default 512). When back-links are requested, tie relaxation has a separate
+`maximumTieIterations` budget (1–1024, defaulting to `maximumIterations`). An uncertified prior
+field, out-of-grid bounds, nonpositive or nonfinite cell sizes, or an exhausted invalidation
+budget triggers a full solve within the cost budget. In `geographic` mode, reuse also requires
+both packed latitude edges to be finite and within ±89.95°. This leaves a margin for float32
+interpolation and cosine error. If the new cost solve exhausts its budget, passable cells publish
+NaN costs and requested back-links publish `GPU_COST_DISTANCE_UNRESOLVED` for those cells.
+Check `output.status.converged` before consuming the result as a completed field.
+
+The repair graph adds one float32 scratch word per cell and tile activity and gate state.
+Device binding limits and the shared per-contributor budget of 32,768 command nodes still apply.
 
 {/* parameters: GPUCostDistance generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -423,6 +485,94 @@ above; the scenario needs recapture to show the current larger-grid extraction.
 ::lens{scenario=gpu-raster.cost-distance-path rung=iterations caption="Cost relaxation rounds that produce the back-links the walk reads."}
 ::lens{scenario=gpu-raster.cost-distance-path rung=kernel caption="Grids above 256 total cells use parallel pointer doubling and prefix expansion; smaller grids use a reference walk."}
 ::lens{scenario=gpu-raster.cost-distance-path rung=graph caption="Cost distance with back-links feeds three path extractions; a count-derived row mask bounds each membership histogram."}
+
+## `GPUSplineTrajectoryFit`
+
+Import `GPUSplineTrajectoryFit` from `@luma-contributors/analysis/raster-analysis` and add it with
+`graph.add(new GPUSplineTrajectoryFit(props))`. It refines the interior controls of one clamped,
+open-uniform cubic B-spline. The first and last caller-supplied controls give the fixed endpoints
+and must lie inside the cell-center rectangle. Interior controls are projected into that rectangle
+at initialization and after each update.
+
+Supply a planar, axis-aligned affine grid with uniform cell size mode and at least two cells per
+axis. The raster can contain at most 4,194,304 cells. Grid placement, controls, clearance and
+tolerance use the same native linear units. If you supply `localOrigin`, express the controls in
+that local frame. The packed cell-center coordinates must have magnitude at most 65,536. On each
+axis the absolute derived cell step must be between `max(2^-8, maxAbsCenter * 2^-20)` and 65,536,
+where `maxAbsCenter` is the larger magnitude of that axis's two packed cell-center bounds.
+
+Wrap the row-major clearance values as an identity-calibrated packed `float32` buffer band. A
+`GPUDistanceField` distances output can be borrowed directly. For `GPUSignedDistanceField`, carry
+through `output.validity` as band validity and `output.status.complete` as
+`clearanceStatus.complete`. A cell lookup requires four valid, finite corners with magnitudes at
+most 65,536. Use the validity mask or nonfinite values for no-data and omit the band's
+`noDataValue`. The fitter reads its input views and writes disjoint, caller-owned outputs.
+
+Use `getGPUSplineTrajectoryFitParameterValues(settings, grid)` to fill the eight-word
+`GPUParameterBuffer<'float32'>`. The first four words are the first and last cell centers,
+each calculated independently in float64 before rounding to float32. The shader derives signed
+steps from these bounds and the declared dimensions. The last four words are `minimumClearance`
+(`2^-20` through 65,536), `smoothnessWeight` (0 through 4096), `stepSize` (`2^-20` through 16)
+and `tolerance` (0 through 65,536). Use the packer on replay to change affine placement or
+objective settings while keeping dimensions, pixel interpretation, control count, view layouts,
+sampling budget and iteration budget fixed. Repack buffers created with the earlier layout.
+
+Use 4–32 packed `float32x2` controls, 1–16 equal sample intervals per knot span and 0–128
+projected-gradient updates. The defaults are 8 intervals and 64 updates. A four-control fit
+with a positive update budget requires at least two intervals to observe an interior point.
+For `N` controls, the fit writes `(N - 3) * samplesPerSpan + 1` sample rows, including both
+endpoints, at equal steps in normalized `t` from 0 to 1. Outputs are the fitted controls,
+sampled positions, first and second derivatives with respect to `t`, nonnegative clearance
+deficits and per-sample validity. A sample without clearance has validity 0 and a NaN deficit.
+
+The solver minimizes the sampled mean of
+`(max(0, minimumClearance - clearance(P))² + smoothnessWeight * |d²P/ds²|²) / 2`,
+where `s = (N - 3) * t`. No-data samples contribute only the smoothness term. The step is fixed
+and the local result depends on the starting curve and settings. A zero update budget publishes
+the projected seed. Malformed parameter words, unusable controls or endpoints, and an incomplete
+supplied clearance field make the fit unusable, clear sample validity and write NaN curve outputs.
+
+Allocate six one-row `uint32` status views. `iterationCount` counts updates. `converged` reports
+projected movement within tolerance, and `iterationLimitReached` reports a usable fit that spent
+its budget without meeting that test. For each sample interval, a cubic Bézier control hull
+bounds a raster rectangle. The interval is unresolved if its rectangle spans more than 4 by 4
+bilinear cells, if support is missing or if a clearance lower bound fails. A tile whose four
+valid stored corners meet the threshold passes directly. Other tiles require the minimum of
+the bilinear interpolant over the intersected rectangle to pass after subtracting a float32
+arithmetic allowance. An interval can therefore count toward `unresolvedCount` even when
+all its sampled deficits round to zero.
+
+`complete = 1` means every interval passed the raster check, independently of optimizer
+convergence. `approximation = 1` describes the float32 and raster-model limits. Physical
+clearance depends on the supplied raster, its construction and its resolution.
+
+#### How it computes
+
+{/* lens:GPUSplineTrajectoryFit */}
+
+Computation lens coverage is pending (PP-MP-02).
+
+{/* parameters: GPUSplineTrajectoryFit generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUSplineTrajectoryFit` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUSplineTrajectoryFit`.
+
+- Packer: `getGPUSplineTrajectoryFitParameterValues(settings, grid)`, writes `GPU_SPLINE_TRAJECTORY_PARAMETER_LENGTH` (8) `float32` values.
+  - `grid` (`GPURasterContextOptions['grid']`)
+
+Parameter-buffer settings packed by `getGPUSplineTrajectoryFitParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `cellSizeMode` (optional) | `GPURasterCellSizeMode` | - |
+| `localOrigin` (optional) | `readonly [number, number]` | Float64 world origin subtracted before georeference words are rounded to float32. |
+| `minimumClearance` | `number` | Positive required clearance, in the grid's native linear units. |
+| `smoothnessWeight` (optional) | `number` | Weight on squared acceleration in knot-span parameter units. Defaults to 0.1. |
+| `stepSize` (optional) | `number` | Fixed projected-gradient step size. Defaults to 0.125. |
+| `tolerance` (optional) | `number` | Maximum movement of any control for convergence, in native units. Defaults to 1e-4. |
+
+{/* /parameters */}
 
 ## `GPURasterTravelTime`
 
@@ -530,12 +680,12 @@ must describe planar coordinates. When the agent frame and raster both name a CR
 identifiers must agree. A bare unrecognized CRS identifier relies on the caller's planar
 declaration. Use a nearby origin to retain float32 subcell precision.
 
-Supply a packed float32 `navigation` band with nonnegative cost and a packed uint32
-`passability` band with nonzero open values. Both bands use identity calibration. A zero
-validity flag in either band, zero passability, or a negative or nonfinite cost closes the cell.
-To use [`GPURasterTravelTime`](#gpurastertraveltime), assess its convergence and wrap its
-`output.travelTimes` and `output.validity` as the navigation band on the same grid. The caller
-supplies a field suitable for steering toward the goals.
+Supply a packed uint32 `passability` band with nonzero open values. For one shared field,
+supply a packed float32 `navigation` band with nonnegative costs. Both bands use identity
+calibration. A zero validity flag in either band, zero passability, or a negative or nonfinite
+cost closes the cell. To use [`GPURasterTravelTime`](#gpurastertraveltime), assess its convergence
+and wrap its `output.travelTimes` and `output.validity` as the navigation band on the same grid.
+Supply costs that steer the agents toward their goals.
 
 Pack eleven float32 words into a `GPUParameterBuffer` with
 `getGPUCrowdSimulationParameterValues(options, grid)`. Use the same construction grid for every
@@ -577,18 +727,48 @@ Use separate caller-owned buffers for the outputs. Zero steps classify and count
 positions. A rejected parameter record clears `stepCount`, `arrivalCount` and `complete` and
 invalidates agent and density outputs. The supported horizon is 0–16 steps for up to 65,535
 agents and at most 1,048,576 grid cells. Each axis supports up to 4,096 cells, with cell widths
-from 2⁻¹² to 2²⁰ native units and device storage limits also applying. The shared potential and
-local force model can stall on a flat or inconsistent field. Walls constrain agent centers,
-and the model can leave agents overlapping.
+from 2⁻¹² to 2²⁰ native units and device storage limits also applying. The local force model
+can stall on a flat or inconsistent field. Walls constrain agent centers, and the model can
+leave agents overlapping.
+
+### Navigation fields by destination
+
+For per-agent field selection, supply
+`navigation: {kind: 'destination-stack', count, agentDestinationRows, values, validity}`.
+Pack one zero-based `uint32` field row per agent in `agentDestinationRows`. Pack each
+complete grid in affine cell order in `values` (unscaled `float32` costs) and optional
+`validity` (`uint32` flags). With `cellCount = grid.width * grid.height`, both views use
+`destinationRow * cellCount + cell` and contain exactly `count * cellCount` samples.
+The shared passability views each contain `cellCount` samples. Zero validity, zero
+passability, or a negative or nonfinite cost closes the corresponding cell for that field.
+
+The selected field and shared passability determine whether start and goal cells are valid
+and where the agent can steer or cross. A mapping row outside `[0, count)` rejects the
+agent. Its output position and velocity are NaNs, its validity and arrival flags are zero,
+it contributes to `output.status.invalidCount`, and `output.status.complete` is zero.
+All moving agents share density and neighbor queries across destinations. A cell has valid
+density when the controls are valid, the shared passability band permits travel, and at least
+one field is open there. The density counts live agents across all destinations, and the
+32-neighbor budget per visited bucket applies to those agents together.
+
+The stack count is fixed at construction. You can update mapping contents between graph
+encodings. An explicit one-field stack uses row `0` for every agent. `count` ranges from 1
+to `GPU_CROWD_SIMULATION_MAXIMUM_DESTINATION_COUNT` (16). The product `count * cellCount`
+is capped at `GPU_CROWD_SIMULATION_MAXIMUM_NAVIGATION_CELL_COUNT` (4,194,304), a 16 MiB
+ceiling for each packed cost, validity, or normalized field binding. Grid and device storage
+limits also apply.
 
 {/* lens:GPUCrowdSimulation */}
 
 ### `GPUCrowdSimulationOperation`
 
 Use `GPUCrowdSimulationOperation` with logical graph value names for the inputs and outputs.
-Supply `agentCount` for the agent output shape. Raster inputs use `navigation.storage.values`
-and `passability.storage.values`, with optional named validity views. Each port uses one packed
-chunk. The adapter lowers to the same contributor with the same parameter record and step budget.
+Supply `agentCount` for the agent output shape. Shared raster bands use `navigation.storage.values`
+and `passability.storage.values`, with optional named validity views. For a destination stack,
+supply the same `kind` and `count` as in the direct form and use graph value names for
+`navigation.values`, `navigation.agentDestinationRows`, and optional `navigation.validity`.
+Each port uses one packed chunk. The adapter lowers to the same contributor with the same
+parameter record and step budget.
 
 {/* parameters: GPUCrowdSimulation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -610,6 +790,115 @@ Parameter-buffer settings packed by `getGPUCrowdSimulationParameterValues`:
 | `avoidanceStrength` (optional) | `number` | Desired-speed correction at zero separation, per neighbor. Defaults to freeSpeed. |
 | `jamDensity` (optional) | `number` | Density at which preferred walking speed is zero. Defaults to four agents per cell area. |
 | `arrivalTolerance` (optional) | `number` | Goal arrival radius, at most one cell width. Defaults to a quarter cell. |
+
+{/* /parameters */}
+
+## `GPUMPPIController`
+
+Import `GPUMPPIController` from `@luma-contributors/analysis/raster-analysis` and add it to a
+`GPUCommandGraph` for one model predictive path integral (MPPI) update. Supply a nominal
+`float32x2` velocity per step and an area-pixel raster in the same local planar frame as
+`initialPosition` and `goalPosition`. The units may be native linear units or metres. CRS
+metadata must agree with the declared planar spatial context and frame. Supply the packed band
+in affine row order, including for rotated, reflected or sheared grids. Subtract the same large
+world origin from the affine and positions when a local origin is needed for float32 precision.
+
+In `fieldMode: 'cost'`, calibrated nonnegative cell costs contribute at simulated step endpoints,
+scaled by the time step and `fieldWeight`. In `fieldMode: 'distance'`, the running penalty is the
+squared shortfall below `preferredClearance`, and a sweep that touches a cell at or below
+`minimumClearance` is rejected. Both modes reject a touched cell with zero validity, raw no-data,
+a negative calibrated value, or a nonfinite raw or calibrated value.
+
+The controller clamps the nominal velocity per component, adds isotropic Philox normal noise and
+clamps the applied velocity again before integrating. The sweep tracks a cell-local offset and
+includes affine and arithmetic error. It rejects steps that could touch a blocked face or corner
+or leave the raster. It also rejects represented displacement above four pixels or positional
+uncertainty above 1/8 pixel on either raster axis. Construction caps the inverse-affine packing
+residual norm at 0.25. Reported float32 positions can round across a cell face while the internal
+position stays on one side.
+
+Rollout scores combine raster running cost and squared terminal goal distance divided by temperature
+with a Gaussian likelihood correction. The correction uses `dot(nominal, standardNoise) /
+noiseStandardDeviation` per step after removing a term common to all rollouts. Zero noise disables
+perturbations and the likelihood correction. The registered `counterRandomStream` uses `(seed,
+scenario)` as the key, the rollout index as the cell, the step index as the step, and draw tags
+`0x4d505000` and `0x4d505001`.
+
+Running cost is relative to the shared initial cell cost. The controller centers the running and
+terminal costs separately before adding the likelihood correction, then subtracts the minimum
+combined score in the weight exponent. Published `GPUSegmentedReduction` and `GPUReduction`
+compute these minima and the fixed-order sums for weights, squared weights, valid rollouts and
+weighted proposals. Each output velocity is the mean of the raw, weighted proposals clamped
+to the component bound.
+
+Use `getGPUMPPIControllerParameterValues` with a caller-owned `GPUParameterBuffer<'uint32'>`.
+The first twelve words are float32 bits for the initial and goal coordinates, time step,
+velocity bound, noise scale, temperature, the two cost weights and the two clearance values.
+The final words hold the full-width uint32 seed and scenario. The settings, field contents and
+nominal controls can change on replay. The velocity bound and nonzero noise scale are at most
+10⁶. Positive time steps, temperatures, bounds and nonzero noise scales are at least 2⁻²⁰.
+The unscaled products `timeStep * fieldWeight`, its product with an endpoint cost, and
+`goalWeight * squaredTerminalDistance` must fit finite float32 when the corresponding terms
+are enabled. Overflow rejects the rollout even if the temperature-scaled quotient would fit.
+The centered score must also be finite.
+
+The limits are 1–8,192 rollouts, 1–128 steps, up to 2²⁰ cells on each axis and up to 2³²−1
+packed cells. Device binding limits also apply. Reductions require 256 invocations per workgroup
+in X and the contributor uses up to eight storage bindings per stage. The estimated maximum is
+12 command nodes, and the largest internal binding is `4 * rolloutCount * (2 * stepCount + 3)` bytes.
+
+| Output | Packed shape and meaning |
+| --- | --- |
+| `controls` | `float32x2[stepCount]`. One updated velocity per step. |
+| `weights` | `float32[rolloutCount]`. Normalized weights, with zero for rejected or underflowed contributions. |
+| `effectiveSupport` | One float32 equal to `1 / sum(normalizedWeight²)` when an update exists. |
+| `trajectories` | Optional rollout-major `float32x2[rolloutCount * (stepCount + 1)]`. An admissible start is followed by its simulated prefix. An inadmissible start, rejected steps and subsequent positions are NaN pairs. A nonfinite terminal score can preserve all positions with zero weight. |
+| `status` | One uint32 row per field. `complete` is 1 when an update exists, `invalidCount` counts inadmissible or nonfinite-energy rollouts, and `approximation` is 1 for a published finite-sample update. |
+
+An all-inadmissible batch writes NaN controls, zero weights and support, and clears `complete`
+and `approximation`. The weighted mean can cross obstacles even when the contributing sampled
+trajectories pass the sweep. The caller validates the new mean before applying it and controls
+warm-start shifting and resubmission. Check completion of an upstream distance or cost solver
+before passing its output band to the controller.
+
+See [Williams, Aldrich and Theodorou, Eq. 56](https://arxiv.org/pdf/1509.01149#page=5) and
+[Williams et al., §III-D.3](https://arxiv.org/pdf/1707.02342#page=7).
+
+### How it computes
+
+{/* lens:GPUMPPIController */}
+
+### `GPUMPPIControllerOperation`
+
+Supply graph value names for the nominal velocities, the settings, the field values and optional
+field validity. Give distinct names to the updated controls, weights, effective support, optional
+trajectories and all three status fields. The adapter allocates the same packed output shapes
+shown above and lowers to the same GPU contributor.
+
+{/* parameters: GPUMPPIController generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUMPPIController` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUMPPIController`.
+
+- Packer: `getGPUMPPIControllerParameterValues(settings)`, writes `GPU_MPPI_CONTROLLER_PARAMETER_LENGTH` (14) `uint32` values.
+
+Parameter-buffer settings packed by `getGPUMPPIControllerParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `initialPosition` | `readonly [number, number]` | Initial planar position in the same local coordinates and units as the raster affine. |
+| `goalPosition` | `readonly [number, number]` | Terminal goal in those coordinates. |
+| `timeStep` | `number` | Positive integration step. |
+| `maximumVelocity` | `number` | Positive bound on the absolute value of each velocity component. |
+| `noiseStandardDeviation` | `number` | Isotropic velocity perturbation scale. Zero disables perturbation and the likelihood term. |
+| `temperature` | `number` | Positive path-integral temperature in cost units. |
+| `fieldWeight` (optional) | `number` | Running raster cost multiplier, default 1. The unscaled time-step and cell-cost products must be finite in float32. |
+| `goalWeight` (optional) | `number` | Squared terminal distance multiplier, default 1. Its product must be finite in float32 before temperature scaling. |
+| `minimumClearance` (optional) | `number` | Distance grid only. Cells at or below this clearance are forbidden. Default 0. |
+| `preferredClearance` (optional) | `number` | Distance grid only. Shortfall below this clearance is penalized quadratically. Defaults to the minimum. |
+| `seed` | `number` | Philox seed, the full uint32 range. |
+| `scenario` (optional) | `number` | Philox scenario, the full uint32 range. Defaults to zero. Change it for a fresh ensemble. |
 
 {/* /parameters */}
 
@@ -653,11 +942,12 @@ crossed cells. Set `stencil: 8` to use only cardinal and diagonal moves.
 | `status.converged` | Required uint32 flag. One when the numerical arrival labels reach a fixed point on the stencil. |
 | `status.iterationLimitReached` | Required uint32 flag. One when the budget ends before an unchanged round. At a budget exit, finite values are the lowest numerical times found so far. Infinity can include cells still to be reached. |
 | `status.approximation` | Optional uint32 flag set to one on every encoding, since the stencil samples a continuous front. |
+| `status.candidateOverflow` | Uint32 flag for seed or candidate loss in active-set mode. Required when `frontierCapacity` is below the cell count. Whole-grid mode writes zero when supplied. |
 
 `maximumIterations` ranges from 0 to 1024 and defaults to 128. A zero budget publishes only
-ignitions and sets `iterationLimitReached`. The addressing limit is 1,073,741,824 cells.
-Device storage, allocation and dispatch limits can reduce that count. The largest scratch
-binding uses 16 bytes per cell.
+ignitions. It sets `iterationLimitReached` unless active-set seed admission overflows. The
+whole-grid addressing limit is 1,073,741,824 cells. Device storage, allocation and dispatch
+limits can reduce that count. The largest scratch binding uses 16 bytes per cell.
 
 The solver compares arrivals using a float32 value and a second word for the rounding residual,
 then publishes the rounded value. Segment times still depend on float32 geometry and rates.
@@ -665,6 +955,25 @@ Steps that round to zero or are nonfinite and candidate sums that overflow canno
 field. Directional error can be large even at convergence. With unit cells and a head rate of
 one meter per second, an ellipse ratio of 16 aimed from `(0, 0)` toward `(4, 1)` yields about
 61.9 seconds on the 16-neighbor stencil versus 4.12 seconds for the continuous ellipse.
+
+### Compacted frontier
+
+Choose the construction option `dispatchMode: 'active-set'` to seed a compact frontier with
+`GPUActiveSet`. The default is `'whole-grid'`. Each round deduplicates passable destination
+cells reached from changed labels. Each destination gathers its incoming edges in the
+whole-grid order using the previous round's labels. A separate dispatch commits improvements.
+A cell may re-enter the frontier when its arrival improves.
+
+`frontierCapacity` applies only in active-set mode. It ranges from 1 to the cell count and
+defaults to the cell count. It bounds both the valid seeds and the distinct candidate
+destinations in each round. Active-set mode supports up to 1,048,576 grid cells. The capacity
+must also fit `64 × device.limits.maxComputeWorkgroupsPerDimension` and the device's storage and
+allocation limits.
+
+The solver discards an overflowing round and publishes the last complete round. On seed
+overflow it publishes just the ignitions, including at a zero iteration budget. Both
+overflows report `candidateOverflow = 1`, `converged = 0` and `iterationLimitReached = 0`.
+Check the status fields before using the arrivals.
 
 {/* lens:GPURasterFireSpread */}
 
@@ -683,6 +992,161 @@ Parameter-buffer settings packed by `getGPURasterFireSpreadParameterValues`:
 |---|---|---|
 | `lengthToBreadth` (optional) | `number` | Ellipse major-to-minor axis ratio, between 1 and 16. Defaults to 1. |
 | `headDirectionRadians` (optional) | `number` | Radians from the positive column axis toward the positive row axis. Defaults to 0. |
+
+{/* /parameters */}
+
+## `GPURasterFireSpreadEnsemble`
+
+Import `GPURasterFireSpreadEnsemble` from `@luma-contributors/analysis/raster-analysis`. The
+Parallel Worlds adapter uses [`GPUScenarioEnsemble`](../analysis-core/fitting-kernels.md#gpuscenarioensemble)
+to rebind one compiled fire model to caller-supplied worlds. The worlds share an orthogonal
+raster grid, calibrated float32 head rates in meters per second, uint32 head-rate validity,
+and optional barrier and ellipse maps. The solver uses the same rear-focus ellipse, crossed-cell
+integration and discrete stencil as [single-world fire spread](#gpurasterfirespread).
+
+Each world supplies a packed uint32 ignition mask and six float32 settings words. World
+parameter buffers must have distinct physical storage across worlds and from shared inputs.
+Each world owns its packed arrival-time, incoming direction, binary sample, validity and four
+uint32 status buffers. The status fields are `iterationCount`, `converged`,
+`iterationLimitReached` and `candidateOverflow`. Construction rejects additional GPU status
+destinations. Pass the required one-word uint32 `seed` buffer to the ensemble. The
+deterministic fire model does not consume it.
+
+Add the ensemble to a `GPUCommandGraph` or call `ensemble.submit()`. Every encoding initializes
+the fire workspace, including frontier stamps, counts and labels, for each world. Buffer
+identities, layouts, world count and solver options are fixed at construction. Update buffer
+contents before replay. Destroy any caller-compiled graph before destroying the ensemble,
+then release the borrowed buffers.
+
+### Arrival by a shared deadline
+
+Set `shared.arrivalDeadline` to a one-word float32 buffer with a finite, nonnegative time in
+seconds. A converged world supplies a valid sample of 1 at cells it reaches by the deadline
+and 0 elsewhere, including blocked and unreached cells. Frontier loss and budget exhaustion
+exclude the entire world. An invalid deadline clears validity for every world.
+
+Supply caller-owned fold workspace and summary buffers for
+[`GPUEnsembleFold`](../gpu-dataframe-analysis.md#gpuensemblefold).
+A strict exceedance threshold of `0.5` gives the fraction of valid worlds reaching each cell
+by the deadline. `summary.validCount` gives the denominator. A cell with no valid worlds has
+NaN exceedance probability. The fraction describes the supplied scenarios and is
+uncalibrated. `summary.status.complete` describes completion of the fold.
+
+The ensemble runs one world per batch. It defaults to `dispatchMode: 'active-set'` and accepts
+`'whole-grid'` with no `frontierCapacity`. It inherits the single-world stencil, 1,024-round and
+ellipse-ratio-16 limits, plus the active-set grid cap of 1,048,576 cells and the device
+workgroup and storage limits. The ensemble allows up to 65,535 worlds subject to the 32,768
+command-node budget across all worlds and the fold. The fold layout allows up to 64 bins and
+16 strict thresholds and must fit the available device bindings.
+
+The headless Parallel Worlds fixture uses a five-cell strip with a barrier and a world that
+overflows at seed admission. It compares the per-world outputs and folded fractions against
+independent runs and includes reversed world order, an isolated parameter edit, and replay
+with updated ignitions and deadline.
+
+{/* lens:GPURasterFireSpreadEnsemble */}
+
+{/* parameters: GPURasterFireSpreadEnsemble generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterFireSpreadEnsemble` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterFireSpreadEnsemble`.
+
+- Packer: `getGPURasterFireSpreadParameterValues(settings, grid)`, writes `GPU_RASTER_FIRE_SPREAD_PARAMETER_LENGTH` (6) `float32` values.
+  - Input port: `worlds`.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPURasterFireSpreadParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `lengthToBreadth` (optional) | `number` | Ellipse major-to-minor axis ratio, between 1 and 16. Defaults to 1. |
+| `headDirectionRadians` (optional) | `number` | Radians from the positive column axis toward the positive row axis. Defaults to 0. |
+
+{/* /parameters */}
+
+## `GPURasterFireFuel`
+
+Add `GPURasterFireFuel` from `@luma-contributors/analysis/raster-analysis` to a
+`GPUCommandGraph` before `GPURasterFireSpread` to derive head-fire rate, ellipse ratio and
+heading from a single class of dead surface fuel. Use a common orthogonal affine grid. Each cell
+view must have exactly `grid.width * grid.height` packed rows in raster order. Each output needs
+its own physical buffer, separate from the other outputs and all inputs. Separate imports of one
+native buffer still alias.
+
+| Input | Units and accepted range |
+| --- | --- |
+| `fuelLoad` | Oven-dry kg/m². Zero for a bare bed, otherwise [1e-6, 10]. |
+| `fuelMoisture` | kg water per kg oven-dry fuel, [0, 1]. |
+| `windVelocity` | Downwind midflame `float32x2` vector `[column, row]` in m/s, with magnitude at most 20. Zero is calm. In a nonzero wind, the largest absolute component must be at least 2⁻⁶³ m/s. |
+| `slopeGradient` | Upslope `float32x2` vector `[column, row]`, in meters of vertical rise per horizontal meter, with magnitude at most 1. |
+| `mask` | Optional `uint32` inclusion flags. Nonzero includes the cell. |
+| `parameters` | Exactly three `float32` values for bed depth, particle surface area per unit volume and extinction moisture. Pack them with `getGPURasterFireFuelParameterValues`. |
+
+Wind and slope components follow the unit vectors of the positive column and row axes. Convert
+meteorological wind-from bearings, above-canopy wind, percent grade and compass aspect to the
+required units and axes before binding. Both fuel bands use packed `float32` storage in physical
+units, with identity scale and offset and optional `uint32` band validity. Omit `noDataValue`.
+Mark missing data using flags or nonfinite samples. The grid, optional inputs and view layouts
+are fixed at construction. Input contents, including packed parameter values, can change between
+submissions.
+
+The adapter evaluates Rothermel's basic dead-fuel model with the Albini refinements. It uses
+32 lb/ft³ particle density, 8,000 Btu/lb heat content and 0.0555 total and 0.01 effective mineral
+fractions. The calm rate divides reaction intensity times propagating flux by bulk density,
+effective heating and preignition heat. The moisture damping polynomial uses the difference
+`(extinction − moisture) / extinction` to retain small positive values near extinction. The wind
+and slope factors add as vectors to give the heading and the effective factor. The adapter limits
+effective wind to `0.9 × reactionIntensity` in the empirical equations' imperial units and
+multiplies the calm rate by one plus the limited factor. It inverts the wind power law with
+exponent `1/B` to recover effective wind speed. The ellipse uses `1 + 0.25 × effectiveWindMph`,
+capped at 16, in the raster plane. Weather and fuel are fixed for each downstream arrival solve.
+Continuous fronts and regional calibration remain open.
+[Rothermel (1972), INT-115](https://research.fs.usda.gov/treesearch/32533) ·
+[Andrews (2018), RMRS-GTR-371, Tables 2, 3 and 26](https://research.fs.usda.gov/treesearch/55928)
+
+| Output | Meaning |
+| --- | --- |
+| `headRate` | `float32` head-fire rate in m/s. |
+| `lengthToBreadth` | `float32` ellipse major-to-minor axis ratio in [1, 16]. |
+| `headDirectionRadians` | `float32` angle from +column toward +row in [−π, π] with float32 endpoints. |
+| `validity` | `uint32` flag. Zero for excluded or unusable cells, one for valid cells, including bare or moisture-extinguished cells. |
+| `status.approximation` | Required one-row `uint32` view. Set to one on each submission for the empirical model and planar ellipse. |
+
+Missing or out-of-domain data, packing fractions at or above one, and positive base rates or
+reaction intensities outside the normal float32 range produce `validity = 0`, rate zero, ratio
+one and angle zero. Out-of-domain data includes a nonzero wind below the component floor, whose
+squared magnitude could underflow. Valid bare beds and fuel at or above extinction moisture yield
+the same neutral fields with `validity = 1`. Both cases block the arrival solver. In calm, level
+valid fuel the adapter produces the base rate and a circular ellipse at angle zero.
+
+The addressing limit is 1,073,741,824 cells before device storage, allocation and dispatch
+limits. The largest individual scratch binding uses 16 bytes per cell. The first cell-parallel
+pass uses up to seven storage bindings and the second uses eight. A scalar fill writes status.
+The contributor performs no readback.
+
+To pass the outputs to `GPURasterFireSpread`, wrap the rate view with
+`makeGPURasterBand(output.headRate, grid, {validity: output.validity})` and supply
+`output.lengthToBreadth` and `output.headDirectionRadians` as the per-cell ellipse views. The
+arrival solver takes its own parameter buffer, ignition mask and iteration budget.
+
+{/* lens:GPURasterFireFuel */}
+
+{/* parameters: GPURasterFireFuel generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterFireFuel` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterFireFuel`.
+
+- Packer: `getGPURasterFireFuelParameterValues(settings)`, writes `GPU_RASTER_FIRE_FUEL_PARAMETER_LENGTH` (3) `float32` values.
+
+Parameter-buffer settings packed by `getGPURasterFireFuelParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `fuelBedDepthMeters` | `number` | Depth in meters, in [0.015625, 2]. |
+| `surfaceAreaToVolumePerMeter` | `number` | Particle surface area divided by volume in inverse meters, in [100, 10000]. |
+| `moistureOfExtinction` | `number` | Moisture of extinction in kg water/kg oven-dry fuel, in [0.0625, 1]. |
 
 {/* /parameters */}
 
@@ -2348,6 +2812,73 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUSegmentationTopol
 
 {/* /parameters */}
 
+## `GPUTiledSegmentationTopologyCleanup`
+
+Import `GPUTiledSegmentationTopologyCleanup` from `@luma-contributors/analysis/raster-analysis` and
+add it with `graph.add(new GPUTiledSegmentationTopologyCleanup(props))`. Run
+`GPUSegmentationTopologyCleanup` on each disjoint, halo-free tile core. Pass its three output
+planes and four status words in `tiles[].cleanup`, with `pixelBounds` in half-open global pixel
+coordinates. Supply the common `grid`, a packed, identity-calibrated `float32` `probability` band
+with optional nodata and validity, and the packed two-word `parameters` view. Probability samples
+and cutoffs use signed zero or normal float32 values in [0, 1]. Graph declaration leaves submission
+and readback to the caller.
+
+With multiple tiles, missing observations and coverage gaps are barriers. The adapter recomputes
+four-connected components within each tile instance after masking missing or malformed samples.
+One instance can contain several classes. If a local solve exhausts the budget, eligible cells
+enter the seam solver as singleton labels and `complete` clears.
+
+Every tile in a multi-tile submission supplies one packed `uint32` `seamEvidence.values` word per
+cell in core row order. Use one common `seamEvidence.kind` across the submission. For
+`neighbor-mask`, a cell's `GPU_TILE_SEAM_NEIGHBOR_BITS.east` or `.south` bit approves the next
+cell in that direction. Approve a pair only when it represents the same instance. For
+`watershed-equivalence`, two equal global basin keys approve the border pair. Key zero is valid
+and `0xffffffff` means there is no evidence. Both modes require a shared four-edge border and
+valid foreground of the same class on both sides. Tile-local instance IDs are scoped to their
+own tiles.
+
+The global pass retains original probabilities consistent with the tile masks. For other usable
+samples it selects the nearest supported float32 on the correct side of the cutoff. At a zero
+cutoff the multi-tile pass uses the smallest positive normal float32 so background is
+representable. The global cleanup evaluates persistence, forbidden contacts, instance connectivity
+and hole repair after local decisions. Prior local removals and fills can change the result
+relative to cleanup of the original monolithic proposals.
+
+Supply caller-owned packed `uint32` `output.classes`, `output.instanceIds` and `output.validity`
+views with one row per global cell, in input affine order. Background uses zero and missing labels
+use `0xffffffff` with validity zero. A surviving multi-tile instance ID is one plus its reconciled
+minimum global row-major cell index. A repaired hole takes the donor's instance ID. A single tile
+copies its in-core planes and all four status words exactly. Locations outside that core are missing.
+
+Each status view is a packed one-row `uint32`. In the multi-tile path `iterationCount` is the
+largest round count across stages, `converged` requires every solve to converge, and
+`iterationLimitReached` records exhaustion in any stage. `complete` requires complete tile
+certificates, reconciliation and global cleanup. Incomplete stages still publish their available
+outputs.
+
+Use 1–256 tile cores on a grid with `(width + 2) * (height + 2) <= 262144`, including the
+persistence halo. Supply at most 32 named forbidden adjacency pairs and `maximumIterations` from
+1 to 64 (default 32) for each solve in the adapter. The layout and budget together must fit
+the 32,768-command graph limit. Multi-tile execution needs eight WebGPU storage bindings, support
+for 256-thread linear workgroups, and enough device storage and dispatch capacity. The grid, core
+bounds, evidence mode, layouts, band metadata, forbidden pairs and round budget are fixed at
+construction. View contents can change between submissions.
+
+{/* lens:GPUTiledSegmentationTopologyCleanup */}
+
+{/* parameters: GPUTiledSegmentationTopologyCleanup generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTiledSegmentationTopologyCleanup` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUTiledSegmentationTopologyCleanup`.
+
+- Packer: `getGPUSegmentationTopologyCleanupParameterValues(probabilityThreshold?, persistenceThreshold?)`, writes `GPU_SEGMENTATION_TOPOLOGY_CLEANUP_PARAMETER_LENGTH` (2) `float32` values.
+  - Input port: `parameters`.
+  - `probabilityThreshold` (`unknown`)
+  - `persistenceThreshold` (`unknown`)
+
+{/* /parameters */}
+
 ## `GPUVolumeIsosurface`
 
 Import `GPUVolumeIsosurface` from `@luma-contributors/analysis/raster-analysis` and add it with
@@ -2372,12 +2903,11 @@ The asymptotic face decider compares the products of opposite corners after subt
 isovalue. It uses a range-scaled float32 filter for clearly separated products and an exact
 signed integer sum of six expanded float32 products near a tie. The A–C connection in
 canonical face order wins an exact tie. This gives incident cubes the same face segments
-with opposite winding. The extractor fills each cube contour independently. When every
-boundary fan would add a diagonal on a cube face, it bisects the trilinear field from the
-contour centroid toward an opposite-sign corner to locate a private fan vertex to float32
-precision. Interior connectivity can differ from a 33-case implementation. Volume boundaries
-and missing samples can leave open edges. Iso-equal corners and float32 position collapse
-can yield degenerate triangles.
+with opposite winding. The default `topology: 'face-decider'` mode fills each cube contour
+independently. When every boundary fan would add a diagonal on a cube face, it bisects the
+trilinear field from the contour centroid toward an opposite-sign corner to locate a private
+fan vertex to float32 precision. Volume boundaries and missing samples can leave open edges.
+Iso-equal corners and float32 position collapse can yield degenerate triangles.
 
 Pass caller-owned `float32x3` positions and normals, `uint32x3` indexed triangles and
 `uint32` source cube rows. The positions and triangles view lengths set independent
@@ -2392,7 +2922,7 @@ Two GPU prefix scans give the exact required totals.
 | `vertexCount` | Live position and normal count, clamped to vertex capacity. |
 | `requiredVertexCount` | Exact number of vertices before truncation. |
 | `overflow` | One when either capacity dropped rows. |
-| `complete` | One when extraction over eligible cells fits both capacities and the current parameters are valid. |
+| `complete` | One when extraction over eligible cells fits both capacities and the current parameters are valid. In `'mc33'` mode, every eligible cell must also have resolved topology. |
 
 All six status views are one-row `uint32` buffers. View tails are unspecified, and some
 live vertices may be unreferenced after truncation. A count-only submission can use a
@@ -2408,6 +2938,30 @@ a `GPUParameterBuffer` view. The isovalue defaults to zero. The extractor checks
 unrounded displacement and the positive endpoint limit before affine arithmetic. Invalid
 raw parameters yield zero counts, no overflow and `complete=0`. Dimensions, spatial context,
 view identities, capacities and optional view presence are fixed at construction.
+
+### Interior topology
+
+Pass `topology: 'mc33'` at construction to resolve interior connectivity of the trilinear
+interpolant. Both modes use the shared-face asymptotic decider. When a cube has multiple
+contour cycles, the interior test uses the extrema of the quadratic slice determinant
+`A(t) C(t) - B(t) D(t)` and the signs of the slice corners. Float32 uncertainty bounds scale
+with the operands. An inconclusive sweep retries orthogonal axes from the original boundary
+connectivity. Two cycles that separate the same pair of connected regions bound an annulus.
+Other cycles retain their individual fills.
+
+The annular strip preserves the directed boundary segments. When a strip diagonal would lie
+on a cube face, the extractor splits it with a cell-private bridge vertex displaced toward
+the cube center. The bridge normal uses the trilinear gradient there. The MC33 route budgets
+at most 36 triangles and 12 cell-private vertices per cube. The sample, geometry-row and
+device binding limits above also apply.
+
+An eligible cube with an iso-equal corner, an exact checkerboard face tie or an unresolved
+interior test falls back to the face-decider fill and clears `complete`. An eligible cube
+with an iso-equal corner can clear `complete` even when it emits no triangles. Counts
+describe the resulting mesh, and `overflow` reports capacity loss. The topology status
+covers indexed cell connectivity. The planar triangles can still fold or collapse at
+float32 precision. Grid and validity boundaries can leave open edges. Smaller volumes
+at the same resolution can share a sample layer. Adaptive LOD seams remain open.
 
 {/* lens:GPUVolumeIsosurface */}
 
@@ -2429,6 +2983,71 @@ Parameter-buffer settings packed by `getGPUVolumeIsosurfaceParameterValues`:
 | `nz` | `number` | - |
 | `origin` | `readonly [number, number, number]` | - |
 | `spacing` | `readonly [number, number, number]` | - |
+
+{/* /parameters */}
+
+## `GPUVolumeGradient`
+
+Import `GPUVolumeGradient` from `@luma-contributors/analysis/raster-analysis` and add it
+with `graph.add(new GPUVolumeGradient(props))`. Supply packed `float32` scalar samples
+with `grid.dimensions` set to `[width, height, depth]`. `GPUVolumeGradientGrid` takes the
+`dimensions` and `spacing` fields of `GPURepresentationVolumeGrid`. The input, optional validity
+and both output bands have one row per sample at `x + width * (y + height * z)`.
+`grid.spacing` gives three distances between adjacent samples in native linear units.
+An optional `spatialContext` describes a planar frame with a native metric. Recognized
+geographic CRSs such as `EPSG:4979` are rejected even when the frame omits its unit.
+A projected linear frame such as `EPSG:32633` can supply native spacing.
+
+Interior derivatives use centered differences. On an axis of at least three samples,
+`boundary: 'one-sided'` differentiates the quadratic through the nearest three samples
+at each edge. The edge stencil subtracts the center value before applying weights,
+so a constant field gives zero. A two-sample one-sided axis uses the secant at both
+ends. `boundary: 'periodic'` wraps the centered neighbors. On a two-sample periodic
+axis the two neighbors are the same opposite sample, so the derivative is zero when
+that sample is usable. A singleton axis contributes zero.
+
+The center and every required stencil sample must be finite. Optional source validity
+uses nonzero `uint32` flags for usable samples. The caller-owned `float32x3` gradient
+stores signed x, y and z derivatives in scalar units per native distance. A missing
+stencil sample or a nonfinite derivative gives three NaNs and an output validity word of
+zero. A valid gradient has validity one. The one-row `uint32` `output.status.complete`
+view certifies that the dense gradient and per-row validity were written with usable
+spacing. Invalid runtime spacing clears `complete` and invalidates every row. Each
+replay overwrites both output bands and status while preserving the input bands.
+
+Write the three words `[spacingX, spacingY, spacingZ]` from
+`getGPUVolumeGradientParameterValues(spacing)` into an optional `parameters` view to
+change spacing between submissions. Without that view the contributor uses
+`grid.spacing`. Dimensions, boundary, spatial context, view identities, layouts and
+optional ports are fixed at construction. Use separate physical buffers for inputs and
+outputs. Outputs may share a physical buffer through one graph handle with disjoint,
+aligned binding ranges.
+
+Every spacing must be positive and normal in float32. Stencil differences must fit
+finite float32 before division by spacing. For example, the secant between −2^127
+and +2^127 over distance 2 needs an intermediate subtraction of 2^128, even though
+the exact derivative is 2^127. Large offsets can lose precision and tiny values can
+flush to zero.
+
+Each original axis is positive and bounded by `maximumVolumeAxis`, taken from the
+device's `maxTextureDimension3D`. The original and padded sample counts are each
+bounded by `GPU_VOLUME_GRADIENT_MAXIMUM_SAMPLES` (8,388,608). If any axis has at
+least four samples, the preparation pass pads every short axis to four and uses
+the published `GPUFiniteDifference3D` for centered differences on the long axes.
+That route uses four bytes of scalar scratch and sixteen bytes of gradient scratch
+per padded sample. Publication uses up to seven storage bindings. Device buffer,
+binding and dispatch limits apply.
+
+{/* lens:GPUVolumeGradient */}
+
+{/* parameters: GPUVolumeGradient generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUVolumeGradient` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUVolumeGradient`.
+
+- Packer: `getGPUVolumeGradientParameterValues(spacing)`, writes `GPU_VOLUME_GRADIENT_PARAMETER_LENGTH` (3) `float32` values.
+  - `spacing` (`GPUVolumeGradientGrid['spacing']`)
 
 {/* /parameters */}
 
@@ -2502,6 +3121,163 @@ Parameter-buffer settings packed by `getGPUVolumeVoxelizationParameterValues`:
 
 {/* /parameters */}
 
+## `GPUVolumeOccupancyFusion`
+
+Import `GPUVolumeOccupancyFusion` from `@luma-contributors/analysis/raster-analysis` and add
+it with `graph.add(new GPUVolumeOccupancyFusion(props))`. Unproject depth or range measurements
+into ray origins and endpoints in a common local Cartesian frame before fusion. Supply the dense
+voxelization grid's `dimensions` and a four-word `float32` view from
+`getGPUVolumeVoxelizationParameterValues({origin, voxelSize})`. The origin must be finite and
+voxel size must be a positive normal float32 value. Supply a separate three-word `uint32` view
+from `getGPUVolumeOccupancyFusionParameterValues` for the inverse-sensor settings.
+
+| View | Format and meaning |
+| --- | --- |
+| `origins`, `endpoints` | Packed `float32x3` with one row per ray in each view. |
+| `mask` | Optional `uint32` ray filter. Zero skips a ray. Omission includes every row. |
+| `hits` | Optional `uint32` flag. Nonzero means surface return and zero means free-space traversal only. Omission treats every endpoint as a surface return. |
+| `output.logOdds` | Imported `sint32` buffer with one word per cell. Divide by `GPU_VOLUME_OCCUPANCY_FUSION_LOG_ODDS_SCALE` (1024) for natural-log odds. |
+| `output.validity` | Imported `uint32` buffer with one word per cell. Zero means unobserved. Among observed cells, negative log odds means free and zero or positive means occupied. |
+| `output.status` | Separate one-row `uint32` views named `invalidCount`, `invalidParameters`, and `complete`. |
+
+Cells are half-open along each axis, with flat index `x + width * (y + height * z)`. A surface
+return gives occupied evidence to the cell that owns the endpoint. Other cells crossed for a
+positive length receive free evidence. The ray ends at the endpoint, so it supplies no evidence
+behind it. An endpoint outside the grid gives free evidence along the in-grid portion. Rays
+running along an interior voxel face belong to the higher-index side. Tied crossings advance
+together, so edge and corner contacts of zero length receive no free evidence.
+
+Import both caller-owned state buffers. Start from zero-initialized state or use `reset: true`
+to clear state before each submission with valid settings and placement. Use `reset: false` (the
+default) and keep the same buffers and placement across accumulated submissions. Reset before
+changing placement. Accumulation preserves both words of untouched cells. For a touched observed
+cell, the prior is clamped to ±32 log-odds units before adding signed frame evidence. Each
+updated cell saturates once per submission, so the grouping of rays into submissions can
+affect the result.
+
+`invalidCount` counts unmasked nonfinite or zero-length rays when placement and settings are
+valid. A ray that misses the grid is valid. Invalid placement or settings sets
+`invalidParameters` to one and suppresses ray evaluation, leaving `invalidCount` at zero and
+preserving both state buffers even in reset mode. `complete` is one when both diagnostics are
+zero and certifies the current submission. Prior submissions need their own status checks.
+The contributor performs no readback.
+
+Each axis has 1 to 8,192 cells, with at most 4,194,304 cells per volume and 1,048,576 ray rows
+per submission. The worst-case traversal budget is
+`rayCount * (width + height + depth - 2) <= 33_554_432`. Actual device buffer and binding
+limits also apply. Inverse-sensor settings round to the nearest 1/1024 log-odds unit. The magnitude
+of each per-ray increment is 1/1024 through 1, and the symmetric saturation bound is 1/1024
+through 32. Dimensions, reset and the view identities and shapes are fixed at construction.
+Rewrite view contents, including grid placement and inverse-sensor settings, between submissions.
+
+{/* lens:GPUVolumeOccupancyFusion */}
+
+{/* parameters: GPUVolumeOccupancyFusion generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUVolumeOccupancyFusion` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUVolumeOccupancyFusion`.
+
+- Packer: `getGPUVolumeOccupancyFusionParameterValues(settings?)`, writes the `uint32` parameter view.
+
+Parameter-buffer settings packed by `getGPUVolumeOccupancyFusionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `freeLogOdds` (optional) | `number` | Negative inverse-sensor increment for each traversed free cell. Defaults to -0.5. |
+| `occupiedLogOdds` (optional) | `number` | Positive inverse-sensor increment for the cell containing a hit. Defaults to 1. |
+| `maximumLogOdds` (optional) | `number` | Symmetric saturation bound applied once per updated cell per submission. Defaults to 4. |
+
+{/* /parameters */}
+
+To extract exploration frontiers, bind one contiguous horizontal slice of `output.logOdds` and
+its matching validity slice as a signed raster band for `GPURasterOccupancyFrontiers`.
+
+## `GPUSemanticVoxelFusion`
+
+Import `GPUSemanticVoxelFusion` from `@luma-contributors/analysis/raster-analysis` and add it to a
+command graph with `graph.add(new GPUSemanticVoxelFusion(props))`. Set `grid` to a local Cartesian
+grid with cubic voxels. Pack its minimum corner and positive normal float32 voxel size with
+`getGPUVolumeVoxelizationParameterValues`. Voxel order is x fastest, then y, then z.
+
+Set `imageGrid` to `{width, height}` for the aligned depth and feature rasters.
+Supply a packed top-left row-major `float32` buffer band containing the first-visible axial
+depth in scene units. Use `depth.validity` for no-data, with identity scale and offset. For
+`splatCameraParameters`, pack perspective or orthographic intrinsics and a column-major rigid
+scene-to-camera pose with `getGPUSplatCameraParameterValues` from `@luma-contributors/analysis/splat-analysis`. Camera x
+points right, y down and z forward. Unprojection samples pixel centers at column and row plus
+0.5. For row-major, integer-centered pinholes, convert the intrinsics and extrinsics with
+`getGPUSplatPerspectiveCameraFromCalibration` before packing. Each accepted hit contributes
+to the unique half-open voxel that contains it. The camera
+clip range includes both endpoints. Nadir hits must also reach the encoded bottom elevation or
+higher after unprojection.
+
+Supply `values` as one contiguous vector per pixel, with a common component order across views.
+Probabilities should be normalized by the caller. Embeddings retain their scale and signs.
+The optional `mask` admits nonzero pixels. Optional `pixelWeights` supplies observation
+confidence and defaults to unit weights. Both signed zeros exclude a pixel before depth
+validation. An optional packed occupancy mask restricts the hits to occupied voxels. Pass
+`GPUVolumeVoxelization`'s `status.complete` as `occupancyComplete` when available. The mask is
+read-only and semantic evidence is deposited only at the visible surface.
+
+Import nontransient buffers for the voxel-major `mean` and the per-voxel `weightSum` and `validity`.
+Pack `{reset: true}` for the first submission. After reset an unseen voxel has NaN means and
+zero weight and validity. Set `reset: false` for subsequent frames, update the bound frame views
+and submit the same compiled graph in order. Keep the grid affine and component basis fixed until
+the next reset. Dimensions, camera kind, optional port selection and view layouts are fixed at
+construction. The first singleton observation of an empty voxel copies each feature word verbatim.
+
+Within a frame, order-independent 96-bit sums accumulate weights and quantized weighted features.
+Each float32 product and its recovered multiplication residual are quantized separately. For
+`n` observations in a voxel, these conversions can introduce up to `n` feature units of error,
+plus error outside the residual helper's range and rounding during decode and division. With
+`h` the bit length of the frame pixel count, the fixed-point weight unit is
+`2^(16 + 1 + h - 95)` and the feature unit is `2^(32 + 1 + h - 95)`. Accepted weights are exactly
+representable in the weight unit. Across submissions, the stored mean and weight are float32 and
+updates follow submission order. Positive weight rounded away on an update is lost. Use local
+scene coordinates to reduce unprojection error relative to the voxel size.
+
+Each status field is a one-row `uint32` view.
+
+| Status | Meaning |
+| --- | --- |
+| `invalidCount` | Number of admitted pixels with malformed depth or unrepresentable position, or with an invalid weight or feature vector at an eligible hit. |
+| `inputIncomplete` | One if either supplied completeness scalar differs from one. |
+| `approximation` | One on detected quantization loss in a multi-hit voxel or when a positive update leaves the stored weight unchanged. |
+| `complete` | Certifies this submission's integration, including a usable frame with zero accepted hits. |
+
+Invalid live grid, pose, camera or reset settings and failed upstream certificates suppress both
+reset and fusion. Per-pixel errors and detected approximation clear `complete` and preserve
+usable results.
+
+Each image or grid axis is limited to 8,192. One frame may contain at most 4,194,304 pixels
+and each pixel or voxel at most 1,024 components. The packed input feature binding and the
+dense accumulation binding each have a 32 MiB cap. Device binding and buffer limits also apply.
+Positive weights range from `2^-16` through `2^16`, and the absolute value of every feature
+component is at most `2^16`. One contributor declares at most 12 command nodes. Its
+accumulation dispatch uses eight storage bindings with both occupancy and weights wired.
+
+{/* lens:GPUSemanticVoxelFusion */}
+
+{/* parameters: GPUSemanticVoxelFusion generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#To extract exploration frontiers, bind one contiguous horizontal slice of `output.logOdds` and
+its matching validity slice as a signed raster band for `GPURasterOccupancyFrontiers`.
+
+## `GPUSemanticVoxelFusion` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUSemanticVoxelFusion`.
+
+- Packer: `getGPUSemanticVoxelFusionParameterValues(settings?)`, writes `GPU_SEMANTIC_VOXEL_FUSION_PARAMETER_LENGTH` (1) `float32` values.
+
+Parameter-buffer settings packed by `getGPUSemanticVoxelFusionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `reset` (optional) | `boolean` | Start a new semantic volume on this submission, if global inputs pass. Defaults to false. |
+
+{/* /parameters */}
+
 
 ## `GPUEmptySpaceSkipField`
 
@@ -2569,6 +3345,70 @@ four line-tree words per cell per processed axis. The [NAADF paper](https://doi.
 describes the directional-field idea.
 
 {/* lens:GPUEmptySpaceSkipField */}
+
+## `GPUNestedEmptySpaceSkipTraversal`
+
+Import `GPUNestedEmptySpaceSkipTraversal` from `@luma-contributors/analysis/raster-analysis` and
+add it with `graph.add(new GPUNestedEmptySpaceSkipTraversal({input, rayStarts, rayEnds, output}))`.
+The contributor skips certified empty bricks and descends through branches. Each quantized segment
+stops at its first occupied cell or at the first brick or cell with unknown occupancy.
+
+### `GPUNestedEmptySpaceSkipTraversal` parameters
+
+| Prop | Contract |
+| --- | --- |
+| `input.dimensions` | Logical `[width, height, depth]` of the grid. Use depth 1 for a raster. |
+| `input.bricks` | Packed `uint32x2` table of `[kind, address]` rows. Provide one root row plus whole octets of child rows. |
+| `input.brickCells` | Optional packed `uint32` atlas for dense bricks. Omitting it makes every `cells` brick unknown. |
+| `spatialContext` | Defaults to `{coordinateSpace: 'discrete-grid', metric: 'none', gridFamily: 'cartesian'}`. An explicit context uses the same Cartesian lattice and native units if units are supplied. |
+| `rayStarts`, `rayEnds` | Packed `sint32x3` endpoints in matching row order. Convert world positions to corner-based lattice ticks at 256 ticks per cell. For rasters, set z to zero. |
+| `maximumIterations` | Terminal-interval budget per ray, from zero through `width + height + depth`. Defaults to that sum. |
+| `output.hits` | Packed `uint32x4` view with one row per ray, on a caller-owned buffer disjoint from all inputs. |
+
+Omit `input.status`. Construction rejects supplied producer status, including a loss flag such as
+`candidateOverflow` alone. Account for upstream loss before constructing the hierarchy and encode any
+region whose occupancy you cannot certify as unknown, through its brick tag or its cell states.
+
+Row zero is a root cube at the origin. Its side is the smallest power of two that covers the
+logical dimensions. The grid clips the root and its descendants. Branches split each axis in half
+and point forward to an octet at row `1 + 8n`. Child order is `x + 2y + 4z`, with zero for the lower
+half and one for the upper half of each axis.
+
+| Brick kind | Meaning |
+| --- | --- |
+| `unknown` (0) | Occupancy is unavailable. The traversal withholds certification if it visits the brick. |
+| `empty` (1) | The caller certifies all in-grid cells in the brick are empty. |
+| `branch` (2) | Descend to the child containing the current cell. |
+| `cells` (3) | The address is the first word for this brick in `input.brickCells`. |
+
+Dense bricks start on a word boundary and pack sixteen two-bit cell states per word, low bits
+first. Cell order is x-fastest within the clipped brick bounds. Cell state 0 is unknown, 1 is empty
+and 2 is occupied. Reserved state 3, a missing atlas and malformed visited records also withhold
+certification. For `[2, 2, 2]` with only `[1, 0, 0]` occupied, use root `[3, 0]` and atlas word `0x5559`.
+
+Traversal includes the start-side cell and excludes entry at the endpoint alone. Tied crossings
+advance all tied axes together, including entries through brick corners. A stationary in-grid
+segment inspects its cell if the budget permits.
+
+Each hit row contains `[cellIndex, iterationCount, complete, iterationLimitReached]`. `cellIndex`
+is `x + width * (y + height * z)`, or `0xffffffff` for a miss or an unresolved ray. `iterationCount`
+counts visited terminal intervals. A certified empty brick, one dense voxel or a terminal unknown
+region each count once. Branch lookups are excluded. `complete = 1` certifies the prefix through a
+hit or the entire in-grid segment for a miss. An unknown or malformed visited record, out-of-range
+endpoint or budget exit yields `complete = 0`. Only a budget exit sets `iterationLimitReached = 1`.
+
+Each logical axis holds 1 to 8,192 cells, with at most 4,194,304 total cells. Endpoint components
+must be within ±4,194,304 ticks. The tree has at most 14 levels including the root. The brick
+table, cell atlas and ray batch are capped at 8,388,601 rows, 4,194,304 words and 1,048,576 rays,
+respectively, subject to device binding and backing-buffer limits. A zero-ray batch uses zero-row
+start, end and hit views and dispatches zero graph nodes. All supplied views belong to the graph.
+
+Dimensions, spatial context, iteration budget and view layouts are fixed at construction. Keep
+child and atlas addresses fixed across submissions. The caller can update ray words, brick tags
+and cell states in that layout, including changes in residency.
+
+{/* lens:GPUNestedEmptySpaceSkipTraversal */}
+
 ## `GPUIsolines` and `GPUIsobands`
 
 For cell ownership, shared sample anchors, halo layout and cross-tile edge IDs, use the
@@ -2889,6 +3729,48 @@ for the two partitions per member, and published `GPUReduction` for topology cou
 
 {/* lens:GPUContourBoxplot */}
 
+### `addContourBoxplotVectorRecipe`
+
+Import `addContourBoxplotVectorRecipe` from `@luma-contributors/analysis/raster-analysis`.
+Add a `GPUContourBoxplot` to the graph, then call
+`addContourBoxplotVectorRecipe(graph, {input: boxplot, output})` before compiling. The
+recipe uses the producer's construction-time lattice in both ESM and CommonJS. If
+supplied with a producer, `grid` must match its dimensions, affine, pixel interpretation
+and declared CRS. To use `GPUContourBoxplotOutput` views directly, provide their `grid` and
+keep vector destinations in buffers separate from upstream inputs that produce the masks
+on replay. Vector destinations must have disjoint writable binding ranges. With a
+producer, the recipe also checks them against its member values, member validity and
+parameter views. Both input forms check them against the boxplot's raster output views.
+
+Supply a caller-owned `GPURasterMaskPolygonsOutput` for each of `median`, `centralLower`,
+`centralUpper`, `nonOutlierLower` and `nonOutlierUpper`. The optional `centralRegion` and
+`nonOutlierEnvelope` ports polygonize their upper mask minus their lower mask. The recipe
+supports up to 65,536 cells. Four-connected foreground on common observed support yields
+closed cell-edge polygons with counter-clockwise shells and clockwise holes. Area and
+point pixels use their original lattice placement. The key in `result.outputs.polygons`
+identifies the source band. `polygonClassValue` is one and `sourceFeatureRows` gives each
+polygon's first occupied row-major cell index. Only the median represents a single member.
+
+The recipe returns `grid` and origin-relative `float32` positions in the planar affine
+frame. `result.localOrigin` defaults to the affine translation. The affine and origin
+must satisfy the [mask polygonizer's placement limits](#gpurastermaskpolygons), including
+resolving edges within 1/16 cell. Pass `result.localOrigin` with the live geometry readback
+to `materializeGPURasterMaskPolygonsGeoArrow` to recover absolute XY. The helper rejects
+nonfinite coordinates or restored edges whose endpoints collapse in `float64`. Omit the
+origin when materializing to retain local XY.
+
+Each polygon port reports written and required counts for polygons, rings and vertices,
+plus `overflow` and `complete`. Read the live prefixes and terminal offsets. When capacity
+is insufficient the polygonizer drops a suffix of whole polygons. An empty stage publishes
+zero counts and terminal offsets with `complete = 1`. Read `result.outputs.validCount` to
+distinguish empty foreground from unavailable common support, including invalid boxplot
+settings. `result.outputs.validity` is the borrowed observation mask in raster row order.
+An enclosed missing cell can form a polygon hole even when the boxplot topology counts it
+as exterior. `result.outputs.medianMember` borrows the median source row, or
+`CONTOUR_BOXPLOT_MISSING_MEMBER` when the boxplot is unavailable. The named `boxplot` stage
+borrows `complete`, `converged`, `iterationCount` and `iterationLimitReached` from the
+producer. Its topology certificate can be zero while polygon stages are complete.
+
 {/* parameters: GPUContourBoxplot generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
 ### `GPUContourBoxplot` parameters
@@ -2979,9 +3861,9 @@ interleaved XY widens to float64. Keep class, area and provenance readbacks as s
 Pass the same origin as the packer to restore absolute coordinates. The helper rejects a restored
 edge whose distinct endpoints collapse in float64. Omit the origin to retain local coordinates.
 
-The coverage is unsimplified after collinearity cleanup. To pass it to `GPUCoverageSimplification`,
-an adapter would need to trim to the live counts, remove duplicated closing vertices and add
-feature offsets.
+The polygonizer removes exactly collinear vertices. Add
+[`GPURasterMaskPolygonSimplification`](../gpu-spatial-analysis/operators-geometry.md#gpurastermaskpolygonsimplification) to the same graph to
+simplify shared boundaries at a distance tolerance.
 
 {/* lens:GPURasterMaskPolygons */}
 
@@ -3368,10 +4250,16 @@ The constructor and frame parameter packer reject `grid.affine` when its packed 
 linear coefficients have a normalized determinant below
 `GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT` (2⁻¹², or 0.000244140625).
 For affine `[a, b, c, d, e, f]`, the ratio is `|a*e - b*d| / (|a*e| + |b*d|)`.
-A zero denominator is treated as zero. The limit bounds cancellation in the determinant only,
-not in the transformed velocity: for a sheared affine whose transformed velocity is nearly
-parallel to a pixel axis, the products can still cancel (roadmap LIC-AFFINE-CANCEL). Orthogonal
-axes have a ratio of 1.
+A zero denominator is treated as zero. Orthogonal axes have a ratio of 1. The limit bounds
+cancellation in the determinant. For near-cancelling velocity terms, LIC subtracts the adjugate
+products as aligned integer significands before rounding. This can recover a lost pixel-axis
+component or replace a spurious component with exact zero. When both computations give zero on
+every suspect axis, LIC keeps the ordinary normalization. The step is normalized to `stepLength`
+in output pixel units, with up to 256 RK2 steps in each direction.
+
+Portable tracing requires a finite, normal float32 squared velocity norm. Tiny normal velocity
+components, such as those of order 2⁻⁸⁰, can square to zero. If the computed speed is zero, the trace
+stops and the optional centre speed is zero even when `minimumSpeed` is zero.
 
 The source field still uses signed cell sizes and an outer-corner origin. Its velocity components
 use world axes. Repack a changed output affine without recompiling when the grid dimensions and
@@ -3750,6 +4638,54 @@ and input views. Each transform uses at most one scratch raster and one internal
 This implementation covers two-dimensional integer CDF 5/3.
 
 {/* lens:GPURasterWaveletTransform */}
+
+## `GPURasterTemporalWaveletTransform`
+
+Import `GPURasterTemporalWaveletTransform` from `@luma-contributors/analysis/raster-analysis`
+and add it with `graph.add(new GPURasterTemporalWaveletTransform(props))`. Supply consecutive,
+equally spaced frames on the same grid. The transform applies one reversible integer CDF 5/3
+level at each cell along time. Spatial coordinates and the grid affine apply to every frame.
+
+Each packed view contains exactly `frameCount * grid.width * grid.height` signed 32-bit words.
+Word `frame * layout.frameStride + row * layout.rowStride + column` holds the value at that
+coordinate. For three frames on a 2 × 2 grid, pass a 12-word view with four row-major words per
+frame. Forward writes `layout.lowFrameCount = ceil(frameCount / 2)` approximation frames followed
+by `floor(frameCount / 2)` detail frames. Inverse takes that full stack and restores the original
+frame order. A single frame is copied exactly.
+
+The even phase starts at local frame zero. Prediction subtracts the floored mean of the two
+adjacent even samples from each odd sample. Update adds `floor((leftDetail + rightDetail + 2) / 4)`
+to each even sample. Whole-sample symmetric extension reflects a missing neighbor to its available
+same-parity neighbor. The rightmost odd sample of an even-length sequence uses the last even
+sample twice. The first even sample and the last even sample of an odd-length sequence with a
+nonempty detail band use the nearest detail twice. Inverse undoes the update, then the prediction.
+
+### `GPURasterTemporalWaveletTransform` parameters
+
+| Prop | Contract |
+| --- | --- |
+| `id` | Optional graph ID prefix. Defaults to `raster-temporal-wavelet-transform`. |
+| `grid` | Common `GPURasterMetadata` in both directions. Supply positive dimensions and six finite affine coefficients with a finite nonzero determinant. An optional `levelZeroOrigin` has two finite coordinates. An optional overview `level` is a nonnegative safe integer. |
+| `frameCount` | Integer from 1 through `floor(4,294,967,295 / layout.frameStride)`. Use the same value in both directions. |
+| `direction` | `'forward'` for decomposition or `'inverse'` for reconstruction. |
+| `input` | Packed `GraphDataView<'sint32'>`. Handle calibration and missing data before packing dense sample words. |
+| `inputStatus` | Optional `complete` and `overflow` views from the input producer. Pass the forward `output.status` to the inverse. |
+| `output` | Packed `GraphDataView<'sint32'>` in `values` and two one-word `uint32` views in `status`. Use backing buffers disjoint from the inputs and separate storage bindings for the two status words. |
+
+Props and view identities are fixed at construction. Buffer contents can change between
+submissions. `complete = 1` certifies exact lifting and requires any upstream status to have
+`complete = 1` and `overflow = 0`. A lifting result outside the signed 32-bit range or a nonzero
+upstream `overflow` sets `overflow = 1` and clears completeness. An upstream `complete` other than
+one also clears completeness. Overflow can leave wrapped words in the destination.
+
+The full stack and each aligned value binding, including any prefix, are limited to 4,294,967,295
+words. Device buffer, storage-binding and dispatch limits apply at graph declaration. The status
+node needs three storage bindings, or five with `inputStatus`. The workgroup size is rounded down
+to a supported power of two. Each transform declares three command nodes and one scratch `uint32`
+word. Additional temporal levels, floating-point CDF 9/7 and network streaming remain open.
+
+{/* lens:GPURasterTemporalWaveletTransform */}
+
 ## `GPURasterPredictionConfidence`
 
 Import `GPURasterPredictionConfidence` from `@luma-contributors/analysis/raster-analysis` and add it

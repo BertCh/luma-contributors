@@ -6,6 +6,7 @@ import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {planSAM2Decoder} from './sam2-decoder';
 import {planSAM2Encoder} from './sam2-encoder';
 import {SAM2_HIERA_TINY, SAM2_ID} from './sam2-parameters';
+import type {SAM2Program} from './sam2-program';
 
 export type SAM2CheckpointTensors = Readonly<
   Record<string, {shape: readonly number[]; values: Float32Array}>
@@ -42,6 +43,10 @@ export function getSAM2WeightLayout(stage: 'encode' | 'decode') {
           multimask: true,
           dynamicMultimask: true
         });
+  return getSAM2ProgramWeightLayout(program);
+}
+
+export function getSAM2ProgramWeightLayout(program: SAM2Program) {
   return {
     groupLengths: Object.fromEntries(
       [...program.weightGroups].map(([name, group]) => [name, group.length])
@@ -64,27 +69,34 @@ export function prepareSAM2Weights(
 ): Readonly<Record<string, Float32Array>> {
   validateRequirement(SAM2_ID, Boolean(checkpoint), 'checkpoint must supply named Float32 tensors');
   const stages = stage === undefined ? (['encode', 'decode'] as const) : [stage];
+  return packSAM2Layouts(SAM2_ID, checkpoint, stages.map(getSAM2WeightLayout));
+}
+
+export function packSAM2Layouts(
+  id: string,
+  checkpoint: SAM2CheckpointTensors,
+  layouts: readonly ReturnType<typeof getSAM2ProgramWeightLayout>[]
+): Readonly<Record<string, Float32Array>> {
   const packed: Record<string, Float32Array> = {};
-  for (const modelStage of stages) {
-    const {groupLengths, tensors} = getSAM2WeightLayout(modelStage);
+  for (const {groupLengths, tensors} of layouts) {
     for (const [name, length] of Object.entries(groupLengths))
       packed[name] = new Float32Array(length);
     for (const {name, shape, group, offset, length, transpose} of tensors) {
       const source = checkpoint[name];
       validateRequirement(
-        SAM2_ID,
+        id,
         Array.isArray(source?.shape) &&
           source.shape.length === shape.length &&
           shape.every((size, axis) => source.shape[axis] === size),
         `checkpoint ${name}.shape must equal [${shape.join(', ')}]`
       );
       validateRequirement(
-        SAM2_ID,
+        id,
         source.values instanceof Float32Array && source.values.length === length,
         `checkpoint ${name}.values must be Float32Array with ${length} elements`
       );
       validateRequirement(
-        SAM2_ID,
+        id,
         source.values.every(Number.isFinite),
         `checkpoint ${name}.values must be finite`
       );

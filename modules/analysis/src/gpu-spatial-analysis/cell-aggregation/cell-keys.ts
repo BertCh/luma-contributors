@@ -2,21 +2,34 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {dggs} from '@luma.gl/shaders';
+import {validateCapacity, validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext,
   type GPUSpatialContextSupport
 } from '../../analysis-core/contracts/spatial-context';
+import {GPU_CELL_INDEX_RESOLUTION_RANGES} from '../cell-indexing/cell-index-families';
+import {S2_TOPOLOGY_WGSL} from '../../geospatial-analysis/s2-adaptive/s2-topology-wgsl';
 
 /** Discrete global grid families keyed by {@link GPUCellAggregation}. */
-export type GPUCellAggregationFamily = 'quadbin' | 'h3';
+export type GPUCellAggregationFamily = 'quadbin' | 'h3' | 's2';
 
 /** Finest resolution supported per family. */
 export const GPU_CELL_MAXIMUM_RESOLUTION: Readonly<Record<GPUCellAggregationFamily, number>> = {
   quadbin: 26,
-  h3: 15
+  h3: 15,
+  s2: GPU_CELL_INDEX_RESOLUTION_RANGES.s2.maximum
 };
+
+/** Validates the family before selecting its bit layout. @internal */
+export function validateCellAggregationFamily(id: string, family: GPUCellAggregationFamily): void {
+  validateRequirement(
+    id,
+    family === 'quadbin' || family === 'h3' || family === 's2',
+    "family must be 'quadbin', 'h3' or 's2'"
+  );
+}
 
 const CELL_POINT_SUPPORT: GPUSpatialContextSupport = Object.freeze({
   coordinateSpaces: Object.freeze(['longitude-latitude'] as const),
@@ -75,6 +88,8 @@ export function resolveCellSpatialContext(
  * per resolution for H3. Bits below the path are all ones (Quadbin footer, H3 unused digit 7).
  * The path, read as an integer, is the cell's "compact key": ascending compact keys are ascending
  * cell keys, and the parent's compact key is the child's shifted right by `bitsPerLevel` per level.
+ * S2 stores the three face bits and two Hilbert position bits per level above its level marker.
+ * Its compact key drops the marker and following zeros. The same ordering and prefix rules hold.
  *
  * @internal
  */
@@ -83,21 +98,27 @@ export type CellKeyLayout = {
   resolution: number;
   /** Lowest bit of the path in the 64-bit key. */
   lowBit: number;
-  /** Path bit count, `52 - lowBit`. Valid compact keys are below `2 ** width`. */
+  /** Path bit count, including the S2 face or H3 base cell. Bit `width` marks invalid keys. */
   width: number;
-  /** Path bits added per resolution step: 2 for Quadbin, 3 for H3. */
+  /** Path bits added per resolution step: 2 for Quadbin and S2, 3 for H3. */
   bitsPerLevel: number;
-  /** Fixed high word bits shared by every valid key of the family (header and mode). */
+  /** Fixed high word header and mode bits for Quadbin and H3, zero for S2. */
   headerHigh: number;
 };
 
 /** Returns the key bit layout of `family` at `resolution`. @internal */
 export function getCellKeyLayout(
   family: GPUCellAggregationFamily,
-  resolution: number
+  resolution: number,
+  id: string = family,
+  resolutionProp = 'resolution'
 ): CellKeyLayout {
   const maximum = GPU_CELL_MAXIMUM_RESOLUTION[family];
-  validateCapacity(family, 'resolution', resolution, 0, maximum);
+  validateCapacity(id, resolutionProp, resolution, 0, maximum);
+  if (family === 's2') {
+    const lowBit = 2 * (maximum - resolution) + 1;
+    return {family, resolution, lowBit, width: 64 - lowBit, bitsPerLevel: 2, headerHigh: 0};
+  }
   const lowBit = family === 'quadbin' ? 52 - 2 * resolution : 45 - 3 * resolution;
   return {
     family,
@@ -109,9 +130,18 @@ export function getCellKeyLayout(
   };
 }
 
+/** Rebuilds an S2 table key from the face and Hilbert prefix using the shared parent operation. @internal */
+export const S2_CELL_KEY_WGSL = /* wgsl */ `
+${dggs.source}
+${S2_TOPOLOGY_WGSL}
+fn cellGetS2Key(compact: vec2u, lowBit: u32, resolution: u32) -> vec2u {
+  return cellTopologyS2GetParent(dggs_u64_shift_left(compact, lowBit), resolution);
+}
+`;
+
 /**
- * Why not the `dggs_u64_*` helpers of `@luma.gl/shaders`: the behavior is identical, but `dggs`
- * is about 2.3k lines of WGSL, included today only for H3, and these are about 8 tiny functions.
+ * The `dggs_u64_*` helpers of `@luma.gl/shaders` have identical behavior. These few functions keep
+ * the shared key and Quadbin kernels independent of the full `dggs` shader module.
  *
  * Two-word (`vec2u(high, low)`) helpers shared by the cell kernels: shifts, masks, compact key
  * extraction and key reconstruction. Storage rows use little-endian `(low, high)` words like Arrow

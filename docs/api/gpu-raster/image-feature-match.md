@@ -114,3 +114,120 @@ storage binding limits. The producer exposes a conservative
 `estimatedPeakActivationByteLength` for planning.
 
 [Potje et al., XFeat, CVPR 2024](https://openaccess.thecvf.com/content/CVPR2024/html/Potje_XFeat_Accelerated_Features_for_Lightweight_Image_Matching_CVPR_2024_paper.html)
+
+## Image registration on WebGPU
+
+From `examples/deck/spatial-analysis-showcase`, run `yarn start --config image-registration/vite.config.ts`, open the Vite URL in a WebGPU-capable browser, and select **Run registration**. The demo generates two 96 × 96 grayscale images and synthetic feature descriptors locally. The reference image uses the known transform `column′ = column + row / 4 + 5` and `row′ = row − column / 8 + 7`. Four held-out control pairs compare expected and recovered reference positions in pixels. The overlays and tables show mutual matches, geometric outliers, and excluded features. [Standalone example source](https://github.com/visgl/luma-contributors/tree/master/examples/deck/spatial-analysis-showcase/image-registration)
+
+For programmatic use in the checkout, call `runImageRegistration(device, props)` from the example's `image-registration/index.ts`. The caller owns the device. The runner allocates the graph and buffers for one submission and returns the readbacks. Pass two row-major grayscale `Float32Array` images with values in `[0, 1]` and dimensions of 32–512 pixels per axis. Choose an input route with `input.kind`.
+
+- `features` takes 1–4096 rows per image, with packed zero-based `(column, row)` pixel centers, 64 `float32` descriptor components per row, and `uint32` validity flags. The GPU excludes rows with zero validity, non-finite coordinates or coordinates outside the pixel-center extent, or any non-finite descriptor component. Each descriptor needs at least one component with magnitude `2^-126` or greater before cosine search.
+- `weights` takes caller-supplied XFeat `Float32Array` shards and their layout, with optional channel settings and `keypointCount` of 1–4096 per image (default 128). Shards and activations must fit device allocation and storage-buffer binding limits. The standalone page uses the synthetic feature route and loads no model weights.
+
+Both routes use reciprocal top-one cosine matching with an inclusive score threshold and return compact feature-row pairs and cosine scores. At a threshold of one, identical descriptors can publish a score of one even when the computed cosine rounds below one. The affine stage evaluates 1–256 seeded three-point hypotheses (default 64) using distance in second-image pixels. A valid fit requires a nondegenerate hypothesis and at least three inliers. The six row-major coefficients come from the winning sampled hypothesis without least-squares refitting. Mapping the result to geographic coordinates requires a known conversion from the reference image's pixel frame.
+
+Use `getRegistrationResiduals(result, controlPoints)` to compare expected and recovered positions. All supplied control rows stay visible when the fit is invalid, with residuals unavailable. Features missing from an incomplete pair list are labeled **Match unavailable** when their validity flag is set. **Host inlier** and **Host outlier** use double-precision residuals and the packed `float32` radius. They can differ from the GPU consensus at a rounding boundary, including at radius zero.
+
+The **Graph status** panel preserves direct operator values. `matches.status.complete` reports whether the pairs cover the eligible features for that matching stage. With caller weights, per-image `invalidCount` counts invalid source pixels. Use affine `validity` to determine whether the coefficients are usable. A valid sampled fit can report `iterationLimitReached = 1` and `converged = 0`. The page displays the direct GPU `inlierCount` separately from the host classifications.
+
+## `GPUKeyframeSelection`
+
+Use `GPUKeyframeSelection` from `@luma-contributors/analysis/raster-analysis` to select
+keyframes from supplied poses and tracked observations. Add it with
+`graph.add(new GPUKeyframeSelection(props))`. Supply packed scalar storage views from one
+graph. Input and output backing buffers must be disjoint, and writable binding ranges
+must be disjoint.
+
+| Port | Format and shape |
+| --- | --- |
+| `poses` | `float32[frameCount × 12]`, row-major rigid `[R \| t]` transforms in OpenCV camera axes (right, down, forward). |
+| `extrinsicDirection` | Defaults to `world-to-camera`. Set `camera-to-world` for inverse pose records. |
+| `positions` | `float32[trackCount × frameCount × 2]` with undistorted, integer-centered pixel coordinates in track-major `(x, y)` order. |
+| `mask` | `uint32[trackCount × frameCount]` in the same order. A nonzero value marks a usable visible observation. |
+| `parameters` | `float32[7]` packed by `getGPUKeyframeSelectionParameterValues`. Supply focal lengths, principal point, overlap, parallax in radians and track survival. |
+| `output.ids` | `uint32[capacity]` with zero-based source frame rows in chronological order. |
+| `output.poses` | `float32[capacity × 12]` with the original pose words copied bit for bit in the same order as `output.ids`. Pose direction matches the input. |
+| `matches.frameRows` and `output.matches.validity` | Optional matching-length `uint32` views supplied together. Each live source match row names its owning frame. The output flag is one when that frame was published. Out-of-range associations, unpublished keyframes and rows beyond the optional live count receive zero. |
+| `observationStatus.complete` and `matches.status` | Optional one-row `uint32` views for the observation completeness certificate and the match table's `count`, `overflow` and `complete`. |
+| `output.status` | A caller-owned one-row `uint32` view for each status field. |
+
+### Inputs and limits
+
+Supply 1–64 frames and 1–256 stable track rows. An optional match table can have 1–262,144 slots.
+The frame budget `maximumIterations` ranges from zero through `frameCount` and defaults to the
+full clip. Output capacity ranges from 1 through `frameCount`. A positive budget requires seven
+storage bindings, 256-lane reductions and sufficient workgroup storage. The contributor checks
+device limits before declaring scratch resources. The optional `spatialContext` describes planar
+pixels with metric `none` and no datum or frame.
+
+Pose components must be finite. Squared rotation-row lengths must be within 0.001 of one,
+pairwise row dot products within 0.001 of zero and the determinant within 0.001 of one.
+A frame with an unusable pose or no usable observations is skipped and counted in `invalidCount`.
+Per-component pixel and principal-point magnitudes are bounded by
+`MAXIMUM_KEYFRAME_PIXEL_COORDINATE` (1e9 pixels). Focal lengths range from the float32 encoding
+of 1e-6 through 1e9 pixels. Each submission uses one fixed calibration with the same pixel origin
+for observations and principal point. Nonfinite and out-of-range observations are excluded before
+calibration. Overlap and survival thresholds range from 0 through 1. The parallax threshold
+ranges from 0 through the float32 encoding of π radians.
+
+Preserve the stable query rows from [video point tracking](./video-point-tracking.md#gpuvideopointtracking).
+Its positions have the required layout. Combine tracking validity with your visibility rule to
+construct the observation mask. Image feature matching produces per-image keypoint rows. Associate
+those rows to stable caller-defined tracks before constructing the observation grid. To filter an
+existing match table, supply one owning frame row per match and forward any upstream count,
+overflow and completeness views. Use the output flag at the original row to read its pair IDs and
+score in source order.
+
+### Selection and status
+
+The first usable frame seeds the sequence. Each subsequent usable frame is compared with the
+most recent selected frame. Overlap divides the shared track count by the union count. Survival
+divides the shared count by the reference track count. A track visible at both ends contributes
+even when it was missing in an intervening frame. The GPU compares these ratios exactly to the
+encoded float32 thresholds and selects when either ratio is strictly below its threshold.
+
+A frame also qualifies when the mean angular parallax is positive and meets or exceeds its
+threshold. The GPU transforms calibrated unit bearings into world space with the supplied rotations.
+Coincident camera centers and an empty shared set both give zero parallax. Angles are rounded
+to increments of 2⁻²⁰ radians before summation. Float32 normalization and quantization can
+affect decisions near the threshold. `approximation` flags that angular evidence was evaluated
+for a translated comparison with shared observations.
+
+`iterationCount` counts the processed prefix, including skipped frames. `iterationLimitReached`
+indicates that the budget ended before the clip did. `requiredCount` includes all selected
+frames in that prefix. `count` is clamped to capacity and `overflow` flags dropped selections.
+Only the published ID and pose prefixes are written. An invalid directly written parameter
+record suppresses the selection rounds and publishes zero status fields and match flags.
+
+`complete` requires valid parameters, the entire clip, usable frames, sufficient output capacity,
+and an explicit `observationStatus.complete` equal to one. A supplied match table also requires
+`matches.status.complete` equal to one. Match overflow or a reported count beyond the match view
+clears completeness. Partial results remain available through counts and flags. Adding or
+removing status input views requires recompilation. The selector performs no CPU readback.
+The test fixtures include a float64 reference with a pause, rotation in place, translation
+and track loss.
+
+{/* lens:GPUKeyframeSelection */}
+
+{/* parameters: GPUKeyframeSelection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUKeyframeSelection` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUKeyframeSelection`.
+
+- Packer: `getGPUKeyframeSelectionParameterValues(options, id?)`, writes the `float32` parameter view.
+  - `id` (`unknown`)
+
+Parameter-buffer settings packed by `getGPUKeyframeSelectionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `focalLengthX` | `number` | - |
+| `focalLengthY` | `number` | - |
+| `principalPointX` | `number` | - |
+| `principalPointY` | `number` | - |
+| `minimumOverlap` | `number` | Select for overlap loss when shared / union is strictly below this threshold. |
+| `minimumParallax` | `number` | Select for motion at or above this angle in radians, with positive parallax. |
+| `minimumTrackSurvival` | `number` | Select for track loss when shared / reference is strictly below this threshold. |
+
+{/* /parameters */}

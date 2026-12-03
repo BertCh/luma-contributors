@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPU_RASTER_BFAST_MONITOR_NO_BREAK} from '../raster-time-series/gpu-raster-bfast-monitor';
+/** Missing original slice index in breakpoint and monitoring results. */
+export const BFAST_MISSING_SLICE = 0xffffffff;
+/** Bounds serial interval QR and keeps the declared private state within 8 KiB. */
+export const MAXIMUM_BFAST_BREAKPOINT_HISTORY_SLICE_COUNT = 32;
+/** Caps the number of per-cell dynamic-programming rows. */
+export const MAXIMUM_BFAST_BREAKPOINT_COUNT = 4;
+/** Caps each interval's harmonic design at eight columns with the intercept and trend. */
+export const MAXIMUM_BFAST_BREAKPOINT_HARMONIC_COUNT = 3;
 
 export function getRasterBFASTBreakpointsWGSL(
   sliceCount: number,
@@ -11,13 +18,16 @@ export function getRasterBFASTBreakpointsWGSL(
   minimumSegmentLength: number,
   maximumBreakCount: number,
   hasMask: boolean,
-  includeTrend: boolean
+  includeTrend: boolean,
+  outputKind: 'breakpoints' | 'historyStart' = 'breakpoints'
 ): {declarations: string; body: string} {
   const stride = historySliceCount + 1;
   const maximumSegmentCount = maximumBreakCount + 1;
   const stateLength = stride * maximumSegmentCount;
   const eligibleEndCount = historySliceCount - minimumSegmentLength + 1;
   const segmentCostLength = (eligibleEndCount * (eligibleEndCount + 1)) / 2;
+  const selectsHistory = outputKind === 'historyStart';
+  const hasHarmonics = columnCount > (includeTrend ? 2 : 1);
   return {
     declarations: `
 // Half-open intervals have at least the minimum segment length, even in the cost table.
@@ -26,11 +36,19 @@ fn segmentCostIndex(first: u32, end: u32) -> u32 {
   return row * (row + 1u) / 2u + first;
 }`,
     body: `
-let breakOffset = breakSlicesOffset + index * ${maximumBreakCount}u;
+${
+  selectsHistory
+    ? `let historyStartIndex = historyStartOffset + index;
+let summaryIndex = cellSummaryOffset + index * 3u;
+historyStart[historyStartIndex] = ${BFAST_MISSING_SLICE}u;
+// The monitor consumes this word and then overwrites it with the first monitoring event.
+cellSummary[summaryIndex] = ${BFAST_MISSING_SLICE}u;`
+    : `let breakOffset = breakSlicesOffset + index * ${maximumBreakCount}u;
 validity[validityOffset + index] = 0u;
 breakCount[breakCountOffset + index] = 0u;
 for (var slot = 0u; slot < ${maximumBreakCount}u; slot++) {
-  breakSlices[breakOffset + slot] = ${GPU_RASTER_BFAST_MONITOR_NO_BREAK}u;
+  breakSlices[breakOffset + slot] = ${BFAST_MISSING_SLICE}u;
+}`
 }
 let period = parameters[parametersOffset];
 if (!(finite(period) && period > 0.0)) { return; }
@@ -50,13 +68,18 @@ for (var slice = 0u; slice < ${historySliceCount}u; slice++) {
 }
 if (observationCount < ${minimumSegmentLength}u) { return; }
 
-fillRasterSliceYears();
+${selectsHistory ? '' : 'fillRasterSliceYears();'}
 var seriesDesign: array<f32, ${historySliceCount * columnCount}>;
 // The intercept absorbs per-interval centring. A common response scale preserves BIC differences.
 let divisor = select(1.0, responseScale, responseScale > 0.0);
 for (var position = 0u; position < observationCount; position++) {
+  ${selectsHistory && hasHarmonics ? 'let turns = bfastSeasonalTurns(rasterAxisWords(slicesUsed[position]), rasterAxisWords(slicesUsed[0]), period);' : ''}
   for (var column = 0u; column < ${columnCount}u; column++) {
-    seriesDesign[column * ${historySliceCount}u + position] = getHarmonicTrendColumn(slicesUsed[position], column, period);
+    seriesDesign[column * ${historySliceCount}u + position] = ${
+      selectsHistory
+        ? `bfastStableDesignColumn(column, 0.0, ${hasHarmonics ? 'turns' : '0.0'})`
+        : 'getHarmonicTrendColumn(slicesUsed[position], column, period)'
+    };
   }
 }
 
@@ -69,7 +92,7 @@ for (var end = ${minimumSegmentLength}u; end <= observationCount; end++) {
     ${
       includeTrend
         ? `let firstSlice = slicesUsed[first];
-    let span = rasterYearsBetween(slicesUsed[end - 1u], firstSlice);
+    let span = ${selectsHistory ? 'bfastElapsedTicks' : 'rasterYearsBetween'}(slicesUsed[end - 1u], firstSlice);
     if (!(span > 0.0)) {
       segmentCosts[segmentCostIndex(first, end)] = -1.0;
       continue;
@@ -89,7 +112,7 @@ for (var end = ${minimumSegmentLength}u; end <= observationCount; end++) {
       ${
         includeTrend
           ? `design[${historySliceCount}u + position] =
-        rasterYearsBetween(slicesUsed[position], firstSlice) / span - 0.5;`
+        ${selectsHistory ? 'bfastElapsedTicks' : 'rasterYearsBetween'}(slicesUsed[position], firstSlice) / span${selectsHistory ? '' : ' - 0.5'};`
           : ''
       }
     }
@@ -140,7 +163,16 @@ for (var segmentCount = 1u; segmentCount <= ${maximumSegmentCount}u; segmentCoun
 }
 if (bestSegmentCount == 0u) { return; }
 
-var end = observationCount;
+${
+  selectsHistory
+    ? `var first = 0u;
+if (bestSegmentCount > 1u) {
+  first = previousEnds[(bestSegmentCount - 1u) * ${stride}u + observationCount];
+}
+let selectedStart = slicesUsed[first];
+historyStart[historyStartIndex] = selectedStart;
+cellSummary[summaryIndex] = selectedStart;`
+    : `var end = observationCount;
 for (var segmentCount = bestSegmentCount; segmentCount > 1u; segmentCount--) {
   let split = previousEnds[(segmentCount - 1u) * ${stride}u + end];
   breakSlices[breakOffset + segmentCount - 2u] = slicesUsed[split];
@@ -148,5 +180,6 @@ for (var segmentCount = bestSegmentCount; segmentCount > 1u; segmentCount--) {
 }
 breakCount[breakCountOffset + index] = bestSegmentCount - 1u;
 validity[validityOffset + index] = 1u;`
+}`
   };
 }

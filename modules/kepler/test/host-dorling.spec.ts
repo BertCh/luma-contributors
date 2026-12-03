@@ -6,7 +6,9 @@ import {expect, test, vi} from 'vitest';
 import * as arrow from 'apache-arrow';
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {KeplerComputeSession, type KeplerDorlingSettings} from '../src';
+import {GPUKeplerTableInspector} from '../src/exploration/gpu-table-inspector';
 import {AnalysisRuntime} from '../../../examples/deck/kepler-compute/src/analysis-runtime';
 import {requireTestDevice} from '../../analysis/test/utils/require-test-device';
 
@@ -227,4 +229,132 @@ test('Dorling publishes source-aligned exhausted layouts, recomputes selected ro
     }
   }
   expect(session.registry.memoryUsage.totalBytes).toBe(0);
+});
+
+test('a sorted page retains its cartogram during compilation and skips submission after replacement', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const session = new KeplerComputeSession({device, memoryBudgetBytes: 32 * 1024 * 1024});
+  const dataset = session.importArrowDataset({
+    id: 'cartogram-page',
+    table: new arrow.Table({
+      x: arrow.makeVector(Float32Array.of(0, 10)),
+      y: arrow.makeVector(Float32Array.of(0, 0)),
+      value: arrow.makeVector(Float32Array.of(4, 9))
+    })
+  });
+  const explorer = session.openExplorer(dataset.id, {
+    dimensions: [],
+    workingMemoryBudgetBytes: 1024 * 1024,
+    maximumReadbackBytes: 1024
+  });
+  const analysis = new AnalysisRuntime({session, explorer, requestUpdate: () => {}});
+  const inspector = new GPUKeplerTableInspector({
+    session,
+    explorer,
+    sortMemoryBudgetBytes: 1024 * 1024,
+    getDerivedColumns: () => analysis.getTableColumns()
+  });
+  const settings: KeplerDorlingSettings = {
+    coordinateSpace: 'planar',
+    xColumn: 'x',
+    yColumn: 'y',
+    valueColumn: 'value',
+    crs: 'LOCAL:fixture',
+    metric: 'native',
+    units: 'meters',
+    bounds: [-1, -1, 12, 1],
+    areaScale: Math.PI,
+    maximumIterations: 0,
+    overlapTolerance: 0.01,
+    attraction: 0
+  };
+  const render = async () => {
+    const encoder = device.createCommandEncoder();
+    explorer.encode(encoder);
+    analysis.encode(encoder);
+    device.submit(encoder.finish());
+    await analysis.readSummary();
+    expect(analysis.error).toBe('');
+  };
+  let compilationStarted!: () => void;
+  const started = new Promise<void>(resolve => {
+    compilationStarted = resolve;
+  });
+  let resumeCompilation!: () => void;
+  const resume = new Promise<void>(resolve => {
+    resumeCompilation = resolve;
+  });
+  const compileAsync = GPUCommandGraph.prototype.compileAsync;
+  const compile = vi.spyOn(GPUCommandGraph.prototype, 'compileAsync');
+  const submit = vi.spyOn(device, 'submit');
+  const column = 'analysis_cartogram_radius_meters';
+  const request = {
+    offset: 0,
+    limit: 1,
+    population: 'all',
+    columns: [column],
+    sort: {column, direction: 'ascending'}
+  } as const;
+  try {
+    analysis.configureCartogram(settings);
+    await render();
+    const oldSnapshot = analysis.getTableColumns()!;
+    const selectionRevision = explorer.currentRevision;
+    const oldBuffer = oldSnapshot.columns[column].data[0].buffer;
+    let expectBorrowAliveAtCleanup = () => {};
+    compile.mockImplementationOnce(async function (this: GPUCommandGraph, options) {
+      expect(this.id).toBe('kepler-inspection');
+      compilationStarted();
+      await resume;
+      const compiled = await compileAsync.call(this, options);
+      const encode = vi.spyOn(compiled, 'encode');
+      const destroy = compiled.destroy.bind(compiled);
+      const onDestroy = vi.spyOn(compiled, 'destroy').mockImplementation(() => {
+        expect(oldBuffer.destroyed).toBe(false);
+        destroy();
+      });
+      expectBorrowAliveAtCleanup = () => {
+        expect(encode).not.toHaveBeenCalled();
+        expect(onDestroy).toHaveBeenCalledOnce();
+      };
+      return compiled;
+    });
+    const reading = inspector.readPage(request);
+    await Promise.race([
+      started,
+      reading.then(() => {
+        throw new Error('Expected the derived gather to pause during compilation');
+      })
+    ]);
+
+    analysis.configureCartogram({...settings, areaScale: 4 * Math.PI});
+    await render();
+    expect(explorer.currentRevision).toBe(selectionRevision);
+    expect(oldSnapshot.isCurrent()).toBe(false);
+    expect(analysis.getTableColumns()?.columns[column]).not.toBe(oldSnapshot.columns[column]);
+    expect(oldBuffer.destroyed).toBe(false);
+    submit.mockClear();
+    resumeCompilation();
+    expect(await reading).toBeNull();
+    expectBorrowAliveAtCleanup();
+    expect(submit).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(oldBuffer.destroyed).toBe(true));
+
+    const replacementPage = await inspector.readPage(request);
+    expect(replacementPage?.sourceRowIndices).toEqual(Uint32Array.of(0));
+    expect(replacementPage?.columns[column][0]).toBeCloseTo(4, 5);
+  } finally {
+    resumeCompilation();
+    compile.mockRestore();
+    submit.mockRestore();
+    await inspector.destroy();
+    const fence = device.createFence();
+    try {
+      await analysis.destroy(fence.signaled);
+      await session.destroy(fence.signaled);
+    } finally {
+      fence.destroy();
+    }
+  }
 });

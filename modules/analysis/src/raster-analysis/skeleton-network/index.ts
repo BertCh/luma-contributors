@@ -18,3 +18,9 @@ export {
   getGPURasterSkeletonNetworkUint32ParameterValues
 } from './skeleton-network-parameters';
 export type {GPURasterSkeletonNetworkParameterOptions} from './skeleton-network-parameters';
+
+export {addPhysarumTrailNetworkRecipe} from './physarum-trail-network/index';
+export type {
+  GPUPhysarumTrailNetworkRecipeProps,
+  GPUPhysarumTrailNetworkRecipeResult
+} from './physarum-trail-network/index';

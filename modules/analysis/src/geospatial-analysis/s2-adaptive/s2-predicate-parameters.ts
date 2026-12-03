@@ -16,8 +16,11 @@ import {
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT
 } from '../../analysis-core/contracts/spherical-limits';
 
-/** Geometric determinant sign with coplanar zeros, or strict minor-arc crossing. */
+/** Orientation of three points or interior crossing of two arcs. */
 export type AdaptiveS2PredicateKind = 'orientation' | 'crossing';
+
+/** Geometric predicates or S2's lexicographic symbolic perturbation of distinct points. */
+export type AdaptiveS2SignConvention = 'geometric' | 's2-symbolic';
 
 /** Bounds the packed inputs and temporary CPU snapshots of one mixed-execution batch. */
 export const MAXIMUM_S2_PREDICATE_ROWS = 262_144;
@@ -30,6 +33,24 @@ export const MAXIMUM_S2_PREDICATE_ROWS = 262_144;
 export const S2_PREDICATE_ERROR_BAND = 2 ** -17;
 export const S2_PREDICATE_UNCERTAIN = 2;
 export const S2_PREDICATE_INVALID = 3;
+
+export function validateAdaptiveS2SignConvention(
+  id: string,
+  signConvention: AdaptiveS2SignConvention = 'geometric'
+): AdaptiveS2SignConvention {
+  validateRequirement(
+    id,
+    signConvention === 'geometric' || signConvention === 's2-symbolic',
+    "signConvention must be 'geometric' or 's2-symbolic'",
+    {
+      code: 'INVALID_OPTION',
+      path: 'signConvention',
+      received: signConvention,
+      expected: {values: ['geometric', 's2-symbolic']}
+    }
+  );
+  return signConvention;
+}
 
 export function validateAdaptiveS2PredicateOptions(
   id: string,

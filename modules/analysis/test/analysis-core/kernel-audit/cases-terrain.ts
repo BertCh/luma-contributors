@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {Buffer} from '@luma.gl/core';
+
 import {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
 import {
   getGPURasterExtremaPyramidLayout,
@@ -19,6 +21,7 @@ import {
   GPUPointHorizonVisibility,
   GPUTerrainFlow,
   GPUTerrainHeightAboveDrainage,
+  GPUTerrainPourPointSnap,
   GPUTerrainHydrologicIndices,
   GPUTerrainStreamOrder,
   GPUTerrainWatersheds,
@@ -46,6 +49,10 @@ import {
   GPUSolarPosition,
   GPUTerrainHorizon,
   GPUTerrainCastShadow,
+  GPUIncrementalTerrainCastShadow,
+  GPU_INCREMENTAL_TERRAIN_CAST_SHADOW_EDIT_LENGTH,
+  GPU_INCREMENTAL_TERRAIN_CAST_SHADOW_MAXIMUM_RADIUS,
+  GPU_TERRAIN_CAST_SHADOW_PARAMETER_LENGTH,
   GPUSolarIrradiance,
   GPUSolarShadowMask,
   GPUReliefShading,
@@ -74,7 +81,8 @@ import {
   type GPUGeomorphonComparison,
   type GPUTerrainFlowRouting
 } from '../../../src/gpu-terrain/index';
-import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+import {getDeclaredNodes, type KernelAuditCase, type KernelAuditContext} from './kernel-audit-context';
+import {GPU_DIRTY_REGION_TILE_SIZE} from '../../../src/analysis-core/index';
 import {getGPURasterRelaxationContinuationStateLength} from '../../../src/raster-analysis/cost-distance/raster-relaxation';
 
 /** Small grid for the "every option" cases. */
@@ -362,6 +370,39 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
     }
   },
 
+  ...[
+    {name: '32-pixel radius with validity and convergence', searchDistance: 32},
+    {name: 'search window above the maximum pixel radius', searchDistance: 33}
+  ].map(
+    ({name, searchDistance}): KernelAuditCase => ({
+      exportName: 'GPUTerrainPourPointSnap',
+      name,
+      build: ({construct, graph, view}) => {
+        const grid = makeGPURasterMetadata({width: 65, height: 65});
+        const outletCount = 257;
+        graph.add(
+          construct(GPUTerrainPourPointSnap, {
+            grid,
+            searchDistance,
+            accumulation: makeGPURasterBand(view('float32', cellCount(grid)), grid, {
+              validity: view('uint32', cellCount(grid)),
+              noDataValue: -9999
+            }),
+            accumulationConverged: view('uint32', 1),
+            pourPoints: view('uint32', outletCount),
+            pourPointIds: view('uint32', outletCount),
+            output: {
+              pourPoints: view('uint32', outletCount),
+              pourPointIds: view('uint32', outletCount),
+              distance: view('float32', outletCount),
+              validity: view('uint32', outletCount),
+              status: {unresolvedCount: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
   // ---- hydrology: tracing
   // Eight fractions per cell fill a 128 MiB binding at MIDDLE, rather than LARGE.
   ...(
@@ -1528,6 +1569,52 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
     }
   },
 
+  {
+    exportName: 'GPUIncrementalTerrainCastShadow',
+    name: 'maximum extent with masked calibrated elevation and persistent caches',
+    build: context => {
+      const {graph, view} = context;
+      const grid = makeGPURasterMetadata({width: 32767, height: 1024, cellSize: [2, 3]});
+      const count = cellCount(grid);
+      const tileCount =
+        Math.ceil(grid.width / GPU_DIRTY_REGION_TILE_SIZE) *
+        Math.ceil(grid.height / GPU_DIRTY_REGION_TILE_SIZE);
+      const persistent = <Format extends 'float32' | 'uint32'>(id: string, format: Format) =>
+        graph.createDataView(graph.importBuffer({id, byteLength: 4 * count, usage: Buffer.STORAGE}), {
+          format,
+          length: count
+        });
+      const contributor = new GPUIncrementalTerrainCastShadow({
+        grid,
+        elevation: makeGPURasterBand(view('float32', count), grid, {
+          id: 'elevation',
+          validity: view('uint32', count),
+          noDataValue: -9999,
+          scale: 2,
+          offset: 3
+        }),
+        editBounds: view('uint32', GPU_INCREMENTAL_TERRAIN_CAST_SHADOW_EDIT_LENGTH),
+        parameters: view('float32', GPU_TERRAIN_CAST_SHADOW_PARAMETER_LENGTH),
+        maximumRadius: GPU_INCREMENTAL_TERRAIN_CAST_SHADOW_MAXIMUM_RADIUS,
+        output: {
+          sunVisibility: persistent('sun-visibility', 'float32'),
+          validity: persistent('validity', 'uint32'),
+          pixelBounds: view('uint32', GPU_INCREMENTAL_TERRAIN_CAST_SHADOW_EDIT_LENGTH),
+          tileMask: view('uint32', tileCount),
+          status: {
+            count: view('uint32', 1),
+            complete: view('uint32', 1),
+            invalidCount: view('uint32', 1)
+          }
+        }
+      });
+      graph.add(contributor);
+      const nodeCount = getDeclaredNodes(context).length;
+      if (nodeCount !== 5 || nodeCount !== contributor.estimatedCommandNodeCount) {
+        throw new Error(`GPUIncrementalTerrainCastShadow declared ${nodeCount} nodes, expected 5`);
+      }
+    }
+  },
   // ---- illumination: solar irradiance
   ...HORIZON_FORMATS.flatMap(horizonFormat =>
     [false, true].map(

@@ -21,6 +21,7 @@ import {
 import {getRasterBandViews, getRasterBufferBandNodes} from '../raster-band-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import type {ImageHeightSurfacePlan} from './gpu-image-height-surface';
+import {createHeightControlNodes, preflightHeightControlScratch} from './image-height-control-nodes';
 import {
   getHeightSurfaceAnchorWGSL,
   getHeightSurfaceBandCalibrationBody,
@@ -28,10 +29,10 @@ import {
   getHeightSurfaceProjectionWGSL,
   getHeightSurfaceScatterBody,
   getNadirHeightSurfaceBody,
+  getObliqueHeightSurfacePublishBody,
   HEIGHT_SURFACE_CALIBRATION_WORD_COUNT,
   HEIGHT_SURFACE_FIT_BODY,
-  HEIGHT_SURFACE_PUBLISH_DECLARATIONS,
-  OBLIQUE_HEIGHT_SURFACE_PUBLISH_BODY
+  HEIGHT_SURFACE_PUBLISH_DECLARATIONS
 } from './image-height-surface-kernels';
 
 const OPERATION = 'GPUImageHeightSurface';
@@ -103,7 +104,7 @@ export function createImageHeightSurfaceNodes<Parameters>(
     ];
   }
 
-  const {anchors, parameters, imageGrid} = plan;
+  const {anchors, groundControls, parameters, imageGrid} = plan;
   const pixelCount = imageGrid.width * imageGrid.height;
   preflightBandNormalization(graph, id, 'depth', plan.depth, imageGrid);
   preflightBandNormalization(graph, id, 'terrain', plan.terrain, grid);
@@ -117,12 +118,18 @@ export function createImageHeightSurfaceNodes<Parameters>(
       plan.depth.calibration,
       plan.terrain.calibration,
       parameters,
-      anchors
+      anchors,
+      groundControls?.mask,
+      groundControls?.confidence,
+      groundControls?.parameters,
+      groundControls?.output.anchors,
+      groundControls?.output.status.unresolvedCount
     ],
     {
       'depth plane': pixelCount * Float32Array.BYTES_PER_ELEMENT,
       'terrain plane and height key plane': cellBytes,
-      'calibration state': HEIGHT_SURFACE_CALIBRATION_WORD_COUNT * Float32Array.BYTES_PER_ELEMENT
+      'calibration state': HEIGHT_SURFACE_CALIBRATION_WORD_COUNT * Float32Array.BYTES_PER_ELEMENT,
+      ...(groundControls ? preflightHeightControlScratch(graph, id, groundControls, pixelCount) : {})
     }
   );
   const depth = getHeightBandNodes(graph, `${id}-depth`, plan.depth, imageGrid);
@@ -143,28 +150,47 @@ export function createImageHeightSurfaceNodes<Parameters>(
   ];
   const parameterBinding = getWGSLKernelBinding('parameters', parameters);
   const stateRead = getWGSLKernelBinding('state', state);
+  const prepareNodes = groundControls
+    ? createHeightControlNodes(graph, {
+        id,
+        controls: groundControls,
+        width: grid.width,
+        height: grid.height,
+        pixelCount,
+        projection,
+        parameters,
+        inputComplete,
+        state,
+        depth: depth.band.storage.values,
+        depthValidity: depth.band.validity!,
+        terrain: terrain.band.storage.values,
+        terrainValidity: terrain.band.validity!
+      })
+    : [
+        createWGSLKernelNode(graph, {
+          id: `${id}-prepare`,
+          operation: OPERATION,
+          // Preparation checks GPU_IMAGE_HEIGHT_SURFACE_PARAMETER_LENGTH = 16 camera words.
+          // The oblique fit walks only the supplied control list, bounded at construction.
+          // contract-allow: single-invocation GPU_IMAGE_HEIGHT_SURFACE_MAXIMUM_ANCHOR_COUNT = 32.
+          invocationCount: 1,
+          bindings: [
+            parameterBinding,
+            getWGSLKernelBinding('state', state, 'read_write'),
+            ...inputCompleteBindings,
+            ...(anchors ? [getWGSLKernelBinding('anchors', anchors), ...sourceBindings] : [])
+          ],
+          declarations:
+            projection + (anchors ? getHeightSurfaceAnchorWGSL(anchors.length, pixelCount) : ''),
+          body:
+            getHeightSurfacePreparationBody(inputComplete !== undefined) +
+            (anchors ? HEIGHT_SURFACE_FIT_BODY : 'state[stateOffset] = 1.0;')
+        })
+      ];
   return [
     ...depth.nodes,
     ...terrain.nodes,
-    createWGSLKernelNode(graph, {
-      id: `${id}-prepare`,
-      operation: OPERATION,
-      // Preparation checks GPU_IMAGE_HEIGHT_SURFACE_PARAMETER_LENGTH = 16 camera words.
-      // The oblique fit walks only the supplied control list, bounded at construction.
-      // contract-allow: single-invocation GPU_IMAGE_HEIGHT_SURFACE_MAXIMUM_ANCHOR_COUNT = 32.
-      invocationCount: 1,
-      bindings: [
-        parameterBinding,
-        getWGSLKernelBinding('state', state, 'read_write'),
-        ...inputCompleteBindings,
-        ...(anchors ? [getWGSLKernelBinding('anchors', anchors), ...sourceBindings] : [])
-      ],
-      declarations:
-        projection + (anchors ? getHeightSurfaceAnchorWGSL(anchors.length, pixelCount) : ''),
-      body:
-        getHeightSurfacePreparationBody(inputComplete !== undefined) +
-        (anchors ? HEIGHT_SURFACE_FIT_BODY : 'state[stateOffset] = 1.0;')
-    }),
+    ...prepareNodes,
     createFillNode(graph, {
       id: `${id}-clear`,
       operation: OPERATION,
@@ -183,15 +209,22 @@ export function createImageHeightSurfaceNodes<Parameters>(
         getWGSLKernelBinding('maximumKey', maximumKey, 'atomic')
       ],
       declarations: projection,
-      body: getHeightSurfaceScatterBody(anchors !== undefined)
+      body: getHeightSurfaceScatterBody(anchors !== undefined || groundControls !== undefined)
     }),
     createWGSLKernelNode(graph, {
       id: `${id}-publish`,
       operation: OPERATION,
       invocationCount: cellCount,
-      bindings: [getWGSLKernelBinding('maximumKey', maximumKey), stateRead, ...outputBindings],
+      bindings: [
+        getWGSLKernelBinding('maximumKey', maximumKey),
+        stateRead,
+        ...outputBindings,
+        ...(groundControls
+          ? [getWGSLKernelBinding('unresolvedCount', groundControls.output.status.unresolvedCount)]
+          : [])
+      ],
       declarations: HEIGHT_SURFACE_PUBLISH_DECLARATIONS,
-      body: OBLIQUE_HEIGHT_SURFACE_PUBLISH_BODY
+      body: getObliqueHeightSurfacePublishBody(groundControls !== undefined)
     })
   ];
 }

@@ -16,7 +16,8 @@ filtering and octree construction (`GPUPointCloudVoxelDownsample`, `GPUPointClou
 | `GPUPointCloudGroundHeight` | Signed height over scattered ground with optional geoid correction | Ground index build, optional Delaunay tessellation and O(queries × maximumNodeVisits) traversal |
 | `GPUPointCloudRasterize` | Count, minimum, maximum, mean, population standard deviation and IDW from points | Bin: O(points + cells). Radius: O(points × stencil cells + cells) |
 | `GPUPointCloudGround` / `GPUPointCloudSMRF` | Progressive morphology / SMRF ground mask/classification | O(cells × sum(windowArea) + points × stages) |
-| `GPUPointCloudICP` | Point-to-point / point-to-plane rigid transform, robust weights, status/history | With `targetGrid`: O(iterations × visited candidates + sourcePoints). Without: O(iterations × source × target), refused above 2^27 pairs |
+| `GPUPointCloudClothGround` | Inverted-cloth terrain estimate and source-row ground labels | O(points + cells × (1 + executed sweeps)) |
+| `GPUPointCloudICP` | Point-to-point, point-to-plane or generalized rigid transform, robust weights, status/history | With `targetGrid`: O(iterations × visited candidates + sourcePoints). Without: O(iterations × source × target), refused above 2^27 pairs |
 | `GPUPointCloudChange` | Signed cylinder change, confidence interval and support | With `grid`: sort + O(cores × points in the cylinder's cells). Without: O(cores × totalPoints), refused above 2^27 core-point pairs |
 | `GPUPointCloudVoxelCentroids` | Per-voxel XYZ means, populations and minimum source rows | Sort + O(points + voxels × log(points + 2)) |
 | `GPUPointCloudVoxelMerge` | Associative merge of per-part voxel counts, centroids, representatives and attribute means | O(voxels × parts) |
@@ -184,9 +185,14 @@ The limits are exported from `pointcloud-analysis/operations/pointcloud-limits.t
   since they can enable `supportBounds` on any frame. Retain 1 to 64 neighbors with serial or
   cooperative (`GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY`), or up to 256 with cooperative-wide
   (`GPU_POINT_CLOUD_MAXIMUM_WIDE_NEIGHBOR_CAPACITY`). When omitted, the output slot length
-  determines capacity for nonempty queries. Indexed wide search requires finite float32
-  grid-relative offsets. Statistical filtering, features and normal-scale consumers accept up
-  to 64 slots per query.
+  determines capacity for nonempty queries. Statistical filtering, features and normal-scale
+  consumers accept up to 64 slots per query.
+
+All three indexed strategies accept positions at both finite float32 endpoints, subject to
+membership in the half-open grid. The index checks the lower face in position units before
+division. Query rows below that face receive the invalid-query bit. When an opposite-sign
+displacement can overflow, integer division determines the cell before conversion to float32.
+Ordinary cell calculations keep their float32 rounding.
 
 - Outputs: `indices` and `squaredDistances` (`capacity` slots per query), `counts` (full radius
   support), optional `status`.
@@ -269,6 +275,8 @@ Parameter-buffer settings packed by `getGPUPointCloudFeaturesParameterValues`:
 
 ### `GPUPointCloudNormalOrientation`
 
+#### Supplied-neighbor orientation
+
 Run this optional stage after `GPUPointCloudFeatures` to orient fitted axes consistently along
 the selected links. Pass `normals` as packed `float32x3` source rows in one Cartesian basis.
 Supply `neighbors` in identity query order using packed `uint32` `indices` and `counts`, a
@@ -315,7 +323,58 @@ fixed at construction. Buffer contents may change on replay.
 
 Add the stage to the graph with `graph.add(new GPUPointCloudNormalOrientation(props))`.
 
+#### Automatic 3D Euclidean orientation
+
+Use `GPUPointCloudAutomaticNormalOrientationProps` with packed `float32x3` `positions` and
+`normals` in the same source-row order. Supply local Cartesian tangent-plane centers with the
+same linear unit on all three axes and finite coordinates of magnitude at most `2^61`. If
+supplied, `spatialContext` uses planar coordinates and the native metric for this local frame.
+Set any row of the optional packed `uint32` `mask` to zero to exclude that row and ignore its
+position, normal and feature flags. Choose either `positions` or `neighbors` at construction.
+`euclideanTreeEdges` is available with `neighbors`.
+
+The automatic route tests all pairs of usable rows against the inclusive radius. To set the
+radius, initialize a caller-owned `GPUParameterBuffer` with
+`getGPUPointCloudNormalOrientationParameterValues({radius})` and pass its graph view as
+`parameters`. The radius is expressed in position units and accepts zero, finite values from
+`2^-62` through `2^63`, or `+Infinity` (the default). Zero admits coincident centers. Update
+the buffer contents before replaying the graph.
+
+Radius admission compares exact squared XYZ distances on the uploaded float32 values. The
+forest orders eligible edges by the nearest-even float32 rounding of those squared distances,
+then by the smaller and larger endpoint rows in ascending order. Distinct exact distances can
+share a rounded key. Relative signs use the exact dot product sign of the input normals.
+Each tree, including each isolated usable row, keeps its smallest source row's input sign.
+
+Use the same caller-owned output views and merge budget. Masked rows and rows with unusable
+positions or normals write zero normals, zero validity and component row `0xffffffff`. An
+unusable unmasked position sets `inputIncomplete`. An invalid raw radius also sets
+`inputIncomplete` and leaves usable rows in singleton trees. `candidateOverflow` reports
+truncation flagged by unmasked `featureStatus` rows. `converged` means no eligible edge
+crosses the current forest. `complete` also requires that the graph reported neither
+truncation nor incomplete input.
+
+`GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_AUTOMATIC_POINT_COUNT` caps automatic orientation
+at 1,024 rows and 4 MiB of edge scratch. Device storage binding limits apply.
+
 {/* lens:GPUPointCloudNormalOrientation */}
+
+{/* parameters: GPUPointCloudNormalOrientation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUPointCloudNormalOrientation` parameters
+
+Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudNormalOrientation`.
+
+- Packer: `getGPUPointCloudNormalOrientationParameterValues(settings?)`, writes `GPU_POINT_CLOUD_NORMAL_ORIENTATION_PARAMETER_LENGTH` (1) `float32` values.
+
+Parameter-buffer settings packed by `getGPUPointCloudNormalOrientationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `radius` (optional) | `number` | Automatic-forest edge cutoff. Accepts zero, [2^-62, 2^63], or +Infinity (the default). |
+
+{/* /parameters */}
+
 ### `GPUPointCloudStatisticalFilter`
 
 - Props include `squaredDistances`, `counts`, optional `capacity` (1 to 64), optional
@@ -547,7 +606,7 @@ are runtime inputs; grid axes and float32 support bounds are validated at constr
   `idw` with `radius`, `power`, `minimumSupport`).
 - Outputs: `heights`, `status`.
 - Status codes (values, not bits): 0 `GPU_POINT_CLOUD_HEIGHT_STATUS_VALID`, 1 `..._INVALID_POINT`,
-  2 `..._UNSUPPORTED_TERRAIN`, 3 `..._NONFINITE`.
+  2 `..._UNSUPPORTED_TERRAIN`, 3 `..._NONFINITE`, 4 `..._PRECISION_LIMIT`.
 - Limits: IDW radius at most 64 cells (`GPU_POINT_CLOUD_MAXIMUM_IDW_REACH_CELLS`, each point visits that many cells squared),
   power in (0, 8] (`GPU_POINT_CLOUD_MAXIMUM_IDW_POWER`, higher powers underflow the normalized weights).
 
@@ -825,6 +884,94 @@ Parameter-buffer settings packed by `getGPUPointCloudSMRFParameterValues`:
 
 {/* /parameters */}
 
+### `GPUPointCloudClothGround`
+
+Import `GPUPointCloudClothGround` from `@luma-contributors/analysis/pointcloud-analysis`
+and add it with `graph.add(new GPUPointCloudClothGround(props))`. Provide packed `float32x3`
+positions in native planar XY and calibrated positive-up Z in one vertical datum. An optional
+packed `uint32` mask admits nonzero source rows. The caller owns the packed `float32`
+`output.groundSurface` with one row per grid cell and the packed `uint32` `output.groundMask`
+and `output.validity` with one row per source position. The five `output.status` views each
+hold one `uint32` word. Computation stays on the GPU.
+
+Set the grid dimensions, row direction and sweep budget at construction. Use a caller-owned
+`GPUParameterBuffer` and `getGPUPointCloudGridParameterValues` to pack the current lower-left
+origin and positive square-cell size into `gridParameters`. The mapper reads X, Y and cell size.
+The Z origin word has no effect. Rows default to southward order. The grid uses half-open cells
+and an interior horizontal edge belongs to the cell on its north side in either row order.
+Scatter checks the lower XY faces before dividing by cell size, so a point below either lower
+face is excluded even if the quotient rounds to zero. Rows with a zero mask, nonfinite XYZ,
+unrepresentable float32 XY offsets, out-of-grid positions or Z magnitude above 2^120 receive
+zero ground mask and validity.
+
+The lowest admitted return in each occupied cell supplies the collision height on the inverted
+surface. The cloth starts at the highest inverted collision. Each sweep applies a downward
+displacement and spring forces from in-grid axial neighbors, then projects onto the collision
+constraint. Empty cells can bridge between neighbors, with their fall bounded by the deepest
+occupied collision. Integration and point classification use heights relative to the lowest
+occupied return. The published surface restores the input datum and rounds to float32. A point
+counts as ground when its absolute vertical distance to the relative cloth height in its
+containing cell is at most `threshold` in the input's elevation units.
+
+Pack `gravityStep`, `stiffness`, `convergenceTolerance` and `threshold` into `parameters` with
+`getGPUPointCloudClothGroundParameterValues`. The accepted ranges are `[2^-100, 2^120]` for
+`gravityStep`, `[0, 0.25]` for `stiffness`, `[0, gravityStep / 2]` for
+`convergenceTolerance` using the float32-encoded gravity step, and `[0, 2^120]` for `threshold`.
+Rewrite either four-word parameter buffer before submission to change its contents without
+rebuilding the graph.
+
+`maximumIterations` is an integer from 0 through 256 and defaults to 128. `iterationCount`
+counts executed sweeps. The GPU gates each sweep, reduction and scalar decision. It stops
+when no cell moves farther than the tolerance in one sweep. On budget exhaustion the current
+surface and valid-row labels are provisional, with `iterationLimitReached = 1`, `converged = 0`
+and `complete = 0`. A zero budget publishes the initialized plane when there is support.
+A valid empty cloud publishes zero surface and point values, zero sweeps and `complete = 1`
+and `converged = 1`. Invalid uploaded cloth or grid settings clear every output and status word.
+`approximation = 1` marks a supported cloth estimate. `complete` certifies the sweep criterion
+for admitted points, including a valid empty result.
+
+Packed XYZ addressing allows at most 1,431,655,743 source rows. Grid axes allow at most 2^24
+cells each and the grid at most 2^32 − 2 cells total. Device storage bindings and allocation
+limits further restrict these counts. The convergence reduction requires at least 256 workgroup
+invocations along X and 3,072 bytes of workgroup storage. A nonempty position view or nonzero
+budget requires seven storage buffers per shader stage. The empty zero-budget case requires six.
+
+This implementation uses an overdamped four-neighbor float32 update with one particle per cell.
+Large elevation ranges can limit relative-height resolution. Steep terrain, wide unsupported
+gaps, low outliers and cell-size choice can affect classification. Real-scene parameter
+calibration remains open. The inverted-cloth method is described by Zhang et al. (2016).
+[An Easy-to-Use Airborne LiDAR Data Filtering Method Based on Cloth Simulation](https://doi.org/10.3390/rs8060501)
+
+{/* lens:GPUPointCloudClothGround */}
+
+{/* parameters: GPUPointCloudClothGround generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUPointCloudClothGround` parameters
+
+Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudClothGround`.
+
+- Packer: `getGPUPointCloudClothGroundParameterValues(settings?)`, writes `GPU_POINT_CLOUD_CLOTH_GROUND_PARAMETER_LENGTH` (4) `float32` values.
+- Packer: `getGPUPointCloudGridParameterValues(settings)`, writes `GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH` (4) `float32` values.
+  - Input port: `gridParameters`.
+
+Parameter-buffer settings packed by `getGPUPointCloudClothGroundParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `gravityStep` (optional) | `number` | Free-fall displacement in elevation units per round, default 0.25. |
+| `stiffness` (optional) | `number` | Dimensionless per-neighbor spring coefficient in [0, 0.25], default 0.1875. |
+| `convergenceTolerance` (optional) | `number` | Absolute movement tolerance in elevation units, default min(0.001, gravityStep / 2). |
+| `threshold` (optional) | `number` | Inclusive vertical distance to the cloth in elevation units, default 0.5. |
+
+Parameter-buffer settings packed by `getGPUPointCloudGridParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `origin` | `readonly [number, number] \| readonly [number, number, number]` | Grid corner at the minimum coordinates in the local point-cloud frame, with omitted Z packed as zero. |
+| `cellSize` | `number` | Positive cell width along each grid axis, in local point-cloud coordinate units. |
+
+{/* /parameters */}
+
 ### `GPUPointCloudICP`
 
 - Props: `source`, `target`, `maximumDistance`, `maximumIterations` (1 to 100 inclusive, default 20,
@@ -847,7 +994,19 @@ Parameter-buffer settings packed by `getGPUPointCloudSMRFParameterValues`:
   `inlierMask`, `status` (1 row).
 - Status codes (values, not bits): 0 `..._ICP_STATUS_CONVERGED`, 1 `..._ITERATION_LIMIT`,
   2 `..._INSUFFICIENT_MATCHES`, 3 `..._DEGENERATE`, 4 `..._EIGENSOLVE_EXHAUSTED`.
+  Generalized ICP also reports 5, `GPU_POINT_CLOUD_ICP_STATUS_INVALID_COVARIANCE`, and publishes
+  the initial pose with zero history and a zero inlier mask when any input covariance fails validation.
 - Limits: iterations are unrolled graph nodes. Without `targetGrid`, source × target at most 2^27.
+
+A supplied `targetGrid` admits target coordinates at both finite float32 endpoints when they
+fall inside the half-open grid. Integer division places targets whose opposite-sign displacement
+can overflow. The transformed-source search takes the outer bounds of the origin-first and
+cutoff-first calculations to preserve correspondence coverage when position and cutoff nearly
+cancel. The one-cell guard and inclusive distance test still apply.
+
+The target grid allows up to 2^24 cells per axis and 4,294,967,294 total cells, subject to the
+device's storage binding limits. The origin must remain finite when converted to float32.
+The rigid fit still depends on the conditioning of the float32 positions.
 
 #### Trimmed ICP and coarse initialization
 
@@ -893,6 +1052,51 @@ candidates remain available within their eligibility rules.
 
 Both options are fixed at construction. The 22-word per-frame `parameters` view still supplies
 the live cutoff and caller pose.
+
+#### Generalized ICP
+
+Set `metric: 'generalized'` and supply `sourceCovariance` and `targetCovariance`. Each view
+contains exactly six packed `float32` words per point in `xx, xy, xz, yy, yz, zz` order, matching
+`GPUPointCloudFeatures.output.covariance`. Use each cloud's own axes and squared position units.
+Supply positive definite matrices and regularize singular neighborhood estimates before upload.
+Each submission checks all input covariances with diagonally equilibrated Cholesky factorization
+and a minimum pivot ratio of `1e-6`. Nonfinite, non-positive-definite or numerically singular
+input reports status 5, `GPU_POINT_CLOUD_ICP_STATUS_INVALID_COVARIANCE`.
+
+With otherwise valid inputs, an empty source or target reports `INSUFFICIENT_MATCHES` (2) and
+publishes the initial pose, zero history and zero source inlier flags. All views must belong to the
+graph. An unused empty view may end exactly at its backing buffer boundary.
+
+Nearest-target matching uses Euclidean distance with inclusive `maximumDistance` and an optional
+`targetGrid`. At pose `(R, t)`, a match has error `d = q − (R p + t)` and combined covariance
+`C = C_target + R C_source Rᵀ`. The fit uses the squared Mahalanobis residual `dᵀ C⁻¹ d`.
+`robust.method` applies optional Huber or Tukey weights to the Mahalanobis norm, with `robust.scale`
+in dimensionless units. A pair is excluded if the combined covariance fails factorization, the
+whitening or its derivatives are nonfinite, or any unweighted whitened component exceeds `2^63`
+in magnitude before weighting. Moment sums and the weighted mean square must fit in float32.
+
+Each Gauss–Newton round holds correspondences and robust weights fixed and differentiates the
+transformed positions and covariance whitening. It needs at least three positive-weight pairs.
+The second eigenvalue of the unweighted scatter of positive-weight matched targets must exceed
+`1e-6` times the largest. A failed rank check, a pose-system pivot ratio below `1e-5` or a nonfinite
+solve reports `DEGENERATE` (3). Each update rotates about the weighted source centroid and scales
+the angular and translation increments together to cap rotation at `0.25` radians and centroid
+translation at `maximumDistance`. The fit is local and depends on the starting pose and overlap.
+On iteration exhaustion it publishes the last iterate with `ITERATION_LIMIT` (1).
+
+History stores the pre-update positive-weight pair count, dimensionless weighted Mahalanobis
+RMSE `sqrt(sum(weight × dᵀ C⁻¹ d) / sum(weight))`, and the applied centroid translation length in
+coordinate units. Frozen rounds repeat the last count and RMSE with zero step. A nonfinite
+aggregate RMSE on a failed solve is stored as NaN. The final source-order `inlierMask` is recomputed
+at the published pose using the same eligibility and positive-weight checks.
+
+Generalized ICP accepts 1–100 iterations, at most 16,777,216 source rows for exact float32 history
+counts, and at most 715,827,872 target rows for uint32 covariance addressing with the worst
+aligned-binding prefix. Device binding and allocation limits can be lower. The largest generalized
+per-source-row scratch view uses 100 bytes per row. The 2^27 unindexed pair limit still applies.
+Omit `overlapRatio` and leave `globalAlignment` disabled. If supplied, its `approximation` output
+receives zero. The 22-word `parameters` view can update the cutoff, robust scale, stopping
+tolerances and initial pose. Rebuild for changes to the metric, robust method or view shapes.
 
 {/* parameters: GPUPointCloudICP generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -1493,8 +1697,9 @@ graph.add(new GPUPointCloudHeight({
 point's z. Pass the same caller-owned `coverage` view as Surfaces' `output.coverage` and Height's
 `coverage` input, with `coverageBit: 2` to require classified-ground support; otherwise any
 nonzero bit is accepted. Heights remain signed. Status is 0 for a supported sample, 1 for an invalid
-or outside point, 2 for unsupported terrain, and 3 for a nonfinite interpolated elevation or height
-difference. The displayed lidar pipeline uses ground-only `groundSeedCoverage` for classification
+or outside point, 2 for unsupported terrain, 3 for a nonfinite interpolated elevation or height
+difference, and 4 for a detected precision limit during extreme interpolation. The displayed
+lidar pipeline uses ground-only `groundSeedCoverage` for classification
 and `coverageBit: 2` for height sampling, matching the live scene: coverage word 1 alone cannot
 establish ground support. Every invalid result is zero and must be masked by status. The default is **cell-constant raster sampling**; optional bilinear and bounded IDW sampling are described below. Direct nearest-ground and Delaunay interpolation are not provided. Inputs and
 outputs retain the caller's units and vertical datum; no datum transform is performed.
@@ -1584,7 +1789,9 @@ to reproduce the untiled classification.
 
 ## Bounded rigid registration
 
-`GPUPointCloudICP` estimates a source-to-target rigid transform using point-to-point ICP. A caller
+`GPUPointCloudICP` estimates a source-to-target rigid transform and defaults to point-to-point ICP.
+See [Generalized ICP](#generalized-icp) for covariance-weighted alignment.
+In point-to-point mode, a caller
 may supply a column-major rigid `initialTransform`; identity is the default. Every iteration finds
 exact nearest targets within inclusive `maximumDistance`, accumulates centered correspondences,
 and solves Horn's quaternion system using the shared symmetric eigensolver with at most eight
@@ -1794,6 +2001,18 @@ positions from the returned global representative IDs through the caller's globa
 ## Interpolated height sampling
 
 `GPUPointCloudHeight.interpolation` defaults to the containing cell. `{method: 'bilinear'}` interpolates cell-centre samples and requires every positive-weight corner to be finite and covered; it does not extrapolate across the grid edge. `{method: 'idw', radius, power, minimumSupport}` samples supported cell centres inside an inclusive physical radius, with power default 2, minimumSupport default 1 and radius at most 64 cells. An exact supported centre is reproduced even when its other neighbors are missing. IDW fills a query's missing terrain support, not the input raster. Both modes preserve negative heights and return status 2 if their declared support is unavailable. Status 3 reports a nonfinite interpolated elevation or height difference and leaves the output zero, including overflow from finite input values. Their parameters are the interpolation provenance; all heights retain the input vertical datum. Datum conversion, direct Delaunay ground interpolation and automatic extrapolation are separate operations.
+
+Status 4 writes zero height when scaled IDW over nonconstant terrain loses the previous total
+during rescaling or loses either positive addend when combining weights. For scaled bilinear
+interpolation, status 4 covers a residual less than one float32 endpoint ULP (`2^104`) from zero
+when the support spans both signs and includes a nonzero elevation smaller than that ULP.
+
+Bilinear and IDW accumulation switch to half-scale units when a contributing terrain elevation
+exceeds half the finite float32 maximum in magnitude. A finite scaled interpolated elevation is
+clamped to the scaled support range before restoring the original units. The final height
+difference still uses float32 and can overflow with status 3. The
+`GPU_POINT_CLOUD_HEIGHT_STATUS_PRECISION_LIMIT` checks can withhold a mathematically
+representable height. Other extreme results remain subject to float32 rounding and cancellation.
 
 ## Point-to-plane registration
 

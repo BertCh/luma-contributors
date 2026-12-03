@@ -46,14 +46,11 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {validateReactionDiffusionGridUnits} from '../../raster-analysis/reaction-diffusion/reaction-diffusion-grid';
-import {
-  ROCKFALL_STATE_PREFIX,
-  ROCKFALL_STATUS_FIELDS,
-  ROCKFALL_TRAJECTORY_WORDS
-} from './terrain-rockfall-ensemble-kernels';
+import {ROCKFALL_STATUS_FIELDS, getRockfallStateWordCount} from './terrain-rockfall-ensemble-kernels';
 import {getRockfallCommandNodes} from './terrain-rockfall-ensemble-nodes';
 import {
   GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_ITERATIONS,
+  GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_SEGMENT_INTERVALS,
   GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_VISITATION_BYTES,
   ROCKFALL_DEFAULT_RESIDENT_BYTES,
   ROCKFALL_ENSEMBLE_ID,
@@ -70,7 +67,7 @@ import {
 } from './terrain-rockfall-ensemble-parameters';
 import {ROCKFALL_CELL_WORDS} from './terrain-rockfall-segments';
 
-/** Scalar diagnostics for the observed, sampled trajectories. */
+/** Scalar diagnostics for the observed trajectories, including any swept contact termination. */
 export type GPUTerrainRockfallEnsembleStatus = Required<
   GPUApproximationStatusPort &
     GPUCompletenessStatusPort &
@@ -90,6 +87,17 @@ export type GPUTerrainRockfallEnsembleOutput = {
   stoppingCounts: GraphDataView<'uint32'>;
   /** One for each usable DEM sample. Invalid cells carry NaN floats and zero counts. */
   validity: GraphDataView<'uint32'>;
+  /** Required with sweptContact. One row per realization in launch order. A missing hit writes NaNs. */
+  contact?: {
+    /**
+     * Terrain witness XYZ in local meters and attempted-slot time in seconds.
+     * Time is (completed attempt slots + contact fraction) × timeStep from this encoding's
+     * first sample. A rolled-back step occupies one slot, so this clock includes rejected attempts.
+     */
+    positionAndTime: GraphDataView<'float32x4'>;
+    /** Interpolated endpoint kinetic energy at the contact, in joules. */
+    kineticEnergy: GraphDataView<'float32'>;
+  };
   status: GPUTerrainRockfallEnsembleStatus;
 };
 
@@ -106,6 +114,11 @@ export type GPUTerrainRockfallEnsembleProps = {
   settings: GPUTerrainRockfallEnsembleSettings;
   /** Fixed-step simulation budget. Zero publishes the release samples. */
   maximumIterations: number;
+  /** Enable first swept terrain contact between moving poses. Omit for the discrete observer. */
+  sweptContact?: {
+    /** Half-grid intervals inspected per segment, 1–256. Defaults to 256. */
+    maximumIterations?: number;
+  };
   /** Solver, reset checkpoint and analysis scratch reservation. Defaults to 256 MiB. */
   maximumResidentBytes?: number;
   output: GPUTerrainRockfallEnsembleOutput;
@@ -136,13 +149,18 @@ type RockfallExecutionPlan = {
     trajectoryState: number;
   };
   output: GPUTerrainRockfallEnsembleOutput;
+  sweptContact?: {
+    maximumIterations: number;
+    output: NonNullable<GPUTerrainRockfallEnsembleOutput['contact']>;
+  };
 };
 
 /**
  * One independent solid sphere and one shared native DEM collider per upstream physics world.
  *
  * Static at preparation: grid and affine, DEM and mask contents, release zones, physical settings,
- * iteration and residency budgets, and graph view identities. There are no per-frame controls.
+ * iteration and residency budgets, swept contact configuration, and graph view identities.
+ * There are no per-frame controls.
  * Float and count outputs follow the input affine. The simulation uses local ground meters and
  * seconds, with the X/Y origin at the first DEM sample and the Z origin at the first usable height.
  *
@@ -152,6 +170,9 @@ type RockfallExecutionPlan = {
  * support and a quiet interval. Terminal spheres are put to sleep so the upstream scheduler
  * drops their worlds after its next status update. The host still encodes the fixed budget.
  * Use readSolverStatus() after submission to identify native solver rollback or quarantine.
+ * Swept contact retains the path through its first sphere/terrain touch and leaves later
+ * runout unresolved. Exhausting its per-segment budget publishes the verified prefix and sets
+ * iterationLimitReached. Both routes use approximate fixed-step trajectories.
  *
  * Each encoding starts from the current solver state. Submit it before calling reset(), then
  * encode again to replay the same seeded releases. Destroy the caller's compiled graph before
@@ -207,6 +228,7 @@ export class GPUTerrainRockfallEnsemble<Parameters = void>
       maximumResidentBytes,
       analysisByteLength,
       output,
+      sweptContact,
       visitationWordsPerCell,
       scratchByteLengths
     } = plan;
@@ -266,7 +288,8 @@ export class GPUTerrainRockfallEnsemble<Parameters = void>
         maximumResidentBytes: maximumResidentBytes - analysisByteLength
       });
       const physicsCommands = ensemble.inspect().graph.stats.nodeOrder.length;
-      const estimatedCommandNodeCount = 6 + maximumIterations * (3 + physicsCommands);
+      const estimatedCommandNodeCount =
+        6 + Number(sweptContact !== undefined) + maximumIterations * (3 + physicsCommands);
       validateCommandNodeBudget(id, estimatedCommandNodeCount);
 
       const stats = ensemble.getStats();
@@ -313,7 +336,8 @@ export class GPUTerrainRockfallEnsemble<Parameters = void>
           maximumIterations,
           visitationWordsPerCell,
           scratchByteLengths,
-          output
+          output,
+          sweptContact
         },
         ensemble,
         checkpoint,
@@ -368,6 +392,7 @@ export class GPUTerrainRockfallEnsemble<Parameters = void>
       maximumIterations: plan.maximumIterations,
       visitationWordsPerCell: plan.visitationWordsPerCell,
       output: plan.output,
+      sweptContact: plan.sweptContact,
       parameters: this.parameters.importToGraph(graph),
       motion: {
         positions: importMotion('positions', this.motion.positions),
@@ -460,6 +485,7 @@ function captureRockfallProps<Parameters>(
     'releaseZones',
     'settings',
     'maximumIterations',
+    'sweptContact',
     'maximumResidentBytes',
     'output'
   ]);
@@ -513,6 +539,28 @@ function captureRockfallProps<Parameters>(
     0,
     GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_ITERATIONS
   );
+  let maximumSweepIterations: number | undefined;
+  if (captured.sweptContact !== undefined) {
+    validateRequirement(
+      id,
+      captured.sweptContact !== null &&
+        typeof captured.sweptContact === 'object' &&
+        !Array.isArray(captured.sweptContact),
+      `sweptContact must be an options object with maximumIterations in [1, ${GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_SEGMENT_INTERVALS}]`
+    );
+    const sweep = captureConstructionFields(captured.sweptContact, ['maximumIterations']);
+    maximumSweepIterations =
+      sweep.maximumIterations === undefined
+        ? GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_SEGMENT_INTERVALS
+        : sweep.maximumIterations;
+    validateCapacity(
+      id,
+      'sweptContact.maximumIterations',
+      maximumSweepIterations,
+      1,
+      GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_SEGMENT_INTERVALS
+    );
+  }
 
   validateRequirement(
     id,
@@ -561,8 +609,27 @@ function captureRockfallProps<Parameters>(
   );
   const destinations = captureConstructionFields(captured.output, [
     ...RASTER_OUTPUT_FIELDS,
-    'status'
+    'status',
+    'contact'
   ]);
+  let sweptContact: RockfallExecutionPlan['sweptContact'];
+  if (maximumSweepIterations === undefined) {
+    validateRequirement(
+      id,
+      destinations.contact === undefined,
+      'output.contact requires sweptContact'
+    );
+  } else {
+    validateRequirement(
+      id,
+      destinations.contact != null && typeof destinations.contact === 'object',
+      'output.contact must supply positionAndTime and kineticEnergy for sweptContact'
+    );
+    sweptContact = {
+      maximumIterations: maximumSweepIterations,
+      output: captureConstructionFields(destinations.contact, ['positionAndTime', 'kineticEnergy'])
+    };
+  }
   validateRequirement(
     id,
     destinations.status != null,
@@ -575,7 +642,7 @@ function captureRockfallProps<Parameters>(
     name => `output.status.${String(name)} is unsupported`
   );
   const status = captureConstructionFields(destinations.status, ROCKFALL_STATUS_FIELDS);
-  const output = {...destinations, status};
+  const output = {...destinations, status, contact: sweptContact?.output};
 
   const readBandView = (
     name: string,
@@ -611,7 +678,23 @@ function captureRockfallProps<Parameters>(
     ['output.validity', output.validity, 'uint32', cellCount],
     ...ROCKFALL_STATUS_FIELDS.map(
       field => [`output.status.${field}`, status[field], 'uint32', 1] as const
-    )
+    ),
+    ...(sweptContact
+      ? [
+          [
+            'output.contact.positionAndTime',
+            sweptContact.output.positionAndTime,
+            'float32x4',
+            realizationCount
+          ] as const,
+          [
+            'output.contact.kineticEnergy',
+            sweptContact.output.kineticEnergy,
+            'float32',
+            realizationCount
+          ] as const
+        ]
+      : [])
   ] as const) {
     validateViewLength(id, name, view, length);
     validateSinglePackedView(view, [format], `${id} ${name}`);
@@ -636,8 +719,7 @@ function captureRockfallProps<Parameters>(
     GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_VISITATION_BYTES
   );
   const ledgerByteLength = 4 * ROCKFALL_CELL_WORDS * cellCount;
-  const stateByteLength =
-    4 * (ROCKFALL_STATE_PREFIX + ROCKFALL_TRAJECTORY_WORDS * realizationCount);
+  const stateByteLength = 4 * getRockfallStateWordCount(realizationCount, sweptContact !== undefined);
   const parameterByteLength = 4 * (ROCKFALL_PARAMETER_PREFIX + 2 * cellCount);
   const analysisByteLength =
     visitationByteLength +
@@ -672,6 +754,7 @@ function captureRockfallProps<Parameters>(
     source,
     maskSource,
     output,
+    sweptContact,
     visitationWordsPerCell,
     scratchByteLengths: {
       visitation: visitationByteLength,

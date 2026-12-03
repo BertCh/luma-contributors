@@ -40,13 +40,68 @@ import {
   MAXIMUM_ENSEMBLE_KALMAN_ITERATIONS,
   MAXIMUM_ENSEMBLE_KALMAN_MEMBER_COUNT,
   MAXIMUM_ENSEMBLE_KALMAN_OBSERVATION_COUNT,
+  GPUParticleFilterLocalization,
+  MAXIMUM_PARTICLE_LOCALIZATION_COUNT,
+  type GPUParticleFilterLocalizationObservation,
+  type GPUParticleFilterLocalizationProps,
   MAXIMUM_CERTIFIED_DECISION_ROW_COUNT,
   type GPUCertifiedDecisionKind,
   type GPUDenseNetworkLayer
 } from '../../../src/analysis-core/index';
 import {createSearchFixture, getLossModel} from '../cma-es/ensemble-cma-es-fixture';
+import {POSE_LEAST_SQUARES_AUDIT_CASES} from '../pose-least-squares/pose-least-squares-kernel-audit';
 import {createScenarioFixture} from '../scenario-ensemble/scenario-ensemble-fixture';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+
+function createParticleLocalizationAuditProps(
+  {view}: KernelAuditContext,
+  observation: GPUParticleFilterLocalizationObservation,
+  particleCount = MAXIMUM_PARTICLE_LOCALIZATION_COUNT
+): GPUParticleFilterLocalizationProps {
+  return {
+    particleCount,
+    observation,
+    poses: view('float32x3', particleCount),
+    weights: view('float32', particleCount),
+    parameters: view('float32', 7),
+    randomKey: view('uint32', 3),
+    output: {
+      poses: view('float32x3', particleCount),
+      weights: view('float32', particleCount),
+      posteriorWeights: view('float32', particleCount),
+      validity: view('uint32', particleCount),
+      ancestorIds: view('uint32', particleCount),
+      estimate: view('float32x3', 1),
+      effectiveSampleSize: view('float32', 1),
+      resampled: view('uint32', 1),
+      status: {
+        approximation: view('uint32', 1),
+        complete: view('uint32', 1),
+        invalidCount: view('uint32', 1),
+        unresolvedCount: view('uint32', 1)
+      }
+    }
+  };
+}
+
+function createParticleLocalizationOccupancyAuditObservation(
+  {view}: KernelAuditContext,
+  width = 4096,
+  height = 4096
+): GPUParticleFilterLocalizationObservation {
+  const cellCount = width * height;
+  return {
+    kind: 'occupancy',
+    grid: {width, height, affine: [0, -2, 12, 2, 0, 20], pixelInterpretation: 'point'},
+    band: {
+      id: 'occupancy',
+      format: 'float32',
+      storage: {kind: 'buffer', values: view('float32', cellCount)},
+      validity: view('uint32', cellCount),
+      noDataValue: -9999
+    }
+  };
+}
 function createCertifiedDecisionAuditProps(
   {view}: KernelAuditContext,
   kind: GPUCertifiedDecisionKind,
@@ -100,6 +155,7 @@ export function createAdamAuditProps(
 
 /** Maximal compatible shapes, including default WebGPU binding/work limits. */
 export const FITTING_KERNEL_AUDIT_CASES: KernelAuditCase[] = [
+  ...POSE_LEAST_SQUARES_AUDIT_CASES,
   ...(['letkf', 'stochastic'] as const).map(
     (method): KernelAuditCase => ({
       exportName: 'GPUEnsembleKalmanFilter',
@@ -145,6 +201,47 @@ export const FITTING_KERNEL_AUDIT_CASES: KernelAuditCase[] = [
       }
     })
   ),
+  {
+    exportName: 'GPUParticleFilterLocalization',
+    name: 'maximum particles and occupancy cells with validity and no-data',
+    build: context => {
+      const observation = createParticleLocalizationOccupancyAuditObservation(context);
+      const props = createParticleLocalizationAuditProps(context, observation);
+      context.graph.add(new GPUParticleFilterLocalization(props));
+    }
+  },
+  {
+    exportName: 'GPUParticleFilterLocalization',
+    name: 'maximum particles with double-single landmark range scoring',
+    build: context => {
+      const observation = {kind: 'range', values: context.view('float32x4', 1)} as const;
+      const props = createParticleLocalizationAuditProps(context, observation);
+      context.graph.add(new GPUParticleFilterLocalization(props));
+    }
+  },
+  {
+    exportName: 'GPUParticleFilterLocalization',
+    name: 'particle count above the maximum',
+    build: context => {
+      const observation = {kind: 'range', values: context.view('float32x4', 1)} as const;
+      const props = createParticleLocalizationAuditProps(
+        context,
+        observation,
+        MAXIMUM_PARTICLE_LOCALIZATION_COUNT + 1
+      );
+      context.construct(GPUParticleFilterLocalization, props);
+    }
+  },
+  {
+    exportName: 'GPUParticleFilterLocalization',
+    name: 'occupancy cell count above the maximum',
+    build: context => {
+      // Both axes are in range and their product is 2^24 + 1.
+      const observation = createParticleLocalizationOccupancyAuditObservation(context, 97, 172_961);
+      const props = createParticleLocalizationAuditProps(context, observation);
+      context.construct(GPUParticleFilterLocalization, props);
+    }
+  },
   {
     exportName: 'GPUEnsembleCMAESBatch',
     name: '256-score clear and forward evaluation with 100 parameters',

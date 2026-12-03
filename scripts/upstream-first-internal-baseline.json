@@ -113,9 +113,7 @@
       "modules/analysis/src/gpu-spatial-analysis/spatial-regression/gwr-runtime-kernel.ts",
       "modules/analysis/src/gpu-spatial-analysis/spatial-weights/spatial-statistics-collective-node.ts",
       "modules/analysis/src/gpu-spatial-analysis/trajectory-home-range/gpu-utilization-volume-isopleths-kernels.ts",
-      "modules/analysis/src/gpu-terrain/hydrology/terrain-flow-spill-utils.ts",
       "modules/analysis/src/pointcloud-analysis/operations/pointcloud-chunk-kernel-nodes.ts",
-      "modules/analysis/src/raster-analysis/cost-distance/raster-relaxation.ts",
       "modules/analysis/src/raster-analysis/fractional-coverage/raster-fractional-tile-kernel.ts",
       "modules/analysis/src/raster-analysis/raster-embeddings/raster-embedding-chunks.ts",
       "modules/analysis/src/raster-analysis/raster-time-series/raster-time-series-chunks.ts",
@@ -263,8 +261,7 @@
       "modules/analysis/test/gpu-terrain/terrain-binding-preflight.node.spec.ts"
     ],
     "GPUBoundedDispatchLayout": [
-      "examples/deck/kepler-compute/src/resident-spatial-join-aggregate.ts",
-      "modules/analysis/src/raster-analysis/cost-distance/raster-relaxation.ts"
+      "examples/deck/kepler-compute/src/resident-spatial-join-aggregate.ts"
     ],
     "validatePackedUint32View": [
       "modules/analysis/src/analysis-core/ring-assembly/ring-assembly-validation.ts",

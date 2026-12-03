@@ -2,56 +2,47 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-/** WGSL accumulator for splat attribute raster blending (internal). */
-// Compensate both ranges with the shared integer-recovered addition error. At most 2^16
-// terms of magnitude <= 2^111 fit in the regular sum. Larger attributes are scaled by
-// 2^-16, so even one full tile of float32 maxima fits in the scaled sum. Keeping the
-// regular sum in its own units preserves small terms when large terms cancel.
+import {SPLAT_WEIGHTED_SUM_WGSL} from './splat-weighted-sum-wgsl';
+
+/** WGSL accumulator and publication rules for splat attribute raster blending. @internal */
 export const SPLAT_ATTRIBUTE_SUM_WGSL = /* wgsl */ `
-struct SplatAttributeAccumulator {
-  regular: vec2f,
-  scaled: vec2f,
-  minimum: f32,
-  maximum: f32,
-}
+${SPLAT_WEIGHTED_SUM_WGSL}
 
 fn addSplatAttributeValue(
-  accumulator: ptr<function, SplatAttributeAccumulator>, value: f32, weight: f32
+  accumulator: ptr<function, SplatWeightedAccumulator>, value: f32, weight: f32, roundingMask: u32
 ) {
-  if (abs(value) > 0x1p111f) {
-    // Rebase the normal value's exponent so a compiler cannot move the scale to a tiny weight.
-    let scaledValue = bitcast<f32>(bitcast<u32>(value) - (16u << 23u));
-    addSplatCompensated(&(*accumulator).scaled, scaledValue * weight);
+  if (!(*accumulator).extreme && abs(value) <= SPLAT_WEIGHTED_ORDINARY_MAXIMUM) {
+    // Keep the legacy multiply-add expression for an ordinary component.
+    addSplatCompensated(&(*accumulator).sum, value * weight);
+    (*accumulator).minimum = min((*accumulator).minimum, value);
+    (*accumulator).maximum = max((*accumulator).maximum, value);
   } else {
-    addSplatCompensated(&(*accumulator).regular, value * weight);
+    *accumulator = addSplatExtremeWeightedValue(*accumulator, value, value * weight, roundingMask);
   }
-  (*accumulator).minimum = min((*accumulator).minimum, value);
-  (*accumulator).maximum = max((*accumulator).maximum, value);
 }
 
 fn getSplatAttributeResult(
-  accumulator: SplatAttributeAccumulator, divisor: f32, normalize: bool
+  accumulator: SplatWeightedAccumulator, divisor: f32, normalize: bool, roundingMask: u32
 ) -> f32 {
-  if (getSplatCompensated(accumulator.scaled) == 0.0) {
-    let value = getSplatCompensated(accumulator.regular) / divisor;
+  if (!accumulator.extreme) {
+    let value = getSplatCompensated(accumulator.sum) / divisor;
     if (normalize) { return clamp(value, accumulator.minimum, accumulator.maximum); }
     return value;
   }
-
-  var combined = accumulator.scaled;
-  addSplatCompensated(&combined, accumulator.regular.x * 0x1p-16f);
-  addSplatCompensated(&combined, accumulator.regular.y * 0x1p-16f);
-  let scaled = getSplatCompensated(combined) / divisor;
+  let numerator = getSplatWeightedNumerator(accumulator, divisor, roundingMask);
+  let result = numerator.x / divisor;
   if (normalize) {
-    // Rounding must preserve the convex range of a weighted mean. Clamp before restoring
-    // the scale so division rounding at the float32 maximum cannot overflow the result.
-    return clamp(scaled, accumulator.minimum * 0x1p-16f, accumulator.maximum * 0x1p-16f)
-      * 0x1p16f;
+    let mean = roundSplatWeightedQuotient(accumulator, numerator.x, divisor, result);
+    if (numerator.y == 1.0) {
+      return clamp(mean, accumulator.minimum, accumulator.maximum);
+    }
+    return restoreSplatWeightedMean(accumulator, mean, numerator.y);
   }
-  if (abs(scaled) > 0x1.fffffep111f) {
+  // Mark an unrepresentable premultiplied sum so the raster can set its existing validity bit.
+  if (numerator.y != 1.0 && abs(result) > 0x1.fffffep110f) {
     var nonfiniteWord = 0x7fc00000u;
     return bitcast<f32>(nonfiniteWord);
   }
-  return scaled * 0x1p16f;
+  return result * numerator.y;
 }
 `;

@@ -4,6 +4,7 @@
 
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {KeplerAllocationError} from '../runtime/dataset-registry';
+import {snapCatalogPointsOnCpu} from './catalog-gpu-snapping';
 import {
   getNetworkParameters,
   MAXIMUM_NETWORK_EDGES,
@@ -118,7 +119,8 @@ export function traceRoute(
     const slice = sliceEdge(
       graph.edges[edgeIndex],
       Math.min(startFraction, endFraction),
-      Math.max(startFraction, endFraction)
+      Math.max(startFraction, endFraction),
+      graph.coordinateSystem
     );
     for (const position of startFraction <= endFraction ? slice : slice.reverse()) {
       const last = coordinates[coordinates.length - 1];
@@ -532,23 +534,34 @@ export function runNetworkFlowAggregation(inputs: Inputs, values: Values): Catal
     cost: 'float64',
     edge_count: 'int32'
   });
+  const positions: CatalogPosition[] = [];
+  const pairs = origins.slice(0, pairCount).map((origin, pairIndex) => {
+    const destination = destinations[pairIndex];
+    const originPosition = getPointPositions(origin.geometry)[0];
+    const destinationPosition = getPointPositions(destination.geometry)[0];
+    const weight = weightProperty ? readPropertyNumber(origin, weightProperty) : 1;
+    const snapRow = positions.length;
+    if (originPosition && destinationPosition && weight !== null && weight >= 0) {
+      positions.push(originPosition, destinationPosition);
+      return {snapRow, weight};
+    }
+    return {snapRow: null, weight};
+  });
+  const snapped = snapCatalogPointsOnCpu(graph, positions, maximumSnap);
   const searches = new Map<string, ReturnType<typeof searchFrom>>();
-  for (let pairIndex = 0; pairIndex < pairCount; pairIndex++) {
-    const originPosition = getPointPositions(origins[pairIndex].geometry)[0];
-    const destinationPosition = getPointPositions(destinations[pairIndex].geometry)[0];
-    const weight = weightProperty ? readPropertyNumber(origins[pairIndex], weightProperty) : 1;
+  for (const [pairIndex, {snapRow, weight}] of pairs.entries()) {
     const base = {
       pair_index: pairIndex,
       origin_id: getFeatureIdentity(origins[pairIndex]),
       destination_id: getFeatureIdentity(destinations[pairIndex]),
       weight
     };
-    if (!originPosition || !destinationPosition || weight === null || weight < 0) {
+    if (snapRow === null || weight === null) {
       appendCatalogRow(pairTable, {...base, status: 'invalid-pair'});
       continue;
     }
-    const origin = snapPointToNetwork(graph, originPosition, maximumSnap);
-    const destination = snapPointToNetwork(graph, destinationPosition, maximumSnap);
+    const origin = snapped[snapRow];
+    const destination = snapped[snapRow + 1];
     if (!origin || !destination) {
       appendCatalogRow(pairTable, {
         ...base,

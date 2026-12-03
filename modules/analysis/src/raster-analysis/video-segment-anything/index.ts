@@ -14,3 +14,5 @@ export {
 export type {EfficientTAMConfiguration} from './efficienttam-parameters';
 export {prepareEfficientTAMWeights} from './efficienttam-weights';
 export type {EfficientTAMCheckpointTensors} from './efficienttam-weights';
+export {GPUVideoSegmentAnythingOperation} from './gpu-video-segment-anything-operation';
+export type {GPUVideoSegmentAnythingOperationProps} from './gpu-video-segment-anything-operation';

@@ -3,25 +3,29 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {
-  GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
-  resolveGPUSpatialContext
-} from '../../analysis-core/contracts/index';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {getCPUOperationFloat32Rows} from '../../analysis-core/operations/cpu-operation-rows';
 import {validateRasterGrid} from '../../raster-analysis/raster-band-utils';
-import {GPU_SINKHORN_DIVERGENCE_DEFAULT_MAXIMUM_ITERATIONS} from './gpu-sinkhorn-divergence';
+import {
+  GPU_SINKHORN_DIVERGENCE_DEFAULT_MAXIMUM_ITERATIONS,
+  resolveSinkhornSpatialContext
+} from './gpu-sinkhorn-divergence';
 import {GPU_SINKHORN_DIVERGENCE_PARAMETER_LENGTH} from './sinkhorn-divergence-parameters';
+import {SINKHORN_DIVERGENCE_MASKED_LOG} from './sinkhorn-divergence-wgsl';
 import {
   captureSinkhornOperationFields,
-  GPUSinkhornDivergenceOperation,
+  getSinkhornOperationOutputs,
   type SinkhornDivergenceOperationProps
 } from './gpu-sinkhorn-divergence-operation';
 
 export type CPUSinkhornDivergenceOptions = Pick<
   SinkhornDivergenceOperationProps,
   'grid' | 'spatialContext' | 'maximumIterations' | 'transportRadius'
->;
+> & {
+  /** Return the five packed float32 cross factors alongside the solver diagnostics. */
+  includeCrossPlan?: boolean;
+};
 export type CPUSinkhornDivergenceResult = {
   divergence: Float32Array;
   components: Float32Array;
@@ -31,18 +35,21 @@ export type CPUSinkhornDivergenceResult = {
   iterationCount: Uint32Array;
   invalidCount: Uint32Array;
   approximation: Uint32Array;
+  /** Present when requested. All five arrays contain NaN if the factors cannot be used. */
+  crossPlan?: CPUSinkhornCrossPlan;
 };
+
+type CPUSinkhornCrossPlan = Record<
+  keyof NonNullable<SinkhornDivergenceOperationProps['output']['crossPlan']>,
+  Float32Array
+>;
 
 /** Two invalid masses per grid cell must still fit the uint32 invalidCount output. */
 export const CPU_SINKHORN_DIVERGENCE_MAXIMUM_CELL_COUNT = 0x7fffffff;
 
-function validateTransportOptions(id: string, options: CPUSinkhornDivergenceOptions): void {
+function validateTransportOptions(id: string, options: CPUSinkhornDivergenceOptions): number {
   const cellCount = validateRasterGrid(id, options.grid);
   validateCapacity(id, 'grid cell count', cellCount, 1, CPU_SINKHORN_DIVERGENCE_MAXIMUM_CELL_COUNT);
-  resolveGPUSpatialContext(id, options.spatialContext, {
-    ...GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
-    measure: 'area'
-  });
   validateCapacity(
     id,
     'maximumIterations',
@@ -51,6 +58,11 @@ function validateTransportOptions(id: string, options: CPUSinkhornDivergenceOpti
   );
   const radius = options.transportRadius;
   if (radius !== undefined) validateCapacity(id, 'transportRadius', radius, 0);
+  return cellCount;
+}
+
+function invalidateCrossPlan(crossPlan: CPUSinkhornCrossPlan): void {
+  for (const values of Object.values(crossPlan)) values.fill(NaN);
 }
 
 // Full separable log-sum-exp: zeros are -Infinity, so no finite stand-in drops a distant term.
@@ -130,6 +142,9 @@ function computeSoftMinimum(
  *   and diagnostic counts remain. A 1x1 grid is accepted by both routes.
  * - Subnormals and intermediates outside float32 range are retained. Invalid masses are counted
  *   and zeroed as on the GPU; zero total mass or invalid packed parameters gives NaN values.
+ * - With `includeCrossPlan`, factors are rounded to float32. If any published potential would be
+ *   nonfinite in float32, all five factor arrays contain NaN. The divergence and solver diagnostics
+ *   still describe the float64 solve.
  *
  * @throws If source/target do not match the grid or parameters is shorter than its packed layout.
  */
@@ -139,13 +154,23 @@ export function computeSinkhornDivergenceOnCPU(
   parameters: Float32Array,
   options: CPUSinkhornDivergenceOptions
 ): CPUSinkhornDivergenceResult {
-  validateTransportOptions('computeSinkhornDivergenceOnCPU', options);
+  const id = 'computeSinkhornDivergenceOnCPU';
+  const count = validateTransportOptions(id, options);
+  resolveSinkhornSpatialContext(id, options.spatialContext);
   const {width, height} = options.grid;
-  const count = width * height;
   if (source.length !== count) throw new Error('source length must equal grid.width * grid.height');
   if (target.length !== count) throw new Error('target length must equal grid.width * grid.height');
   if (parameters.length < GPU_SINKHORN_DIVERGENCE_PARAMETER_LENGTH)
     throw new Error('parameters must hold the Sinkhorn parameter layout');
+  const crossPlan = options.includeCrossPlan
+    ? {
+        sourceLogMass: new Float32Array(count),
+        targetLogMass: new Float32Array(count),
+        sourcePotential: new Float32Array(count),
+        targetPotential: new Float32Array(count),
+        epsilon: new Float32Array(1)
+      }
+    : undefined;
   // Layout of getGPUSinkhornDivergenceParameterValues.
   const [cellWidth, cellHeight, finalEpsilon, tolerance, epsilonStart, scalingFactor] = parameters;
   const radius = options.transportRadius ?? Math.max(width, height) - 1;
@@ -157,7 +182,8 @@ export function computeSinkhornDivergenceOnCPU(
     iterationLimitReached: Uint32Array.of(0),
     iterationCount: Uint32Array.of(0),
     invalidCount: Uint32Array.of(0),
-    approximation: Uint32Array.of(Number(radius < Math.max(width, height) - 1))
+    approximation: Uint32Array.of(Number(radius < Math.max(width, height) - 1)),
+    ...(crossPlan && {crossPlan})
   };
   const normalize = (masses: Float32Array) => {
     let total = 0;
@@ -185,8 +211,10 @@ export function computeSinkhornDivergenceOnCPU(
       scalingFactor <= 1 &&
       [cellWidth, cellHeight, finalEpsilon, tolerance, epsilonStart].every(Number.isFinite)
     )
-  )
+  ) {
+    if (crossPlan) invalidateCrossPlan(crossPlan);
     return result;
+  }
   let sourceOfCross: Float64Array = new Float64Array(count);
   let targetOfCross: Float64Array = new Float64Array(count);
   let sourceOfSelf = new Float64Array(count);
@@ -301,36 +329,68 @@ export function computeSinkhornDivergenceOnCPU(
   result.components.set([cross, ownSource, ownTarget]);
   result.divergence[0] = divergence;
   result.marginalError[0] = marginalError;
+  if (crossPlan) {
+    crossPlan.epsilon[0] = epsilon;
+    for (let cell = 0; cell < count; cell++) {
+      const sourcePotential = Math.fround(sourceOfCross[cell]);
+      const targetPotential = Math.fround(targetOfCross[cell]);
+      if (!Number.isFinite(sourcePotential) || !Number.isFinite(targetPotential)) {
+        invalidateCrossPlan(crossPlan);
+        break;
+      }
+      const sourceLogMass = first.logarithms[cell];
+      const targetLogMass = second.logarithms[cell];
+      crossPlan.sourceLogMass[cell] =
+        sourceLogMass === -Infinity ? SINKHORN_DIVERGENCE_MASKED_LOG : sourceLogMass;
+      crossPlan.targetLogMass[cell] =
+        targetLogMass === -Infinity ? SINKHORN_DIVERGENCE_MASKED_LOG : targetLogMass;
+      crossPlan.sourcePotential[cell] = sourcePotential;
+      crossPlan.targetPotential[cell] = targetPotential;
+    }
+  }
   return result;
 }
 
-/** CPU twin with optional transport truncation and without GPU unroll/storage caps; retains the explicit solver budget. */
+/**
+ * CPU twin with optional transport truncation. Retains the explicit solver budget without GPU
+ * unroll or storage caps. Named cross factors are rounded from the float64 solver state, with the
+ * same masked-log sentinel and invalid-frame NaNs as the GPU operation. Factors outside the
+ * finite float32 range also yield an all-NaN cross plan.
+ */
 export class CPUSinkhornDivergenceOperation extends GPUCPUOperation {
   constructor(props: SinkhornDivergenceOperationProps) {
     const fields = captureSinkhornOperationFields(props);
-    const id = fields.id ?? 'sinkhorn-divergence';
-    validateTransportOptions(id, fields);
-    const operation = new GPUSinkhornDivergenceOperation(fields);
+    const {id} = fields;
+    const cellCount = validateTransportOptions(id, fields);
+    const inputs = {source: fields.source, target: fields.target, parameters: fields.parameters};
+    const outputs = getSinkhornOperationOutputs(id, fields.output, () => cellCount);
+    validateOperationGraphNames(
+      id,
+      inputs,
+      Object.fromEntries(Object.entries(outputs).map(([port, output]) => [port, output.value]))
+    );
+    const options = {...fields, includeCrossPlan: outputs['epsilon'] !== undefined};
     super({
       id,
-      inputs: operation.inputs,
+      inputs,
       outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
+        Object.values(outputs).map(output => [
           output.value,
           gpuGraph.vector(output.format, {length: output.length})
         ])
       ),
       execute({inputs}) {
-        const result = computeSinkhornDivergenceOnCPU(
+        const {crossPlan, ...result} = computeSinkhornDivergenceOnCPU(
           getCPUOperationFloat32Rows(id, inputs, 'source'),
           getCPUOperationFloat32Rows(id, inputs, 'target'),
           getCPUOperationFloat32Rows(id, inputs, 'parameters'),
-          fields
+          options
         );
+        const rows = {...result, ...crossPlan};
         return Object.fromEntries(
-          Object.entries(operation.outputs).map(([port, output]) => [
+          Object.entries(outputs).map(([port, output]) => [
             output.value,
-            result[port as keyof CPUSinkhornDivergenceResult]
+            rows[port as keyof typeof rows]!
           ])
         );
       }

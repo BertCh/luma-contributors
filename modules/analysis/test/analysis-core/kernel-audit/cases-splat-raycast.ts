@@ -4,6 +4,8 @@
 
 import {
   GPUSplatRaycast,
+  GPUSplatDepthCamera,
+  GPU_SPLAT_DEPTH_CAMERA_PARAMETER_LENGTH,
   GPU_SPLAT_RAYCAST_PARAMETER_LENGTH,
   GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/splat-analysis';
@@ -100,6 +102,40 @@ function buildRaycast(
 
 /** Maximal ray batches and ordered walks, with companion shape and capacity rejections. */
 export const SPLAT_RAYCAST_CASES: KernelAuditCase[] = [
+  ...[
+    {
+      name: 'maximal ray batch with all measurement and status bindings',
+      rayCount: GPU_SPLAT_MAXIMUM_RAY_COUNT
+    },
+    {name: 'empty ray batch with status bindings only', rayCount: 0}
+  ].map(
+    ({name, rayCount}): KernelAuditCase => ({
+      exportName: 'GPUSplatDepthCamera',
+      name,
+      build: ({graph, view, construct}) => {
+        graph.add(
+          construct(GPUSplatDepthCamera, {
+            directions: view('float32x3', rayCount),
+            cameraForward: rayCount > 0 ? view('float32x3', 1) : undefined,
+            raycast: {
+              hitDistances: view('float32', rayCount),
+              hitNormals: view('float32x3', rayCount),
+              rowStatus: view('uint32', rayCount),
+              status: {candidateOverflow: view('uint32', 1)}
+            },
+            parameters: view('uint32', GPU_SPLAT_DEPTH_CAMERA_PARAMETER_LENGTH),
+            output: {
+              range: view('float32', rayCount),
+              axialDepth: rayCount > 0 ? view('float32', rayCount) : undefined,
+              incidenceAngle: view('float32', rayCount),
+              validity: view('uint32', rayCount),
+              status: {candidateOverflow: view('uint32', 1), complete: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
   {
     exportName,
     name: 'maximal batch, grid axis and pair binding',

@@ -28,7 +28,7 @@ import {
   IS_FINITE_VALUE_WGSL
 } from '../../analysis-core/kernels/wgsl-common';
 import {GPUCellAggregation} from '../cell-aggregation/index';
-import type {GPUCellAggregationFamily, GPUCellTable} from '../cell-aggregation/index';
+import type {GPUCellTable} from '../cell-aggregation/index';
 import {CELL_KEY_WGSL} from '../cell-aggregation/cell-keys';
 import {getPointInPolygonContainmentContext} from '../spatial-join/gpu-point-in-polygon-join';
 import {GPULonLatPolygonPreparation} from '../lon-lat-polygons/index';
@@ -131,7 +131,7 @@ export type GPUHotSpotPointsSource = {
   /** Optional per-point mask. */
   mask?: GraphDataView<'uint32'>;
   /** Cell family. `'quadbin'` bins the points directly; `'h3'` goes through `GPUPointToCell`. */
-  family: GPUCellAggregationFamily;
+  family: 'quadbin' | 'h3';
   /** Cell resolution. */
   resolution: number;
   /** Study area whose cells are the analysis rows. */
@@ -541,7 +541,7 @@ fn getQuadbinAreaKilometers(key: vec2u) -> f32 {
 }
 
 /** Fixed neighbors per disk used only to size defaults. */
-function getDiskNeighborCount(family: GPUCellAggregationFamily, rings: number): number {
+function getDiskNeighborCount(family: GPUHotSpotPointsSource['family'], rings: number): number {
   return getCellTopologyStride(family, {type: 'disk', k: rings}) - 1;
 }
 
@@ -614,6 +614,11 @@ function declareHotSpotAnalysisRecipe<Parameters>(
 ): GPUHotSpotAnalysisRecipeResult {
   const id = props.id ?? 'hot-spot-recipe';
   const {source, permutation} = props;
+  validateRequirement(
+    id,
+    source.kind !== 'points' || source.family === 'quadbin' || source.family === 'h3',
+    "source.family must be 'quadbin' or 'h3' for points"
+  );
   const destinations = resolveRecipeDestinations(id, props);
   const spatialContext = props.spatialContext ?? {
     coordinateSpace: 'longitude-latitude',

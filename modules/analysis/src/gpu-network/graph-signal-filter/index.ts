@@ -28,3 +28,29 @@ export type {
   GPUGraphSignalFilterBandParameters,
   GPUGraphSignalFilterKind
 } from './graph-signal-filter-parameters';
+
+export {
+  GPUGraphFourier,
+  GPU_GRAPH_FOURIER_BASIS_NORM_TOLERANCE,
+  GPU_GRAPH_FOURIER_MAXIMUM_BASIS_ELEMENT_COUNT,
+  GPU_GRAPH_FOURIER_MAXIMUM_VERTEX_COUNT
+} from './graph-fourier/index';
+export type {
+  GPUGraphFourierBasis,
+  GPUGraphFourierOutput,
+  GPUGraphFourierProps,
+  GPUGraphFourierStatus
+} from './graph-fourier/index';
+export {
+  GPUGraphNeuralOperator,
+  GPU_GRAPH_NEURAL_OPERATOR_MAXIMUM_CHANNEL_COUNT,
+  GPU_GRAPH_NEURAL_OPERATOR_MAXIMUM_OPERAND_MAGNITUDE
+} from './graph-neural-operator/index';
+export type {
+  GPUGraphNeuralOperatorActivation,
+  GPUGraphNeuralOperatorOutput,
+  GPUGraphNeuralOperatorProps,
+  GPUGraphNeuralOperatorStatus,
+  GPUGraphNeuralOperatorTopology,
+  GPUGraphNeuralOperatorWeights
+} from './graph-neural-operator/index';

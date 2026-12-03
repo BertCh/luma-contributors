@@ -48,6 +48,8 @@ export type CPUTrajectoryRecursionsResult = {
  * - Circle intersections and time sums use float64, rounded once on output. The intersection
  *   calculation uses projection onto the segment's supporting line to avoid subtracting large
  *   quadratic discriminant terms. Near-boundary decisions can differ from float32 GPU decisions.
+ *   If the two unit-interval roots round to one float64 value, the CPU reports zero residence
+ *   for that crossing even when its duration in timestamp units would be representable.
  * - Int64 timestamps are subtracted exactly before conversion to float64.
  * - The pure function accepts empty trajectories or radii and returns empty row outputs. The graph
  *   operation also accepts zero fixes; it requires at least one radius.

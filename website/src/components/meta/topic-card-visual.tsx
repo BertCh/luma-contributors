@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// The picture on each how-it-works index card: a small live luma.gl scene when the topic has one,
-// over the static SVG thumbnail that prerendering and GPU-less browsers keep.
+// The picture on each how-it-works index card: an activated page figure or luma.gl scene,
+// with a static SVG poster for prerendering and fallback.
 
 import {useMemo} from 'react';
 import {GpuCanvas} from '../../gpu/gpu-canvas';
@@ -15,6 +15,7 @@ import {createFlowSceneLoader, type FlowSceneOptions} from './scenes/flow-scene'
 import {createMapSceneLoader} from './scenes/map-scene';
 import {createTilingSceneLoader, createTilingStore} from './scenes/tiling-scene';
 import {createWorkgroupSceneLoader, DEFAULT_WORKGROUP_GRID} from './scenes/workgroup-scene';
+import {getTopicCardFigure, TopicCardFigure} from './topic-card-figure';
 import {TopicThumb} from './topic-thumbs';
 import type {TopicSlug} from './topics';
 import './meta.css';
@@ -103,6 +104,8 @@ export function TopicCardVisual({
       <TopicThumb slug={slug} />
     </div>
   );
+  const figure = live ? getTopicCardFigure(slug) : undefined;
+  if (figure) return <TopicCardFigure key={slug} load={figure} poster={thumb} />;
   if (!loader) return <div className="topic-card__live">{thumb}</div>;
   return (
     <div className="topic-card__live">

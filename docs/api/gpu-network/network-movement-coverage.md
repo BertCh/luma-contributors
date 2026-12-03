@@ -14,8 +14,8 @@ All outputs are caller-owned. Graph scratch is transient and graph-owned.
 | NW02 | `GPUNetworkFlow` | Integral maximum flow, residual source cut, edge-aligned feasible flow, flow/cut equality certificate and optional path decomposition. Unit capacities provide edge-disjoint paths. | The reference solver accepts 128 nodes, 1024 original directed edges and total capacity at most 16,777,215. The parallel solver accepts up to 30 million nodes/edges and total capacity at most 4,294,967,295, subject to device binding and command-budget limits. Opt into [parallel path decomposition](#parallel-flow-path-decomposition) separately. Explicit reverse residuals preserve antiparallel edges. |
 | NW03 | `GPUNetworkFlow` with `costs`, `prepareGPUNetworkFlowDemands`, [`GPUNetworkCirculation`](#gpunetworkcirculation) | Minimum-cost requested/maximum flow and balanced-demand preparation. The circulation contributor accepts signed costs and edge lower bounds and returns an exact signed 64-bit objective. | `GPUNetworkFlow` accepts nonnegative original costs ≤32767. Circulation is a reference solver for ≤128 nodes, ≤1024 original edges, total upper capacity ≤16,777,215 and ≤256 committed iterations. |
 | NW04 | `GPUNetworkLouvain` | Sparse parallel weighted directed/undirected modularity, quotient coarsening, objective trace and convergence; legacy dense reference | See [Louvain limits](louvain.md#parameters-and-limits) for sparse addressing, per-binding storage, dense-reference and command-budget bounds. This is a modularity heuristic, never a global optimum certificate. |
-| NW05 | `GPUNetworkFacilityOptimization`, `GPUCapacitatedPMedian` | Exhaustive unsplit assignment, backup coverage and p-dispersion. Fractional transportation and a certified capacitated p-median bound. | Exhaustive search requires ≤16 facilities, ≤64 demand rows and ≤2^20 total candidates. The fractional route requires ≤16 facilities, ≤64 demand rows and ≤1,024 transportation arcs. |
-| NW06 | `GPUNetworkTimeRouting`, `prepareGPUNetworkRestrictionStates` | FIFO costs, first-sample waiting, forbidden-sequence states and original-edge provenance, plus [departure windows and transit timetables](./operators.md#routes-with-departure-windows-or-timetables) | GPU: ≤256 states, 4,096 transitions and 65,536 sweeps. FIFO piecewise mode allows 2–256 samples per transition. Schedule mode uses caller-prepared legs and allows waiting at each state. |
+| NW05 | `GPUNetworkFacilityOptimization`, `GPUCapacitatedPMedian` | Exhaustive unsplit assignment, backup coverage and p-dispersion in `GPUNetworkFacilityOptimization`. Fractional transportation with a certified lower bound and opt-in whole-demand search with separate proof status in `GPUCapacitatedPMedian`. | Both accept at most 16 facilities and 64 demand rows. `GPUNetworkFacilityOptimization` has a 2^20 candidate cap. `GPUCapacitatedPMedian` has a 1,024 transportation arc cap and allows up to 16,384 whole-demand search steps. |
+| NW06 | `GPUNetworkTimeRouting`, `prepareGPUNetworkRestrictionStates`, [`prepareGPUNetworkTransitFeed`](./operators.md#prepare-a-transit-timetable) | FIFO costs, first-sample waiting, forbidden-sequence states and original-edge provenance, plus [departure windows and transit timetables](./operators.md#routes-with-departure-windows-or-timetables). The host helper packs caller-supplied trip and stop-time rows, dated service calendars and exceptions, overnight times, and exact frequencies. | GPU: ≤256 states, 4,096 transitions and 65,536 sweeps. FIFO piecewise mode allows 2–256 samples per transition. The feed helper uses whole seconds through 2^24 and permits zero-time same-stop transfers. |
 | NW07 | `GPUNetworkRationalAccess` | Congestion equalization with integral/fractional demand, fractional/absolute shift caps, unserved demand and explicit equilibrium gap | ≤64 origins,32 facilities,4096 cycles; f32 demand total ≤2^24. Integral rounding stalls remain unconverged. Fractional conservation has f32 rounding tolerance. |
 | MV01 | `GPUTrajectoryKalman`, `prepareGPUTrajectoryObservations` | Isotropic or full correlated 4x4 Kalman/Joseph covariance and RTS smoothing; explicit WGS84 local-plane/bigint epoch preparation | Linear planar constant velocity; sequential per track, parallel across tracks. Local tangent projection is explicit and drops height/curvature, not an automatic CRS choice. |
 | MV02 | `GPUTrajectoryRestriction` | Rectangle/polygon-ring restriction, holes, open/closed/half-open endpoints, compact/merged intervals and analytic pairwise within-distance intervals | Planar linear interpolation; ≤128 polygon vertices, ≤256 slots/segment. Pairwise static query topology, ≤65536 slots/pair. Gaps/invalidity/capacity are explicit; no geodesic interpolation or general temporal SQL algebra. |
@@ -442,6 +442,110 @@ previous step default.
 The three queries show same-edge partial travel, a route through two legal turns, and an
 unreachable reverse journey. Inspect the costs alongside completion status and edge predecessors.
 
+## `GPUNetworkDeltaSteppingRouting`
+
+Runs an independent bounded one-to-all search per source over explicitly sized directed CSR.
+The weighted `GPUNetworkTraversalAdapter` can borrow caller views by identity. Keep the views
+and buffers alive for the graph, and update their contents between submissions to change the
+CSR, source IDs or delta without changing the view shapes. Duplicate sources are allowed. If
+starting with a status-bearing noding result, use a status-aware handoff to establish a
+complete, explicitly sized topology before passing it to this contributor.
+
+```ts
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUNetworkDeltaSteppingRouting,
+  GPUNetworkTraversalAdapter,
+  getGPUNetworkDeltaSteppingRoutingParameterValues,
+  type GPUNetworkDeltaSteppingRoutingProps
+} from '@luma-contributors/analysis/gpu-network';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUCommandGraph;
+type RoutingProps = GPUNetworkDeltaSteppingRoutingProps;
+declare const csr: RoutingProps['topology'];
+declare const sources: RoutingProps['sources'];
+declare const output: RoutingProps['output'];
+
+const topology = new GPUNetworkTraversalAdapter({kind: 'csr', topology: csr});
+graph.add(topology);
+const delta = new GPUParameterBuffer(graph.device, {
+  id: 'routing-delta',
+  format: 'float32',
+  length: 1,
+  values: getGPUNetworkDeltaSteppingRoutingParameterValues(2)
+});
+graph.add(new GPUNetworkDeltaSteppingRouting({
+  topology,
+  sources,
+  parameters: delta.importToGraph(graph),
+  bucketCount: 16,
+  maximumIterations: 64,
+  output
+}));
+```
+
+Use `N = topology.offsets.length - 1`. Offsets start at zero, are nondecreasing and end at or
+below the slot capacity. Slots beyond the terminal offset, out-of-range destinations, and
+negative or nonfinite edge weights are skipped. Invalid offsets or delta invalidate every
+source row. An out-of-range source invalidates its own row. A graph with no traversable edges
+completes valid rows with zero iterations, including graphs with spare slots.
+
+| Destination | Shape | Meaning |
+| --- | --- | --- |
+| `costs` | One `float32` at `sourceRow * N + node` | Shortest or tentative cost. Positive infinity means no finite label. |
+| `predecessorEdges` | One `uint32` at `sourceRow * N + node` | Original incoming CSR slot. `0xffffffff` marks the source or a node without a certified tight path. |
+| `routingStatus` | One `uint32` per source | `0` complete, including unreachable nodes. `1` invalid input or arithmetic overflow. `2` iteration exhaustion. `3` bucket overflow. Code `1` takes precedence over `3`, which takes precedence over `2`. |
+| `status` | One-row `uint32` views | Required `complete` certifies every row. Required `iterationLimitReached` and `candidateOverflow` distinguish the two limits and can both be set across a batch. Optional `converged` matches `complete`, `iterationCount` counts dispatched distance phases plus path waves across the batch, and `invalidCount` counts rows with code `1`. |
+
+Outputs published by separate dispatches may share an allocation at disjoint byte ranges.
+Co-bound outputs require disjoint aligned binding ranges. An empty batch binds only the
+aggregate status views and accepts unused zero-length source and result views at the ends of
+their buffers. Shapes and graph ownership still apply.
+
+Delta is a positive normal `float32` in the network's cost unit. Light edges have weight at most
+delta. A pending label enters the exact integer bucket `floor(distance / delta)` of the two
+encoded values. The GPU repeatedly relaxes light edges at the lowest pending bucket, then
+relaxes heavy edges from its drained set using the vertices' final labels. Distance extension
+rounds to binary32 with ties to even, including subnormals. A temporary finite label outside
+`[0, bucketCount)` can be replaced by a smaller label. Bucket overflow stops a row once its lowest
+pending label is outside that range after a heavy phase. Extension from a drained label that
+rounds to infinity reports code `1` independently of bucket capacity.
+
+An edge is tight when extending its parent's published cost reproduces the destination's cost.
+The predecessor order is fewest edges on a tight path, then smallest parent node, then lowest
+original CSR slot. Follow each slot's owner back to the source. The hop count decreases even
+through zero-weight edges. Incomplete rows retain tentative finite labels and the tight paths
+certified so far. A finite label can lack a certified predecessor.
+
+`bucketCount` accepts 1 through 16,777,216. `maximumIterations` accepts 0 through 1,024, defaults
+to 64, and bounds the distance and path sequences separately. At most 65,536 sources are allowed.
+The packed layout allows up to 1,073,741,823 nodes or source-by-node rows, 1,431,655,765 CSR slots,
+and 2,147,483,647 source-by-slot rows. The device's per-binding byte limit can impose much smaller
+capacities. A nonempty batch needs at least five storage bindings per stage, or seven with all six
+aggregate status views. Binding and scratch limits are checked before scratch allocation.
+
+Scratch is `O(edgeSlots + sources × nodes)`. Each distance phase or path wave can visit
+`O(sources × (nodes + edgeSlots))` entries. With nonzero edge capacity and iteration budget,
+a nonempty batch declares up to `9 + 8 × maximumIterations` command nodes. Frontier work and
+the final path-budget check use GPU indirect dispatch. The contributor uses the published
+luma.gl `GPUSegmentedReduction` to select each source's lowest pending label.
+
+[Meyer and Sanders, Δ-stepping](https://www.sciencedirect.com/science/article/pii/S0196677403000762)
+
+{/* lens:GPUNetworkDeltaSteppingRouting */}
+
+{/* parameters: GPUNetworkDeltaSteppingRouting generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUNetworkDeltaSteppingRouting` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`: `GPUNetworkDeltaSteppingRouting`.
+
+- Packer: `getGPUNetworkDeltaSteppingRoutingParameterValues(delta)`, writes the `float32` parameter view.
+  - `delta` (`number`)
+
+{/* /parameters */}
+
 ## Parallel flow path decomposition
 
 With `output.paths` supplied, set `pathDecomposition` on `GPUNetworkFlow` to extract paths with
@@ -658,7 +762,7 @@ minus the relaxed allocation. When the relaxed allocation meets every demand exa
 objective equals that round's lower bound and the allocation proves optimality without a
 transportation solve. The highest bound and best feasible allocation across all executed rounds
 are retained independently. A budget exit can return a positive fractional gap, or a bound
-without a feasible incumbent. Joint search does not certify infeasibility.
+without a feasible incumbent. The fractional joint stage leaves infeasibility unresolved.
 
 `output.status.complete` and `converged` certify fractional optimality or solved fixed-set
 infeasibility. On valid but unfinished search, `iterationLimitReached` is set. `approximation`
@@ -683,6 +787,48 @@ transportation arcs, `demandCount + facilityCount + demandCount * facilityCount`
 1,024. Total demand and finite unit costs are capped at 32,767. Use `maximumIterations` to set
 1–32 joint rounds (default 12) and `transport.maximumIterations` to set 0–256 augmentations
 per solve (default 64).
+
+### Whole-demand search
+
+Pass `unsplitSearch: {}` and supply `output.unsplit` with `objective`, `optimalityGap` and
+`search`. If supplied, `unsplitSearch` must be a non-null options object. Set
+`unsplitSearch.maximumIterations` to an integer from 0 through 16,384. It defaults to 4,096
+search steps. The encoded demand and cost limits and the transportation arc limit above
+also apply to this mode. All destinations are packed `uint32` views on distinct caller-owned
+buffers.
+
+| Destination | Layout |
+| --- | --- |
+| `output.unsplit.objective` | One encoded cost. `0xffffffff` means no feasible incumbent. |
+| `output.unsplit.optimalityGap` | One difference between the unsplit objective and `output.lowerBound`. `0xffffffff` means no incumbent. |
+| `output.unsplit.search.assignments` | One facility row index per demand row. `0xffffffff` marks zero demand or a missing incumbent. |
+| `output.unsplit.search.selectedFacilities` | One 0/1 flag per facility. Exactly `selectCount` flags are set with a witness. All flags are zero without one. |
+| `output.unsplit.search.status` | One scalar view each for `complete`, `converged`, `iterationCount`, `iterationLimitReached` and `approximation`. |
+
+Joint search starts with the fractional incumbent's facility set if available and uses the last
+fractional trial set otherwise. It visits the remaining sets in ascending bit-mask order. A
+fixed problem searches its fixed set only. Within a set, search visits positive-demand rows in
+input order and tries open facilities in ascending row order. Each step tries a facility,
+backtracks one level, advances to another set or records exhaustion. Each assignment checks
+reachability and residual capacity. Nonnegative costs allow the search to prune a partial
+objective that equals or exceeds the best whole-demand objective. With at least one search step,
+an all-zero demand vector can produce an empty assignment in one step.
+
+A verified `unsplitAssignments` input still seeds the fractional result and also starts the
+whole-demand search with an incumbent that retains precedence on ties. A seed whose objective
+equals the fractional lower bound can certify optimality on a zero-step budget. Generated
+assignments update the unsplit outputs only.
+
+When both unsplit `complete` and `converged` are 1, an available unsplit objective certifies
+optimality and a missing objective certifies infeasibility. Optimality follows from matching the
+fractional lower bound or exhausting all branches that could improve the incumbent. Infeasibility
+requires exhausting the search across all allowed facility sets and assignments. A proved
+whole-demand optimum can have a positive gap against the fractional lower bound.
+`iterationLimitReached = 1` reports a budget exit on valid input. In that case, `approximation = 1`
+means an incumbent is available. Invalid input and incomplete costs clear the unsplit witness
+and all five unsplit status words. Check the top-level `invalidCount` and `inputIncomplete` to
+distinguish those cases. The fractional allocation can remain feasible when the unsplit search
+certifies infeasibility for the same inputs.
 
 {/* lens:GPUCapacitatedPMedian */}
 
@@ -913,3 +1059,80 @@ Parameter-buffer settings packed by `getGPUTensorFieldStreetTracingParameterValu
 | `localOrigin` (optional) | `readonly [number, number]` | Origin subtracted before rounding. Use a nearby origin when affine roundoff exceeds a spacing budget. |
 
 {/* /parameters */}
+
+## `GPUStreetParcelExtraction`
+
+Import `GPUStreetParcelExtraction` from `@luma-contributors/analysis/gpu-network`. Add the
+tracer and pass its noded street network to the parcel contributor by view identity.
+
+```ts
+import {GPUStreetParcelExtraction} from '@luma-contributors/analysis/gpu-network';
+
+graph.add(tracer);
+graph.add(new GPUStreetParcelExtraction({
+  network: tracer.props.output.network,
+  spatialContext: tracer.spatialContext,
+  output: parcels
+}));
+```
+
+The face walk substitutes snapped node positions for piece endpoints and retains the stored
+interior vertices. The street geometry, edge rows and routing CSR are read-only. Bridges and dead
+ends contribute no boundary. Repeated junctions split walks into simple rings. Disconnected
+components can form separate parcels and contribute holes to enclosing parcels. A clockwise
+walk belongs to the innermost shell on its left side. The walk is exterior when no such shell
+contains it.
+
+Each parcel is one polygon with an implicitly closed counterclockwise shell followed by any
+clockwise holes. `geometry.featureOffsets` is an identity table through the live parcel count.
+`geometry.polygonOffsets` maps parcels to rings and `geometry.ringOffsets` maps rings to
+vertices. Each offset table repeats its terminal value after the live range.
+
+`boundaryHalfEdges` stores one word per live vertex for the segment from that vertex to the next
+cyclic vertex. The word is twice the noded edge row plus one for reverse traversal. Several
+segments of a curved street can share an edge row. Exactly coincident segments use the lowest
+source row. `sourceFeatureRows` gives the edge row of each shell's first segment. The noded piece
+tables `network.pieces.sourceFeatureRows` and optional `sourceFeatureIds` map those rows to the
+original traced lines.
+
+### `GPUStreetParcelExtraction` parameters
+
+| Prop | Description |
+| --- | --- |
+| `network` | Tracer network with packed piece polylines, noded endpoints, live counts and source diagnostics. |
+| `spatialContext` | Optional native or local planar context. Use the tracer's context when composing the two contributors. |
+| `output` | Disjoint packed polygon, provenance and scalar status destinations. |
+| `id` | Optional graph ID. Defaults to `street-parcel-extraction`. |
+
+The embedding must be planar and noded after endpoint substitution, with crossings and partial
+overlaps already split. The reference route supports 4,096 stored street edge rows and 4,096
+stored street positions independently, and 8,192 stored node rows. The single-invocation leaf
+peel is limited to 8,192 directed slots. Active coordinates must be finite, and each nonzero
+magnitude must lie between 2⁻⁴⁰ and the float32 value of 10¹², inclusive. This bounds the
+exponent range used by the shared exact orientation predicate. Vertex matching is exact in
+that range.
+
+Allocate one source row per parcel slot and one half-edge word per output position. The feature
+and polygon offset tables each have `parcelCapacity + 1` entries, and the ring offset table has
+`ringCapacity + 1`. Parcel, ring and output position capacities each range from one to twice
+the stored input position count. Capacity and view shapes are fixed at construction. Counts,
+source diagnostics, edge endpoints and geometry can change on replay.
+
+A certified face list publishes the largest prefix of whole parcels that fits all three output
+capacities. Read only the live ranges indicated by `status.count` and the offset tables.
+
+| Status view | Meaning |
+| --- | --- |
+| `count` | Whole parcels written. |
+| `requiredCount` | Whole parcels in the certified result before destination truncation. |
+| `overflow` | Parcel, ring or output position capacity truncated the result. |
+| `inputIncomplete` | Tracing or noding reported loss, a source required count exceeds its live count, or a supplied piece certificate differs from one. |
+| `candidateOverflow` | Source piece candidate loss. |
+| `invalidCount` | Malformed live positions, piece rows or count headers, including required counts below live counts. |
+| `unresolvedCount` | Unresolved boundary segments or uncertified walks. |
+| `complete` | One for a full certified result, including a valid empty graph. |
+
+Inherited loss, malformed input or unresolved walks suppress parcel publication. The contributor
+keeps input and output on the GPU and rewrites the status words on every execution.
+
+{/* lens:GPUStreetParcelExtraction */}

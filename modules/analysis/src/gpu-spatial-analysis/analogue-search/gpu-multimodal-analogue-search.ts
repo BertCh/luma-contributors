@@ -10,12 +10,7 @@ import type {
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCompletenessStatusPort} from '../../analysis-core/contracts/status';
 import {validateWritableImportHandles} from '../../analysis-core/counter-random-stream/validate-writable-import-handles';
-import {
-  getGPUSphereRadius,
-  GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
-  resolveGPUSpatialContext,
-  type GPUSpatialContext
-} from '../../analysis-core/contracts/spatial-context';
+import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -23,7 +18,6 @@ import {
 import {
   validateCapacity,
   validateCommandNodeBudget,
-  validateFiniteNumber,
   validateGPUStorageBindingByteLength,
   validateGraphOutputsDisjointFromInputs,
   validateMaximumCount,
@@ -38,15 +32,16 @@ import {
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   getGPUMultimodalAnalogueSearchParameterLength,
-  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_BLOCK_COUNT,
-  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_COLUMN_COUNT,
   GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_PAIR_COLUMN_COUNT,
   GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_PAIR_COUNT,
   GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_QUERY_COUNT,
   GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_RESULT_CAPACITY,
-  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_ROW_COUNT,
-  MINIMUM_NORMAL_FLOAT32
+  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_ROW_COUNT
 } from './analogue-search-parameters';
+import {
+  captureAnalogueSearchBlocks,
+  resolveAnalogueSearchSpatialContext
+} from './analogue-search-shape';
 import {
   ANALOGUE_SEARCH_OPERATION,
   getAnalogueSearchNodes,
@@ -108,13 +103,6 @@ export type GPUMultimodalAnalogueSearchProps = {
   output: GPUMultimodalAnalogueSearchOutput;
 };
 
-const SPATIAL_CONTEXT_SUPPORT = {
-  ...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
-  metricsByCoordinateSpace: {planar: ['native'], 'longitude-latitude': ['great-circle']},
-  measure: 'distance'
-} as const;
-/** Leaves room for multiplying a rounded central angle by the rounded sphere radius. */
-const MAXIMUM_SPHERE_RADIUS = 2 ** 126;
 /** Each radix sort has at most eight digits, with a histogram, scan and scatter per digit. */
 const SORT_COMMAND_NODE_ALLOWANCE = 128;
 /** Includes mask preparation, column statistics and result publication. */
@@ -182,54 +170,21 @@ export class GPUMultimodalAnalogueSearch implements GPUCommandNodeProducer {
     const id = props.id ?? 'multimodal-analogue-search';
     const identity = {id, contributor: ANALOGUE_SEARCH_OPERATION};
     this.id = id;
-    validateRequirement(id, Array.isArray(props.blocks), 'blocks must be an array');
-    const blockCount = props.blocks.length;
-    validateCapacity(
-      id,
-      'blocks length',
-      blockCount,
-      1,
-      GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_BLOCK_COUNT
-    );
-    let columnCount = 0;
+    const {blocks: blockDescriptors, columnCount} = captureAnalogueSearchBlocks(id, props.blocks);
+    const blockCount = blockDescriptors.length;
+    let nextColumn = 0;
     const standardizedColumns: {column: number; block: number}[] = [];
-    const blocks = Array.from({length: blockCount}, (_, blockIndex) => {
-      const inputBlock = props.blocks[blockIndex];
-      const name = `blocks[${blockIndex}]`;
-      validateRequirement(
-        id,
-        inputBlock !== null && typeof inputBlock === 'object',
-        `${name} must be a block descriptor`
-      );
-      const block = captureConstructionFields(inputBlock, ['columnCount', 'metric']);
-      validateCapacity(
-        id,
-        `${name}.columnCount`,
-        block.columnCount,
-        1,
-        GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_COLUMN_COUNT
-      );
-      validateRequirement(
-        id,
-        block.metric === 'cosine' || block.metric === 'euclidean',
-        `${name}.metric must be 'cosine' or 'euclidean'`
-      );
-      const firstColumn = columnCount;
+    const blocks = blockDescriptors.map((block, blockIndex) => {
+      const firstColumn = nextColumn;
       const firstStandardizedColumn = standardizedColumns.length;
-      columnCount += block.columnCount;
+      nextColumn += block.columnCount;
       if (block.metric === 'euclidean') {
-        for (let column = firstColumn; column < columnCount; column++) {
+        for (let column = firstColumn; column < nextColumn; column++) {
           standardizedColumns.push({column, block: blockIndex});
         }
       }
-      return {...block, firstColumn, endColumn: columnCount, firstStandardizedColumn};
+      return {...block, firstColumn, endColumn: nextColumn, firstStandardizedColumn};
     });
-    validateMaximumCount(
-      id,
-      'total blocks columnCount',
-      columnCount,
-      GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_COLUMN_COUNT
-    );
 
     validateSinglePackedView(props.values, ['float32'], identity, 'values');
     const rowCount = props.values.length / columnCount;
@@ -301,24 +256,10 @@ export class GPUMultimodalAnalogueSearch implements GPUCommandNodeProducer {
       'float32',
       getGPUMultimodalAnalogueSearchParameterLength(blockCount)
     );
-    const spatialContext = resolveGPUSpatialContext(
-      `${id} spatialContext`,
-      props.spatialContext,
-      SPATIAL_CONTEXT_SUPPORT
+    const {spatialContext, sphereRadius} = resolveAnalogueSearchSpatialContext(
+      id,
+      props.spatialContext
     );
-    const sphereRadius =
-      spatialContext.coordinateSpace === 'longitude-latitude'
-        ? getGPUSphereRadius(spatialContext)
-        : undefined;
-    if (sphereRadius !== undefined) {
-      validateFiniteNumber(
-        id,
-        'spatialContext.sphereRadius',
-        sphereRadius,
-        MINIMUM_NORMAL_FLOAT32,
-        MAXIMUM_SPHERE_RADIUS
-      );
-    }
 
     validateRequirement(
       id,

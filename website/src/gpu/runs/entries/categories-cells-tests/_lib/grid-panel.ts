@@ -33,11 +33,10 @@ function createQuadIndices(count: number): {indices: Uint32Array; owners: Uint32
   return {indices, owners};
 }
 
-export type GridPanel = {
+type GridPanelCells = {
   size: number;
-  positions: Float32Array;
-  indices: Uint32Array;
-  owners: Uint32Array;
+  /** The fitted square as fractions of the view. */
+  panel: Rectangle;
   /** World rectangle of one table cell (row 0 at the top). */
   getCell(row: number, column: number): {minimum: [number, number]; maximum: [number, number]};
   /** The table cell at a world position, or null. */
@@ -45,27 +44,22 @@ export type GridPanel = {
 };
 
 /** A `size` x `size` table of squares centered in `rectangle` (fractions of the view). */
-export function createGridPanel(size: number, rectangle: Rectangle, world: World): GridPanel {
+export function getGridPanelCells(size: number, rectangle: Rectangle, world: World): GridPanelCells {
   const width = (rectangle[2] - rectangle[0]) * world.width;
   const height = (rectangle[3] - rectangle[1]) * world.height;
   const side = Math.min(width, height) / size;
   const left = rectangle[0] * world.width + (width - side * size) / 2;
   const top = rectangle[3] * world.height - (height - side * size) / 2;
-  const positions = new Float32Array(size * size * 8);
   const getCell = (row: number, column: number) => ({
     minimum: [left + column * side, top - (row + 1) * side] as [number, number],
     maximum: [left + (column + 1) * side, top - row * side] as [number, number]
   });
-  for (let row = 0; row < size; row++) {
-    for (let column = 0; column < size; column++) {
-      const {minimum, maximum} = getCell(row, column);
-      writeQuad(positions, row * size + column, minimum[0], minimum[1], maximum[0], maximum[1]);
-    }
-  }
   return {
     size,
-    positions,
-    ...createQuadIndices(size * size),
+    panel: [
+      left / world.width, (top - side * size) / world.height,
+      (left + side * size) / world.width, top / world.height
+    ],
     getCell,
     findCell(x, y) {
       const column = Math.floor((x - left) / side);
@@ -73,6 +67,25 @@ export function createGridPanel(size: number, rectangle: Rectangle, world: World
       return row >= 0 && row < size && column >= 0 && column < size ? {row, column} : null;
     }
   };
+}
+
+export type GridPanel = GridPanelCells & {
+  positions: Float32Array;
+  indices: Uint32Array;
+  owners: Uint32Array;
+};
+
+/** Triangle mesh for callers that need the per-cell vertices. */
+export function createGridPanel(size: number, rectangle: Rectangle, world: World): GridPanel {
+  const grid = getGridPanelCells(size, rectangle, world);
+  const positions = new Float32Array(size * size * 8);
+  for (let row = 0; row < size; row++) {
+    for (let column = 0; column < size; column++) {
+      const {minimum, maximum} = grid.getCell(row, column);
+      writeQuad(positions, row * size + column, minimum[0], minimum[1], maximum[0], maximum[1]);
+    }
+  }
+  return {...grid, positions, ...createQuadIndices(size * size)};
 }
 
 /** Positions of `count` bars in `rectangle`; `heights` are fractions (0 to 1) of the plot height. */

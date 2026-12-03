@@ -14,12 +14,16 @@ fn addConfidenceTerm(total: vec2f, term: f32) -> vec2f {
   return vec2f(normalized, getAdditionRoundingError(rounded, correction, normalized));
 }`;
 
-/** Shared surface and temperature model with one contiguous raster plane per (member, class). */
+/**
+ * Shared surface and temperature model with one contiguous raster plane per (member, class).
+ * The mask decoder opts into retaining logit tail residuals for confidence thresholding.
+ */
 export function getConfidenceModelWGSL(
   cellCount: number,
   classCount: number,
   memberCount: number,
-  logits: boolean
+  logits: boolean,
+  {compensateLogitTail = false}: {compensateLogitTail?: boolean} = {}
 ): string {
   const probabilityToleranceHigh = Math.fround(PROBABILITY_SUM_TOLERANCE);
   const probabilityToleranceLow = PROBABILITY_SUM_TOLERANCE - probabilityToleranceHigh;
@@ -70,13 +74,18 @@ fn loadMember(cell: u32, member: u32, temperature: f32) -> MemberPrediction {
   ${
     logits
       ? `let scaledLargest = scaleLogitForLoss(largest);
-  for (var classIndex = 0u; classIndex < CLASS_COUNT; classIndex++) {
+  ${compensateLogitTail ? 'var tail = vec2f(0.0);\n  ' : ''}for (var classIndex = 0u; classIndex < CLASS_COUNT; classIndex++) {
     let centered = (scaleLogitForLoss(result.values[classIndex]) - scaledLargest) / temperature;
     result.values[classIndex] = centered;
     if (classIndex != result.winner) {
-      result.exponentialTail += exponentiateLogWeight(centered);
+      ${
+        compensateLogitTail
+          ? `// A tied winner contributes one, which can otherwise round away many small terms.
+      tail = addConfidenceTerm(tail, exponentiateLogWeight(centered));`
+          : 'result.exponentialTail += exponentiateLogWeight(centered);'
+      }
     }
-  }`
+  }${compensateLogitTail ? '\n  result.exponentialTail = tail.x + tail.y;' : ''}`
       : `// The bounded sum already includes -1, so the acceptance test never rounds through one.
   let magnitude = select(residual, -residual, residual.x < 0.0);
   if (greaterConfidence(magnitude, vec2f(${probabilityToleranceHigh}, ${probabilityToleranceLow}))) {

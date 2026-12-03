@@ -30,7 +30,7 @@ import {
   GPU_SEGMENT_RING_ASSEMBLY_NONE
 } from '../../analysis-core/ring-assembly/index';
 import {GPULineNoding, validateLineNodingBounds} from './gpu-line-noding';
-import {GPUSnapRoundedNoding} from './gpu-snap-rounded-noding';
+import {getSnapRoundedNodingCommandNodes, GPUSnapRoundedNoding} from './gpu-snap-rounded-noding';
 import {createPolygonizeDanglePruningNodes} from './polygonize-dangle-pruning';
 import {
   validatePolygonizeStatus,
@@ -279,71 +279,84 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, props} = this;
-    const {output} = props;
-    validateGraphViewsBelongToGraph(id, graph, [
-      props.lines.positions,
-      props.lines.lineOffsets,
-      props.lines.sourceIds,
-      props.lines.featureOffsets,
-      props.groupIds,
-      output.nodedSegments.endpoints,
-      output.nodedSegments.sourceFeatureIds,
-      output.nodedSegments.sourceRingIds,
-      output.nodedSegments.sourceEdgeIds,
-      output.nodedSegments.sourceStartParameters,
-      output.nodedSegments.sourceEndParameters,
-      ...Object.values(output.nodedSegments.status),
-      output.directedEdges.endpoints,
-      output.directedEdges.sourceSegmentIds,
-      output.directedEdges.sourceFeatureIds,
-      output.directedEdges.twinIds,
-      output.directedEdges.ringIds,
-      output.directedEdges.flags,
-      ...Object.values(output.directedEdges.status),
-      output.polygons.positions,
-      output.polygons.featureOffsets,
-      output.polygons.polygonOffsets,
-      output.polygons.ringOffsets,
-      output.polygons.sourceIds,
-      output.diagnostics.edgeClasses,
-      ...Object.values(output.diagnostics).filter(view => view !== output.diagnostics.edgeClasses),
-      ...Object.values(output.status)
-    ]);
-    validateLineNodingBounds(
-      id,
-      graph.device,
-      props.lines.positions.length,
-      props.lines.lineOffsets.length - 1,
-      props.intersectionCapacity
-    );
-    const nodes: GPUCommandNode<Parameters>[] = [];
-    const uncertaintyOutputs = [
-      ...new Set(
-        [
-          output.status.uncertainCount,
-          output.nodedSegments.status.uncertainCount,
-          output.directedEdges.status.uncertainCount
-        ].filter((view): view is GraphDataView<'uint32'> => Boolean(view))
-      )
-    ];
-    const uncertainCount = uncertaintyOutputs.length
-      ? createTransientView(graph, `${id}-uncertain-count`, 'uint32', 1)
-      : undefined;
-    const nodingProps = {
-      id: `${id}-noding`,
-      spatialContext: this.spatialContext,
-      lines: props.lines,
-      intersectionCapacity: props.intersectionCapacity,
-      output: {
-        ...output.nodedSegments,
-        status: {...output.nodedSegments.status, uncertainCount}
-      },
-      spatialSort: props.spatialSort,
-      leafCapacity: props.leafCapacity
-    };
-    const noding = props.snapRounding
-      ? new GPUSnapRoundedNoding({
+    return getPolygonizeCommandNodes(graph, this);
+  }
+}
+
+/** Builds polygonize nodes with an optional preparation node for the snap phase. @internal */
+export function getPolygonizeCommandNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  contributor: GPUPolygonize,
+  createBeforeSnap?: () => GPUCommandNode<Parameters>
+): readonly GPUCommandNode<Parameters>[] {
+  const {id, props} = contributor;
+  const {output} = props;
+  validateGraphViewsBelongToGraph(id, graph, [
+    props.lines.positions,
+    props.lines.lineOffsets,
+    props.lines.sourceIds,
+    props.lines.featureOffsets,
+    props.groupIds,
+    output.nodedSegments.endpoints,
+    output.nodedSegments.sourceFeatureIds,
+    output.nodedSegments.sourceRingIds,
+    output.nodedSegments.sourceEdgeIds,
+    output.nodedSegments.sourceStartParameters,
+    output.nodedSegments.sourceEndParameters,
+    ...Object.values(output.nodedSegments.status),
+    output.directedEdges.endpoints,
+    output.directedEdges.sourceSegmentIds,
+    output.directedEdges.sourceFeatureIds,
+    output.directedEdges.twinIds,
+    output.directedEdges.ringIds,
+    output.directedEdges.flags,
+    ...Object.values(output.directedEdges.status),
+    output.polygons.positions,
+    output.polygons.featureOffsets,
+    output.polygons.polygonOffsets,
+    output.polygons.ringOffsets,
+    output.polygons.sourceIds,
+    output.diagnostics.edgeClasses,
+    ...Object.values(output.diagnostics).filter(view => view !== output.diagnostics.edgeClasses),
+    ...Object.values(output.status)
+  ]);
+  validateLineNodingBounds(
+    id,
+    graph.device,
+    props.lines.positions.length,
+    props.lines.lineOffsets.length - 1,
+    props.intersectionCapacity
+  );
+  const nodes: GPUCommandNode<Parameters>[] = [];
+  const uncertaintyOutputs = [
+    ...new Set(
+      [
+        output.status.uncertainCount,
+        output.nodedSegments.status.uncertainCount,
+        output.directedEdges.status.uncertainCount
+      ].filter((view): view is GraphDataView<'uint32'> => Boolean(view))
+    )
+  ];
+  const uncertainCount = uncertaintyOutputs.length
+    ? createTransientView(graph, `${id}-uncertain-count`, 'uint32', 1)
+    : undefined;
+  const nodingProps = {
+    id: `${id}-noding`,
+    spatialContext: contributor.spatialContext,
+    lines: props.lines,
+    intersectionCapacity: props.intersectionCapacity,
+    output: {
+      ...output.nodedSegments,
+      status: {...output.nodedSegments.status, uncertainCount}
+    },
+    spatialSort: props.spatialSort,
+    leafCapacity: props.leafCapacity
+  };
+  if (props.snapRounding) {
+    nodes.push(
+      ...getSnapRoundedNodingCommandNodes(
+        graph,
+        new GPUSnapRoundedNoding({
           ...nodingProps,
           gridSize: props.snapRounding.gridSize,
           output: {
@@ -356,51 +369,55 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
               output.nodedSegments.endpoints.length
             )
           }
-        })
-      : new GPULineNoding(nodingProps);
-    nodes.push(...noding.getCommandNodes(graph));
-
-    const segmentCapacity = output.nodedSegments.endpoints.length;
-    const directedCapacity = output.directedEdges.endpoints.length;
-    const directedGroups = createTransientView(
-      graph,
-      `${id}-directed-groups`,
-      'uint32',
-      directedCapacity
+        }),
+        createBeforeSnap
+      )
     );
-    const groupBindings =
-      props.groupIds && !props.lines.featureOffsets
-        ? [
-            {
-              name: 'inputGroups',
-              view: props.groupIds,
-              type: 'u32' as const,
-              access: 'read' as const
-            }
-          ]
-        : [];
-    nodes.push(
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-directed-edge-geometry`,
-        operation: OPERATION,
-        variant: 'directed-edge-geometry',
-        bindings: [
-          {name: 'count', view: output.nodedSegments.status.count, type: 'u32', access: 'read'},
+  } else {
+    nodes.push(...new GPULineNoding(nodingProps).getCommandNodes(graph));
+  }
+
+  const segmentCapacity = output.nodedSegments.endpoints.length;
+  const directedCapacity = output.directedEdges.endpoints.length;
+  const directedGroups = createTransientView(
+    graph,
+    `${id}-directed-groups`,
+    'uint32',
+    directedCapacity
+  );
+  const groupBindings =
+    props.groupIds && !props.lines.featureOffsets
+      ? [
           {
-            name: 'sourceEndpoints',
-            view: output.nodedSegments.endpoints,
-            type: 'f32',
-            access: 'read'
-          },
-          {
-            name: 'endpoints',
-            view: output.directedEdges.endpoints,
-            type: 'f32',
-            access: 'read_write'
+            name: 'inputGroups',
+            view: props.groupIds,
+            type: 'u32' as const,
+            access: 'read' as const
           }
-        ],
-        invocationCount: directedCapacity,
-        body: `let source = index / 2u;
+        ]
+      : [];
+  nodes.push(
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-directed-edge-geometry`,
+      operation: OPERATION,
+      variant: 'directed-edge-geometry',
+      bindings: [
+        {name: 'count', view: output.nodedSegments.status.count, type: 'u32', access: 'read'},
+        {
+          name: 'sourceEndpoints',
+          view: output.nodedSegments.endpoints,
+          type: 'f32',
+          access: 'read'
+        },
+        {
+          name: 'endpoints',
+          view: output.directedEdges.endpoints,
+          type: 'f32',
+          access: 'read_write'
+        }
+      ],
+      invocationCount: directedCapacity,
+      body: `let source = index / 2u;
   let isActive = source < count[countOffset];
   let input = sourceEndpointsOffset + source * 4u;
   let outputBase = endpointsOffset + index * 4u;
@@ -414,225 +431,225 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
     endpoints[outputBase] = 0.0; endpoints[outputBase + 1u] = 0.0;
     endpoints[outputBase + 2u] = 0.0; endpoints[outputBase + 3u] = 0.0;
   }`
-      }),
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-directed-edge-provenance`,
-        operation: OPERATION,
-        variant: 'directed-edge-provenance',
-        bindings: [
-          {name: 'count', view: output.nodedSegments.status.count, type: 'u32', access: 'read'},
-          {
-            name: 'sourceFeatures',
-            view: output.nodedSegments.sourceFeatureIds,
-            type: 'u32',
-            access: 'read'
-          },
-          {
-            name: 'sourceRings',
-            view: output.nodedSegments.sourceRingIds,
-            type: 'u32',
-            access: 'read'
-          },
-          ...groupBindings,
-          {
-            name: 'sourceSegmentIds',
-            view: output.directedEdges.sourceSegmentIds,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {
-            name: 'sourceFeatureIds',
-            view: output.directedEdges.sourceFeatureIds,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {name: 'twinIds', view: output.directedEdges.twinIds, type: 'u32', access: 'read_write'},
-          {name: 'groups', view: directedGroups, type: 'u32', access: 'read_write'}
-        ],
-        invocationCount: directedCapacity,
-        declarations: `const NONE: u32 = ${GPU_TOPOLOGY_NONE}u;`,
-        body: `let source = index / 2u;
+    }),
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-directed-edge-provenance`,
+      operation: OPERATION,
+      variant: 'directed-edge-provenance',
+      bindings: [
+        {name: 'count', view: output.nodedSegments.status.count, type: 'u32', access: 'read'},
+        {
+          name: 'sourceFeatures',
+          view: output.nodedSegments.sourceFeatureIds,
+          type: 'u32',
+          access: 'read'
+        },
+        {
+          name: 'sourceRings',
+          view: output.nodedSegments.sourceRingIds,
+          type: 'u32',
+          access: 'read'
+        },
+        ...groupBindings,
+        {
+          name: 'sourceSegmentIds',
+          view: output.directedEdges.sourceSegmentIds,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {
+          name: 'sourceFeatureIds',
+          view: output.directedEdges.sourceFeatureIds,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {name: 'twinIds', view: output.directedEdges.twinIds, type: 'u32', access: 'read_write'},
+        {name: 'groups', view: directedGroups, type: 'u32', access: 'read_write'}
+      ],
+      invocationCount: directedCapacity,
+      declarations: `const NONE: u32 = ${GPU_TOPOLOGY_NONE}u;`,
+      body: `let source = index / 2u;
   let isActive = source < count[countOffset];
   sourceSegmentIds[sourceSegmentIdsOffset + index] = select(NONE, source, isActive);
   sourceFeatureIds[sourceFeatureIdsOffset + index] = select(NONE, sourceFeatures[sourceFeaturesOffset + source], isActive);
   twinIds[twinIdsOffset + index] = select(NONE, index ^ 1u, isActive);
   let sourceRing = sourceRings[sourceRingsOffset + source];
   groups[groupsOffset + index] = select(NONE, ${props.groupIds && !props.lines.featureOffsets ? 'inputGroups[inputGroupsOffset + sourceRing]' : '0u'}, isActive);`
-      }),
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-directed-edge-status`,
-        operation: OPERATION,
-        variant: 'directed-edge-status',
-        bindings: [
-          {name: 'count', view: output.nodedSegments.status.count, type: 'u32', access: 'read'},
-          {
-            name: 'requiredCount',
-            view: output.nodedSegments.status.requiredCount,
-            type: 'u32',
-            access: 'read'
-          },
-          {
-            name: 'candidateOverflow',
-            view: output.nodedSegments.status.candidateOverflow,
-            type: 'u32',
-            access: 'read'
-          },
-          {
-            name: 'directedCount',
-            view: output.directedEdges.status.count,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {
-            name: 'directedRequired',
-            view: output.directedEdges.status.requiredCount,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {
-            name: 'directedOverflow',
-            view: output.directedEdges.status.overflow,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {
-            name: 'directedCandidateOverflow',
-            view: output.directedEdges.status.candidateOverflow,
-            type: 'u32',
-            access: 'read_write'
-          }
-        ],
-        invocationCount: 1,
-        body: `directedCount[directedCountOffset] = 2u * count[countOffset];
+    }),
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-directed-edge-status`,
+      operation: OPERATION,
+      variant: 'directed-edge-status',
+      bindings: [
+        {name: 'count', view: output.nodedSegments.status.count, type: 'u32', access: 'read'},
+        {
+          name: 'requiredCount',
+          view: output.nodedSegments.status.requiredCount,
+          type: 'u32',
+          access: 'read'
+        },
+        {
+          name: 'candidateOverflow',
+          view: output.nodedSegments.status.candidateOverflow,
+          type: 'u32',
+          access: 'read'
+        },
+        {
+          name: 'directedCount',
+          view: output.directedEdges.status.count,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {
+          name: 'directedRequired',
+          view: output.directedEdges.status.requiredCount,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {
+          name: 'directedOverflow',
+          view: output.directedEdges.status.overflow,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {
+          name: 'directedCandidateOverflow',
+          view: output.directedEdges.status.candidateOverflow,
+          type: 'u32',
+          access: 'read_write'
+        }
+      ],
+      invocationCount: 1,
+      body: `directedCount[directedCountOffset] = 2u * count[countOffset];
   directedRequired[directedRequiredOffset] = 2u * requiredCount[requiredCountOffset];
   directedOverflow[directedOverflowOffset] = select(0u, 1u, 2u * requiredCount[requiredCountOffset] > ${directedCapacity}u);
   directedCandidateOverflow[directedCandidateOverflowOffset] = candidateOverflow[candidateOverflowOffset];`
-      })
-    );
+    })
+  );
 
-    if (props.lines.featureOffsets)
-      nodes.push(
-        createWGSLKernelNode(graph, {
-          id: `${id}-feature-groups`,
-          operation: OPERATION,
-          invocationCount: directedCapacity,
-          bindings: [
-            {name: 'parts', view: output.nodedSegments.sourceRingIds, type: 'u32', access: 'read'},
-            {name: 'count', view: output.nodedSegments.status.count, type: 'u32', access: 'read'},
-            {name: 'features', view: props.lines.featureOffsets, type: 'u32', access: 'read'},
-            ...(props.groupIds
-              ? [{name: 'inputGroups', view: props.groupIds, type: 'u32', access: 'read'} as const]
-              : []),
-            {name: 'groups', view: directedGroups, type: 'u32', access: 'read_write'}
-          ],
-          declarations: getLineFeatureLookupWGSL(props.lines),
-          body: `var group = 0xffffffffu;
+  if (props.lines.featureOffsets)
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-feature-groups`,
+        operation: OPERATION,
+        invocationCount: directedCapacity,
+        bindings: [
+          {name: 'parts', view: output.nodedSegments.sourceRingIds, type: 'u32', access: 'read'},
+          {name: 'count', view: output.nodedSegments.status.count, type: 'u32', access: 'read'},
+          {name: 'features', view: props.lines.featureOffsets, type: 'u32', access: 'read'},
+          ...(props.groupIds
+            ? [{name: 'inputGroups', view: props.groupIds, type: 'u32', access: 'read'} as const]
+            : []),
+          {name: 'groups', view: directedGroups, type: 'u32', access: 'read_write'}
+        ],
+        declarations: getLineFeatureLookupWGSL(props.lines),
+        body: `var group = 0xffffffffu;
 if (index / 2u < count[countOffset]) {
   let feature = lineFeature(parts[partsOffset + index / 2u]);
   group = ${props.groupIds ? 'inputGroups[inputGroupsOffset + feature]' : 'feature'};
 }
 groups[groupsOffset + index] = group;`
-        })
-      );
-    const ringCapacity = output.polygons.ringOffsets.length - 1;
-    const vertexCapacity = output.polygons.positions.length;
-    const transient = <Format extends 'uint32' | 'float32' | 'float32x2'>(
-      name: string,
-      format: Format,
-      length: number
-    ) => createTransientView(graph, `${id}-${name}`, format, length);
-    const ringPositions = transient('ring-positions', 'float32x2', vertexCapacity);
-    const ringOffsets = transient('ring-offsets', 'uint32', ringCapacity + 1);
-    const ringAreas = transient('ring-areas', 'float32', ringCapacity);
-    const ringIsHole = transient('ring-is-hole', 'uint32', ringCapacity);
-    const ringShells = transient('ring-shells', 'uint32', ringCapacity);
-    const ringCount = transient('ring-count', 'uint32', 1);
-    const ringRequiredCount = transient('ring-required-count', 'uint32', 1);
-    const ringOverflow = transient('ring-overflow', 'uint32', 1);
-    const faceInput = createPolygonizeDanglePruningNodes(graph, {
-      id: `${id}-dangles`,
-      endpoints: output.directedEdges.endpoints,
-      groups: directedGroups,
-      count: output.directedEdges.status.count,
-      vertexTolerance: props.precision.vertexTolerance
-    });
-    nodes.push(...faceInput.nodes);
-    nodes.push(
-      ...new GPUSegmentRingAssembly({
-        id: `${id}-faces`,
-        spatialContext: this.spatialContext,
-        endpoints: faceInput.endpoints,
-        count: output.directedEdges.status.count,
-        groups: directedGroups,
-        pairedOpposites: true,
-        vertexTolerance: props.precision.vertexTolerance,
-        interiorSide: 'left',
-        normalizeWinding: true,
-        splitTouchingRings: true,
-        output: {
-          positions: ringPositions,
-          ringOffsets,
-          ringAreas,
-          ringIsHole,
-          ringShells,
-          segmentRings: output.directedEdges.ringIds,
-          segmentFlags: output.directedEdges.flags,
-          status: {count: ringCount, requiredCount: ringRequiredCount, overflow: ringOverflow},
-          polygons: {
-            kind: output.polygons.kind,
-            positions: output.polygons.positions,
-            featureOffsets: output.polygons.featureOffsets,
-            polygonOffsets: output.polygons.polygonOffsets,
-            ringOffsets: output.polygons.ringOffsets,
-            shellGroups: output.polygons.sourceIds
-          }
-        }
-      }).getCommandNodes(graph)
+      })
     );
+  const ringCapacity = output.polygons.ringOffsets.length - 1;
+  const vertexCapacity = output.polygons.positions.length;
+  const transient = <Format extends 'uint32' | 'float32' | 'float32x2'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => createTransientView(graph, `${id}-${name}`, format, length);
+  const ringPositions = transient('ring-positions', 'float32x2', vertexCapacity);
+  const ringOffsets = transient('ring-offsets', 'uint32', ringCapacity + 1);
+  const ringAreas = transient('ring-areas', 'float32', ringCapacity);
+  const ringIsHole = transient('ring-is-hole', 'uint32', ringCapacity);
+  const ringShells = transient('ring-shells', 'uint32', ringCapacity);
+  const ringCount = transient('ring-count', 'uint32', 1);
+  const ringRequiredCount = transient('ring-required-count', 'uint32', 1);
+  const ringOverflow = transient('ring-overflow', 'uint32', 1);
+  const faceInput = createPolygonizeDanglePruningNodes(graph, {
+    id: `${id}-dangles`,
+    endpoints: output.directedEdges.endpoints,
+    groups: directedGroups,
+    count: output.directedEdges.status.count,
+    vertexTolerance: props.precision.vertexTolerance
+  });
+  nodes.push(...faceInput.nodes);
+  nodes.push(
+    ...new GPUSegmentRingAssembly({
+      id: `${id}-faces`,
+      spatialContext: contributor.spatialContext,
+      endpoints: faceInput.endpoints,
+      count: output.directedEdges.status.count,
+      groups: directedGroups,
+      pairedOpposites: true,
+      vertexTolerance: props.precision.vertexTolerance,
+      interiorSide: 'left',
+      normalizeWinding: true,
+      splitTouchingRings: true,
+      output: {
+        positions: ringPositions,
+        ringOffsets,
+        ringAreas,
+        ringIsHole,
+        ringShells,
+        segmentRings: output.directedEdges.ringIds,
+        segmentFlags: output.directedEdges.flags,
+        status: {count: ringCount, requiredCount: ringRequiredCount, overflow: ringOverflow},
+        polygons: {
+          kind: output.polygons.kind,
+          positions: output.polygons.positions,
+          featureOffsets: output.polygons.featureOffsets,
+          polygonOffsets: output.polygons.polygonOffsets,
+          ringOffsets: output.polygons.ringOffsets,
+          shellGroups: output.polygons.sourceIds
+        }
+      }
+    }).getCommandNodes(graph)
+  );
 
-    const diagnosticCounters = transient('diagnostic-counters', 'uint32', 5);
-    const edgeClass = GPU_POLYGONIZE_EDGE_CLASS;
-    nodes.push(
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-diagnostic-clear`,
-        operation: OPERATION,
-        variant: 'diagnostic-clear',
-        bindings: [{name: 'counters', view: diagnosticCounters, type: 'u32', access: 'read_write'}],
-        invocationCount: 5,
-        body: 'counters[countersOffset + index] = 0u;'
-      }),
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-diagnostics`,
-        operation: OPERATION,
-        variant: 'diagnostics',
-        bindings: [
-          {
-            name: 'segmentCount',
-            view: output.nodedSegments.status.count,
-            type: 'u32',
-            access: 'read'
-          },
-          {name: 'ringIds', view: output.directedEdges.ringIds, type: 'u32', access: 'read'},
-          {name: 'flags', view: output.directedEdges.flags, type: 'u32', access: 'read'},
-          {name: 'ringIsHole', view: ringIsHole, type: 'u32', access: 'read'},
-          {name: 'ringShells', view: ringShells, type: 'u32', access: 'read'},
-          {name: 'ringAreas', view: ringAreas, type: 'f32', access: 'read'},
-          {
-            name: 'edgeClasses',
-            view: output.diagnostics.edgeClasses,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {name: 'counters', view: diagnosticCounters, type: 'atomic<u32>', access: 'read_write'}
-        ],
-        invocationCount: segmentCapacity,
-        // Workgroup-local counters, then five global atomics per workgroup instead of per segment.
-        guardIndex: false,
-        declarations: `var<workgroup> localCounts: array<atomic<u32>, 5>;
+  const diagnosticCounters = transient('diagnostic-counters', 'uint32', 5);
+  const edgeClass = GPU_POLYGONIZE_EDGE_CLASS;
+  nodes.push(
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-diagnostic-clear`,
+      operation: OPERATION,
+      variant: 'diagnostic-clear',
+      bindings: [{name: 'counters', view: diagnosticCounters, type: 'u32', access: 'read_write'}],
+      invocationCount: 5,
+      body: 'counters[countersOffset + index] = 0u;'
+    }),
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-diagnostics`,
+      operation: OPERATION,
+      variant: 'diagnostics',
+      bindings: [
+        {
+          name: 'segmentCount',
+          view: output.nodedSegments.status.count,
+          type: 'u32',
+          access: 'read'
+        },
+        {name: 'ringIds', view: output.directedEdges.ringIds, type: 'u32', access: 'read'},
+        {name: 'flags', view: output.directedEdges.flags, type: 'u32', access: 'read'},
+        {name: 'ringIsHole', view: ringIsHole, type: 'u32', access: 'read'},
+        {name: 'ringShells', view: ringShells, type: 'u32', access: 'read'},
+        {name: 'ringAreas', view: ringAreas, type: 'f32', access: 'read'},
+        {
+          name: 'edgeClasses',
+          view: output.diagnostics.edgeClasses,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {name: 'counters', view: diagnosticCounters, type: 'atomic<u32>', access: 'read_write'}
+      ],
+      invocationCount: segmentCapacity,
+      // Workgroup-local counters, then five global atomics per workgroup instead of per segment.
+      guardIndex: false,
+      declarations: `var<workgroup> localCounts: array<atomic<u32>, 5>;
 const NONE: u32 = ${GPU_SEGMENT_RING_ASSEMBLY_NONE}u;
 const FLAG_CANCELLED: u32 = ${GPU_SEGMENT_RING_ASSEMBLY_FLAG_CANCELLED}u;
 const FLAG_DANGLING: u32 = ${GPU_SEGMENT_RING_ASSEMBLY_FLAG_DANGLING}u;`,
-        body: `if (localInvocationIndex < 5u) { atomicStore(&localCounts[localInvocationIndex], 0u); }
+      body: `if (localInvocationIndex < 5u) { atomicStore(&localCounts[localInvocationIndex], 0u); }
   workgroupBarrier();
   var classification = 0u;
   if (index < INVOCATION_COUNT && index < segmentCount[segmentCountOffset]) {
@@ -670,125 +687,124 @@ const FLAG_DANGLING: u32 = ${GPU_SEGMENT_RING_ASSEMBLY_FLAG_DANGLING}u;`,
     let localCount = atomicLoad(&localCounts[localInvocationIndex]);
     if (localCount > 0u) { atomicAdd(&counters[countersOffset + localInvocationIndex], localCount); }
   }`
-      }),
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-publish-diagnostics`,
-        operation: OPERATION,
-        variant: 'publish-diagnostics',
-        bindings: [
-          {name: 'counters', view: diagnosticCounters, type: 'u32', access: 'read'},
-          {
-            name: 'closedRingCount',
-            view: output.diagnostics.closedRingCount,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {
-            name: 'openChainCount',
-            view: output.diagnostics.openChainCount,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {
-            name: 'cutEdgeCount',
-            view: output.diagnostics.cutEdgeCount,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {
-            name: 'dangleCount',
-            view: output.diagnostics.dangleCount,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {
-            name: 'unusedEdgeCount',
-            view: output.diagnostics.unusedEdgeCount,
-            type: 'u32',
-            access: 'read_write'
-          }
-        ],
-        invocationCount: 1,
-        body: `closedRingCount[closedRingCountOffset] = counters[countersOffset];
+    }),
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-publish-diagnostics`,
+      operation: OPERATION,
+      variant: 'publish-diagnostics',
+      bindings: [
+        {name: 'counters', view: diagnosticCounters, type: 'u32', access: 'read'},
+        {
+          name: 'closedRingCount',
+          view: output.diagnostics.closedRingCount,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {
+          name: 'openChainCount',
+          view: output.diagnostics.openChainCount,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {
+          name: 'cutEdgeCount',
+          view: output.diagnostics.cutEdgeCount,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {
+          name: 'dangleCount',
+          view: output.diagnostics.dangleCount,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {
+          name: 'unusedEdgeCount',
+          view: output.diagnostics.unusedEdgeCount,
+          type: 'u32',
+          access: 'read_write'
+        }
+      ],
+      invocationCount: 1,
+      body: `closedRingCount[closedRingCountOffset] = counters[countersOffset];
   openChainCount[openChainCountOffset] = counters[countersOffset + 1u];
   cutEdgeCount[cutEdgeCountOffset] = counters[countersOffset + 2u];
   dangleCount[dangleCountOffset] = counters[countersOffset + 3u];
   unusedEdgeCount[unusedEdgeCountOffset] = counters[countersOffset + 4u];`
-      }),
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-publish-status`,
-        operation: OPERATION,
-        variant: 'publish-status',
-        bindings: [
-          {name: 'ringOverflow', view: ringOverflow, type: 'u32', access: 'read'},
-          {name: 'ringRequiredCount', view: ringRequiredCount, type: 'u32', access: 'read'},
-          {
-            name: 'featureOffsets',
-            view: output.polygons.featureOffsets,
-            type: 'u32',
-            access: 'read'
-          },
-          {name: 'count', view: output.status.count, type: 'u32', access: 'read_write'},
-          {
-            name: 'requiredRingCount',
-            view: output.status.requiredRingCount,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {name: 'overflow', view: output.status.overflow, type: 'u32', access: 'read_write'}
-        ],
-        invocationCount: 1,
-        declarations: `const RING_CAPACITY: u32 = ${ringCapacity}u;`,
-        // requiredRingCount is the unclamped ring-assembly requirement (every face ring, including
-        // holes), the number to size the polygon ring capacity with.
-        body: `count[countOffset] = featureOffsets[featureOffsetsOffset + RING_CAPACITY];
+    }),
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-publish-status`,
+      operation: OPERATION,
+      variant: 'publish-status',
+      bindings: [
+        {name: 'ringOverflow', view: ringOverflow, type: 'u32', access: 'read'},
+        {name: 'ringRequiredCount', view: ringRequiredCount, type: 'u32', access: 'read'},
+        {
+          name: 'featureOffsets',
+          view: output.polygons.featureOffsets,
+          type: 'u32',
+          access: 'read'
+        },
+        {name: 'count', view: output.status.count, type: 'u32', access: 'read_write'},
+        {
+          name: 'requiredRingCount',
+          view: output.status.requiredRingCount,
+          type: 'u32',
+          access: 'read_write'
+        },
+        {name: 'overflow', view: output.status.overflow, type: 'u32', access: 'read_write'}
+      ],
+      invocationCount: 1,
+      declarations: `const RING_CAPACITY: u32 = ${ringCapacity}u;`,
+      // requiredRingCount is the unclamped ring-assembly requirement (every face ring, including
+      // holes), the number to size the polygon ring capacity with.
+      body: `count[countOffset] = featureOffsets[featureOffsetsOffset + RING_CAPACITY];
   requiredRingCount[requiredRingCountOffset] = ringRequiredCount[ringRequiredCountOffset];
   overflow[overflowOffset] = ringOverflow[ringOverflowOffset];`
-      }),
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-publish-candidate-overflow`,
+    }),
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-publish-candidate-overflow`,
+      operation: OPERATION,
+      variant: 'publish-candidate-overflow',
+      bindings: [
+        {
+          name: 'nodingOverflow',
+          view: output.nodedSegments.status.overflow,
+          type: 'u32',
+          access: 'read'
+        },
+        {
+          name: 'nodingCandidateOverflow',
+          view: output.nodedSegments.status.candidateOverflow,
+          type: 'u32',
+          access: 'read'
+        },
+        {
+          name: 'candidateOverflow',
+          view: output.status.candidateOverflow,
+          type: 'u32',
+          access: 'read_write'
+        }
+      ],
+      invocationCount: 1,
+      // Noded capacity loss is intermediate loss for the polygon consumer.
+      body: 'candidateOverflow[candidateOverflowOffset] = nodingCandidateOverflow[nodingCandidateOverflowOffset] | nodingOverflow[nodingOverflowOffset];'
+    })
+  );
+  uncertaintyOutputs.forEach((view, index) => {
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-publish-uncertain-${index}`,
         operation: OPERATION,
-        variant: 'publish-candidate-overflow',
-        bindings: [
-          {
-            name: 'nodingOverflow',
-            view: output.nodedSegments.status.overflow,
-            type: 'u32',
-            access: 'read'
-          },
-          {
-            name: 'nodingCandidateOverflow',
-            view: output.nodedSegments.status.candidateOverflow,
-            type: 'u32',
-            access: 'read'
-          },
-          {
-            name: 'candidateOverflow',
-            view: output.status.candidateOverflow,
-            type: 'u32',
-            access: 'read_write'
-          }
-        ],
+        variant: 'publish-uncertain',
         invocationCount: 1,
-        // Noded capacity loss is intermediate loss for the polygon consumer.
-        body: 'candidateOverflow[candidateOverflowOffset] = nodingCandidateOverflow[nodingCandidateOverflowOffset] | nodingOverflow[nodingOverflowOffset];'
+        bindings: [
+          {name: 'uncertainCount', view: uncertainCount!, type: 'u32', access: 'read'},
+          {name: 'destination', view, type: 'u32', access: 'read_write'}
+        ],
+        body: 'destination[destinationOffset] = uncertainCount[uncertainCountOffset];'
       })
     );
-    uncertaintyOutputs.forEach((view, index) => {
-      nodes.push(
-        createWGSLKernelNode(graph, {
-          id: `${id}-publish-uncertain-${index}`,
-          operation: OPERATION,
-          variant: 'publish-uncertain',
-          invocationCount: 1,
-          bindings: [
-            {name: 'uncertainCount', view: uncertainCount!, type: 'u32', access: 'read'},
-            {name: 'destination', view, type: 'u32', access: 'read_write'}
-          ],
-          body: 'destination[destinationOffset] = uncertainCount[uncertainCountOffset];'
-        })
-      );
-    });
-    return nodes;
-  }
+  });
+  return nodes;
 }

@@ -48,11 +48,52 @@ tooltips. Readback results carry dataset/control revisions; stale reads return n
 `discardEncoding` if an encoded frame is abandoned. Keep borrowed columns alive through
 `destroyAsync` when inspection is pending.
 
+### Submission-aware predicates
+
+Set `submissionAware: true` on `GPUResidentExplorer` or `GPUKeplerScalarSelection`, or in the
+options to `KeplerComputeSession.openExplorer`. `submitFrame(encodeDependent?)` owns the encoder,
+runs the optional recording callback synchronously, checks that the frame is still current, then
+submits and acknowledges it. The callback borrows the encoder for recording during the call.
+A frame invalidated during recording is abandoned before submission. An acknowledged predicate
+revision can be reused when no pending encoder writes a different revision. The resident explorer
+still encodes external mask callbacks and linked composition on every frame.
+
+If you own the encoder, call `encode(encoder)` to record all predicates, then call
+`acknowledgeSubmission(encoder)` immediately after successful submission, in queue order. With
+submission tracking enabled, explorer inspection and scalar mask currentness require acknowledgement
+of the current revision. Retire an abandoned encoder with `discardEncoding(encoder)` using that
+exact encoder and never submit it afterward. Call `invalidate()` after rewriting borrowed inputs.
+After device loss, scalar selection refuses encoding and returns `false` from
+`acknowledgeSubmission` and `isCurrent`. With `submissionAware` omitted, predicate encoding is
+unconditional, inspection uses the encoded revision, and `discardEncoding()` remains available
+without an argument.
+
+### Table inspection
+
 `GPUKeplerTableInspector` adds bounded all-source or selected-row pages and stable GPU sorting across
 source batches. Sort ties preserve source order, and missing values sort last. It accepts published
 analysis columns with explicit validity and revision metadata. Its source lease and reserved sort
 memory must be released before destroying borrowed analysis/explorer buffers. The host's native
 table modal uses this interface instead of Kepler's synchronous CPU filtering hook.
+
+Sorted `readPage` requests read a four-byte selection count. For `population: 'selected'`, the
+count bounds the final page length. The session passes the GPU sort permutation to the resident
+explorer, which copies only the requested range and stages its source row IDs, requested source
+and derived values, and any validity vectors in one batch for a nonempty page. Each returned row
+uses four bytes for its ID, four per requested value, and four per present validity vector, within
+the configured row, byte and concurrency limits.
+
+The explorer's `readbackByteLength` counts the selection count and sorted-page payload once each
+transfer is submitted. The inspector accounts for its own statistics and unsorted derived reads.
+Sorts and statistics check the selection before submission and publication. In submission-aware
+mode, replaying the same settled revision preserves its submission token. A stale writer followed
+by recovery changes the token even if the control revision and selected count match again.
+
+Derived results that can retire during `readPage` should supply
+`KeplerTableDerivedSnapshot.retainRead(completion)`. Keep the exact captured buffers alive until
+that promise settles, including when only the sort key uses a derived column. With no hook, the
+caller keeps those buffers alive. The sorted gather checks request, selection and derived-result
+currentness before encoding, again before submission, and before returning the page.
 
 The example's original-value mode joins bounded GPU source IDs to retained Arrow cells and computed
 columns. It preserves exact wide numbers and timestamp units, with bounded geometry/text previews
@@ -208,6 +249,20 @@ application.
 Analysis recipes serialize field names, source and selection revisions, numerical choices and backend
 policy. Restoring a recipe checks the referenced dataset, selection and weights revisions. Buffer
 handles, physical row positions and devices never enter serialized recipes.
+
+### Plain records across realms
+
+Kepler workflow documents, clipboard payloads, templates, assistant arguments, recipes, Group By
+settings and sandbox records accept plain objects from other JavaScript realms and objects with
+a null prototype. Record checks reject arrays and class instances. The strict workflow array
+readers accept an array from another realm when it has that realm's native array prototype and
+dense, enumerable own data items. Existing field, descriptor and size limits apply, and workflow
+serialization keeps its canonical format.
+
+Group By, recipe and sandbox readers resolve fields from own descriptors. Inherited fields
+cannot supply missing values. Where these readers accept an own getter, it runs with the
+original object as its receiver. Parameter override resolution validates each override name
+and stops its property walk at the root object prototype of any realm.
 
 ## Analysis experience: profile, descriptors, suggestions, results
 

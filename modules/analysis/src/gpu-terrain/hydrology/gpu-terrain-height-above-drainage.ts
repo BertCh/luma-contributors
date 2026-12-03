@@ -10,7 +10,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {GPU_RASTER_MAXIMUM_ITERATIONS} from '../../raster-analysis/cost-distance/raster-relaxation';
+import {MAXIMUM_GATED_ITERATIONS} from '../../analysis-core/kernels/iteration-gate/index';
 import type {GPUIterationStatusPort} from '../../analysis-core/contracts/status';
 import {
   createTerrainFractionalHANDNodes,
@@ -209,7 +209,7 @@ export class GPUTerrainHeightAboveDrainage implements GPUCommandNodeProducer {
     const {output} = props;
     const cellCount = validateRasterGrid(id, props.grid);
     const maximumIterations = props.maximumIterations ?? (props.flowFractions ? 128 : 32);
-    validateCapacity(id, 'maximumIterations', maximumIterations, 1, GPU_RASTER_MAXIMUM_ITERATIONS);
+    validateCapacity(id, 'maximumIterations', maximumIterations, 1, MAXIMUM_GATED_ITERATIONS);
     // Canonicalization uses at most one kernel. Fractional rounds use solve, copy and gate;
     // D8 uses one round and one gate per four rounds, plus reset/slots/status and final output.
     this.estimatedCommandNodeCount = props.flowFractions

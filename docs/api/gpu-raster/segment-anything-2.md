@@ -15,6 +15,11 @@ then ImageNet means and standard deviations normalize the RGB channels. The Hier
 12 blocks. Its feature pyramid produces one embedding with a learned no-memory vector and
 two projected high-resolution maps.
 
+The default `embeddingMode: 'image'` includes the learned no-memory vector. Set
+`embeddingMode: 'video'` for the raw embedding consumed by
+[`GPUVideoSegmentAnything2`](#gpuvideosegmentanything2). Both modes publish the two skip
+maps and the encoder completeness word.
+
 Add a decode stage with the same original dimensions and pass the entire encode output as
 `features`, including `status.complete`. Supply at least one prompt. Points have packed
 `float32` x,y coordinates, with `uint32` labels 0 for background and 1 for foreground. A box
@@ -71,3 +76,106 @@ inputs and outputs. For encoding, give each RGB band a `values` name and, where 
 `validity` name. Give the decoder the same four logical feature views that the encoder writes,
 including the completeness word. Each input resolves to a single packed chunk. The operation
 declares the same output lengths and formats as the command contributor.
+
+On `stage: 'encode'`, the operation also accepts `embeddingMode: 'image' | 'video'` and
+forwards it to the command contributor.
+
+## `GPUVideoSegmentAnything2`
+
+Use `GPUVideoSegmentAnything2` from `@luma-contributors/analysis/raster-analysis` to
+prompt one object and propagate its mask through consecutive frames. Encode each RGB
+frame with `GPUImageSegmentAnything2({stage: 'encode', embeddingMode: 'video', ...props})`
+and bind its entire output as `features`. The raw 64 × 64 × 256 embedding travels with
+the 256 × 256 × 32 and 128 × 128 × 64 decoder skip maps and the encoder certificate.
+The `initialize` stage adds the learned no-memory vector before decoding.
+
+Use `getSAM2VideoMemorySizes(memoryCapacity)` to allocate the imported, caller-owned
+`memory` and `memoryState` buffers. Keep them together and serialize submissions that
+use the bank on the construction device. Each contiguous `float32` slot holds 4,096
+pixel-major rows with 64 channels each, followed by a 256-channel pointer. Initialize
+the `uint32` header `[count, lastFrameIndex, objectId]` with count zero. Use the same
+grid, checkpoint, bank capacity and declared clip length throughout a sequence. Use
+distinct contributor IDs if declaring multiple producers in one graph.
+
+Pack `parameters` as the three `uint32` words `[frameIndex, objectId, totalVideoFrames]`.
+Frame indices range from 0 to `0xffffffff` and cannot wrap. Object IDs range from 0 to
+`0xfffffffe`. Zero `totalVideoFrames` denotes an unknown length.
+
+- `stage: 'initialize'` requires points, a box or a dense `maskPrompt` containing 256 × 256
+  prior logits. Points and boxes use the image API's zero-based source-pixel coordinates.
+  Successful initialization writes slot zero and starts a sequence at any frame and object ID.
+  Only the committed prefix participates in attention. Older bytes may remain beyond
+  that prefix.
+- `stage: 'track'` takes the next consecutive frame index of the committed object.
+  Omit all prompt inputs. A positive `totalVideoFrames` limits the number of commits
+  including the initial frame, regardless of its index. A clip length of one permits
+  only the initial frame. A bank of seven permits one initial frame and up to six tracking frames.
+  A bank at capacity refuses the next consecutive frame and has no eviction.
+
+To discard a sequence without processing a frame, set the count in `memoryState` to zero
+after pending bank submissions complete. Tracking resumes after successful initialization.
+
+Allocate the four floating outputs with `getSAM2OutputSizes(grid, false)`.
+
+| Output | Contract |
+| --- | --- |
+| `lowResolutionLogits` | One unclamped 256 × 256 native plane. |
+| `maskLogits` | One unclamped source-grid plane, bilinearly resized from the native logits. |
+| `iou` | One predicted mask IoU after sigmoid. |
+| `objectScoreLogit` | One raw score. A nonpositive value denotes occlusion and produces a mask of −1024 logits. |
+| `status.complete` | One `uint32` word. One certifies the finite outputs and one committed frame. |
+| `status.overflow` | One `uint32` flag for a consecutive frame of the committed object when the bank is full, including when the clip length is also exhausted. |
+| `status.inputIncomplete` | One `uint32` flag when the encoder certificate differs from one. |
+
+A refused frame sets `complete = 0`, publishes NaN to all four floating outputs and
+preserves every byte of the bank and header. This includes a refused prompt over an
+existing sequence and a frame that would exceed the clip length. Retry the same frame
+after correcting the cause.
+
+With a box or multiple points, mask zero is used when its stability at thresholds
+±0.05 is at least 0.98. Otherwise the highest-IoU token among 1–3 supplies the mask and
+its IoU, with token zero retained for the pointer. With zero or one point and no box,
+both use the highest-IoU token among 1–3. Ties go to the earliest token. An occlusion
+uses a learned no-object pointer and a learned spatial occlusion embedding. The memory
+encoder combines raw current features with selected logits resized to the model canvas.
+Points and boxes use logits binarized at zero after resize, then scaled to ±10. Dense-only
+prompts and propagation use sigmoid probabilities scaled by 20 and shifted by −10.
+
+Four pre-norm attention layers use two-axis rotary position on image rows, spatial and
+age position on spatial memory keys, and temporal position without rotary position on
+pointer keys. Pointer age uses `min(totalVideoFrames, 16) - 1` as the divisor for clips
+with more than one frame. One-frame clips have no past pointer. Unknown-length clips
+use the trained 16-frame horizon.
+
+Use `getSAM2VideoWeightLayout(stage)` for packed tensor shapes and offsets and
+`prepareSAM2VideoWeights(checkpoint, stage)` to pack caller-supplied float32 tensors.
+Both helpers use `initialize` and `track`. Omit the stage from the packer to pack both.
+Use `prepareSAM2Weights(checkpoint, 'encode')` for encoder weights.
+
+Each original grid axis supports 1–4,096 pixels subject to device binding and allocation
+limits. The model canvas is fixed at 1024 × 1024, and a sparse prompt can supply up to
+64 points. Construction checks storage bindings, weighted attention summaries, workgroup
+storage and the command-node budget. Mask cleanup, binary-mask bypass, reverse
+propagation and training are outside the API. Trained-checkpoint parity and
+native-resolution memory and timing remain open.
+
+Model references include the [SAM 2 paper](https://arxiv.org/abs/2408.00714), the
+[Hiera-Tiny configuration](https://raw.githubusercontent.com/facebookresearch/sam2/main/sam2/configs/sam2.1/sam2.1_hiera_t.yaml),
+the [memory attention](https://raw.githubusercontent.com/facebookresearch/sam2/main/sam2/modeling/memory_attention.py)
+and [memory encoder](https://raw.githubusercontent.com/facebookresearch/sam2/main/sam2/modeling/memory_encoder.py).
+
+{/* lens:GPUVideoSegmentAnything2 */}
+
+{/* parameters: GPUVideoSegmentAnything2 generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUVideoSegmentAnything2` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUVideoSegmentAnything2`.
+
+- Packer: `getSAM2VideoFrameParameterValues(frameIndex, objectId, totalVideoFrames?)`, writes 3 `uint32` values.
+  - Input port: `parameters`.
+  - `frameIndex` (`number`)
+  - `objectId` (`number`)
+  - `totalVideoFrames` (`number`)
+
+{/* /parameters */}

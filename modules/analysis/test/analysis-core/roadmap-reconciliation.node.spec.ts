@@ -57,7 +57,7 @@ function withGraph(action: (graph: GPUCommandGraph) => void): void {
   }
 }
 
-it('R1 retains the rejecting class-breaks boundary and distinguishes quantile rank routes', () => {
+it('R1 admits quantile-only class breaks across the float32 rank boundary', () => {
   for (const rowCount of [16_777_216, 16_777_217]) {
     withGraph(graph => {
       const construct = () =>
@@ -77,8 +77,7 @@ it('R1 retains the rejecting class-breaks boundary and distinguishes quantile ra
             classCounts: createTransientView(graph, 'class-counts', 'uint32', 2)
           }
         });
-      if (rowCount === 16_777_216) expect(construct).not.toThrow();
-      else expect(construct).toThrow(/moment counts and quantile ranks are held in float32/);
+      expect(construct().props.values.length).toBe(rowCount);
     });
   }
   const row = readRoadmapRow('GPU-13', 'Contributor contracts and GPU-scale designs');

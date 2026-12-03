@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement
@@ -49,6 +50,40 @@ export const MULTIVIEW_DEPTH_TAPS = [5, 7, 9, 11] as const;
 export const MULTIVIEW_DEPTH_BACKBONE = 'model.backbone.pretrained';
 export const MULTIVIEW_DEPTH_HEAD = 'model.head';
 export const MULTIVIEW_DEPTH_CAMERA = 'model.cam_dec';
+export const MULTIVIEW_DEPTH_CAMERA_ENCODER = 'model.cam_enc';
+export const MULTIVIEW_DEPTH_CAMERA_POSE_WIDTH = 9;
+// DA3 Small inherits these CameraEnc defaults. The trunk attends over at most eight poses.
+export const MULTIVIEW_DEPTH_CAMERA_ENCODER_HEAD_COUNT = 16;
+export const MULTIVIEW_DEPTH_CAMERA_ENCODER_BLOCK_COUNT = 4;
+
+export function validateMultiviewDepthGrid(
+  id: string,
+  grid: {width: number; height: number},
+  viewCount: number
+) {
+  validateCapacity(id, 'viewCount', viewCount, 1, MULTIVIEW_DEPTH_MAXIMUM_VIEWS);
+  validateRequirement(
+    id,
+    grid !== null && typeof grid === 'object',
+    'grid must supply width and height'
+  );
+  const {width, height} = captureConstructionFields(grid, ['width', 'height']);
+  for (const [name, size] of Object.entries({width, height})) {
+    validateCapacity(
+      id,
+      `grid.${name}`,
+      size,
+      MULTIVIEW_DEPTH_PATCH_SIZE,
+      MULTIVIEW_DEPTH_MAXIMUM_AXIS
+    );
+    validateRequirement(
+      id,
+      size % MULTIVIEW_DEPTH_PATCH_SIZE === 0,
+      `grid.${name} must be a multiple of ${MULTIVIEW_DEPTH_PATCH_SIZE}`
+    );
+  }
+  return {width, height};
+}
 
 type MultiviewDepthTensor = {
   readonly name: string;
@@ -64,11 +99,12 @@ export type MultiviewDepthWeightLayout = {
   readonly shardLengths: readonly number[];
 };
 
-/** Schema of the tensors used by the published Small image-only camera-decoder route. */
+/** Schema of the Small depth and camera decoders, with an optional camera encoder suffix. */
 export function planMultiviewDepthWeights(
   id: string,
   model: MultiviewDepthModel,
-  maximumShardBytes: number
+  maximumShardBytes: number,
+  includeCameraEncoder = false
 ): MultiviewDepthWeightLayout {
   const {width, headCount, positionGridSize, projectionWidths, fusionWidth, predictionWidth} =
     model;
@@ -170,26 +206,56 @@ export function planMultiviewDepthWeights(
   linear(`${camera}.fc_t`, width * 2, 3);
   linear(`${camera}.fc_qvec`, width * 2, 4);
   linear(`${camera}.fc_fov.0`, width * 2, 2);
+  if (includeCameraEncoder) {
+    // Keep the lengths and offsets of every image-only shard intact.
+    shardLengths.push(0);
+    const encoder = MULTIVIEW_DEPTH_CAMERA_ENCODER;
+    linear(`${encoder}.pose_branch.fc1`, MULTIVIEW_DEPTH_CAMERA_POSE_WIDTH, width / 2);
+    linear(`${encoder}.pose_branch.fc2`, width / 2, width);
+    affine(`${encoder}.token_norm`, width);
+    for (let block = 0; block < MULTIVIEW_DEPTH_CAMERA_ENCODER_BLOCK_COUNT; block++) {
+      const name = `${encoder}.trunk.${block}`;
+      affine(`${name}.norm1`, width);
+      linear(`${name}.attn.qkv`, width, 3 * width);
+      linear(`${name}.attn.proj`, width, width);
+      tensor(`${name}.ls1.gamma`, width);
+      affine(`${name}.norm2`, width);
+      linear(`${name}.mlp.fc1`, width, 4 * width);
+      linear(`${name}.mlp.fc2`, 4 * width, width);
+      tensor(`${name}.ls2.gamma`, width);
+    }
+    affine(`${encoder}.trunk_norm`, width);
+  }
   return {tensors, shardLengths};
 }
 
 /** Lengths and tensor offsets for float32 graph views in the released DA3-SMALL layout. */
 export function getMultiviewDepthWeightLayout(
-  maximumShardBytes = MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES
+  maximumShardBytes = MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES,
+  includeCameraEncoder = false
 ): MultiviewDepthWeightLayout {
-  return planMultiviewDepthWeights(MULTIVIEW_DEPTH_ID, MULTIVIEW_DEPTH_SMALL, maximumShardBytes);
+  return planMultiviewDepthWeights(
+    MULTIVIEW_DEPTH_ID,
+    MULTIVIEW_DEPTH_SMALL,
+    maximumShardBytes,
+    includeCameraEncoder
+  );
 }
 
 /**
  * Validate and copy the required DA3-SMALL tensors from caller-supplied safetensors bytes.
- * Extra tensors (such as the unused camera encoder and ray head) are allowed.
+ * Set includeCameraEncoder for the camera-conditioned route. Extra tensors are allowed.
  * The returned float32 shards are in the order accepted by GPUImageMultiviewDepth.
  */
 export function packMultiviewDepthSafetensors(
   source: ArrayBuffer | Uint8Array,
-  maximumShardBytes = MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES
+  maximumShardBytes = MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES,
+  includeCameraEncoder = false
 ): Float32Array[] {
-  return packMultiviewDepthWeightLayout(source, getMultiviewDepthWeightLayout(maximumShardBytes));
+  return packMultiviewDepthWeightLayout(
+    source,
+    getMultiviewDepthWeightLayout(maximumShardBytes, includeCameraEncoder)
+  );
 }
 
 export function packMultiviewDepthWeightLayout(

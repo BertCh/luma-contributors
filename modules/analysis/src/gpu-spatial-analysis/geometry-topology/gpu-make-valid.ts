@@ -36,7 +36,7 @@ import {
 import {getMakeValidSegmentIndexNodes} from './make-valid-segment-index';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {validateLineNodingBounds} from './gpu-line-noding';
-import {GPUPolygonize, type GPUPolygonizeProps} from './gpu-polygonize';
+import {getPolygonizeCommandNodes, GPUPolygonize, type GPUPolygonizeProps} from './gpu-polygonize';
 import {
   validatePolygonizeStatus,
   validateSupportedTopologyStatus,
@@ -278,70 +278,80 @@ export class GPUMakeValid implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, props} = this;
-    const {polygons} = props;
-    const parityLeafCapacity =
-      2 ** Math.ceil(Math.log2(props.output.nodedSegments.endpoints.length));
-    validateGPUStorageBindingByteLength(
-      graph.device,
-      id,
-      'parity segment records',
-      props.output.nodedSegments.endpoints.length * 5 * Uint32Array.BYTES_PER_ELEMENT,
-      'reduce output.nodedSegments.endpoints.length'
-    );
-    validateGPUStorageBindingByteLength(
-      graph.device,
-      id,
-      'parity BVH nodes',
-      (2 * parityLeafCapacity - 1) * 2 * Float32Array.BYTES_PER_ELEMENT,
-      'reduce output.nodedSegments.endpoints.length'
-    );
-    const ringCount = polygons.ringOffsets.length - 1;
-    // Noding consumes open line paths, while polygon rings close implicitly: one repeated first
-    // vertex per ring makes the closing edge part of the arrangement (as GPUPolygonOverlay does).
-    // A ring that already repeats its first vertex gains a zero-length edge, which noding drops.
-    const vertexCount = polygons.positions.length;
-    const closedVertexCount = vertexCount + ringCount;
-    validateLineNodingBounds(
-      id,
-      graph.device,
-      closedVertexCount,
-      ringCount,
-      props.intersectionCapacity
-    );
-    const ringSourceIds = createTransientView(graph, `${id}-ring-source-ids`, 'uint32', ringCount);
-    const ringFeatureRows = createTransientView(
-      graph,
-      `${id}-ring-feature-rows`,
-      'uint32',
-      ringCount
-    );
-    const sourceBinding = polygons.sourceIds
-      ? [
-          {
-            name: 'inputSourceIds',
-            view: polygons.sourceIds,
-            type: 'u32' as const,
-            access: 'read' as const
-          }
-        ]
-      : [];
-    const nodes: GPUCommandNode<Parameters>[] = [
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-ring-sources`,
-        operation: OPERATION,
-        variant: 'ring-sources',
-        bindings: [
-          {name: 'featureOffsets', view: polygons.featureOffsets, type: 'u32', access: 'read'},
-          {name: 'polygonOffsets', view: polygons.polygonOffsets, type: 'u32', access: 'read'},
-          ...sourceBinding,
-          {name: 'ringSourceIds', view: ringSourceIds, type: 'u32', access: 'read_write'},
-          {name: 'ringFeatureRows', view: ringFeatureRows, type: 'u32', access: 'read_write'}
-        ],
-        invocationCount: ringCount,
-        declarations: `const FEATURE_COUNT: u32 = ${polygons.featureOffsets.length - 1}u;
+    return getMakeValidCommandNodes(graph, this);
+  }
+}
+
+/** Builds make-valid nodes, exposing the allocated closure view to a pre-snap node factory. @internal */
+export function getMakeValidCommandNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  contributor: GPUMakeValid,
+  createBeforeSnap?: (closedPositions: GraphDataView<'float32x2'>) => GPUCommandNode<Parameters>
+): readonly GPUCommandNode<Parameters>[] {
+  const {id, props} = contributor;
+  const {polygons} = props;
+  const parityLeafCapacity =
+    2 ** Math.ceil(Math.log2(props.output.nodedSegments.endpoints.length));
+  validateGPUStorageBindingByteLength(
+    graph.device,
+    id,
+    'parity segment records',
+    props.output.nodedSegments.endpoints.length * 5 * Uint32Array.BYTES_PER_ELEMENT,
+    'reduce output.nodedSegments.endpoints.length'
+  );
+  validateGPUStorageBindingByteLength(
+    graph.device,
+    id,
+    'parity BVH nodes',
+    (2 * parityLeafCapacity - 1) * 2 * Float32Array.BYTES_PER_ELEMENT,
+    'reduce output.nodedSegments.endpoints.length'
+  );
+  const ringCount = polygons.ringOffsets.length - 1;
+  // Noding consumes open line paths, while polygon rings close implicitly: one repeated first
+  // vertex per ring makes the closing edge part of the arrangement (as GPUPolygonOverlay does).
+  // A ring that already repeats its first vertex gains a zero-length edge, which noding drops.
+  const vertexCount = polygons.positions.length;
+  const closedVertexCount = vertexCount + ringCount;
+  validateLineNodingBounds(
+    id,
+    graph.device,
+    closedVertexCount,
+    ringCount,
+    props.intersectionCapacity
+  );
+  const ringSourceIds = createTransientView(graph, `${id}-ring-source-ids`, 'uint32', ringCount);
+  const ringFeatureRows = createTransientView(
+    graph,
+    `${id}-ring-feature-rows`,
+    'uint32',
+    ringCount
+  );
+  const sourceBinding = polygons.sourceIds
+    ? [
+        {
+          name: 'inputSourceIds',
+          view: polygons.sourceIds,
+          type: 'u32' as const,
+          access: 'read' as const
+        }
+      ]
+    : [];
+  const nodes: GPUCommandNode<Parameters>[] = [
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-ring-sources`,
+      operation: OPERATION,
+      variant: 'ring-sources',
+      bindings: [
+        {name: 'featureOffsets', view: polygons.featureOffsets, type: 'u32', access: 'read'},
+        {name: 'polygonOffsets', view: polygons.polygonOffsets, type: 'u32', access: 'read'},
+        ...sourceBinding,
+        {name: 'ringSourceIds', view: ringSourceIds, type: 'u32', access: 'read_write'},
+        {name: 'ringFeatureRows', view: ringFeatureRows, type: 'u32', access: 'read_write'}
+      ],
+      invocationCount: ringCount,
+      declarations: `const FEATURE_COUNT: u32 = ${polygons.featureOffsets.length - 1}u;
 const POLYGON_COUNT: u32 = ${polygons.polygonOffsets.length - 1}u;`,
-        body: `var polygonLow = 0u;
+      body: `var polygonLow = 0u;
   var polygonHigh = POLYGON_COUNT;
   while (polygonLow + 1u < polygonHigh) {
     let middle = (polygonLow + polygonHigh) / 2u;
@@ -355,72 +365,72 @@ const POLYGON_COUNT: u32 = ${polygons.polygonOffsets.length - 1}u;`,
   }
   ringSourceIds[ringSourceIdsOffset + index] = ${polygons.sourceIds ? 'inputSourceIds[inputSourceIdsOffset + featureLow]' : 'featureLow'};
   ringFeatureRows[ringFeatureRowsOffset + index] = featureLow;`
-      })
-    ];
-    const {output} = props;
-    const ringCapacity = output.polygons.ringOffsets.length - 1;
-    const vertexCapacity = output.polygons.positions.length;
-    const segmentCapacity = output.nodedSegments.endpoints.length;
-    validateGraphViewsBelongToGraph(id, graph, [
-      polygons.positions,
-      polygons.featureOffsets,
-      polygons.polygonOffsets,
-      polygons.ringOffsets,
-      polygons.sourceIds,
-      output.polygons.positions,
-      output.polygons.featureOffsets,
-      output.polygons.polygonOffsets,
-      output.polygons.ringOffsets,
-      output.polygons.sourceIds,
-      output.nodedSegments.endpoints,
-      output.nodedSegments.sourceRingIds,
-      ...Object.values(output.nodedSegments.status),
-      ...Object.values(output.status)
-    ]);
-    const closedPositions = createTransientView(
-      graph,
-      `${id}-ring-closure-positions`,
-      'float32x2',
-      closedVertexCount
-    );
-    const closedOffsets = createTransientView(
-      graph,
-      `${id}-ring-closure-offsets`,
-      'uint32',
-      ringCount + 1
-    );
-    nodes.push(
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-ring-closure-offsets`,
-        operation: OPERATION,
-        variant: 'ring-closure-offsets',
-        bindings: [
-          {name: 'ringOffsets', view: polygons.ringOffsets, type: 'u32', access: 'read'},
-          {name: 'closedOffsets', view: closedOffsets, type: 'u32', access: 'read_write'}
-        ],
-        invocationCount: ringCount + 1,
-        body: 'closedOffsets[closedOffsetsOffset + index] = ringOffsets[ringOffsetsOffset + index] + index;'
-      }),
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-ring-closure-positions`,
-        operation: OPERATION,
-        variant: 'ring-closure-positions',
-        bindings: [
-          {name: 'positions', view: polygons.positions, type: 'f32', access: 'read'},
-          {name: 'ringOffsets', view: polygons.ringOffsets, type: 'u32', access: 'read'},
-          {name: 'closedPositions', view: closedPositions, type: 'f32', access: 'read_write'}
-        ],
-        invocationCount: closedVertexCount,
-        declarations: `const RING_COUNT: u32 = ${ringCount}u;
+    })
+  ];
+  const {output} = props;
+  const ringCapacity = output.polygons.ringOffsets.length - 1;
+  const vertexCapacity = output.polygons.positions.length;
+  const segmentCapacity = output.nodedSegments.endpoints.length;
+  validateGraphViewsBelongToGraph(id, graph, [
+    polygons.positions,
+    polygons.featureOffsets,
+    polygons.polygonOffsets,
+    polygons.ringOffsets,
+    polygons.sourceIds,
+    output.polygons.positions,
+    output.polygons.featureOffsets,
+    output.polygons.polygonOffsets,
+    output.polygons.ringOffsets,
+    output.polygons.sourceIds,
+    output.nodedSegments.endpoints,
+    output.nodedSegments.sourceRingIds,
+    ...Object.values(output.nodedSegments.status),
+    ...Object.values(output.status)
+  ]);
+  const closedPositions = createTransientView(
+    graph,
+    `${id}-ring-closure-positions`,
+    'float32x2',
+    closedVertexCount
+  );
+  const closedOffsets = createTransientView(
+    graph,
+    `${id}-ring-closure-offsets`,
+    'uint32',
+    ringCount + 1
+  );
+  nodes.push(
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-ring-closure-offsets`,
+      operation: OPERATION,
+      variant: 'ring-closure-offsets',
+      bindings: [
+        {name: 'ringOffsets', view: polygons.ringOffsets, type: 'u32', access: 'read'},
+        {name: 'closedOffsets', view: closedOffsets, type: 'u32', access: 'read_write'}
+      ],
+      invocationCount: ringCount + 1,
+      body: 'closedOffsets[closedOffsetsOffset + index] = ringOffsets[ringOffsetsOffset + index] + index;'
+    }),
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-ring-closure-positions`,
+      operation: OPERATION,
+      variant: 'ring-closure-positions',
+      bindings: [
+        {name: 'positions', view: polygons.positions, type: 'f32', access: 'read'},
+        {name: 'ringOffsets', view: polygons.ringOffsets, type: 'u32', access: 'read'},
+        {name: 'closedPositions', view: closedPositions, type: 'f32', access: 'read_write'}
+      ],
+      invocationCount: closedVertexCount,
+      declarations: `const RING_COUNT: u32 = ${ringCount}u;
 const VERTEX_COUNT: u32 = ${vertexCount}u;`,
-        // Ring r owns closed rows [ringOffsets[r] + r, ringOffsets[r + 1] + r + 1): its vertices,
-        // then its first vertex again. An empty ring's one row, and rows after an empty last ring,
-        // own no vertex: they get the first stored vertex (the origin when there is none), never
-        // `positions[ringOffsets[last]]`, which no ring owns and which holds whatever the buffer
-        // held (the noder reads every row of a line, including a one-row line). Rows before
-        // `ringOffsets[0]` resolve to ring 0 and repeat its first vertex, never `positions[index]`,
-        // which no ring owns either.
-        body: `var ring = 0u;
+      // Ring r owns closed rows [ringOffsets[r] + r, ringOffsets[r + 1] + r + 1): its vertices,
+      // then its first vertex again. An empty ring's one row, and rows after an empty last ring,
+      // own no vertex: they get the first stored vertex (the origin when there is none), never
+      // `positions[ringOffsets[last]]`, which no ring owns and which holds whatever the buffer
+      // held (the noder reads every row of a line, including a one-row line). Rows before
+      // `ringOffsets[0]` resolve to ring 0 and repeat its first vertex, never `positions[index]`,
+      // which no ring owns either.
+      body: `var ring = 0u;
   var high = RING_COUNT;
   while (ring + 1u < high) {
     let middle = (ring + high) / 2u;
@@ -444,140 +454,146 @@ const VERTEX_COUNT: u32 = ${vertexCount}u;`,
   }
   closedPositions[closedPositionsOffset + 2u * index] = point.x;
   closedPositions[closedPositionsOffset + 2u * index + 1u] = point.y;`
-      })
-    );
+    })
+  );
 
-    // GPUPolygonize emits every bounded face into transient storage; the parity filter below
-    // compacts the faces it keeps into the caller's polygon port.
-    const faces = {
-      kind: 'polygons' as const,
-      positions: createTransientView(graph, `${id}-face-positions`, 'float32x2', vertexCapacity),
-      featureOffsets: createTransientView(
-        graph,
-        `${id}-face-feature-offsets`,
-        'uint32',
-        ringCapacity + 1
-      ),
-      polygonOffsets: createTransientView(
-        graph,
-        `${id}-face-polygon-offsets`,
-        'uint32',
-        ringCapacity + 1
-      ),
-      ringOffsets: createTransientView(
-        graph,
-        `${id}-face-ring-offsets`,
-        'uint32',
-        ringCapacity + 1
-      ),
-      sourceIds: createTransientView(graph, `${id}-face-source-ids`, 'uint32', ringCapacity)
-    };
-    const polygonizeProps: GPUPolygonizeProps = {
-      id: `${id}-polygonize`,
-      spatialContext: this.spatialContext,
-      lines: {
-        kind: 'lines',
-        positions: closedPositions,
-        lineOffsets: closedOffsets,
-        sourceIds: ringSourceIds
-      },
-      groupIds: ringFeatureRows,
-      intersectionCapacity: props.intersectionCapacity,
-      precision: props.precision,
-      snapRounding: props.snapRounding,
-      output: {...output, polygons: faces},
-      spatialSort: props.spatialSort,
-      leafCapacity: props.leafCapacity
-    };
-    nodes.push(...new GPUPolygonize(polygonizeProps).getCommandNodes(graph));
-    // Noding numbered edges by rows of the closed copy. Report rows of polygons.positions instead:
-    // ring r's rows were shifted by r, so its closing edge gets the row of its last vertex.
-    nodes.push(
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-source-edge-rows`,
-        operation: OPERATION,
-        variant: 'source-edge-rows',
-        bindings: [
-          {name: 'count', view: output.nodedSegments.status.count, type: 'u32', access: 'read'},
-          {
-            name: 'sourceRingIds',
-            view: output.nodedSegments.sourceRingIds,
-            type: 'u32',
-            access: 'read'
-          },
-          {
-            name: 'sourceEdgeIds',
-            view: output.nodedSegments.sourceEdgeIds,
-            type: 'u32',
-            access: 'read_write'
-          }
-        ],
-        invocationCount: output.nodedSegments.endpoints.length,
-        body: `let edge = sourceEdgeIds[sourceEdgeIdsOffset + index];
+  // GPUPolygonize emits every bounded face into transient storage; the parity filter below
+  // compacts the faces it keeps into the caller's polygon port.
+  const faces = {
+    kind: 'polygons' as const,
+    positions: createTransientView(graph, `${id}-face-positions`, 'float32x2', vertexCapacity),
+    featureOffsets: createTransientView(
+      graph,
+      `${id}-face-feature-offsets`,
+      'uint32',
+      ringCapacity + 1
+    ),
+    polygonOffsets: createTransientView(
+      graph,
+      `${id}-face-polygon-offsets`,
+      'uint32',
+      ringCapacity + 1
+    ),
+    ringOffsets: createTransientView(
+      graph,
+      `${id}-face-ring-offsets`,
+      'uint32',
+      ringCapacity + 1
+    ),
+    sourceIds: createTransientView(graph, `${id}-face-source-ids`, 'uint32', ringCapacity)
+  };
+  const polygonizeProps: GPUPolygonizeProps = {
+    id: `${id}-polygonize`,
+    spatialContext: contributor.spatialContext,
+    lines: {
+      kind: 'lines',
+      positions: closedPositions,
+      lineOffsets: closedOffsets,
+      sourceIds: ringSourceIds
+    },
+    groupIds: ringFeatureRows,
+    intersectionCapacity: props.intersectionCapacity,
+    precision: props.precision,
+    snapRounding: props.snapRounding,
+    output: {...output, polygons: faces},
+    spatialSort: props.spatialSort,
+    leafCapacity: props.leafCapacity
+  };
+  nodes.push(
+    ...getPolygonizeCommandNodes(
+      graph,
+      new GPUPolygonize(polygonizeProps),
+      createBeforeSnap && (() => createBeforeSnap(closedPositions))
+    )
+  );
+  // Noding numbered edges by rows of the closed copy. Report rows of polygons.positions instead:
+  // ring r's rows were shifted by r, so its closing edge gets the row of its last vertex.
+  nodes.push(
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-source-edge-rows`,
+      operation: OPERATION,
+      variant: 'source-edge-rows',
+      bindings: [
+        {name: 'count', view: output.nodedSegments.status.count, type: 'u32', access: 'read'},
+        {
+          name: 'sourceRingIds',
+          view: output.nodedSegments.sourceRingIds,
+          type: 'u32',
+          access: 'read'
+        },
+        {
+          name: 'sourceEdgeIds',
+          view: output.nodedSegments.sourceEdgeIds,
+          type: 'u32',
+          access: 'read_write'
+        }
+      ],
+      invocationCount: output.nodedSegments.endpoints.length,
+      body: `let edge = sourceEdgeIds[sourceEdgeIdsOffset + index];
   let ring = sourceRingIds[sourceRingIdsOffset + index];
   if (index < count[countOffset] && edge != ${GPU_TOPOLOGY_NONE}u && ring != ${GPU_TOPOLOGY_NONE}u) {
     sourceEdgeIds[sourceEdgeIdsOffset + index] = edge - ring;
   }`
-      })
-    );
+    })
+  );
 
-    const none = `${GPU_TOPOLOGY_NONE}u`;
-    const u32 = (name: string, length: number) =>
-      createTransientView(graph, `${id}-${name}`, 'uint32', length);
-    const read = (name: string, view: GraphDataView, type: 'u32' | 'f32' = 'u32') => ({
-      name,
-      view,
-      type,
-      access: 'read' as const
+  const none = `${GPU_TOPOLOGY_NONE}u`;
+  const u32 = (name: string, length: number) =>
+    createTransientView(graph, `${id}-${name}`, 'uint32', length);
+  const read = (name: string, view: GraphDataView, type: 'u32' | 'f32' = 'u32') => ({
+    name,
+    view,
+    type,
+    access: 'read' as const
+  });
+  const write = (name: string, view: GraphDataView, type: 'u32' | 'f32' = 'u32') => ({
+    name,
+    view,
+    type,
+    access: 'read_write' as const
+  });
+  const kernel = (
+    variant: string,
+    bindings: readonly WGSLKernelBinding[],
+    invocationCount: number,
+    body: string,
+    declarations?: string
+  ) =>
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-${variant}`,
+      operation: OPERATION,
+      variant,
+      bindings,
+      invocationCount,
+      body,
+      declarations
     });
-    const write = (name: string, view: GraphDataView, type: 'u32' | 'f32' = 'u32') => ({
-      name,
-      view,
-      type,
-      access: 'read_write' as const
-    });
-    const kernel = (
-      variant: string,
-      bindings: readonly WGSLKernelBinding[],
-      invocationCount: number,
-      body: string,
-      declarations?: string
-    ) =>
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-${variant}`,
-        operation: OPERATION,
-        variant,
-        bindings,
-        invocationCount,
-        body,
-        declarations
-      });
-    const last = ringCapacity - 1;
+  const last = ringCapacity - 1;
 
-    // Pack endpoints and source group together so traversal stays within eight storage bindings.
-    const nodedRecords = u32('noded-records', segmentCapacity * 5);
-    const faceProbes = createTransientView(graph, `${id}-face-probes`, 'float32x4', ringCapacity);
-    const keep = u32('keep', ringCapacity);
-    const ringCounts = u32('ring-counts', ringCapacity);
-    const vertexCounts = u32('vertex-counts', ringCapacity);
-    const keepScan = u32('keep-scan', ringCapacity);
-    const ringScan = u32('ring-scan', ringCapacity);
-    const vertexScan = u32('vertex-scan', ringCapacity);
-    const keptIds = u32('kept-ids', ringCapacity);
-    const keptVertexStarts = u32('kept-vertex-starts', ringCapacity + 1);
+  // Pack endpoints and source group together so traversal stays within eight storage bindings.
+  const nodedRecords = u32('noded-records', segmentCapacity * 5);
+  const faceProbes = createTransientView(graph, `${id}-face-probes`, 'float32x4', ringCapacity);
+  const keep = u32('keep', ringCapacity);
+  const ringCounts = u32('ring-counts', ringCapacity);
+  const vertexCounts = u32('vertex-counts', ringCapacity);
+  const keepScan = u32('keep-scan', ringCapacity);
+  const ringScan = u32('ring-scan', ringCapacity);
+  const vertexScan = u32('vertex-scan', ringCapacity);
+  const keptIds = u32('kept-ids', ringCapacity);
+  const keptVertexStarts = u32('kept-vertex-starts', ringCapacity + 1);
 
-    nodes.push(
-      kernel(
-        'parity-segments',
-        [
-          read('count', output.nodedSegments.status.count),
-          read('endpoints', output.nodedSegments.endpoints, 'f32'),
-          read('nodedRings', output.nodedSegments.sourceRingIds),
-          read('ringFeatureRows', ringFeatureRows),
-          write('records', nodedRecords)
-        ],
-        segmentCapacity,
-        `var group = ${none};
+  nodes.push(
+    kernel(
+      'parity-segments',
+      [
+        read('count', output.nodedSegments.status.count),
+        read('endpoints', output.nodedSegments.endpoints, 'f32'),
+        read('nodedRings', output.nodedSegments.sourceRingIds),
+        read('ringFeatureRows', ringFeatureRows),
+        write('records', nodedRecords)
+      ],
+      segmentCapacity,
+      `var group = ${none};
   var first = vec2f(0.0);
   var second = vec2f(0.0);
   if (index < count[countOffset]) {
@@ -591,18 +607,18 @@ const VERTEX_COUNT: u32 = ${vertexCount}u;`,
   records[recordsOffset + 5u * index + 3u] = bitcast<u32>(second.y);
   records[recordsOffset + 5u * index + 4u] = group;
 `
-      ),
-      kernel(
-        'face-probes',
-        [
-          read('facePositions', faces.positions, 'f32'),
-          read('faceRingOffsets', faces.ringOffsets),
-          read('facePolygonOffsets', faces.polygonOffsets),
-          read('faceSourceIds', faces.sourceIds),
-          write('probes', faceProbes, 'f32')
-        ],
-        ringCapacity,
-        `var first = vec2f(0.0);
+    ),
+    kernel(
+      'face-probes',
+      [
+        read('facePositions', faces.positions, 'f32'),
+        read('faceRingOffsets', faces.ringOffsets),
+        read('facePolygonOffsets', faces.polygonOffsets),
+        read('faceSourceIds', faces.sourceIds),
+        write('probes', faceProbes, 'f32')
+      ],
+      ringCapacity,
+      `var first = vec2f(0.0);
   var second = vec2f(0.0);
   if (faceSourceIds[faceSourceIdsOffset + index] != ${none}) {
     let shell = facePolygonOffsets[facePolygonOffsetsOffset + index];
@@ -617,31 +633,31 @@ const VERTEX_COUNT: u32 = ${vertexCount}u;`,
   probes[probesOffset + 4u * index + 1u] = first.y;
   probes[probesOffset + 4u * index + 2u] = second.x;
   probes[probesOffset + 4u * index + 3u] = second.y;`
-      )
-    );
-    const parityIndex = getMakeValidSegmentIndexNodes<Parameters>(graph, {
-      id: `${id}-parity`,
-      operation: OPERATION,
-      records: nodedRecords,
-      leafCapacity: parityLeafCapacity
-    });
-    const {bvh} = parityIndex;
-    nodes.push(
-      ...parityIndex.nodes,
-      kernel(
-        'face-parity',
-        [
-          read('records', parityIndex.records),
-          read('sortedGroups', parityIndex.groups),
-          read('probes', faceProbes, 'f32'),
-          read('faceSourceIds', faces.sourceIds),
-          read('nodeMinima', bvh.nodeMinima, 'f32'),
-          read('nodeMaxima', bvh.nodeMaxima, 'f32'),
-          read('leafIds', bvh.leafIds),
-          write('keep', keep)
-        ],
-        ringCapacity,
-        `let group = faceSourceIds[faceSourceIdsOffset + index];
+    )
+  );
+  const parityIndex = getMakeValidSegmentIndexNodes<Parameters>(graph, {
+    id: `${id}-parity`,
+    operation: OPERATION,
+    records: nodedRecords,
+    leafCapacity: parityLeafCapacity
+  });
+  const {bvh} = parityIndex;
+  nodes.push(
+    ...parityIndex.nodes,
+    kernel(
+      'face-parity',
+      [
+        read('records', parityIndex.records),
+        read('sortedGroups', parityIndex.groups),
+        read('probes', faceProbes, 'f32'),
+        read('faceSourceIds', faces.sourceIds),
+        read('nodeMinima', bvh.nodeMinima, 'f32'),
+        read('nodeMaxima', bvh.nodeMaxima, 'f32'),
+        read('leafIds', bvh.leafIds),
+        write('keep', keep)
+      ],
+      ringCapacity,
+      `let group = faceSourceIds[faceSourceIdsOffset + index];
   var keepFace = 0u;
   if (group != ${none}) {
     let a = vec2f(probes[probesOffset + 4u * index], probes[probesOffset + 4u * index + 1u]);
@@ -693,67 +709,67 @@ const VERTEX_COUNT: u32 = ${vertexCount}u;`,
     }
   }
   keep[keepOffset + index] = keepFace;`,
-        `const SEGMENT_CAPACITY: u32 = ${segmentCapacity}u;
+      `const SEGMENT_CAPACITY: u32 = ${segmentCapacity}u;
 const INTERNAL_NODE_COUNT: u32 = ${bvh.internalNodeCount}u;
 const LEAF_CAPACITY: u32 = ${parityLeafCapacity}u;
 ${getBinarySearchWGSL('sortedGroups')}
 ${EXACT_ORIENTATION_WGSL}
 ${EXACT_GEOMETRY_WGSL}`
-      ),
-      kernel(
-        'face-counts',
-        [
-          read('keep', keep),
-          read('faceRingOffsets', faces.ringOffsets),
-          read('facePolygonOffsets', faces.polygonOffsets),
-          write('ringCounts', ringCounts),
-          write('vertexCounts', vertexCounts)
-        ],
-        ringCapacity,
-        `let firstRing = facePolygonOffsets[facePolygonOffsetsOffset + index];
+    ),
+    kernel(
+      'face-counts',
+      [
+        read('keep', keep),
+        read('faceRingOffsets', faces.ringOffsets),
+        read('facePolygonOffsets', faces.polygonOffsets),
+        write('ringCounts', ringCounts),
+        write('vertexCounts', vertexCounts)
+      ],
+      ringCapacity,
+      `let firstRing = facePolygonOffsets[facePolygonOffsetsOffset + index];
   let endRing = facePolygonOffsets[facePolygonOffsetsOffset + index + 1u];
   let isKept = keep[keepOffset + index] != 0u;
   ringCounts[ringCountsOffset + index] = select(0u, endRing - firstRing, isKept);
   vertexCounts[vertexCountsOffset + index] = select(0u, faceRingOffsets[faceRingOffsetsOffset + endRing] - faceRingOffsets[faceRingOffsetsOffset + firstRing], isKept);`
-      ),
-      ...new GPUScan({
-        id: `${id}-keep-scan`,
-        input: keep,
-        output: keepScan,
-        mode: 'inclusive'
-      }).getCommandNodes(graph),
-      ...new GPUScan({
-        id: `${id}-ring-scan`,
-        input: ringCounts,
-        output: ringScan,
-        mode: 'inclusive'
-      }).getCommandNodes(graph),
-      ...new GPUScan({
-        id: `${id}-vertex-scan`,
-        input: vertexCounts,
-        output: vertexScan,
-        mode: 'inclusive'
-      }).getCommandNodes(graph),
-      kernel(
-        'kept-ids',
-        [read('keep', keep), read('keepScan', keepScan), write('keptIds', keptIds)],
-        ringCapacity,
-        `if (keep[keepOffset + index] != 0u) { keptIds[keptIdsOffset + keepScan[keepScanOffset + index] - 1u] = index; }`
-      ),
-      kernel(
-        'polygon-layout',
-        [
-          read('keepScan', keepScan),
-          read('ringScan', ringScan),
-          read('ringCounts', ringCounts),
-          read('keptIds', keptIds),
-          read('faceSourceIds', faces.sourceIds),
-          write('featureOffsets', output.polygons.featureOffsets),
-          write('polygonOffsets', output.polygons.polygonOffsets),
-          write('sourceIds', output.polygons.sourceIds)
-        ],
-        ringCapacity + 1,
-        `let kept = keepScan[keepScanOffset + ${last}u];
+    ),
+    ...new GPUScan({
+      id: `${id}-keep-scan`,
+      input: keep,
+      output: keepScan,
+      mode: 'inclusive'
+    }).getCommandNodes(graph),
+    ...new GPUScan({
+      id: `${id}-ring-scan`,
+      input: ringCounts,
+      output: ringScan,
+      mode: 'inclusive'
+    }).getCommandNodes(graph),
+    ...new GPUScan({
+      id: `${id}-vertex-scan`,
+      input: vertexCounts,
+      output: vertexScan,
+      mode: 'inclusive'
+    }).getCommandNodes(graph),
+    kernel(
+      'kept-ids',
+      [read('keep', keep), read('keepScan', keepScan), write('keptIds', keptIds)],
+      ringCapacity,
+      `if (keep[keepOffset + index] != 0u) { keptIds[keptIdsOffset + keepScan[keepScanOffset + index] - 1u] = index; }`
+    ),
+    kernel(
+      'polygon-layout',
+      [
+        read('keepScan', keepScan),
+        read('ringScan', ringScan),
+        read('ringCounts', ringCounts),
+        read('keptIds', keptIds),
+        read('faceSourceIds', faces.sourceIds),
+        write('featureOffsets', output.polygons.featureOffsets),
+        write('polygonOffsets', output.polygons.polygonOffsets),
+        write('sourceIds', output.polygons.sourceIds)
+      ],
+      ringCapacity + 1,
+      `let kept = keepScan[keepScanOffset + ${last}u];
   featureOffsets[featureOffsetsOffset + index] = min(index, kept);
   var ringStart = ringScan[ringScanOffset + ${last}u];
   if (index < kept) {
@@ -766,38 +782,38 @@ ${EXACT_GEOMETRY_WGSL}`
     if (index < kept) { group = faceSourceIds[faceSourceIdsOffset + keptIds[keptIdsOffset + index]]; }
     sourceIds[sourceIdsOffset + index] = group;
   }`
-      ),
-      kernel(
-        'vertex-starts',
-        [
-          read('keepScan', keepScan),
-          read('vertexScan', vertexScan),
-          read('vertexCounts', vertexCounts),
-          read('keptIds', keptIds),
-          write('keptVertexStarts', keptVertexStarts)
-        ],
-        ringCapacity + 1,
-        `let kept = keepScan[keepScanOffset + ${last}u];
+    ),
+    kernel(
+      'vertex-starts',
+      [
+        read('keepScan', keepScan),
+        read('vertexScan', vertexScan),
+        read('vertexCounts', vertexCounts),
+        read('keptIds', keptIds),
+        write('keptVertexStarts', keptVertexStarts)
+      ],
+      ringCapacity + 1,
+      `let kept = keepScan[keepScanOffset + ${last}u];
   var start = vertexScan[vertexScanOffset + ${last}u];
   if (index < kept) {
     let face = keptIds[keptIdsOffset + index];
     start = vertexScan[vertexScanOffset + face] - vertexCounts[vertexCountsOffset + face];
   }
   keptVertexStarts[keptVertexStartsOffset + index] = start;`
-      ),
-      kernel(
-        'ring-offsets',
-        [
-          read('keepScan', keepScan),
-          read('keptIds', keptIds),
-          read('polygonOffsets', output.polygons.polygonOffsets),
-          read('keptVertexStarts', keptVertexStarts),
-          read('facePolygonOffsets', faces.polygonOffsets),
-          read('faceRingOffsets', faces.ringOffsets),
-          write('ringOffsets', output.polygons.ringOffsets)
-        ],
-        ringCapacity + 1,
-        `let kept = keepScan[keepScanOffset + ${last}u];
+    ),
+    kernel(
+      'ring-offsets',
+      [
+        read('keepScan', keepScan),
+        read('keptIds', keptIds),
+        read('polygonOffsets', output.polygons.polygonOffsets),
+        read('keptVertexStarts', keptVertexStarts),
+        read('facePolygonOffsets', faces.polygonOffsets),
+        read('faceRingOffsets', faces.ringOffsets),
+        write('ringOffsets', output.polygons.ringOffsets)
+      ],
+      ringCapacity + 1,
+      `let kept = keepScan[keepScanOffset + ${last}u];
   if (index >= polygonOffsets[polygonOffsetsOffset + ${ringCapacity}u]) {
     ringOffsets[ringOffsetsOffset + index] = keptVertexStarts[keptVertexStartsOffset + ${ringCapacity}u];
     return;
@@ -811,20 +827,20 @@ ${EXACT_GEOMETRY_WGSL}`
   let firstRing = facePolygonOffsets[facePolygonOffsetsOffset + keptIds[keptIdsOffset + low]];
   let sourceRing = firstRing + (index - polygonOffsets[polygonOffsetsOffset + low]);
   ringOffsets[ringOffsetsOffset + index] = keptVertexStarts[keptVertexStartsOffset + low] + faceRingOffsets[faceRingOffsetsOffset + sourceRing] - faceRingOffsets[faceRingOffsetsOffset + firstRing];`
-      ),
-      kernel(
-        'gather-vertices',
-        [
-          read('keepScan', keepScan),
-          read('keptIds', keptIds),
-          read('keptVertexStarts', keptVertexStarts),
-          read('facePolygonOffsets', faces.polygonOffsets),
-          read('faceRingOffsets', faces.ringOffsets),
-          read('facePositions', faces.positions, 'f32'),
-          write('positions', output.polygons.positions, 'f32')
-        ],
-        vertexCapacity,
-        `if (index >= keptVertexStarts[keptVertexStartsOffset + ${ringCapacity}u]) { return; }
+    ),
+    kernel(
+      'gather-vertices',
+      [
+        read('keepScan', keepScan),
+        read('keptIds', keptIds),
+        read('keptVertexStarts', keptVertexStarts),
+        read('facePolygonOffsets', faces.polygonOffsets),
+        read('faceRingOffsets', faces.ringOffsets),
+        read('facePositions', faces.positions, 'f32'),
+        write('positions', output.polygons.positions, 'f32')
+      ],
+      vertexCapacity,
+      `if (index >= keptVertexStarts[keptVertexStartsOffset + ${ringCapacity}u]) { return; }
   var low = 0u;
   var high = keepScan[keepScanOffset + ${last}u];
   while (low + 1u < high) {
@@ -835,26 +851,26 @@ ${EXACT_GEOMETRY_WGSL}`
   let source = faceRingOffsets[faceRingOffsetsOffset + firstRing] + (index - keptVertexStarts[keptVertexStartsOffset + low]);
   positions[positionsOffset + 2u * index] = facePositions[facePositionsOffset + 2u * source];
   positions[positionsOffset + 2u * index + 1u] = facePositions[facePositionsOffset + 2u * source + 1u];`
-      ),
+    ),
+    kernel(
+      'publish-count',
+      [read('keepScan', keepScan), write('count', output.status.count)],
+      1,
+      `count[countOffset] = keepScan[keepScanOffset + ${last}u];`
+    )
+  );
+  if (polygons.sourceIds) {
+    nodes.push(
       kernel(
-        'publish-count',
-        [read('keepScan', keepScan), write('count', output.status.count)],
-        1,
-        `count[countOffset] = keepScan[keepScanOffset + ${last}u];`
-      )
-    );
-    if (polygons.sourceIds) {
-      nodes.push(
-        kernel(
-          'publish-source-ids',
-          [
-            read('keepScan', keepScan),
-            read('ringFeatureRows', ringFeatureRows),
-            read('ringSourceIds', ringSourceIds),
-            write('sourceIds', output.polygons.sourceIds)
-          ],
-          ringCapacity,
-          `if (index < keepScan[keepScanOffset + ${last}u]) {
+        'publish-source-ids',
+        [
+          read('keepScan', keepScan),
+          read('ringFeatureRows', ringFeatureRows),
+          read('ringSourceIds', ringSourceIds),
+          write('sourceIds', output.polygons.sourceIds)
+        ],
+        ringCapacity,
+        `if (index < keepScan[keepScanOffset + ${last}u]) {
   let feature = sourceIds[sourceIdsOffset + index];
   var low = 0u;
   var high = ${ringCount}u;
@@ -865,9 +881,8 @@ ${EXACT_GEOMETRY_WGSL}`
   }
   sourceIds[sourceIdsOffset + index] = ringSourceIds[ringSourceIdsOffset + low];
 }`
-        )
-      );
-    }
-    return nodes;
+      )
+    );
   }
+  return nodes;
 }

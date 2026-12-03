@@ -16,3 +16,17 @@ export {
   GPU_EMPTY_SPACE_SKIP_TICKS_PER_CELL
 } from './empty-space-skip-parameters';
 export {getGPUEmptySpaceSkipTraversalWGSL} from './empty-space-skip-traversal-wgsl';
+
+export {
+  GPU_NESTED_EMPTY_SPACE_SKIP_BRICK_KIND,
+  GPU_NESTED_EMPTY_SPACE_SKIP_CELL_STATE,
+  GPU_NESTED_EMPTY_SPACE_SKIP_MAXIMUM_BRICK_CELL_WORD_COUNT,
+  GPU_NESTED_EMPTY_SPACE_SKIP_MAXIMUM_BRICK_COUNT,
+  GPU_NESTED_EMPTY_SPACE_SKIP_MAXIMUM_RAY_COUNT,
+  GPUNestedEmptySpaceSkipTraversal
+} from './nested-empty-space-skip/index';
+export type {
+  GPUNestedEmptySpaceSkipTraversalInput,
+  GPUNestedEmptySpaceSkipTraversalOutput,
+  GPUNestedEmptySpaceSkipTraversalProps
+} from './nested-empty-space-skip/index';

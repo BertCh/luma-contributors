@@ -94,9 +94,7 @@ export function WorkbenchRunTrace({
       </WorkbenchButton>
       {open && (
         <>
-          <WorkbenchMuted>
-            Step trace with CPU table boundaries. GPU kernel timings were not recorded.
-          </WorkbenchMuted>
+          <WorkbenchMuted>Step trace shows recorded handoffs and wall time.</WorkbenchMuted>
           <div ref={container} data-testid="workflow-computation-views" />
         </>
       )}

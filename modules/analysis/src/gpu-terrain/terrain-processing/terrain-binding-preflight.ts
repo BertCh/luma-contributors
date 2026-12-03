@@ -14,7 +14,7 @@ import {
   validateCapacity,
   validateGPUStorageBindingByteLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {RASTER_GATE_INTERVAL} from '../../raster-analysis/cost-distance/raster-relaxation';
+import {ITERATION_GATE_INTERVAL} from '../../analysis-core/kernels/iteration-gate/index';
 
 /** Gate tables use 256-byte slots so every one-word subview is storage aligned. */
 const TERRAIN_GATE_SLOT_BYTE_LENGTH = 256;
@@ -47,7 +47,7 @@ export function getTerrainPyramidParameterScratch(
 /** Size of the complete table bound by the raster gated-loop initializer. @internal */
 export function getTerrainGateScratchByteLength(iterations: number): number {
   return (
-    (Math.min(RASTER_GATE_INTERVAL, Math.max(iterations, 1)) + 1) * TERRAIN_GATE_SLOT_BYTE_LENGTH
+    (Math.min(ITERATION_GATE_INTERVAL, Math.max(iterations, 1)) + 1) * TERRAIN_GATE_SLOT_BYTE_LENGTH
   );
 }
 

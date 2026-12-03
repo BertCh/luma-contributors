@@ -18,6 +18,7 @@ import {
 import {
   validateGPUStorageBindingByteLength,
   validateCapacity,
+  validateCommandNodeBudget,
   validateRequirement,
   validateGraphOutputsDisjointFromInputs,
   validateSinglePackedView
@@ -39,11 +40,29 @@ import {
   validateGraphChunkBindingRanges
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateDelaunayLogicalOutputs} from '../../analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
+import {createVoronoiPolygonNodes} from './voronoi-polygon-nodes';
+import {
+  captureVoronoiPolygonOutput,
+  getVoronoiPolygonOutputViews,
+  getVoronoiPolygonScratchSizes,
+  validateVoronoiPolygonOutput,
+  type GPUVoronoiPolygonOutput
+} from './voronoi-polygon-parameters';
+
+export type {GPUVoronoiPolygonOutput, GPUVoronoiPolygonStatus} from './voronoi-polygon-parameters';
 
 /** Four endpoint words per candidate, with three candidate edges per input triangle. */
 const VORONOI_MAXIMUM_TRIANGLE_COUNT = Math.floor(0xffffffff / 12);
 /** Four float32 endpoint words per output segment use uint32 word addresses. */
 const VORONOI_MAXIMUM_SEGMENT_COUNT = Math.floor(0xffffffff / 4);
+/**
+ * Each packed luma.gl radix sort adds at most eight digits, each with histogram, scatter and
+ * up to seven scan nodes for a uint32-sized range. The small bitonic route uses one node.
+ * Round up to 96 per sort for pass setup and gathers. The other dispatches and three scans
+ * (edge compaction and two polygon scans) fit within the fixed 64-node allowance.
+ */
+const VORONOI_SORT_NODE_ALLOWANCE = 96;
+const VORONOI_FIXED_NODE_ALLOWANCE = 64;
 
 function getVoronoiOutputViews(output: GPUVoronoiDiagramOutput) {
   return {
@@ -67,6 +86,8 @@ export type GPUVoronoiDiagramOutput = {
    * `converged` reports upstream solver/triangle validity independently of final segment capacity.
    * `unresolvedCount` is unsupported and rejected at construction. */
   status: GPUBoundedResultStatusPort & {requiredCount: GraphDataView<'uint32'>};
+  /** Opt-in bounded cells, with their own capacities, provenance and completeness certificate. */
+  polygons?: GPUVoronoiPolygonOutput;
 };
 
 /** Properties for {@link GPUVoronoiDiagram}. */
@@ -84,10 +105,17 @@ export type GPUVoronoiDiagramProps = {
   triangles: GraphDataView<'uint32x3'>;
   /** Requested rows; exceeding triangles.length sets candidateOverflow and clears converged. */
   triangleCount: GraphDataView<'uint32'>;
-  /** Upstream completeness. Capacity loss or converged=0 suppresses segments. Only capacity loss sets
-   * output overflow/candidateOverflow; solver failure clears output converged and complete when supplied. */
-  triangleStatus?: {overflow?: GraphDataView<'uint32'>; converged?: GraphDataView<'uint32'>};
-  /** One dynamic `[minimumX, minimumY, maximumX, maximumY]` row for hull-ray clipping. */
+  /** Upstream status for both outputs. Capacity loss, nonconvergence or a failed certificate
+   * suppresses derived geometry. Capacity loss alone sets the inherited capacity flags. */
+  triangleStatus?: {
+    overflow?: GraphDataView<'uint32'>;
+    converged?: GraphDataView<'uint32'>;
+    /** One certifies the supplied triangulation. */
+    complete?: GraphDataView<'uint32'>;
+    /** Optional intermediate triangle capacity loss. */
+    candidateOverflow?: GraphDataView<'uint32'>;
+  };
+  /** One dynamic `[minimumX, minimumY, maximumX, maximumY]` row for edge and cell clipping. */
   clipBounds: GraphDataView<'float32x4'>;
   output: GPUVoronoiDiagramOutput;
 };
@@ -115,16 +143,22 @@ export function getVoronoiMaximumSegmentCount(triangleCapacity: number): number 
  * Both clockwise and counter-clockwise input triples emit outward hull rays, clipped without a
  * fixed distance cap. Edge differences that overflow are formed from scaled endpoints.
  *
- * Edges come only from triangles. Two sites, or any set of collinear sites, have no Delaunay
- * triangle, so the output is empty (`count` 0, `invalidCount` 0) although their Voronoi diagram is
- * not: two sites are separated by one bisector and collinear sites by parallel bisectors, which
- * `shapely.voronoi_polygons` returns. Callers that need those cases must build the bisectors of
- * consecutive sites themselves.
+ * Edges come only from triangles. The optional `output.polygons` uses the same sorted edge
+ * topology to clip each rectangle by its incident Delaunay bisectors. For zero active triangles,
+ * one site owns the rectangle and exactly collinear sites use consecutive distinct sites in
+ * coordinate order. A noncollinear site set with no triangles cannot certify the polygon result.
+ * Coincident positions (including signed zeros) belong to the lowest source row. Only a cell with
+ * positive area in the clip window is published, including a cell owned by a site outside it.
+ * Polygon rings are closed, counterclockwise and packed in source row order. At most 64
+ * neighbors are walked per site. Feature or vertex overflow retains a prefix of whole rings.
+ * Polygon status and capacities are independent of the edge output. Invalid coordinates,
+ * bounds, and detected incomplete topology suppress the polygon result. Graph view contents are
+ * per-frame. Their shapes, output presence and planar context are fixed at construction.
  *
  * Upstream triangle capacity loss suppresses segments and sets overflow/candidateOverflow.
- * Upstream solver nonconvergence also suppresses segments, but leaves both capacity words clear
- * when storage suffices. Inspect optional converged or complete to distinguish this from a
- * successful empty diagram. complete also accounts for local segment capacity and invalid triangles.
+ * Upstream nonconvergence and a failed completeness certificate also suppress geometry and clear
+ * the edge `converged` and `complete` words when supplied. Edge completeness also accounts for
+ * local segment capacity and invalid triangles.
  *
  * Planar only: `spatialContext` defaults to native planar coordinates and a longitude/latitude
  * context throws at construction. Project first, for example with `createGPULocalFrame` and
@@ -133,6 +167,8 @@ export function getVoronoiMaximumSegmentCount(triangleCapacity: number): number 
 export class GPUVoronoiDiagram implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUVoronoiDiagramProps;
+  /** Upper bound including the published sort, compaction and scan passes. */
+  readonly estimatedCommandNodeCount: number;
   /** Resolved spatial context (planar). */
   readonly spatialContext: GPUSpatialContext;
 
@@ -147,7 +183,8 @@ export class GPUVoronoiDiagram implements GPUCommandNodeProducer {
       clipBounds,
       output
     } = props;
-    const {segments, siteIds, status} = output;
+    const {segments, siteIds, status, polygons} = output;
+    this.id = id ?? 'voronoi-diagram';
     props = {
       id,
       spatialContext,
@@ -157,11 +194,14 @@ export class GPUVoronoiDiagram implements GPUCommandNodeProducer {
       clipBounds,
       triangleStatus: triangleStatus && {
         overflow: triangleStatus.overflow,
-        converged: triangleStatus.converged
+        converged: triangleStatus.converged,
+        complete: triangleStatus.complete,
+        candidateOverflow: triangleStatus.candidateOverflow
       },
       output: {
         segments,
         siteIds,
+        ...(polygons && {polygons: captureVoronoiPolygonOutput(this.id, polygons)}),
         status: {
           complete: status.complete,
           unresolvedCount: status.unresolvedCount,
@@ -178,11 +218,13 @@ export class GPUVoronoiDiagram implements GPUCommandNodeProducer {
         }
       }
     };
-    this.id = props.id ?? 'voronoi-diagram';
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext);
     const contributorId = this.id;
     this.validateProps(contributorId, props);
+    this.estimatedCommandNodeCount =
+      VORONOI_FIXED_NODE_ALLOWANCE + (polygons ? 4 : 2) * VORONOI_SORT_NODE_ALLOWANCE;
+    validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
   }
 
   private validateProps(id: string, props: GPUVoronoiDiagramProps): void {
@@ -228,7 +270,16 @@ export class GPUVoronoiDiagram implements GPUCommandNodeProducer {
       VORONOI_MAXIMUM_SEGMENT_COUNT
     );
     const views = getVoronoiOutputViews(props.output);
-    validateDelaunayLogicalOutputs(id, views);
+    const polygons = props.output.polygons;
+    if (polygons) validateVoronoiPolygonOutput(id, props.positions.length, polygons);
+    for (const field of ['complete', 'candidateOverflow'] as const) {
+      const view = props.triangleStatus?.[field];
+      if (view !== undefined) {
+        validateSinglePackedView(view, ['uint32'], `${id} triangleStatus.${field}`);
+      }
+    }
+    const allViews = polygons ? {...views, ...getVoronoiPolygonOutputViews(polygons)} : views;
+    validateDelaunayLogicalOutputs(id, allViews);
     validateDisjointWritableViews(id, {
       requiredCount: views.requiredCount,
       count: views.count,
@@ -265,13 +316,15 @@ export class GPUVoronoiDiagram implements GPUCommandNodeProducer {
         'output.status.requiredCount': props.output.status.requiredCount
       }
     );
-    validateGraphOutputsDisjointFromInputs(id, Object.values(views), [
+    validateGraphOutputsDisjointFromInputs(id, polygons ? allViews : Object.values(views), [
       props.positions,
       props.triangles,
       props.triangleCount,
       props.clipBounds,
       props.triangleStatus?.overflow,
-      props.triangleStatus?.converged
+      props.triangleStatus?.converged,
+      props.triangleStatus?.complete,
+      props.triangleStatus?.candidateOverflow
     ]);
   }
 
@@ -280,6 +333,7 @@ export class GPUVoronoiDiagram implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
     const {output} = props;
+    const {polygons} = output;
     validateGraphChunkBindingRanges(graph, id, {
       positions: props.positions,
       triangles: props.triangles,
@@ -287,7 +341,10 @@ export class GPUVoronoiDiagram implements GPUCommandNodeProducer {
       clipBounds: props.clipBounds,
       triangleOverflow: props.triangleStatus?.overflow,
       triangleConverged: props.triangleStatus?.converged,
-      ...getVoronoiOutputViews(output)
+      triangleComplete: props.triangleStatus?.complete,
+      triangleCandidateOverflow: props.triangleStatus?.candidateOverflow,
+      ...getVoronoiOutputViews(output),
+      ...(polygons && getVoronoiPolygonOutputViews(polygons))
     });
     // Endpoint candidates are the largest derived binding. Centers, three edge-key columns,
     // adjacency, compaction, sort padding and scan summaries are all smaller.
@@ -298,6 +355,21 @@ export class GPUVoronoiDiagram implements GPUCommandNodeProducer {
       Math.max(props.triangles.length * 48, 4),
       'reduce triangles rows'
     );
+    if (polygons) {
+      const {vertexWords} = getVoronoiPolygonScratchSizes(
+        props.positions.length,
+        3 * props.triangles.length
+      );
+      validateGPUStorageBindingByteLength(
+        graph.device,
+        id,
+        'polygon vertex scratch',
+        Math.max(4 * vertexWords, 4),
+        'reduce positions rows'
+      );
+      // The link binding uses 16 bytes per slot of max(sites, 3 * triangles), bounded
+      // by the larger of the checked ring vertices and the checked edge candidates.
+    }
     const triangleCapacity = props.triangles.length;
     const inputControl = props.triangleStatus
       ? createTransientView(graph, `${id}-input-control`, 'uint32', 2)
@@ -417,14 +489,38 @@ export class GPUVoronoiDiagram implements GPUCommandNodeProducer {
                       }
                     ]
                   : []),
+                ...(props.triangleStatus?.complete
+                  ? [
+                      {
+                        name: 'upstreamComplete',
+                        view: props.triangleStatus.complete,
+                        type: 'u32' as const,
+                        access: 'read' as const
+                      }
+                    ]
+                  : []),
+                ...(props.triangleStatus?.candidateOverflow
+                  ? [
+                      {
+                        name: 'upstreamCandidateOverflow',
+                        view: props.triangleStatus.candidateOverflow,
+                        type: 'u32' as const,
+                        access: 'read' as const
+                      }
+                    ]
+                  : []),
                 {name: 'control', view: inputControl, type: 'u32', access: 'read_write'}
               ],
               body: `let requestedCount = requested[requestedOffset];
-let capacityLoss = requestedCount > ${triangleCapacity}u ${props.triangleStatus?.overflow ? '|| upstreamOverflow[upstreamOverflowOffset] != 0u' : ''};
+let capacityLoss = requestedCount > ${triangleCapacity}u
+  ${props.triangleStatus?.overflow ? '|| upstreamOverflow[upstreamOverflowOffset] != 0u' : ''}
+  ${props.triangleStatus?.candidateOverflow ? '|| upstreamCandidateOverflow[upstreamCandidateOverflowOffset] != 0u' : ''};
 let solverLoss = ${props.triangleStatus?.converged ? 'upstreamConverged[upstreamConvergedOffset] == 0u' : 'false'};
-let incomplete = capacityLoss || solverLoss;
+let certificateLoss = ${props.triangleStatus?.complete ? 'upstreamComplete[upstreamCompleteOffset] != 1u' : 'false'};
+let incomplete = capacityLoss || solverLoss || certificateLoss;
 control[controlOffset] = select(requestedCount, 0u, incomplete);
-control[controlOffset + 1u] = select(0u, 1u, capacityLoss) | select(0u, 2u, solverLoss);`
+control[controlOffset + 1u] = select(0u, 1u, capacityLoss) | select(0u, 2u, solverLoss) |
+  select(0u, 4u, certificateLoss);`
             })
           ]
         : []),
@@ -767,6 +863,23 @@ candidateSegments[slot] = start.x; candidateSegments[slot + 1u] = start.y; candi
           ],
           invocationCount: 1,
           body: `converged[convergedOffset] = select(0u, 1u, invalidCount[invalidCountOffset] == 0u && requested[requestedOffset] <= ${triangleCapacity}u && !(${incompleteExpression}) ${field === 'complete' ? `&& required[requiredOffset] <= ${output.segments.length}u` : ''});`
+        })
+      );
+    }
+    if (polygons) {
+      nodes.push(
+        ...createVoronoiPolygonNodes(graph, {
+          id: `${id}-polygons`,
+          positions: props.positions,
+          clipBounds: props.clipBounds,
+          requestedTriangleCount: props.triangleCount,
+          triangleCapacity,
+          invalidTriangleCount: invalidCount,
+          upstreamIncomplete,
+          sortedEdges: edgeSort.sortedIndices,
+          sortedMinimumKeys: edgeSort.sortedPrimaryKeys,
+          edgeMaximumKeys,
+          output: polygons
         })
       );
     }

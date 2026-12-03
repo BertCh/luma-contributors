@@ -11,3 +11,11 @@ export type {
 } from './gpu-linear-network-conflation';
 export {getGPULinearNetworkConflationParameterValues} from './network-conflation-parameters';
 export type {GPULinearNetworkConflationParameters} from './network-conflation-parameters';
+export {
+  NETWORK_CONFLATION_PATH_STATE,
+  NETWORK_CONFLATION_TOPOLOGY_LIMITS
+} from './network-conflation-topology-parameters';
+export type {
+  GPULinearNetworkConflationPathOutput,
+  GPULinearNetworkConflationTopology
+} from './network-conflation-topology-parameters';

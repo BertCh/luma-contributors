@@ -10,23 +10,19 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {addGPUGraphAlgorithmsConnectedComponents} from '@luma.gl/graph/gpu-graph-algorithms';
-import {
-  captureGraphCommandNodes,
-  validateRequirement
-} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   createFillNode,
-  createWGSLDispatchGate,
   createWGSLKernelNode,
-  getWGSLFloatLiteral
+  getWGSLFloatLiteral,
+  getWGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {
   GPUMeshDifferentialOperatorsOutput,
   GPUMeshHeatGeodesicOptions,
   GPUMeshHeatGeodesicOutput
 } from './gpu-mesh-differential-operators';
+import {addMeshComponentLabeling} from './mesh-component-labeling';
 import {MESH_FIELD_GRADIENT_WGSL} from './mesh-differential-kernels';
 import {
   buildMeshDivergenceNode,
@@ -40,10 +36,6 @@ import {
   MESH_DIFFERENTIAL_MINIMUM_TIME_STEP
 } from './mesh-differential-parameters';
 
-const COMPONENT_WORKGROUP_SIZE = 256;
-const COMPONENT_PASSES = ['reset', 'hook', 'jump'] as const;
-/** Fixed budget for weak topology labeling. The last round supplies a fixed-point check. */
-const MESH_COMPONENT_MAXIMUM_ITERATIONS = 32;
 /** Report a material undershoot below the source in units of sqrt(timeStep). */
 const MESH_GEODESIC_UNDERSHOOT_TOLERANCE = 1e-5;
 
@@ -75,87 +67,6 @@ const UNRESOLVED_DIRECTION: u32 = 0u;
 const NONFINITE_DISTANCE: u32 = 1u;
 `;
 
-function buildMeshComponents<Parameters>(
-  graph: GPUCommandGraph<Parameters>,
-  nodes: GPUCommandNode<Parameters>[],
-  id: string,
-  laplacian: GPUMeshDifferentialOperatorsOutput['laplacian'],
-  diagnostics: GraphDataView<'uint32'>,
-  vertexCount: number
-) {
-  const labels = createTransientView(graph, `${id}-labels`, 'uint32', vertexCount);
-  const reachedFixedPoint = createTransientView(graph, `${id}-components-converged`, 'uint32', 1);
-  const gate = createWGSLDispatchGate(graph, {
-    id: `${id}-component-dispatch`,
-    operation: MESH_OPERATION,
-    shapes: [
-      [1, COMPONENT_WORKGROUP_SIZE],
-      [vertexCount, COMPONENT_WORKGROUP_SIZE]
-    ]
-  });
-  const componentId = `${id}-components`;
-  const [initialize, ...rounds] = captureGraphCommandNodes(graph, () =>
-    addGPUGraphAlgorithmsConnectedComponents(graph, {
-      id: componentId,
-      offsets: laplacian.rowOffsets,
-      neighbors: laplacian.columnIndices,
-      output: labels,
-      converged: reachedFixedPoint,
-      iterations: MESH_COMPONENT_MAXIMUM_ITERATIONS
-    })
-  );
-  validateRequirement(
-    id,
-    initialize?.id === `${componentId}-initialize` &&
-      rounds.length === MESH_COMPONENT_MAXIMUM_ITERATIONS * COMPONENT_PASSES.length,
-    'published mesh component labeling must supply one initializer and three passes per round'
-  );
-  nodes.push(
-    initialize,
-    createWGSLKernelNode(graph, {
-      id: `${id}-arm-components`,
-      operation: MESH_OPERATION,
-      invocationCount: 1,
-      bindings: [
-        {name: 'diagnostics', view: diagnostics, type: 'u32', access: 'read'},
-        gate.binding
-      ],
-      declarations: MESH_ASSEMBLY_STATUS_WGSL,
-      body: `
-  ${gate.armWGSL}
-  if (diagnostics[diagnosticsOffset + INCIDENT_LIMIT_EXCEEDED] != 0u ||
-      diagnostics[diagnosticsOffset + STIFFNESS_UNSUPPORTED] != 0u) { ${gate.disarmWGSL} }`
-    })
-  );
-  for (let iteration = 0; iteration < MESH_COMPONENT_MAXIMUM_ITERATIONS; iteration++) {
-    for (const [pass, name] of COMPONENT_PASSES.entries()) {
-      const node = rounds[iteration * COMPONENT_PASSES.length + pass];
-      validateRequirement(
-        id,
-        node?.type === 'compute' &&
-          !node.condition &&
-          node.id === `${componentId}-iteration-${iteration}-${name}`,
-        `published mesh component labeling must supply the ${name} pass in iteration ${iteration}`
-      );
-      const {condition, extraResources} = gate.getGate(pass === 0 ? 0 : 1);
-      nodes.push({...node, condition, resources: [...(node.resources ?? []), ...extraResources]});
-    }
-    nodes.push(
-      createWGSLKernelNode(graph, {
-        id: `${id}-stop-components-${iteration}`,
-        operation: MESH_OPERATION,
-        invocationCount: 1,
-        bindings: [
-          {name: 'reachedFixedPoint', view: reachedFixedPoint, type: 'u32', access: 'read'},
-          gate.binding
-        ],
-        body: `if (reachedFixedPoint[reachedFixedPointOffset] != 0u) { ${gate.disarmWGSL} }`
-      })
-    );
-  }
-  return {labels, reachedFixedPoint};
-}
-
 /** @internal Execute a backward Euler solve, normalized heat gradients and grounded Poisson. */
 export function buildMeshHeatGeodesicNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -185,14 +96,18 @@ export function buildMeshHeatGeodesicNodes<Parameters>(
   } = props;
   const vertexCount = mass.length;
   const entryCapacity = laplacian.values.length;
-  const {labels, reachedFixedPoint} = buildMeshComponents(
-    graph,
-    nodes,
+  const {labels, fixedPoint: reachedFixedPoint} = addMeshComponentLabeling(graph, nodes, {
     id,
+    operation: MESH_OPERATION,
     laplacian,
-    assembly.diagnostics,
-    vertexCount
-  );
+    fixedPoint: {resourceSuffix: 'components-converged', bindingName: 'reachedFixedPoint'},
+    eligibility: {
+      binding: getWGSLKernelBinding('diagnostics', assembly.diagnostics),
+      declarations: MESH_ASSEMBLY_STATUS_WGSL,
+      disableWhen: `diagnostics[diagnosticsOffset + INCIDENT_LIMIT_EXCEEDED] != 0u ||
+      diagnostics[diagnosticsOffset + STIFFNESS_UNSUPPORTED] != 0u`
+    }
+  });
   const buildFloatView = (name: string, length: number) =>
     createTransientView(graph, `${id}-${name}`, 'float32', length);
   const heatState = createTransientView(graph, `${id}-heat-state`, 'uint32', 4);

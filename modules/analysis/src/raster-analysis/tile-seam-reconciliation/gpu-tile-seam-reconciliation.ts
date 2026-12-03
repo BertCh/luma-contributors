@@ -36,6 +36,11 @@ import {
 import {preflightWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {snapshotRasterGrid, validateRasterGrid} from '../raster-band-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
+import {
+  captureTileSeamEvidence,
+  type GPUTileSeamEvidence,
+  validateSeamEvidenceModes
+} from './tile-seam-evidence';
 import {getTileSeamNodes} from './tile-seam-kernels';
 import {
   getSeamSegments,
@@ -76,6 +81,8 @@ export type GPUTileSeamReconciliationTile = {
   parameters?: GraphDataView<'uint32'>;
   /** Optional certificate that the input labels describe the tile's whole partition. */
   inputComplete?: GPUStatusScalar;
+  /** Optional explicit border evidence. Supply one common mode for all tiles or omit it everywhere. */
+  seamEvidence?: GPUTileSeamEvidence;
 };
 
 /** Caller-owned planes with the same bounds and row order as the corresponding input tile. */
@@ -105,6 +112,8 @@ export type GPUTileSeamReconciliationProps = {
   grid: GPURasterMetadata;
   tiles: readonly GPUTileSeamReconciliationTile[];
   connectivity?: 4 | 8;
+  /** Local region identity. Border eligibility always requires equal classes. */
+  localRegionKey?: 'label-and-class' | 'label';
   /** Seam union round budget, 1–1024. Defaults to 32. */
   maximumIterations?: number;
   output: GPUTileSeamReconciliationOutput;
@@ -121,21 +130,25 @@ export type PlannedSeamTile = SeamTileLayout & {
   classes: SeamInputBand;
   parameters?: GraphDataView<'uint32'>;
   inputComplete?: GPUStatusScalar;
+  seamEvidence?: GPUTileSeamEvidence;
   output: GPUTileSeamReconciliationTileOutput;
 };
 
 /**
  * Joins tile-local labels at same-class raster borders and publishes minimum global cell IDs.
  *
- * Per-frame: label, class, validity, nodata parameters and certificate view contents.
+ * Per-frame: label, class, validity, nodata parameters, evidence and certificate view contents.
  * Compile-time: ID, grid and tile bounds, band formats, fallback nodata metadata, connectivity,
- * iteration budget and port shapes.
+ * localRegionKey, iteration budget and port shapes.
  * Tile cores must be disjoint and in bounds. Gaps remain uncovered. Pixel rows follow the given
  * grid's affine order. Both bands use identity calibration. Unsigned 0xffffffff and invalid
  * samples are excluded. Signed class -1 is valid unless explicitly excluded.
+ * With seamEvidence, an equal-class border also needs an approved neighbour edge or matching
+ * nonmissing watershed keys. Without evidence the existing equal-class neighbour rule applies.
  *
- * A local region is identified by (tile, label, class). On exhaustion each published group is
- * connected by a subset of actual seams between local regions. Exact agreement with untiled
+ * Local regions use (tile, label, class) by default. Use `localRegionKey: 'label'` when each label
+ * already identifies one connected region that can contain different classes. On exhaustion each
+ * published group is connected by a subset of actual seams between local regions. Exact agreement with untiled
  * connected components requires local partitions computed with the same classes, connectivity
  * and eligibility rules.
  * On exhaustion the current partition is published with converged=0 and iterationLimitReached=1.
@@ -150,6 +163,7 @@ export class GPUTileSeamReconciliation implements GPUCommandNodeProducer {
   private readonly seams: readonly SeamSegment[];
   private readonly status: GPUTileSeamReconciliationStatus;
   private readonly maximumIterations: number;
+  private readonly localRegionKey: NonNullable<GPUTileSeamReconciliationProps['localRegionKey']>;
   private readonly cellCount: number;
   private readonly pairCount: number;
   private readonly views: readonly (GraphDataView | undefined)[];
@@ -160,11 +174,13 @@ export class GPUTileSeamReconciliation implements GPUCommandNodeProducer {
       'grid',
       'tiles',
       'connectivity',
+      'localRegionKey',
       'maximumIterations',
       'output'
     ]);
     const id = captured.id ?? 'tile-seam-reconciliation';
     const connectivity = captured.connectivity ?? 4;
+    const localRegionKey = captured.localRegionKey ?? 'label-and-class';
     const maximumIterations = captured.maximumIterations ?? DEFAULT_SEAM_ITERATIONS;
     validateRequirement(
       id,
@@ -172,6 +188,11 @@ export class GPUTileSeamReconciliation implements GPUCommandNodeProducer {
       'connectivity must be 4 or 8'
     );
     validateCapacity(id, 'maximumIterations', maximumIterations, 1, MAXIMUM_SEAM_ITERATIONS);
+    validateRequirement(
+      id,
+      localRegionKey === 'label-and-class' || localRegionKey === 'label',
+      'localRegionKey must be label-and-class or label'
+    );
     validateRequirement(
       id,
       captured.grid != null,
@@ -220,13 +241,18 @@ export class GPUTileSeamReconciliation implements GPUCommandNodeProducer {
     }
     const plannedTiles = tiles.map((tile, tileIndex): PlannedSeamTile => {
       const path = `tiles[${tileIndex}]`;
-      validateRequirement(id, tile != null, `${path} must describe a raster tile core`);
+      validateRequirement(
+        id,
+        tile != null && typeof tile === 'object',
+        `${path} must describe a raster tile core`
+      );
       const tileFields = captureConstructionFields(tile, [
         'pixelBounds',
         'labels',
         'classes',
         'parameters',
-        'inputComplete'
+        'inputComplete',
+        'seamEvidence'
       ]);
       const pixelBounds = captureTileBounds(id, path, tileFields.pixelBounds, grid);
       const width = pixelBounds[2] - pixelBounds[0];
@@ -257,6 +283,10 @@ export class GPUTileSeamReconciliation implements GPUCommandNodeProducer {
       if (inputComplete !== undefined) {
         validateSeamView(id, `${path}.inputComplete`, inputComplete, ['uint32'], 1);
       }
+      const seamEvidence =
+        tileFields.seamEvidence === undefined
+          ? undefined
+          : captureTileSeamEvidence(id, `${path}.seamEvidence`, tileFields.seamEvidence, length);
       const destination = destinations[tileIndex];
       const outputPath = `output.tiles[${tileIndex}]`;
       validateRequirement(
@@ -282,6 +312,7 @@ export class GPUTileSeamReconciliation implements GPUCommandNodeProducer {
       inputs[`${path}.classes.validity`] = classes.validity;
       inputs[`${path}.parameters`] = parameters;
       inputs[`${path}.inputComplete`] = inputComplete;
+      inputs[`${path}.seamEvidence.values`] = seamEvidence?.values;
       outputs[`${outputPath}.labels`] = tileOutput.labels;
       outputs[`${outputPath}.validity`] = tileOutput.validity;
       return {
@@ -294,10 +325,12 @@ export class GPUTileSeamReconciliation implements GPUCommandNodeProducer {
         classes,
         parameters,
         inputComplete,
+        seamEvidence,
         output: tileOutput
       };
     });
 
+    validateSeamEvidenceModes(id, plannedTiles);
     validateDisjointSeamTiles(id, plannedTiles);
     validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
     validateDisjointWritableViews(id, outputs, {separateDispatches: true});
@@ -329,6 +362,7 @@ export class GPUTileSeamReconciliation implements GPUCommandNodeProducer {
     this.seams = seams;
     this.status = status;
     this.maximumIterations = maximumIterations;
+    this.localRegionKey = localRegionKey;
     this.cellCount = cellCount;
     this.pairCount = pairCount;
     this.views = [...Object.values(inputs), ...Object.values(outputs)];
@@ -344,8 +378,8 @@ export class GPUTileSeamReconciliation implements GPUCommandNodeProducer {
     validateRasterStorageBindings(graph, id, this.views, {
       'tile cell plane': cellCount * 4,
       'seam candidate pairs': pairCount * 8,
-      // One three-word indirect command for each of the scalar, pair and cell dispatches.
-      'iteration dispatch gate': pairCount > 0 ? 36 : 0
+      // One three-word indirect command for each of the pair and cell dispatches.
+      'iteration dispatch gate': pairCount > 0 ? 24 : 0
     });
     validateMaximumCount(
       id,
@@ -375,6 +409,7 @@ export class GPUTileSeamReconciliation implements GPUCommandNodeProducer {
       seams: this.seams,
       status: this.status,
       maximumIterations: this.maximumIterations,
+      localRegionKey: this.localRegionKey,
       cellCount,
       pairCount
     });
@@ -392,7 +427,8 @@ function validateSeamView(
   validateViewLength(id, path, view, length);
 }
 
-function captureTileBounds(
+/** Captures one half-open tile rectangle within the global grid. @internal */
+export function captureTileBounds(
   id: string,
   path: string,
   source: GPURasterPixelBounds,

@@ -13,6 +13,7 @@
 // three sentences, more than eight params, example over 25 lines, unknown related ids, missing
 // lens scenario, unknown reference slug, param or output descriptions over 80 characters, and
 // preview captions over 80 characters.
+// The site inventory also checks scene exports and their sibling parameter registrations.
 // Also errors: types containing an ellipsis, types that are just `object` or `unknown`, and more than
 // eight outputs. Warnings: omitted required props (`output` is exempt: the Returns section covers it) and documented
 // defaults that are not listed.
@@ -31,6 +32,7 @@ import {build} from 'esbuild';
 import type {CatalogAnalysisMetadata} from '../src/catalog/analysis-metadata';
 import type {CatalogEntry} from '../src/catalog/schema';
 import type {InventoryContract} from './extract-inventory';
+import {listRuns} from './run-verification-inventory.mjs';
 
 const {selectInventoryContract, getInventoryOutputIssues} = (await import(
   new URL('./inventory-contracts.ts', import.meta.url).href
@@ -119,6 +121,15 @@ async function main(): Promise<void> {
   const errors: string[] = [];
   const errorsByFile: Record<string, string[]> = {};
   const warnings: string[] = [];
+  if (!process.env.CATALOG_ENTRIES_DIRECTORY) {
+    try {
+      await listRuns();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errors.push(message);
+      errorsByFile['src/gpu/runs/entries'] = [message];
+    }
+  }
   const entries: {file: string; entry: LooseEntry}[] = [];
   for (const file of files) {
     try {

@@ -14,3 +14,9 @@ export {
   GPU_CONTOUR_BOXPLOT_PARAMETER_LENGTH
 } from './contour-boxplot-parameters';
 export type {GPUContourBoxplotParameters} from './contour-boxplot-parameters';
+export {addContourBoxplotVectorRecipe} from './contour-boxplot-vector-recipe';
+export type {
+  GPUContourBoxplotVectorOutput,
+  GPUContourBoxplotVectorRecipeProps,
+  GPUContourBoxplotVectorRecipeResult
+} from './contour-boxplot-vector-recipe';

@@ -42,6 +42,7 @@ import {
   createLineClipEmitNode,
   createLineClipPublishNode,
   createLineTailNode,
+  createPolygonInvalidRingsNode,
   createPolygonPublishNode,
   createPolygonStageCountNode,
   createPolygonStageEmitNode,
@@ -55,7 +56,7 @@ import {
   type GPUSpatialContextSupport
 } from '../../analysis-core/contracts/spatial-context';
 
-import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {
   validateDisjointWritableViews,
@@ -67,8 +68,8 @@ import {validateGeometryFloat32Setting} from '../geometry-edit/float32-setting-v
 const OPERATION = 'GPURectangleClip';
 /** Each clip input vertex emits at most two vertices in a uint32 count scan. */
 const MAXIMUM_VERTEX_COUNT = 0x7fffffff;
-/** Four stages with at most seven upstream scan nodes each, plus publication and feature IDs. */
-const MAXIMUM_COMMAND_NODE_COUNT = 43;
+/** Four clip stages with at most seven scan nodes each, ring validation and publication. */
+const MAXIMUM_COMMAND_NODE_COUNT = 45;
 
 // The clip is the usual straight-edge clip in the plane of the coordinates, which for degrees
 // means edges are straight in longitude and latitude (the linear edge model).
@@ -205,24 +206,26 @@ export type GPURectangleClipProps = (
  * line piece continues across a vertex when both neighboring segments survive unclipped there,
  * and a line that leaves and re-enters the rectangle becomes several output lines. Output
  * vertices and lines come from scans, so order follows the input; single-vertex lines and
- * segments that only touch the rectangle at a point are dropped.
+ * segments that only touch the rectangle at a point are dropped. A nonfinite fix drops each
+ * incident segment and breaks the line into separate finite runs.
  *
  * **Polygons** use Sutherland-Hodgman against the four edges in turn (left, right, bottom, top),
  * each stage a count, scan and emit over the vertices of the previous stage, so a ring keeps its
  * position in `ringOffsets` (possibly with zero vertices). Concave polygons that leave and
  * re-enter the rectangle keep zero-width bridges along the clip edges, as always with
  * Sutherland-Hodgman: the bridges preserve the filled region while the outline may trace along
- * the border. Rings are clipped independently, so a polygon with holes keeps working under any
- * hole rule.
+ * the border. Rings are clipped independently. A ring with a nonfinite vertex keeps an empty
+ * ring slot, without drawing a new edge across the missing vertex.
  *
  * Output is bounded by `output.positions.length` (all four stages share that capacity); when it
  * overflows, `overflow` is 1 and later vertices and lines are truncated while offsets stay
- * valid. Deterministic, no atomics. Polygon intersections write the bound in the clipped axis
- * and use float32 interpolation from the lexicographically smaller endpoint on the other axis,
- * so either traversal direction evaluates a shared edge the same way. Line clip points use
- * float32 `a + (b - a) * t` from the segment's own start and can round outside a bound.
- * Wide coordinate spans can collapse crossings or lose precision. See the roadmap for
- * the known float32 limits.
+ * valid. Polygon intersections write the bound in the clipped axis
+ * and interpolate from the lexicographically smaller endpoint, so either traversal direction
+ * evaluates a shared edge the same way. Lines preserve ordinary in-bounds float32 interpolation
+ * and correct crossings that round outside the rectangle. Ambiguous crossings use the active
+ * face and exact arithmetic on represented coordinates. The fast path uses division only for
+ * divisor magnitudes from 2^-126 through 2^126 and sends subnormal operands to face recovery.
+ * Polygon stages still publish float32 vertices between stages.
  */
 export class GPURectangleClip implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
@@ -557,6 +560,7 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
             stageFlags: 16,
             stagePositions: capacity * 8,
             stageOffsets: this.boundaryOffsets.length * 4,
+            invalidRings: (this.boundaryOffsets.length - 1) * 4,
             countsAndScan: Math.max(capacity, props.positions.length) * 4
           }
         : {totals: 16, countsAndScans: props.positions.length * 4};
@@ -695,6 +699,7 @@ ${requiredCount ? `requiredCount[requiredCountOffset] = ${sourceRows.length}u;` 
     const capacity = output.positions.length;
     const ringCount = this.boundaryOffsets.length - 1;
     const stageFlags = createTransientView(graph, `${id}-stage-totals`, 'uint32', 4);
+    const invalidRings = createTransientView(graph, `${id}-invalid-rings`, 'uint32', ringCount);
     const positionBuffers = [
       createTransientView(graph, `${id}-positions-a`, 'float32x2', capacity),
       createTransientView(graph, `${id}-positions-b`, 'float32x2', capacity)
@@ -703,7 +708,22 @@ ${requiredCount ? `requiredCount[requiredCountOffset] = ${sourceRows.length}u;` 
       createTransientView(graph, `${id}-offsets-a`, 'uint32', ringCount + 1),
       createTransientView(graph, `${id}-offsets-b`, 'uint32', ringCount + 1)
     ];
-    const nodes: GPUCommandNode<Parameters>[] = [];
+    const nodes: GPUCommandNode<Parameters>[] = [
+      createFillNode(graph, {
+        id: `${id}-clear-invalid-rings`,
+        operation: OPERATION,
+        view: invalidRings,
+        type: 'u32',
+        value: '0u'
+      }),
+      createPolygonInvalidRingsNode(graph, {
+        id: `${id}-mark-invalid-rings`,
+        operation: OPERATION,
+        positions: props.positions,
+        ringOffsets: this.boundaryOffsets,
+        invalidRings
+      })
+    ];
     let inputPositions = props.positions;
     let inputOffsets = this.boundaryOffsets;
     for (let stage = 0; stage < 4; stage++) {
@@ -718,6 +738,7 @@ ${requiredCount ? `requiredCount[requiredCountOffset] = ${sourceRows.length}u;` 
         boundary: stage,
         positions: inputPositions,
         ringOffsets: inputOffsets,
+        invalidRings: stage === 0 ? invalidRings : undefined,
         parameters: props.parameters
       };
       nodes.push(

@@ -163,7 +163,13 @@ function validateSolarSource(id: string, source: GPUMeanRadiantTemperatureSolarS
 
 export type GPUMeanRadiantTemperatureRecipeProps = Pick<
   GPUMeanRadiantTemperatureProps,
-  'id' | 'grid' | 'buildingMask' | 'obstructionModel' | 'parameters' | 'output'
+  | 'id'
+  | 'grid'
+  | 'buildingMask'
+  | 'obstructionModel'
+  | 'directionalSurfaces'
+  | 'parameters'
+  | 'output'
 > & {
   /** DSM with buildings for 'urban', or a bare DEM with obstructionModel 'terrain-only'. */
   elevation: GPURasterBand;
@@ -184,7 +190,7 @@ export type GPUMeanRadiantTemperatureRecipeResult = GPURecipeResult<
   {
     irradianceSkyViewFactor: GraphDataView<'float32'>;
     sunVisibility: GraphDataView<'float32'>;
-    /** Present on the solar-irradiance route. */
+    /** Present on the solar-irradiance route; uses the terrain-derived sky-view factor. */
     horizontalIrradiance?: GraphDataView<'float32'>;
   }
 >;
@@ -198,6 +204,8 @@ export type GPUMeanRadiantTemperatureRecipeResult = GPURecipeResult<
  * The cast-shadow route keeps a local digital-line phase and reference geometry, so
  * padding alone cannot make separate windows seamless. Latitude-dependent horizon halos
  * also require shared source placement, which this recipe does not take.
+ * With directionalSurfaces, the exchange stage uses the supplied panel fractions to project
+ * sky diffuse and the solar stage's disk visibility to project the direct beam.
  */
 export function addMeanRadiantTemperatureRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -215,6 +223,7 @@ function declareMeanRadiantTemperatureRecipe<Parameters>(
     'grid',
     'buildingMask',
     'obstructionModel',
+    'directionalSurfaces',
     'elevation',
     'parameters',
     'horizonParameters',
@@ -280,10 +289,13 @@ function declareMeanRadiantTemperatureRecipe<Parameters>(
     parameters: props.parameters,
     buildingMask: props.buildingMask,
     obstructionModel: props.obstructionModel,
+    directionalSurfaces: props.directionalSurfaces,
     output: props.output,
     irradianceSkyViewFactor,
     sunVisibility,
-    horizontalIrradiance
+    // The solar intermediate uses terrain-derived sky diffuse. Directional exchange projects
+    // diffuse from its supplied upward panel and uses the same disk visibility for the beam.
+    horizontalIrradiance: props.directionalSurfaces === undefined ? horizontalIrradiance : undefined
   });
   const outputs = temperature.output;
   validateGraphOutputsDisjointFromInputs(

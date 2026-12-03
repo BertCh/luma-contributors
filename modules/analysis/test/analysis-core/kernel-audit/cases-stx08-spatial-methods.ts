@@ -9,6 +9,8 @@ import {
   GPUGeographicalDetector,
   GPUConstrainedSingleLinkageRegions,
   GPURedcapSSDRegions,
+  GPURedcapSSDForestCut,
+  GPU_REDCAP_SSD_FOREST_CUT_PARAMETER_LENGTH,
   GPU_REDCAP_SSD_MAXIMUM_ROWS,
   GPU_REDCAP_SSD_PARAMETER_LENGTH,
   GPUSpatialEntropy,
@@ -147,6 +149,80 @@ export const STX08_SPATIAL_METHODS_AUDIT_CASES: readonly KernelAuditCase[] = [
       }
     })
   ),
+  {
+    exportName: 'GPURedcapSSDRegions',
+    name: 'first-order single linkage, 257 rows and maximum columns, all outputs',
+    build: ({graph, view, weights}) => {
+      const rows = 257;
+      const columnCount = GPU_MINIMUM_SPANNING_TREE_MAXIMUM_COLUMNS;
+      graph.add(
+        new GPURedcapSSDRegions({
+          weights: {
+            ...weights(rows, 2),
+            status: {
+              overflow: view('uint32', 1),
+              candidateOverflow: view('uint32', 1),
+              complete: view('uint32', 1)
+            }
+          },
+          values: view('float32', rows * columnCount),
+          columnCount,
+          linkage: 'single',
+          constraint: 'first-order',
+          parameters: view('uint32', GPU_REDCAP_SSD_PARAMETER_LENGTH),
+          output: {
+            labels: view('uint32', rows),
+            regionCount: view('uint32', 1),
+            objective: view('float32', 1),
+            status: {
+              complete: view('uint32', 1),
+              inputIncomplete: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              unresolvedCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURedcapSSDForestCut',
+    name: '257 rows and maximum columns, every forest status and output',
+    build: ({graph, view}) => {
+      const rows = 257;
+      const columnCount = GPU_MINIMUM_SPANNING_TREE_MAXIMUM_COLUMNS;
+      graph.add(
+        new GPURedcapSSDForestCut({
+          forest: {
+            rowOrder: view('uint32', rows),
+            parentPositions: view('uint32', rows),
+            subtreeEnds: view('uint32', rows),
+            status: {
+              complete: view('uint32', 1),
+              overflow: view('uint32', 1),
+              candidateOverflow: view('uint32', 1),
+              inputIncomplete: view('uint32', 1),
+              unresolvedCount: view('uint32', 1)
+            }
+          },
+          values: view('float32', rows * columnCount),
+          columnCount,
+          parameters: view('uint32', GPU_REDCAP_SSD_FOREST_CUT_PARAMETER_LENGTH),
+          output: {
+            labels: view('uint32', rows),
+            regionCount: view('uint32', 1),
+            objective: view('float32', 1),
+            status: {
+              complete: view('uint32', 1),
+              inputIncomplete: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              unresolvedCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
   {
     exportName: 'GPUCategoryPairCounts',
     name: `${GPU_CATEGORY_PAIR_COUNTS_MAXIMUM_CATEGORY_COUNT} categories, 1000 rows`,

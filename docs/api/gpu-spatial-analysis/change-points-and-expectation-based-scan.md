@@ -141,6 +141,87 @@ zero even though their exact sum is the normal value 2^-126. Validity describes 
 model posterior is defined. Approximation flags the numerical limits of the result.
 
 {/* lens:GPUBayesianChangeAccumulation */}
+
+## `GPUObjectLineageChange`
+
+Attach per-epoch evidence to selected persistent IDs from [GPUObjectLineage](./operators-geometry.md#gpuobjectlineage).
+Add the lineage producer to the command graph, then pass its output as `lineage` when adding
+`GPUObjectLineageChange`. Both stages run on the GPU. The likelihood prefixes use the
+same Bayesian scan as [GPUBayesianChangeAccumulation](#gpubayesianchangeaccumulation).
+
+### `GPUObjectLineageChange` parameters
+
+Import `GPUObjectLineageChange` and `GPU_OBJECT_LINEAGE_OBSERVATION` from
+`@luma-contributors/analysis/gpu-spatial-analysis`. All views use packed storage.
+
+| Prop | Layout |
+| --- | --- |
+| `epochCount` | 1–64 ordinal epochs, matching the source lineage. |
+| `lineage` | Sorted history views `objectIds`, `observationRows` and `epochs`, plus `status.complete` from the lineage producer. |
+| `objectIds` | One `uint32` persistent ID per requested series. Repeating an ID gives independent series with their own priors, miss likelihoods and coverage. |
+| `priors` | One `float32x3` per series in unchanged, disappearance and modification order. Use finite weights in [0, 1] with at least one positive component. |
+| `missedLikelihoods` | One `float32x3` per series in the same hypothesis order, containing the probability of no detection under each hypothesis. |
+| `semanticLabels` | One `uint32` category per source observation in original epoch and feature order. Use `0xffffffff` for a missing category. |
+| `semanticLikelihoods` | One `float32x3` per source observation, giving conditional category likelihoods for a detection. |
+| `appearanceEvidence` | One `float32x3` per source observation, with each conditional appearance likelihood multiplied by its detection probability. |
+| `mask` | One `uint32` per output slot. Zero indicates a coverage gap and nonzero indicates a surveyed slot. |
+| `output` | Caller-owned views for the gathered observation, posterior, validity and batch status. |
+
+The source columns use the same original epoch and feature order. The mask and every dense
+output use `seriesRow * epochCount + epoch`. Each slot gets an observation state independent of
+posterior validity.
+
+| `GPU_OBJECT_LINEAGE_OBSERVATION` | Evidence at this slot |
+| --- | --- |
+| `invalid` (0) | The ID is absent from the history. Every posterior for that ID is undefined. |
+| `beforeBirth` (1) | The slot precedes the ID's first observation. The posterior uses the normalized prior. |
+| `occluded` (2) | The slot is outside coverage. All three likelihood multipliers are one. |
+| `missed` (3) | The slot is surveyed after birth and has no matching detection. It uses `missedLikelihoods`. |
+| `observed` (4) | The slot is surveyed and has a matching row. Each likelihood multiplies detection probability by the conditional appearance and semantic factors. |
+
+Supply `p_D(h) × g_appearance(z | h, D)` in `appearanceEvidence` and the conditional label
+likelihood in `semanticLikelihoods`. Supply `1 − p_D(h)` in `missedLikelihoods` for the same
+calibration. With neutral features and detection probabilities of 0.9 and 0.1 under unchanged
+and disappearance, a detection moves equal odds to 9:1. A surveyed miss with likelihoods 0.1
+and 0.9 returns those odds to 1:1. [Ristic et al., equation 46](https://ba-ngu.vo-au.com/vo/RVVF_Bernoulli_TSP13.pdf#page=7)
+
+Likelihood factors must be finite and in [0, 1]. With a missing label, the original appearance
+likelihood words pass through, including positive subnormal values. With a label, a product of
+two positive factors must be normal in float32 (at least `2^-126` after multiplication).
+A smaller product, including one that rounds or flushes to zero, invalidates that slot and
+contributes no evidence to subsequent slots. A true zero likelihood excludes its hypothesis
+from that point forward.
+
+`observationRows` and `semanticLabels` use `0xffffffff` for unavailable values. The gathered
+`appearanceEvidence` retains the original words for observed slots and contains `[0, 0, 0]`
+elsewhere. `posterior` is `float32x4` in unchanged, disappearance, modification and combined
+change order. The combined change is the sum of disappearance and modification. Undefined
+posteriors contain NaNs and have `validity` of zero. Invalid priors invalidate the full series.
+Ruling out all supported hypotheses also leaves that epoch and later posteriors undefined.
+
+Each status view holds one `uint32`. `invalidCount` counts undefined posterior rows.
+`inputIncomplete` is one when `lineage.status.complete` differs from one, and `complete` requires
+both a certified lineage and valid posteriors throughout. An incomplete lineage with usable IDs
+can yield provisional posteriors, for example after event-buffer overflow or a geometry metric
+failure. `approximation` is one on nonempty batches because the scan quantizes log evidence and
+rounds probabilities in float32. An empty batch still reports the inherited certificate.
+
+Split and merge branches use the producer's ID assignment directly. Each ID has its own
+posterior history. An existing ID can resume contributing observations when coverage returns.
+A geometric reappearance assigned a new ID starts a separate series. The scan assumes one
+fixed hypothesis per series and conditionally independent appearance and label evidence given
+the hypothesis and detection. Change onset, reversal and latent occlusion require separate models.
+
+Active outputs and active inputs use separate physical buffers. Both gathered destinations
+also use buffers separate from `output.observationRows`. Writable views have disjoint logical
+ranges and disjoint aligned binding ranges when written together. Register one graph handle per
+physical buffer. A batch accepts at most 262,144 source observations and 1,048,576 selected
+object–epoch slots. Nonempty and empty batches require eight and five storage bindings per
+shader stage, respectively. Device buffer and dispatch limits also apply. Replay with new
+contents to recompute the prefixes. The graph fixes the view identities, shapes and epoch count.
+
+{/* lens:GPUObjectLineageChange */}
+
 ## Pettitt test: `GPUPettittTest`
 
 `K = max_t |U_t|`, `U_t = sum_{i<=t} sum_{j>t} sign(x_i - x_j)`, over the finite series in exact integers. Outputs one row per cell: `statistic` (uint32), `changeSlice` (the first slice after the

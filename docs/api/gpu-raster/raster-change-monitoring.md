@@ -184,32 +184,78 @@ Parameter-buffer settings packed by `getGPURasterCOLDMonitorParameterValues`:
 
 ## `GPURasterBFASTMonitor`
 
-BFAST Monitor (Verbesselt, Zeileis and Herold 2012): one least-squares fit of the harmonic and optionally trend model on the fixed
-history (`historySliceCount` leading slices), then OLS-MOSUM monitoring (Leisch, Hornik and Kuan 2000). With `n` valid history
-observations, `h = floor(bandwidth * n)`, and residual scale `sigma` on `n - k` degrees of freedom, the process at observation `t` is
-`sum(residuals of the last h observations) / (sigma * sqrt(n))`, compared with `lambda * sqrt(2 * log+(t / n))`, where
-`log+` is `max(1, log)`. Windows reach back into the history. Missing observations are dropped, not interpolated.
+BFAST Monitor (Verbesselt, Zeileis and Herold 2012) fits a harmonic and optionally linear-trend
+model per cell on irregular dates. By default it uses the leading `historySliceCount` slices as
+fixed history. With `stableHistory`, it selects a suffix of those slices. In both modes,
+`historySliceCount` gives the zero-based index of the first monitoring slice.
 
-`criticalValue` (`lambda`) is supplied by the caller. The bfast package and its critical-value tables are GPL and R-only, so
-neither is reproduced here; the fixture is a binary64 implementation written from the published definitions. Stable-history
-selection (ROC and Bai-Perron) is not included: the history is fixed.
+With `n` usable fitted history observations and `k` fitted columns, OLS-MOSUM (Leisch, Hornik and
+Kuan 2000) uses a window of `h = max(1, floor(bandwidth * n))` and residual scale `sigma` on
+`n - k` degrees of freedom. At usable observation `t`, the monitor divides the sum of the last
+`h` residuals by `sigma * sqrt(n)` and compares its absolute value with
+`lambda * sqrt(2 * max(1, log(t / n)))`. The caller supplies `criticalValue` (`lambda`). Early
+windows may reach back into the fitted history. The monitor skips nonfinite and QA-masked
+observations.
 
-Outputs: `coefficients`, `scores` `[magnitude, maximumBoundaryRatio]` (the median monitoring residual, bfastmonitor's `magnitude`,
-and the largest `|MOSUM| / boundary`), `cellSummary` `[breakSlice, status, historyObservationCount]`, and optionally the MOSUM per
-monitoring slice. Status is 1 for too few valid history observations, 2 for a rank failure or zero residual scale.
+Outputs include `coefficients`, `scores` (`[magnitude, maximumBoundaryRatio]`, the median monitoring
+residual and the largest absolute MOSUM-to-boundary ratio), `cellSummary`
+(`[breakSlice, status, historyObservationCount]`), and optional `process` (one MOSUM value per
+monitoring slice, with NaN at missing slices). `breakSlice` is the original index of the first
+monitoring crossing or `0xffffffff` when there is no event.
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The history fit supports monitoring. |
+| 1 | Too few usable fixed-history observations. |
+| 2 | Unusable fit or residual scale. |
+| 3 | Automatic history selection found no usable partition. |
+| 4 | The uploaded float32 bandwidth is outside `(0, 1]`. Applies to both modes and takes precedence over other statuses. |
+| 5 | A usable retained history or monitoring value exceeds `1e16` in magnitude in automatic mode. |
 
 A supplied packer target must hold at least `GPU_RASTER_BFAST_MONITOR_PARAMETER_LENGTH = 3` float32 elements.
 Short targets throw before any write; oversized targets, including nonzero-offset subviews, preserve
 the tail beyond that record and surrounding backing elements.
 
+### Automatic stable history
+
+For example, set `historySliceCount: 24`, `harmonicCount: 1`, `includeTrend: true`, and
+`stableHistory: {minimumSegmentLength: 8, maximumBreakCount: 2}`. Supply `output.historyStart`
+as one `uint32` per cell. The monitor supports up to 256 total slices subject to its 2,048-float
+per-thread working-memory limit. Automatic selection caps the candidate history at 32 slices and
+the model at three harmonics.
+`maximumBreakCount` is an integer from one to four. `minimumSegmentLength` must be at least
+one more than the model column count and at most `historySliceCount`. It counts usable observations
+after QA-masked and nonfinite values are dropped.
+
+This reference-tier path uses the bounded Bai–Perron partition search shared with
+[`GPURasterBFASTBreakpoints`](#gpurasterbfastbreakpoints). It fits every admissible historical
+interval with float32 QR and uses Gaussian BIC to compare partitions, including zero breaks.
+Near BIC ties and nearly singular fits can be sensitive to float32 precision. The selected start
+is the first usable original slice of the final regime, or the first usable historical slice if
+the winning fit has zero breaks. Selection uses only slices before `historySliceCount`.
+
+The monitor refits on the selected suffix. It normalizes elapsed trend ticks over that suffix and
+treats an exact endpoint secant at design precision as a zero-scale line. The seasonal design
+converts the period in years to float32 ticks. When dates span the period, it reduces Int64
+date differences modulo that period before converting the phase to float32. The fit and forecast
+use the selected start as the phase origin. Published coefficients use the full acquisition-axis
+midpoint and express the trend in units per year. The suffix's usable observation count determines
+the residual scale and window length.
+
+If selection fails, `historyStart` and `breakSlice` are `0xffffffff`, the history observation count
+is zero, and the float outputs are NaN. The selected start and history count are still available
+when selection succeeds and a later check reports status 2, 4 or 5. Statuses 4 and 5 suppress the
+event and set float outputs to NaN. A supplied `output.pValue` receives NaN in automatic mode
+because the supplied calibration assumes prespecified history.
+
 ### Optional MOSUM calibration
 
-Supply `mosumCalibration` and `output.pValue` together. A finite p-value requires an intercept-only
-fit (`harmonicCount: 0`, `includeTrend: false`), a usable monitoring process and a calibration row
-matched to the bandwidth and planned horizon. `criticalValue` still sets the threshold for the
-first crossing independently of the p-value. With calibration enabled, the graph runs one additional
-dispatch per cell chunk. If `output.process` is omitted, graph-owned scratch holds the process for
-this dispatch.
+Supply `mosumCalibration` and `output.pValue` together. A finite p-value requires fixed history,
+an intercept-only fit (`harmonicCount: 0`, `includeTrend: false`), a usable monitoring process and
+a calibration row matched to the bandwidth and planned horizon. `criticalValue` still sets the
+threshold for the first crossing independently of the p-value. With calibration enabled for a
+fixed-history intercept-only fit, the graph runs one additional dispatch per cell chunk.
+If `output.process` is omitted, graph-owned scratch holds the process for this dispatch.
 
 Use `getGPURasterBFASTInterceptMOSUMCalibrationValues()` at bandwidth 1 and planned horizon 2,
 or `getGPURasterBFASTMOSUMCalibrationValues(settings)` to pack a design-appropriate intercept-only
@@ -287,8 +333,9 @@ state favor the earliest last split. Residual sums and underflow follow float32 
 | `output.validity` | One `uint32` per cell. A value of 1 includes a valid zero-break fit. A value of 0 accompanies a zero count and all sentinel indices. |
 
 This reference route takes `O(n³ p² + m n²)` work per cell for `n` history slices, `p` regression
-columns and up to `m` breaks. Interval costs and partitions are private to the invocation. The
-search runs separately from fixed-history BFAST Monitor. Iterative BFAST decomposition and automatic
-selection of monitor history remain open.
+columns and up to `m` breaks. Interval costs and partitions are private to the invocation.
+`GPURasterBFASTBreakpoints` reports retrospective splits.
+[`GPURasterBFASTMonitor`](#gpurasterbfastmonitor) can use the same partition search to select its
+final historical regime. Full iterative BFAST decomposition remains open.
 
 {/* lens:GPURasterBFASTBreakpoints */}

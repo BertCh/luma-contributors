@@ -21,6 +21,9 @@ export const MAXIMUM_PROBABILISTIC_GEOMETRY_POLYGONS_PER_PAIR = 8;
 export const MAXIMUM_PROBABILISTIC_GEOMETRY_RINGS_PER_PAIR = 16;
 export const MAXIMUM_PROBABILISTIC_GEOMETRY_VERTICES_PER_PAIR = 256;
 
+// Bounds the per-vertex covariance dot product and keeps the summed squared loadings finite.
+export const MAXIMUM_PROBABILISTIC_GEOMETRY_COVARIANCE_FACTORS = 16;
+
 /**
  * Packs the mutable uint32 [seed, scenario] view for the polygon predicate. Write these values
  * into a GPUParameterBuffer to reseed a compiled graph or select another Philox scenario.

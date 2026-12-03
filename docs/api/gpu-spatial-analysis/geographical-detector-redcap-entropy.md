@@ -218,7 +218,7 @@ First-order complete adds the longest crossing contiguity edge, and the other li
 shortest Euclidean bridge. Cluster ties use ordered minimum members and bridge ties use ordered
 endpoints. [Guo (2008), §§3.2–3.3.3](https://doi.org/10.1080/13658810701674970)
 
-The contributor evaluates all edge-cut masks with the requested region count and a
+Through 16 rows, the reference route evaluates all edge-cut masks with the requested region count and a
 `minimumRegionSize` floor. Every component must meet the floor, including islands.
 The smallest float32 within-region SSD over the constructed forest wins, with ties resolved by
 ascending cut mask in merge order. Solutions at different counts need not form a hierarchy.
@@ -233,17 +233,35 @@ The reference implementation accepts 1–16 rows and 1–32 attribute columns, w
 | `complete` | One when a feasible exact-count cut has been published. |
 | `inputIncomplete` | One if the CSR is malformed or asymmetric, an upstream overflow flag is nonzero, or a supplied completion certificate is zero. |
 | `invalidCount` | Number of nonfinite attribute cells. |
-| `unresolvedCount` | Number of unordered row pairs with a nonzero coordinate difference below `2^-61` after common scaling. |
+| `unresolvedCount` | Through 16 rows, counts unordered row pairs with a nonzero coordinate difference below `2^-61` after common scaling. The larger route counts unresolved links and scoring work as described below. |
 
 A cut is withheld when the requested count and size floor are infeasible, the input is incomplete,
-or there are invalid cells or unresolved pairs. This publishes missing labels (`0xffffffff`),
+or there are invalid cells or unresolved work. This publishes missing labels (`0xffffffff`),
 a zero region count, a NaN objective and zero completion. Live inputs and parameters can recover
-on the next submission. The difference guard keeps a squared contribution divided by at most 16
-rows in the normal float32 range. An extreme constant column can force down the common scale
-and trigger the guard. Near ties are float32-sensitive, and the published raw SSD can overflow
+on the next submission. The reference difference guard keeps a squared contribution divided by at
+most 16 rows in the normal float32 range. An extreme constant column can force down the common
+scale and trigger the guard. Near ties are float32-sensitive, and the published SSD can overflow
 when rescaled. Caller-owned outputs require buffers distinct from every supplied input view,
-including CSR distances and status. Use the MST and SKATER composition for larger
-first-order single-linkage workloads with a greedy SSD cut.
+including CSR distances and status.
+
+### First-order single linkage above 16 rows
+
+Set `linkage: 'single'` and `constraint: 'first-order'` to use the larger CSR route.
+It checks reciprocal CSR with strictly ascending neighbors and no self edges, builds a minimum
+spanning forest in the selected attribute scale, and constructs its depth-first preorder on the
+GPU. Equal link costs are ordered by the lower-row CSR slot. Each component starts at its smallest
+original row, and outgoing tree arcs start in CSR order. The tiled scorer evaluates the uncut
+forest or removes one edge. Equal float32 cut gains choose the earliest child in preorder. The
+row floor applies to both split sides and every uncut component. The original reference kernels
+and tie rule apply through 16 rows. All other linkage configurations retain that row cap.
+
+The larger route accepts up to 1,048,576 rows, 32 attribute columns and 1,073,741,823 CSR slots,
+subject to device storage binding limits. A nonzero absolute link difference outside the inclusive
+range `2^-63` to `2^60` in the scoring metric counts that link as unresolved and withholds output.
+The scorer also counts the normalization and gain diagnostics described in
+[`GPURedcapSSDForestCut`](#gpuredcapssdforestcut). Use
+`getGPURedcapSSDForestCutParameterValues` to pack a count or floor above 16, with the same two-word
+layout. For greedy repeated splitting, see `GPUSkaterRegions`.
 
 {/* lens:GPURedcapSSDRegions */}
 
@@ -264,6 +282,67 @@ Parameter-buffer settings packed by `getGPURedcapSSDParameterValues`:
 | `minimumRegionSize` (optional) | `number` | Every final region, including an island or an uncut component, must meet this row floor. |
 
 {/* /parameters */}
+
+## `GPURedcapSSDForestCut`
+
+Score zero or one removed edge of a caller-supplied contiguity spanning forest. For first-order
+REDCAP, supply a single-linkage minimum spanning forest. Encode the forest as three equal-length
+packed uint32 views. `forest.rowOrder` maps preorder positions to original rows and must be a
+permutation. `forest.parentPositions` indexes preorder positions, with roots pointing to
+themselves. `forest.subtreeEnds` holds the exclusive end position of each contiguous subtree
+interval, including the root. For a path `0–1–2` and island `3`, use `[0, 1, 2, 3]`,
+`[0, 0, 1, 3]` and `[3, 3, 3, 4]`, respectively. The contributor checks the forest shape on
+submission. An optional `forest.status.complete` must be nonzero. Supplied `overflow`,
+`candidateOverflow`, `inputIncomplete` and `unresolvedCount` status words must be zero.
+
+Supply 1–32 scoring columns as a packed row-major float32 view in original row order, already
+in the desired scale. The hard row limit is 1,048,576. The entire attribute view and each scratch
+view must fit the device storage binding limit. The two positive uint32 settings are bounded
+by the row count. Request the original component count to leave the forest uncut, or one more
+to remove an edge. Both sides of the split and every uncut component must meet
+`minimumRegionSize`, including isolated rows.
+
+Centered moments in 16-row tiles supply the sizes and means of the subtree and its remainder.
+The gain is the squared distance between their means times the product of their sizes divided
+by the component size. Maximizing this gain minimizes the within-region sum of squared
+deviations (SSD) over eligible single-edge cuts under the float32 scoring rule. Equal gains
+choose the earliest child in preorder. The optional objective rereads the original attributes
+and computes SSD using final-region origins and a fresh scale. Its rescaled value can overflow,
+and float32 rounding can change the order of near-tied gains.
+
+`output.labels` gives the smallest original row of each region. Optionally publish
+`regionCount`, `objective` and scalar `status` views. `complete = 1` indicates a feasible
+result under the float32 scoring rule. `inputIncomplete = 1` indicates a malformed forest
+or upstream loss, and `invalidCount` counts nonfinite cells. `unresolvedCount` includes
+upstream unresolved work, nonzero normalized deviations below `2^-60`, and eligible
+candidates with a nonzero scaled mean gap below `2^-63` whose square could underflow.
+When the request is unavailable, labels are `0xffffffff`, the count is zero and the objective
+is NaN. Bound view shapes stay fixed while forest, attributes, parameters and input status
+contents can change between submissions.
+
+The implementation uses the analysis list-ranking helper and luma.gl’s published
+`GPUReduction`. The direct CSR route also uses `GPUSpatialWeightsMinimumSpanningTree` and
+luma.gl’s `GPUScan`. [Guo (2008), §§3.2–3.3.3](https://doi.org/10.1080/13658810701674970)
+
+{/* lens:GPURedcapSSDForestCut */}
+
+{/* parameters: GPURedcapSSDForestCut generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURedcapSSDForestCut` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPURedcapSSDForestCut`.
+
+- Packer: `getGPURedcapSSDForestCutParameterValues(settings)`, writes `GPU_REDCAP_SSD_FOREST_CUT_PARAMETER_LENGTH` (2) `uint32` values.
+
+Parameter-buffer settings packed by `getGPURedcapSSDForestCutParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `regionCount` | `number` | Exact desired region count, equal to the original component count or one greater. |
+| `minimumRegionSize` (optional) | `number` | Minimum row count for every output region. Defaults to 1. |
+
+{/* /parameters */}
+
 ## Spatial entropy: `GPUSpatialEntropy` and `GPUCategoryPairCounts`
 
 Both contributors capture category counts, category/CSR view maps, status/provenance metadata

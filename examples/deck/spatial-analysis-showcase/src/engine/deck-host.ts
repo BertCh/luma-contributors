@@ -95,6 +95,7 @@ type HostViewState = MapViewState & Required<ViewState>;
 /** What the host needs from a running scene instance. */
 export type HostInstance = EncodableInstance & {
   getCompiledGraphs: () => readonly CompiledGPUCommandGraph<never>[];
+  getTimingGraphs?: () => readonly CompiledGPUCommandGraph<never>[];
   getLayers: () => Layer[];
   onClick?: (event: ScenePointerEvent) => boolean;
   onDragStart?: (event: ScenePointerEvent) => boolean;
@@ -205,7 +206,7 @@ export class DeckHost {
   private abortController: AbortController | null = null;
   private generation = 0;
   private draggingInstance: HostInstance | null = null;
-  private seenGraphs = new Set<CompiledGPUCommandGraph<never>>();
+  private seenGraphs = new WeakSet<CompiledGPUCommandGraph<never>>();
   private theme: HostTheme;
   private finalized = false;
   private destroyed = false;
@@ -445,7 +446,7 @@ export class DeckHost {
     this.state.ready = false;
     this.state.error = null;
     this.state.rebuildCount = 0;
-    this.seenGraphs = new Set();
+    this.seenGraphs = new WeakSet();
     this.annotationGroups.clear();
     this.annotations.setHaloWeight('normal');
     this.highlightGroups.clear();
@@ -483,6 +484,8 @@ export class DeckHost {
         limits: this.limits,
         updateLayers: () => {
           if (currentGeneration === this.generation && this.instance) {
+            // Background graphs can publish and be replaced between drawer polls.
+            this.recordGraphRebuilds(this.instance.getCompiledGraphs());
             this.deck.setProps({
               layers: [...this.retainedLoadingLayers, ...this.instance.getLayers()]
             });
@@ -536,22 +539,24 @@ export class DeckHost {
     this.onStateChange?.();
   }
 
-  /** Counts compiled graph objects that appeared since the last call (compile-time rebuilds). */
+  /** Reports live graph and node counts and cumulative compile-time rebuilds. */
   pollRebuilds(): {graphCount: number; nodeCount: number; rebuildCount: number} {
     const graphs = this.instance?.getCompiledGraphs() ?? [];
-    let rebuilt = 0;
-    for (const graph of graphs) {
-      if (!this.seenGraphs.has(graph)) {
-        this.seenGraphs.add(graph);
-        rebuilt++;
-      }
-    }
-    this.state.rebuildCount += rebuilt;
+    this.recordGraphRebuilds(graphs);
     return {
       graphCount: graphs.length,
       nodeCount: graphs.reduce((total, graph) => total + graph.stats.nodeOrder.length, 0),
       rebuildCount: this.state.rebuildCount
     };
+  }
+
+  private recordGraphRebuilds(graphs: readonly CompiledGPUCommandGraph<never>[]): void {
+    for (const graph of graphs) {
+      if (!this.seenGraphs.has(graph)) {
+        this.seenGraphs.add(graph);
+        this.state.rebuildCount++;
+      }
+    }
   }
 
   /**

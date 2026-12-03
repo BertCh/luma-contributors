@@ -31,6 +31,10 @@
 .dotg-feature[data-selected='true'] .dotg-feature__label { fill: var(--color-accent); font-weight: 600; }
 .dotg-vertex { fill: var(--color-accent); }
 .dotg-vertex__label { fill: var(--color-text); font-family: var(--font-code); font-size: 11px; }
+@media (max-width: 640px) {
+  .dotg-map { width: max(100%, 520px); }
+  .dotg-vertex__label { font-size: 12px; }
+}
 
 .dotg-arrays { padding: var(--space-3) var(--space-4) var(--space-4); border-top: 1px solid var(--color-border); }
 .dotg-arrays__inner { display: grid; gap: var(--space-3); }

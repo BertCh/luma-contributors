@@ -8,6 +8,8 @@ import {copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile} from
 import {join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs, promisify} from 'node:util';
+import {withBixiFlowLock} from './bixi-flow-lock.mjs';
+import {BIXI_FLOWS_ID, rebuildBixiFlows} from './bixi-flows.mjs';
 import {getShowcasePython, withDataCacheLock} from './python-environment.mjs';
 
 const run = promisify(execFile);
@@ -16,6 +18,7 @@ const MANIFEST = 'manifest.json';
 const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
 const SHOWCASE = join(REPOSITORY, 'examples/deck/spatial-analysis-showcase');
 const FIXTURES = join(REPOSITORY, 'test/data/showcase');
+const PUBLISHED_BIXI = join(SHOWCASE, 'public/data', BIXI_FLOWS_ID);
 const {showcase: LOCK, testFixtures} = JSON.parse(
   readFileSync(new URL('./data-lock.json', import.meta.url), 'utf8')
 );
@@ -27,27 +30,25 @@ async function fingerprintImage(cacheRoot, path) {
   return fingerprint;
 }
 
-async function checkFiles(cacheRoot, datasetId, directory) {
+async function checkFiles(cacheRoot, directory, expectedFiles) {
   const differences = [];
   const images = [];
   const files = {};
-  const expectedFiles = LOCK[datasetId];
   const filenames = await readdir(directory).catch(error => {
     if (error.code === 'ENOENT') return null;
     throw error;
   });
   if (!filenames) return null;
   const actualFiles = new Set(filenames);
-  actualFiles.delete(MANIFEST);
+  if (!Object.hasOwn(expectedFiles, MANIFEST)) actualFiles.delete(MANIFEST);
   for (const [file, expected] of Object.entries(expectedFiles)) {
     if (!actualFiles.delete(file)) {
       differences.push(`${file}: missing`);
       continue;
     }
     const contents = await readFile(join(directory, file));
-    const sha256 = createHash('sha256').update(contents).digest('hex');
-    const actual = {bytes: contents.length, sha256};
-    if (actual.bytes === expected.bytes && sha256 === expected.sha256) continue;
+    const actual = fingerprint(contents);
+    if (actual.bytes === expected.bytes && actual.sha256 === expected.sha256) continue;
     if (expected.pixels) {
       images.push({file, expected, actual});
     } else {
@@ -76,6 +77,10 @@ async function checkFiles(cacheRoot, datasetId, directory) {
   return {differences, files};
 }
 
+function fingerprint(contents) {
+  return {bytes: contents.length, sha256: createHash('sha256').update(contents).digest('hex')};
+}
+
 function describeMismatch(file, expected, actual) {
   return `${file}: expected ${expected.bytes} bytes / ${expected.sha256}, got ${actual.bytes} bytes / ${actual.sha256}`;
 }
@@ -100,6 +105,10 @@ function mismatch(datasetId, directory, differences) {
 }
 
 async function runBuild(cacheRoot, datasetId, output, raw) {
+  if (datasetId === BIXI_FLOWS_ID) {
+    await rebuildBixiFlows({output, raw});
+    return;
+  }
   const shell = datasetId === 'swissimage-zermatt';
   const python = await getShowcasePython(cacheRoot);
   const interpreter = shell ? 'bash' : python;
@@ -136,12 +145,31 @@ async function refreshDataset(cacheRoot, datasetId, directory) {
   } finally {
     await rm(raw, {recursive: true, force: true});
   }
-  const verification = await checkFiles(cacheRoot, datasetId, staged);
+  return publishVerifiedShowcaseDataset({cacheRoot, datasetId, directory, staged});
+}
+
+/** Check the staged payload before replacing the active cache directory. */
+export async function publishVerifiedShowcaseDataset({
+  cacheRoot,
+  datasetId,
+  directory,
+  staged,
+  expectedFiles = LOCK[datasetId]
+}) {
+  const verification = await checkFiles(cacheRoot, staged, expectedFiles);
   if (!verification) throw new Error(`${datasetId}: build left no output in ${staged}`);
   if (verification.differences.length) throw mismatch(datasetId, staged, verification.differences);
 
-  await rm(join(staged, MANIFEST), {force: true});
-  const backup = await mkdtemp(join(showcaseDirectory, `.${datasetId}-previous-`));
+  if (!Object.hasOwn(expectedFiles, MANIFEST)) {
+    await rm(join(staged, MANIFEST), {force: true});
+  }
+
+  await installVerifiedShowcaseDataset({cacheRoot, datasetId, directory, staged, verification});
+  return verification;
+}
+
+async function installVerifiedShowcaseDataset({cacheRoot, datasetId, directory, staged, verification}) {
+  const backup = await mkdtemp(join(cacheRoot, 'showcase', `.${datasetId}-previous-`));
   const previous = join(backup, datasetId);
   const backedUp = await rename(directory, previous).then(
     () => true,
@@ -159,12 +187,84 @@ async function refreshDataset(cacheRoot, datasetId, directory) {
   }
   await rm(backup, {recursive: true});
   await recordVerification(cacheRoot, datasetId, verification);
-  return verification;
+}
+
+function getCacheRoot() {
+  return resolve(process.env.LUMA_CONTRIBUTORS_DATA_CACHE || join(REPOSITORY, '.data-cache'));
+}
+
+function withShowcaseDatasetLock(showcaseDirectory, datasetId, operation) {
+  return datasetId === BIXI_FLOWS_ID
+    ? withBixiFlowLock(join(showcaseDirectory, `.${datasetId}.prepare.lock`), operation)
+    : withDataCacheLock(join(showcaseDirectory, `.${datasetId}.lock`), operation);
+}
+
+async function seedPublishedBixiFlows(cacheRoot, directory, published, expectedFiles) {
+  const staged = await mkdtemp(join(cacheRoot, 'showcase', `.${BIXI_FLOWS_ID}-seed-`));
+  try {
+    try {
+      for (const filename of Object.keys(expectedFiles)) {
+        await copyFile(join(published, filename), join(staged, filename));
+      }
+    } catch (error) {
+      // The public directory will contain only the manifest after cutover.
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    }
+    const verification = await checkFiles(cacheRoot, staged, expectedFiles);
+    if (!verification || verification.differences.length) return false;
+    await installVerifiedShowcaseDataset({
+      cacheRoot, datasetId: BIXI_FLOWS_ID, directory, staged, verification
+    });
+    return true;
+  } finally {
+    await rm(staged, {recursive: true, force: true});
+  }
+}
+
+/** Prepare the attributed flow table and read a verified snapshot before releasing the lock. */
+export async function prepareShowcaseBixiFlows({
+  cacheRoot = getCacheRoot(),
+  publishedDirectory = PUBLISHED_BIXI,
+  allowProvider = true
+} = {}) {
+  const showcaseDirectory = join(cacheRoot, 'showcase');
+  const directory = join(showcaseDirectory, BIXI_FLOWS_ID);
+  await mkdir(showcaseDirectory, {recursive: true});
+  return withShowcaseDatasetLock(showcaseDirectory, BIXI_FLOWS_ID, async () => {
+    const expectedFiles = LOCK[BIXI_FLOWS_ID];
+    const expected = expectedFiles[MANIFEST];
+    const manifestBytes = await readFile(join(publishedDirectory, MANIFEST));
+    const actual = fingerprint(manifestBytes);
+    if (actual.bytes !== expected.bytes || actual.sha256 !== expected.sha256) {
+      throw mismatch(BIXI_FLOWS_ID, publishedDirectory, [
+        describeMismatch(MANIFEST, expected, actual)
+      ]);
+    }
+    const cached = await checkFiles(cacheRoot, directory, expectedFiles);
+    const seeded = !cached && await seedPublishedBixiFlows(
+      cacheRoot, directory, publishedDirectory, expectedFiles
+    );
+    if (!seeded && (!cached || cached.differences.length)) {
+      if (!allowProvider) {
+        throw new Error(`${BIXI_FLOWS_ID}: no verified local data. Run yarn fetch-data --refresh bixi-flows.`);
+      }
+      await refreshDataset(cacheRoot, BIXI_FLOWS_ID, directory);
+    }
+    // Snapshot the verified bytes under the lock so a simultaneous refresh cannot interrupt
+    // serving or static emission while it replaces the cache directory.
+    const columns = new Map();
+    for (const filename of Object.keys(expectedFiles)) {
+      if (filename !== MANIFEST) columns.set(filename, await readFile(join(directory, filename)));
+    }
+    return {manifest: JSON.parse(manifestBytes), columns};
+  });
 }
 
 async function updateFixture(cacheRoot, datasetId, source) {
   const destination = join(FIXTURES, datasetId);
-  const verification = await checkFiles(cacheRoot, datasetId, source);
+  const expectedFiles = LOCK[datasetId];
+  const verification = await checkFiles(cacheRoot, source, expectedFiles);
   if (!verification) {
     throw new Error(
       `${datasetId}: cache missing. Run yarn fetch-data --refresh ${datasetId} first.`
@@ -176,9 +276,9 @@ async function updateFixture(cacheRoot, datasetId, source) {
   await mkdir(FIXTURES, {recursive: true});
   const staged = await mkdtemp(join(FIXTURES, `.${datasetId}-`));
   try {
-    const files = Object.keys(LOCK[datasetId]);
+    const files = Object.keys(expectedFiles);
     for (const file of files) await copyFile(join(source, file), join(staged, file));
-    const copied = await checkFiles(cacheRoot, datasetId, staged);
+    const copied = await checkFiles(cacheRoot, staged, expectedFiles);
     if (copied.differences.length) throw mismatch(datasetId, staged, copied.differences);
     await mkdir(destination, {recursive: true});
     for (const file of files) await rename(join(staged, file), join(destination, file));
@@ -218,16 +318,15 @@ async function main() {
     }
   }
 
-  const cacheRoot = resolve(
-    process.env.LUMA_CONTRIBUTORS_DATA_CACHE || join(REPOSITORY, '.data-cache')
-  );
+  const cacheRoot = getCacheRoot();
   const showcaseDirectory = join(cacheRoot, 'showcase');
   await mkdir(showcaseDirectory, {recursive: true});
   for (const datasetId of datasets) {
     const directory = join(showcaseDirectory, datasetId);
     try {
-      const verification = await withDataCacheLock(
-        join(showcaseDirectory, `.${datasetId}.lock`),
+      const verification = await withShowcaseDatasetLock(
+        showcaseDirectory,
+        datasetId,
         async () => {
           const rebuilt = refresh
             ? await refreshDataset(cacheRoot, datasetId, directory)

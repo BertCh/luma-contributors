@@ -98,10 +98,13 @@ export function mergeText(...parts: (RunText | null | undefined | false)[]): Run
 // Chart axes
 
 export type ValueAxis = {
-  /** The data range mapped across the plot (the chart layer's `range` or `xRange`). */
+  /** The range in original data units. On a log axis the chart layer uses the corresponding logs. */
   range: readonly [number, number];
-  /** Tick values, or about how many. Default about 4. */
+  /** Default `linear`. The float32 log of the range must span at least 1e-12 for chart rendering. */
+  scale?: 'linear' | 'log10' | 'log2';
+  /** Tick values in original data units, or about how many (log axes prefer powers of the base). */
   ticks?: readonly number[] | number;
+  /** The step is zero for log axes, whose ticks are spaced multiplicatively. */
   format?: (value: number, step: number) => string;
   /** Short title with its unit, for example `r (km)` or `K(r)`. */
   title?: string;
@@ -128,21 +131,80 @@ function isCategoryAxis(axis: ValueAxis | CategoryAxis): axis is CategoryAxis {
   return 'categories' in axis;
 }
 
-function getTickValues(axis: ValueAxis): number[] {
-  if (Array.isArray(axis.ticks)) return [...(axis.ticks as readonly number[])];
-  return getNiceTicks(
-    axis.range[0],
-    axis.range[1],
-    typeof axis.ticks === 'number' ? axis.ticks : 4
-  );
+function isLogAxis(axis: ValueAxis): boolean {
+  return axis.scale === 'log10' || axis.scale === 'log2';
 }
 
-function toPlot(
-  value: number,
-  range: readonly [number, number],
-  start: number,
-  end: number
-): number {
+function validateLogAxis(axis: ValueAxis, name: 'x' | 'y'): void {
+  if (!isLogAxis(axis)) return;
+  const [minimum, maximum] = axis.range;
+  if (!(minimum > 0 && maximum > minimum && Number.isFinite(maximum))) {
+    throw new RangeError(
+      `createChartAxes ${name}.range must be finite, positive and increasing for a log axis`
+    );
+  }
+  const logarithm = axis.scale === 'log2' ? Math.log2 : Math.log10;
+  // ChartLayer stores its range in float32 and floors the shader's denominator at 1e-12.
+  const span = Math.fround(Math.fround(logarithm(maximum)) - Math.fround(logarithm(minimum)));
+  if (span < Math.fround(1e-12)) {
+    throw new RangeError(
+      `createChartAxes ${name}.range must span at least 1e-12 after the float32 log transform`
+    );
+  }
+  if (typeof axis.ticks === 'number' && !(Number.isSafeInteger(axis.ticks) && axis.ticks >= 1)) {
+    throw new RangeError(
+      `createChartAxes ${name}.ticks must be a positive safe integer count for a log axis`
+    );
+  }
+}
+
+function getTickValues(axis: ValueAxis): number[] {
+  if (Array.isArray(axis.ticks)) return [...(axis.ticks as readonly number[])];
+  const count = typeof axis.ticks === 'number' ? axis.ticks : 4;
+  const [minimum, maximum] = axis.range;
+  if (!isLogAxis(axis)) return getNiceTicks(minimum, maximum, count);
+
+  const base = axis.scale === 'log2' ? 2 : 10;
+  const logarithm = base === 2 ? Math.log2 : Math.log10;
+  const first = Math.floor(logarithm(minimum));
+  const last = Math.ceil(logarithm(maximum));
+  const powers: number[] = [];
+  // Float64 has at most 2,098 binary exponents. Underflowed or overflowed powers fail the range check.
+  for (let exponent = first; exponent <= last; exponent++) {
+    // Decimal conversion rounds to the same value as a decimal domain endpoint such as 0.0001.
+    const value = base === 10 ? Number(`1e${exponent}`) : 2 ** exponent;
+    if (value >= minimum && value <= maximum) powers.push(value);
+  }
+  if (count === 1) return [powers[0] ?? minimum];
+  if (powers.length < 2) return [minimum, maximum];
+  const stride = Math.ceil((powers.length - 1) / (count - 1));
+  return powers.filter((_, index) => index % stride === 0);
+}
+
+function formatLogTick(value: number): string {
+  if (value >= 0.001 && value < 1000) return String(value);
+  const [mantissa, exponent] = value.toExponential().split('e');
+  const power = String(Number(exponent)).replace('-', '−');
+  return mantissa === '1' ? `10^${power}` : `${mantissa}e${power}`;
+}
+
+function getLogDistance(value: number, minimum: number): number {
+  // log1p preserves precision in narrow ranges. The difference of logs handles wide ranges
+  // whose quotient could overflow.
+  const relativeDifference = (value - minimum) / minimum;
+  return relativeDifference <= 0.5
+    ? Math.log1p(relativeDifference)
+    : Math.log(value) - Math.log(minimum);
+}
+
+function toPlot(value: number, axis: ValueAxis, start: number, end: number): number {
+  const {range} = axis;
+  if (isLogAxis(axis)) {
+    const [minimum, maximum] = range;
+    if (!(value >= minimum && value <= maximum)) return Infinity;
+    const fraction = getLogDistance(value, minimum) / getLogDistance(maximum, minimum);
+    return start + fraction * (end - start);
+  }
   const span = range[1] - range[0];
   return start + ((value - range[0]) / (Math.abs(span) < 1e-12 ? 1e-12 : span)) * (end - start);
 }
@@ -156,6 +218,8 @@ export type ChartAxes = RunText & {grid: RunText};
  * on the top gridline after its value, and the x title at the right end of the x labels.
  */
 export function createChartAxes({rectangle, x, y, references}: ChartAxesOptions): ChartAxes {
+  if (x && !isCategoryAxis(x)) validateLogAxis(x, 'x');
+  if (y) validateLogAxis(y, 'y');
   const [x0, y0, x1, y1] = rectangle;
   const labels: RunLabel[] = [];
   const rules: RunRule[] = [{from: [x0, y0], to: [x1, y0], tone: 'muted'}];
@@ -175,10 +239,11 @@ export function createChartAxes({rectangle, x, y, references}: ChartAxesOptions)
       });
     } else {
       const ticks = getTickValues(x);
-      const step = getStep(ticks);
-      const format = x.format ?? formatTick;
+      const logarithmic = isLogAxis(x);
+      const step = logarithmic ? 0 : getStep(ticks);
+      const format = x.format ?? (logarithmic ? formatLogTick : formatTick);
       for (const value of ticks) {
-        const position = toPlot(value, x.range, x0, x1);
+        const position = toPlot(value, x, x0, x1);
         if (position < x0 - 1e-9 || position > x1 + 1e-9) continue;
         rules.push({from: [position, y0], to: [position, y0], toOffset: [0, -3], tone: 'muted'});
         if (x.grid) grid.push({from: [position, y0], to: [position, y1], opacity: 0.3});
@@ -193,13 +258,14 @@ export function createChartAxes({rectangle, x, y, references}: ChartAxesOptions)
       }
     }
     if (x.title) {
-      // Category names fill the row under the bars: the title goes in the plot's top-right corner.
+      // Keep category titles above the plot and log titles above the baseline to leave the tick row clear.
       const isCategories = isCategoryAxis(x);
+      const logarithmic = !isCategories && isLogAxis(x);
       labels.push({
         text: x.title,
         at: [x1, isCategories ? y1 : y0],
-        anchor: isCategories ? 'bottom-right' : 'top-right',
-        offset: isCategories ? [0, 1] : [0, -4],
+        anchor: isCategories || logarithmic ? 'bottom-right' : 'top-right',
+        offset: isCategories || logarithmic ? [0, 1] : [0, -4],
         role: 'title',
         priority: 3
       });
@@ -207,11 +273,12 @@ export function createChartAxes({rectangle, x, y, references}: ChartAxesOptions)
   }
   if (y) {
     const ticks = getTickValues(y);
-    const step = getStep(ticks);
-    const format = y.format ?? formatTick;
+    const logarithmic = isLogAxis(y);
+    const step = logarithmic ? 0 : getStep(ticks);
+    const format = y.format ?? (logarithmic ? formatLogTick : formatTick);
     let top: {position: number; text: string} | null = null;
     for (const value of ticks) {
-      const position = toPlot(value, y.range, y0, y1);
+      const position = toPlot(value, y, y0, y1);
       if (position < y0 - 1e-9 || position > y1 + 1e-9) continue;
       if ((y.grid ?? true) && Math.abs(position - y0) > 1e-9) {
         grid.push({from: [x0, position], to: [x1, position], opacity: 0.3});
@@ -239,7 +306,7 @@ export function createChartAxes({rectangle, x, y, references}: ChartAxesOptions)
       });
     }
     for (const reference of references ?? []) {
-      const position = toPlot(reference.value, y.range, y0, y1);
+      const position = toPlot(reference.value, y, y0, y1);
       if (position < y0 - 1e-9 || position > y1 + 1e-9) continue;
       rules.push({from: [x0, position], to: [x1, position], tone: 'ink', dash: 3, opacity: 0.8});
       if (reference.label) {
@@ -290,11 +357,12 @@ export function createBarValueLabels({
   const [x0, y0, x1, y1] = rectangle;
   const count = Math.max(values.length, 1);
   const chosen = indices ?? Array.from({length: values.length}, (_, index) => index);
+  const axis = {range};
   const labels: RunLabel[] = [];
   for (const index of chosen) {
     const value = values[index];
     if (!Number.isFinite(value) || Math.abs(value) >= 1e20) continue;
-    const end = Math.min(y1, Math.max(y0, toPlot(value, range, y0, y1)));
+    const end = Math.min(y1, Math.max(y0, toPlot(value, axis, y0, y1)));
     const isBelow = value < baseline;
     labels.push({
       text: format(value),

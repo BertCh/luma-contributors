@@ -278,6 +278,87 @@ export const COVERAGE_STATISTICS_CASES: KernelAuditCase[] = [
     }
   },
   {
+    exportName: 'GPUSpatialInterferenceSensitivity',
+    name: 'maximum-interference-mappings-with-weight-evidence',
+    build({graph, view, weights}) {
+      const {
+        maximumConfigurationCount,
+        maximumUnitCount: unitCount,
+        maximumPeriodCount: periodCount
+      } = spatial.GPUSpatialInterferenceSensitivity.limits;
+      graph.add(
+        new spatial.GPUSpatialInterferenceSensitivity({
+          unitCount,
+          periodCount,
+          preTreatmentPeriodCount: periodCount / 2,
+          outcomes: view('float32', unitCount * periodCount),
+          parameters: view('float32', 1),
+          treatment: view('uint32', unitCount),
+          clusterIds: view('uint32', unitCount),
+          configurations: Array.from({length: maximumConfigurationCount}, () => ({
+            spatialWeights: {
+              ...weights(unitCount, unitCount - 1),
+              status: {
+                complete: view('uint32', 1),
+                overflow: view('uint32', 1),
+                candidateOverflow: view('uint32', 1),
+                invalidCount: view('uint32', 1),
+                inputIncomplete: view('uint32', 1),
+                requiredCount: view('uint32', 1)
+              }
+            },
+            output: {
+              exposure: view('float32', unitCount),
+              coefficients: view('float32', 3),
+              standardErrors: view('float32', 3),
+              validity: view('uint32', 1),
+              clusterCount: view('uint32', 1),
+              supportCounts: view('uint32x4', 1),
+              status: {
+                complete: view('uint32', 1),
+                invalidCount: view('uint32', 1),
+                inputIncomplete: view('uint32', 1)
+              }
+            }
+          }))
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUSpatialInterferenceSensitivity',
+    name: 'configuration count above the maximum',
+    build({construct, view, weights}) {
+      const unitCount = 4;
+      const configuration = {
+        spatialWeights: weights(unitCount, 1),
+        output: {
+          exposure: view('float32', unitCount),
+          coefficients: view('float32', 3),
+          standardErrors: view('float32', 3),
+          validity: view('uint32', 1),
+          clusterCount: view('uint32', 1),
+          supportCounts: view('uint32x4', 1),
+          status: {
+            complete: view('uint32', 1),
+            invalidCount: view('uint32', 1),
+            inputIncomplete: view('uint32', 1)
+          }
+        }
+      };
+      construct(spatial.GPUSpatialInterferenceSensitivity, {
+        unitCount,
+        periodCount: 2,
+        preTreatmentPeriodCount: 1,
+        outcomes: view('float32', unitCount * 2),
+        parameters: view('float32', 1),
+        treatment: view('uint32', unitCount),
+        clusterIds: view('uint32', unitCount),
+        configurations: Array.from({length: 17}, () => configuration)
+      });
+    }
+  },
+  {
     exportName: 'GPUGeneralizedGeographicallyWeightedRegression',
     name: 'maximum-selection-inference',
     build({graph, view}) {
@@ -605,6 +686,33 @@ export const COVERAGE_STATISTICS_CASES: KernelAuditCase[] = [
       );
     }
   })),
+  {
+    exportName: 'GPURankMarkov',
+    name: 'tiled-258-state-diagnostics',
+    build({graph, view}) {
+      const stateCount = 258;
+      const periodCount = 3;
+      graph.add(
+        new spatial.GPURankMarkov({
+          rankingMethod: 'sorted',
+          values: view('float32', stateCount * periodCount),
+          periodCount,
+          mask: view('uint32', stateCount),
+          output: {
+            counts: view('uint32', stateCount ** 2),
+            probabilities: view('float32', stateCount ** 2),
+            ranks: view('uint32', stateCount * periodCount),
+            mobility: view('float32', periodCount - 1),
+            rowTotals: view('uint32', stateCount),
+            ignored: view('uint32', 1),
+            steadyStates: view('float32', stateCount),
+            stateSparsity: view('uint32', 2),
+            status: {converged: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
   {
     exportName: 'GPUFuzzyContiguity',
     name: 'maximum-polygons-and-vertices',

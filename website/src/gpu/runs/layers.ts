@@ -9,6 +9,123 @@
 import {Buffer, type Device} from '@luma.gl/core';
 import {DemoLayer, getValues, PALETTE_STRUCT, type ValueFormat} from '../demos/kit';
 
+type HighlightColor = readonly [number, number, number, number];
+type HighlightSource = {kind: 'row'} | {kind: 'ids' | 'mask'; buffer: Buffer};
+
+function getHighlightShader(source: HighlightSource, binding: number): string {
+  const declaration = source.kind === 'row'
+    ? ''
+    : `@group(0) @binding(${binding + 1}) var<storage, read> selectionWords: array<u32>;`;
+  const selected = source.kind === 'mask'
+    ? 'selectionWords[row] != 0u'
+    : `${source.kind === 'row' ? 'row' : 'selectionWords[row]'} == selection.selectedId`;
+  const readRow = source.kind === 'row' ? '' : 'if (row >= arrayLength(&selectionWords)) { return false; }';
+  return /* wgsl */ `
+struct RunSelection {
+  color: vec4f,
+  otherColor: vec4f,
+  selectedId: u32
+};
+@group(0) @binding(${binding}) var<uniform> selection: RunSelection;
+${declaration}
+fn isHighlighted(row: u32) -> bool {
+  ${readRow}
+  return ${source.kind === 'mask' ? selected : `selection.selectedId != 0xffffffffu && ${selected}`};
+}
+`;
+}
+
+/** Owns only the style uniform. Selection words are borrowed from the run. */
+export class HighlightableRunLayer extends DemoLayer {
+  private readonly selectionBuffer?: Buffer;
+  private readonly selectionValues: Float32Array;
+  private readonly selectionWords: Uint32Array;
+
+  constructor(
+    device: Device,
+    id: string,
+    shader: string,
+    bindings: Record<string, Buffer>,
+    count: number,
+    source?: HighlightSource
+  ) {
+    const selection = source && device.createBuffer({
+      byteLength: 48,
+      usage: Buffer.UNIFORM | Buffer.COPY_DST
+    });
+    try {
+      super(device, id, shader, {
+        ...bindings,
+        ...(selection ? {selection} : {}),
+        ...(source && source.kind !== 'row' ? {selectionWords: source.buffer} : {})
+      }, count);
+    } catch (error) {
+      selection?.destroy();
+      throw error;
+    }
+    this.selectionBuffer = selection;
+    this.selectionValues = new Float32Array(12);
+    this.selectionWords = new Uint32Array(this.selectionValues.buffer);
+  }
+
+  setHighlight(id: number | undefined, color: HighlightColor, otherColor?: HighlightColor): void {
+    if (!this.selectionBuffer) return;
+    this.selectionValues.set(color, 0);
+    this.selectionValues.set(otherColor ?? [0, 0, 0, 0], 4);
+    this.selectionWords[8] =
+      id !== undefined && Number.isInteger(id) && id >= 0 && id < 0xffffffff ? id : 0xffffffff;
+    this.selectionBuffer.write(this.selectionValues);
+  }
+
+  override destroy(): void {
+    super.destroy();
+    this.selectionBuffer?.destroy();
+  }
+}
+
+/** A separate overlay for a raster's exact uint32 IDs or a nonzero mask, with nearest cells. */
+export class RasterHighlightLayer extends HighlightableRunLayer {
+  constructor(
+    device: Device,
+    private readonly columns: number,
+    private readonly rows: number,
+    source: HighlightSource
+  ) {
+    super(device, 'run-raster-highlight', /* wgsl */ `
+${PALETTE_STRUCT}
+${getHighlightShader(source, 1)}
+struct VertexOutput {
+  @builtin(position) position: vec4f,
+  @location(0) uv: vec2f
+};
+
+@vertex
+fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+  let corners = array<vec2f, 6>(
+    vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
+    vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0)
+  );
+  let corner = corners[vertexIndex];
+  return VertexOutput(vec4f((corner * 2.0 - 1.0) * look.scale, 0.0, 1.0),
+    vec2f(corner.x, 1.0 - corner.y));
+}
+
+@fragment
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
+  let cell = vec2u(clamp(floor(input.uv * look.grid), vec2f(0.0), look.grid - 1.0));
+  let row = cell.y * u32(look.grid.x) + cell.x;
+  let color = select(selection.otherColor, selection.color, isHighlighted(row));
+  return vec4f(color.rgb, color.a * look.alpha);
+}
+`, {}, 1, source);
+  }
+
+  protected override writeGrid(values: Float32Array): void {
+    values[12] = this.columns;
+    values[13] = this.rows;
+  }
+}
+
 // Triangle list over `positions` (vec2f) given by `indices`; triangle t takes the value of row
 // `owners[t]` (the polygon the triangle belongs to). Invalid values draw in the solid color.
 const getMeshShader = (format: ValueFormat) => /* wgsl */ `
@@ -62,17 +179,29 @@ export class MeshLayer extends DemoLayer {
   }
 }
 
-// Network edges (node pairs) colored by a per-node value. Categorical labels are not interpolated.
-const getEdgeShader = (format: ValueFormat) => /* wgsl */ `
+// Strokes share the position and feather math for indexed edges and packed segments.
+const getEdgeShader = (
+  format: ValueFormat,
+  valueSource: 'node' | 'segment' | 'solid',
+  packed: boolean,
+  highlight?: HighlightSource
+) => /* wgsl */ `
 ${PALETTE_STRUCT}
+${packed ? /* wgsl */ `
+@group(0) @binding(1) var<storage, read> segments: array<vec4f>;
+@group(0) @binding(2) var<storage, read> counts: array<u32>;
+` : /* wgsl */ `
 @group(0) @binding(1) var<storage, read> nodes: array<vec2f>;
 @group(0) @binding(2) var<storage, read> edges: array<vec2u>;
-${getValues(format, 3)}
+`}
+${valueSource === 'solid' ? '' : getValues(format, 3)}
+${highlight ? getHighlightShader(highlight, 4) : ''}
 
 struct VertexOutput {
   @builtin(position) position: vec4f,
-  @location(0) value: f32,
-  @location(1) across: f32
+  @location(0) ${valueSource === 'segment' ? '@interpolate(flat)' : ''} value: f32,
+  @location(1) across: f32,
+  ${highlight ? '@location(2) @interpolate(flat) selected: u32,' : ''}
 };
 
 @vertex
@@ -80,9 +209,20 @@ fn vertexMain(
   @builtin(vertex_index) vertexIndex: u32,
   @builtin(instance_index) instanceIndex: u32
 ) -> VertexOutput {
+  var output: VertexOutput;
+  ${packed ? /* wgsl */ `
+  if (instanceIndex >= counts[0]) {
+    output.position = vec4f(2.0, 2.0, 0.0, 1.0);
+    return output;
+  }
+  let segment = segments[instanceIndex];
+  let start = worldToClip(segment.xy);
+  let end = worldToClip(segment.zw);
+  ` : /* wgsl */ `
   let edge = edges[instanceIndex];
   let start = worldToClip(nodes[edge.x]);
   let end = worldToClip(nodes[edge.y]);
+  `}
   var along = array<f32, 6>(0.0, 1.0, 0.0, 0.0, 1.0, 1.0);
   var side = array<f32, 6>(-1.0, -1.0, 1.0, 1.0, -1.0, 1.0);
   let halfSize = look.size * 0.5;
@@ -91,8 +231,10 @@ fn vertexMain(
   let direction = normalize(endPixels - startPixels + vec2f(1.0e-6, 0.0));
   let normal = vec2f(-direction.y, direction.x);
   let pixels = mix(startPixels, endPixels, along[vertexIndex]) + normal * side[vertexIndex] * look.radius;
-  var output: VertexOutput;
   output.position = vec4f(pixels / halfSize, 0.0, 1.0);
+  ${valueSource === 'segment'
+    ? 'output.value = readValue(instanceIndex);'
+    : valueSource === 'node' ? /* wgsl */ `
   let startValue = readValue(edge.x);
   let endValue = readValue(edge.y);
   if (look.mode > 1.5) {
@@ -100,32 +242,67 @@ fn vertexMain(
   } else {
     output.value = select(max(startValue, endValue), mix(startValue, endValue, along[vertexIndex]), isValid(startValue) && isValid(endValue));
   }
+  ` : ''}
+  ${highlight ? 'output.selected = select(0u, 1u, isHighlighted(instanceIndex));' : ''}
   output.across = side[vertexIndex];
   return output;
 }
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
+  let feather = 1.0 - smoothstep(0.6, 1.0, abs(input.across));
+  ${highlight ? /* wgsl */ `
+  if (input.selected != 0u || selection.otherColor.a != 0.0) {
+    let color = select(selection.otherColor, selection.color, input.selected != 0u);
+    return vec4f(color.rgb, color.a * feather * look.alpha);
+  }
+  ` : ''}
+  ${valueSource === 'solid' ? /* wgsl */ `
+  return vec4f(look.light.rgb, look.light.a * feather * look.alpha);
+  ` : /* wgsl */ `
   var color = colorize(input.value);
   if (look.mode < -0.5 || color.a == 0.0) {
-    return vec4f(look.light.rgb, look.light.a * look.alpha);
+    return vec4f(look.light.rgb, look.light.a * look.alpha ${packed ? '* feather' : ''});
   }
-  let feather = 1.0 - smoothstep(0.6, 1.0, abs(input.across));
   return vec4f(color.rgb, color.a * feather * look.alpha);
+  `}
 }
 `;
 
-/** Edges between node positions, colored by a float32 or uint32 value per node. */
-export class EdgeLayer extends DemoLayer {
+/** Edges between node positions, with one value per node or per edge. */
+export class EdgeLayer extends HighlightableRunLayer {
   constructor(
     device: Device,
     nodes: Buffer,
     edges: Buffer,
     values: Buffer,
     edgeCount: number,
-    valueFormat: ValueFormat
+    valueFormat: ValueFormat,
+    perSegment = false,
+    highlight?: HighlightSource
   ) {
-    super(device, 'run-edges', getEdgeShader(valueFormat), {nodes, edges, values}, edgeCount);
+    super(device, 'run-edges', getEdgeShader(valueFormat, perSegment ? 'segment' : 'node', false, highlight),
+      {nodes, edges, values}, edgeCount, highlight);
+  }
+
+  protected override get usesSolid(): boolean {
+    return true;
+  }
+}
+
+/** Packed endpoints with optional row values, rendered up to the live GPU count. */
+export class ValuedLineLayer extends HighlightableRunLayer {
+  constructor(
+    device: Device,
+    segments: Buffer,
+    counts: Buffer,
+    capacity: number,
+    values: Buffer | undefined,
+    format: ValueFormat,
+    highlight?: HighlightSource
+  ) {
+    super(device, 'run-valued-lines', getEdgeShader(format, values ? 'segment' : 'solid', true, highlight),
+      values ? {segments, counts, values} : {segments, counts}, capacity, highlight);
   }
 
   protected override get usesSolid(): boolean {

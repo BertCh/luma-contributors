@@ -11,6 +11,9 @@ export type TerrainNoiseOracleInput = {
   cellSizeAtMidpoint?: (row: number) => readonly [number, number];
   elevation: Float32Array;
   elevationValidity?: Uint32Array;
+  /** Calibrated metres above the DEM. */
+  barrierHeight?: Float32Array;
+  barrierValidity?: Uint32Array;
   sourcePositions: Float32Array;
   sourceSoundPowerLevels: Float32Array;
   atmosphericAbsorption: ArrayLike<number>;
@@ -23,26 +26,37 @@ export type TerrainNoiseOracleInput = {
 
 const FREQUENCIES = [63, 125, 250, 500, 1000, 2000, 4000, 8000];
 const WEIGHTING = [-26.2, -16.1, -8.6, -3.2, 0, 1.2, 1, -1.1];
+const BARRIER_CLEARANCE_RELATIVE_ERROR = 8 * 2 ** -23;
+const MAXIMUM_BARRIER_HEIGHT_METERS = 2 ** 116;
 
 function readValue(values: Float32Array, mask: Uint32Array | undefined, index: number): number {
   return mask?.[index] === 0 ? NaN : values[index];
 }
 
-function interpolateElevation(input: TerrainNoiseOracleInput, column: number, row: number): number {
+function interpolateRaster(
+  width: number,
+  values: Float32Array,
+  validity: Uint32Array | undefined,
+  column: number,
+  row: number,
+  project: (value: number) => number = value => value
+): number {
   const lowerColumn = Math.floor(column);
   const lowerRow = Math.floor(row);
   const fractionX = column - lowerColumn;
   const fractionY = row - lowerRow;
-  let elevation = 0;
+  let interpolated = 0;
   for (const [rowOffset, rowWeight] of [1 - fractionY, fractionY].entries()) {
     for (const [columnOffset, columnWeight] of [1 - fractionX, fractionX].entries()) {
       const weight = rowWeight * columnWeight;
       if (weight === 0) continue;
-      const index = (lowerRow + rowOffset) * input.width + lowerColumn + columnOffset;
-      elevation += weight * readValue(input.elevation, input.elevationValidity, index);
+      const index = (lowerRow + rowOffset) * width + lowerColumn + columnOffset;
+      const value = readValue(values, validity, index);
+      if (!Number.isFinite(value)) return NaN;
+      interpolated += weight * project(value);
     }
   }
-  return elevation;
+  return interpolated;
 }
 
 function readGroundFactor(input: TerrainNoiseOracleInput, column: number, row: number): number {
@@ -85,11 +99,21 @@ function computeGroundAttenuation(
 
 /** Returns a valid silent result as -Infinity and an unresolved result as NaN. */
 export function computeTerrainNoise(input: TerrainNoiseOracleInput): Float32Array {
-  const {width, height, sourcePositions, sourceSoundPowerLevels, receiverHeight} = input;
+  const {
+    width,
+    height,
+    elevation,
+    elevationValidity,
+    barrierHeight,
+    barrierValidity,
+    sourcePositions,
+    sourceSoundPowerLevels,
+    receiverHeight
+  } = input;
   return Float32Array.from({length: width * height}, (_, receiverIndex) => {
     const column = receiverIndex % width;
     const row = Math.floor(receiverIndex / width);
-    const receiverElevation = readValue(input.elevation, input.elevationValidity, receiverIndex);
+    const receiverElevation = readValue(elevation, elevationValidity, receiverIndex);
     if (
       !Number.isFinite(receiverElevation) ||
       !Number.isFinite(receiverHeight) ||
@@ -112,7 +136,13 @@ export function computeTerrainNoise(input: TerrainNoiseOracleInput): Float32Arra
       ) {
         return NaN;
       }
-      const sourceElevation = interpolateElevation(input, sourceColumn, sourceRow);
+      const sourceElevation = interpolateRaster(
+        width,
+        elevation,
+        elevationValidity,
+        sourceColumn,
+        sourceRow
+      );
       if (!Number.isFinite(sourceElevation)) return NaN;
       const sourceAltitude = sourceElevation + sourceHeight;
       const receiverAltitude = receiverElevation + receiverHeight;
@@ -129,6 +159,17 @@ export function computeTerrainNoise(input: TerrainNoiseOracleInput): Float32Arra
           Math.ceil(Math.max(Math.abs(deltaColumn), Math.abs(deltaRow)))
         )
       );
+      const sourceFirst = sourceRow < row || (sourceRow === row && sourceColumn <= column);
+      const datum = sourceFirst
+        ? elevation[Math.floor(sourceRow) * width + Math.floor(sourceColumn)]
+        : receiverElevation;
+      const terrainMagnitude = (sampleColumn: number, sampleRow: number) =>
+        interpolateRaster(width, elevation, elevationValidity, sampleColumn, sampleRow, value =>
+          Math.abs(value - datum)
+        );
+      const sourceMagnitude = barrierHeight ? terrainMagnitude(sourceColumn, sourceRow) : 0;
+      const receiverMagnitude = Math.abs(receiverElevation - datum);
+      const barrierEdges: {clearance: number; roundoff: number; excess: number}[] = [];
       let bestClearance = 0;
       let excess = 0;
       let groundSum = 0;
@@ -140,25 +181,60 @@ export function computeTerrainNoise(input: TerrainNoiseOracleInput): Float32Arra
         if (!(groundFactor >= 0 && groundFactor <= 1)) return NaN;
         groundSum += (sample === 0 || sample === intervals ? 0.5 : 1) * groundFactor;
         if (sample === 0 || sample === intervals) continue;
-        const elevation = interpolateElevation(input, sampleColumn, sampleRow);
-        if (!Number.isFinite(elevation)) return NaN;
+        const groundElevation = interpolateRaster(
+          width,
+          elevation,
+          elevationValidity,
+          sampleColumn,
+          sampleRow
+        );
+        const barrier = barrierHeight
+          ? interpolateRaster(width, barrierHeight, barrierValidity, sampleColumn, sampleRow, value =>
+              value >= 0 && value <= MAXIMUM_BARRIER_HEIGHT_METERS ? value : NaN
+            )
+          : 0;
+        const obstruction = groundElevation + barrier;
+        if (!Number.isFinite(obstruction)) return NaN;
         const clearance =
-          elevation - (sourceAltitude * (1 - fraction) + receiverAltitude * fraction);
-        const roundoff =
-          8 *
-          Number.EPSILON *
-          (Math.abs(elevation) + Math.abs(sourceAltitude) + Math.abs(receiverAltitude));
-        if (clearance > roundoff && clearance >= bestClearance - roundoff) {
+          obstruction - (sourceAltitude * (1 - fraction) + receiverAltitude * fraction);
+        // Apply the documented float32 classification bound to the double-precision geometry.
+        // Compute the excess itself independently as the difference of the two path lengths.
+        const roundoff = barrierHeight
+          ? BARRIER_CLEARANCE_RELATIVE_ERROR *
+            (terrainMagnitude(sampleColumn, sampleRow) +
+              barrier +
+              (1 - fraction) * (sourceMagnitude + sourceHeight) +
+              fraction * (receiverMagnitude + receiverHeight))
+          : 8 *
+            Number.EPSILON *
+            (Math.abs(obstruction) + Math.abs(sourceAltitude) + Math.abs(receiverAltitude));
+        if (clearance > roundoff && (barrierHeight || clearance >= bestClearance - roundoff)) {
           const candidateExcess =
-            Math.hypot(horizontal * fraction, elevation - sourceAltitude) +
-            Math.hypot(horizontal * (1 - fraction), receiverAltitude - elevation) -
+            Math.hypot(horizontal * fraction, obstruction - sourceAltitude) +
+            Math.hypot(horizontal * (1 - fraction), receiverAltitude - obstruction) -
             direct;
-          excess =
-            clearance > bestClearance + roundoff
-              ? candidateExcess
-              : Math.max(excess, candidateExcess);
-          bestClearance = Math.max(bestClearance, clearance);
+          if (barrierHeight) {
+            if (direct > 0) barrierEdges.push({clearance, roundoff, excess: candidateExcess});
+          } else {
+            excess =
+              clearance > bestClearance + roundoff
+                ? candidateExcess
+                : Math.max(excess, candidateExcess);
+            bestClearance = Math.max(bestClearance, clearance);
+          }
         }
+      }
+      if (barrierEdges.length > 0) {
+        bestClearance = Math.max(...barrierEdges.map(edge => edge.clearance));
+        const maximumRoundoff = Math.max(
+          ...barrierEdges.filter(edge => edge.clearance === bestClearance).map(edge => edge.roundoff)
+        );
+        excess = Math.max(
+          0,
+          ...barrierEdges
+            .filter(edge => bestClearance - edge.clearance <= maximumRoundoff + edge.roundoff)
+            .map(edge => edge.excess)
+        );
       }
       const effectiveGround = groundSum / intervals;
       const divergence = direct === 0 ? 11 : 11 + 20 * Math.log10(direct);

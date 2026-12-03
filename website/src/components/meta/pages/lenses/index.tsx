@@ -22,8 +22,11 @@ import {
 } from '../../page-kit';
 import {SnapshotMap} from '../../snapshot-map';
 import type {TopicPageProps} from '../../topic-types';
+import {ExecutionFacts} from '../recorded-execution/execution-facts';
+import type {RecordedExecution} from '../recorded-execution/index';
 import lensesData from './lenses-data.json';
 import {KernelSpreadChart, RecordParts, SizeBars} from './record-parts';
+import recordedExecutions from './recorded-execution.json';
 import './lenses.css';
 
 // generate-view-models writes LensSummary; JSON imports widen its string literals.
@@ -31,6 +34,8 @@ const totals: LensSummary = {
   ...summary,
   resourceBytesKind: summary.resourceBytesKind as LensSummary['resourceBytesKind']
 };
+const executions: Readonly<Partial<Record<string, RecordedExecution>>> =
+  recordedExecutions as Record<string, RecordedExecution>;
 
 const CARD_CAPTIONS: Record<string, string> = {
   [FEATURED_LENS_SCENARIOS.kernelDensity]: 'Points in, density raster out.',
@@ -196,6 +201,23 @@ export function Page({topic, models, code}: TopicPageProps) {
             }}
           />
         </Figure>
+      </Section>
+      <Section title="Inspect a recorded command">
+        <Prose>
+          GPU durations, timestamp endpoints, and shader text depend on what the original run
+          captured. CPU encode time measures command encoding. Runs captured with GPU timestamps
+          can use separate passes for each kernel.
+        </Prose>
+        {topic.scenarios.map(scenarioId => {
+          const execution = executions[scenarioId];
+          if (!execution) return null;
+          return (
+            <details key={scenarioId}>
+              <summary>{models[scenarioId]?.title ?? scenarioId}</summary>
+              <ExecutionFacts execution={execution} />
+            </details>
+          );
+        })}
       </Section>
       <Section title="How a record is made">
         {example && steps ? (

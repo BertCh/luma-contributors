@@ -26,3 +26,20 @@ export type {
   CPUKrigingVarianceReductionInput,
   CPUKrigingVarianceReductionResult
 } from './cpu-kriging-variance-reduction-operation';
+
+export {
+  GPUKrigingMutualInformation,
+  GPUKrigingMutualInformationOperation,
+  CPUKrigingMutualInformationOperation,
+  computeKrigingMutualInformationOnCPU,
+  getGPUKrigingMutualInformationParameterValues,
+  GPU_KRIGING_MUTUAL_INFORMATION_PARAMETER_LENGTH
+} from './mutual-information/index';
+export type {
+  GPUKrigingMutualInformationOutput,
+  GPUKrigingMutualInformationProps,
+  GPUKrigingMutualInformationStatus,
+  KrigingMutualInformationOperationProps,
+  CPUKrigingMutualInformationInput,
+  CPUKrigingMutualInformationResult
+} from './mutual-information/index';

@@ -3,30 +3,38 @@
 
 import {
   captureConstructionFields,
-  captureConstructionFieldSubset
+  captureWritableStatusFields,
+  type WritableStatusDestinations
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
 import {
   RESTRICTED_REGIME_KERNEL_STATUS_KEYS,
-  validateRestrictedRegimeKernelStatusKeys
+  validateRestrictedRegimeKernelStatusKeys,
+  type RestrictedRegimeKernelStatus
 } from './restricted-regime-robust';
 
 /** @internal Capture declared status properties, including class/proxy getters, exactly once. */
-export function snapshotRestrictedRegimeKernelStatus<Status extends object>(
+export function snapshotRestrictedRegimeKernelStatus<Value>(
   id: string,
-  status: Status
-): Readonly<Partial<Status>> {
-  validateRestrictedRegimeKernelStatusKeys(id, status);
-  const statusFields: Readonly<Record<string, unknown>> = status as Readonly<
-    Record<string, unknown>
-  >;
-  const captured = captureConstructionFieldSubset(
-    statusFields,
-    RESTRICTED_REGIME_KERNEL_STATUS_KEYS
+  status: RestrictedRegimeKernelStatus<Value>,
+  destinations: WritableStatusDestinations = 'views'
+): Readonly<RestrictedRegimeKernelStatus<Value>> {
+  const captured = captureWritableStatusFields(
+    id,
+    status,
+    RESTRICTED_REGIME_KERNEL_STATUS_KEYS,
+    'robust.kernelWeights.status',
+    destinations,
+    'supported-order',
+    {
+      beforeRead: () => validateRestrictedRegimeKernelStatusKeys(id, status, true),
+      afterRead: () => validateRestrictedRegimeKernelStatusKeys(id, status)
+    }
   );
-  return Object.fromEntries(
-    Object.entries(captured).filter(([, value]) => value !== undefined)
-  ) as Readonly<Partial<Status>>;
+  // Named operation ports must not include explicit undefined resource names.
+  return Object.freeze(
+    Object.fromEntries(Object.entries(captured).filter(([, value]) => value !== undefined))
+  );
 }
 
 /** @internal Snapshot metadata without spreading a caller's prototype getters away. */

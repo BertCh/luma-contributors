@@ -241,7 +241,7 @@ it('refuses fractional row and period counts before declaring GPU operation port
   );
 });
 
-it('validates policies, half-rank destinations and the existing diagnostic bound at construction', () => {
+it('validates policies and half-rank destinations, including 65-state diagnostics', () => {
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
@@ -287,7 +287,17 @@ it('validates policies, half-rank destinations and the existing diagnostic bound
             steadyStates: createTransientView(largerGraph, 'steady', 'float32', 65)
           }
         })
-    ).toThrow(/^rank-options-test.*classCount received 65.*64/);
+    ).not.toThrow();
+    expect(
+      () =>
+        new GPURankMarkov({
+          ...larger,
+          output: {
+            ...larger.output,
+            steadyStates: createTransientView(largerGraph, 'short-steady', 'float32', 64)
+          }
+        })
+    ).toThrow(/^rank-options-test.*output\.steadyStates must hold at least 65/);
     expect(
       () =>
         new GPURankMarkov({

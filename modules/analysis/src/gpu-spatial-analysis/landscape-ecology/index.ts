@@ -11,6 +11,23 @@ export type {
   GPUResistanceConnectivityOutput,
   GPUResistanceConnectivityProps
 } from './resistance-connectivity';
+export {
+  CPUPairwiseResistanceOperation,
+  CPUResistanceConnectivityOperation,
+  computePairwiseResistanceOnCPU,
+  computeResistanceConnectivityOnCPU,
+  PAIRWISE_RESISTANCE_MAXIMUM_FOCAL_COUNT,
+  PAIRWISE_RESISTANCE_MAXIMUM_ITERATION_WORK
+} from './resistance-solves/index';
+export type {
+  CPUPairwiseResistanceInput,
+  CPUPairwiseResistanceResult,
+  CPUResistanceConnectivityInput,
+  CPUResistanceConnectivityRecipeResult,
+  CPUResistanceConnectivityResult,
+  PairwiseResistanceOperationProps,
+  ResistanceConnectivityOperationProps
+} from './resistance-solves/index';
 export {addSparseResistanceConnectivityRecipe} from './sparse-resistance-connectivity';
 export type {
   GPUSparseResistanceConnectivityOutput,
@@ -32,6 +49,24 @@ export type {
   GPUSegregationCounterfactualOutput,
   GPUSegregationCounterfactualProps
 } from './segregation-counterfactual';
+export {
+  CPUSegregationCounterfactualOperation,
+  computeSegregationCounterfactualOnCPU,
+  GPUSegregationCounterfactualOperation,
+  GPUSegregationCounterfactualTables,
+  GPUTwoGroupSegregationChangeOperation,
+  SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT
+} from './segregation-counterfactual-stages/index';
+export type {
+  CPUSegregationCounterfactualInput,
+  CPUSegregationCounterfactualResult,
+  GPUSegregationCounterfactualTablesOutput,
+  GPUSegregationCounterfactualTablesProps,
+  SegregationCounterfactualMethod,
+  SegregationCounterfactualOperationProps,
+  TwoGroupSegregationChangeOperationProps,
+  TwoGroupSegregationChangeScale
+} from './segregation-counterfactual-stages/index';
 export {
   addRasterResistanceConnectivityRecipe,
   getRasterResistanceConnectivityParameterValues,

@@ -51,7 +51,14 @@ import {
   getPointCloudAbsoluteTransform,
   getPointCloudLocalTransform
 } from './pointcloud-local-origin';
-import {POINT_CLOUD_ICP_CORRESPONDENCE_WGSL} from './pointcloud-icp-correspondence-wgsl';
+import {
+  getPointCloudICPCorrespondenceSource,
+  POINT_CLOUD_ICP_CORRESPONDENCE_WGSL
+} from './pointcloud-icp-correspondence-wgsl';
+import {
+  GENERALIZED_ICP_COVARIANCE_WORDS,
+  getGeneralizedICPCommandNodes
+} from './generalized-icp/index';
 
 import {
   getPointCloudRuntimeKernelNodes,
@@ -66,10 +73,7 @@ import {
   getPointCloudICPCoarseNodes,
   POINT_CLOUD_ICP_COARSE_NODE_ALLOWANCE
 } from './pointcloud-icp-coarse';
-import {
-  POINT_CLOUD_ICP_HORN_MATRIX_WGSL,
-  POINT_CLOUD_ICP_HORN_ROTATION_WGSL
-} from './pointcloud-icp-horn-wgsl';
+import {HORN_MATRIX_WGSL, HORN_ROTATION_WGSL} from '../../analysis-core/kernels/horn-rotation-wgsl';
 import {
   getPointCloudICPTrimCheckpointNodes,
   getPointCloudICPTrimGatedNodes,
@@ -84,6 +88,11 @@ const POINT_CLOUD_ICP_MAXIMUM_DISPATCH_WORD_COUNT = 12;
 
 // Float32 history counts represent every integer up to 2^24. This cap applies only to trimming.
 const POINT_CLOUD_ICP_MAXIMUM_TRIMMED_SOURCE_COUNT = 0x1000000;
+// Generalized ICP also publishes an exact float32 history count.
+const POINT_CLOUD_ICP_MAXIMUM_GENERALIZED_SOURCE_COUNT = 0x1000000;
+// Reserve the maximum 63-word prefix of a 256-byte-aligned covariance binding.
+const POINT_CLOUD_ICP_MAXIMUM_GENERALIZED_TARGET_COUNT =
+  Math.floor((0x100000000 - 63) / GENERALIZED_ICP_COVARIANCE_WORDS);
 
 /** Six scalar settings followed by the local column-major 4x4 initial transform. */
 export const GPU_POINT_CLOUD_ICP_PARAMETER_LENGTH = 22;
@@ -97,7 +106,10 @@ export type GPUPointCloudICPSettings = {
   translationTolerance?: number;
   /** Nonnegative rotation-column-change tolerance; default 1e-5. */
   rotationTolerance?: number;
-  /** Positive finite float32 scale; default 1. Only Tukey also requires a finite nonzero square. */
+  /**
+   * Positive finite float32 scale; default 1. Dimensionless for generalized ICP.
+   * Tukey also requires a finite nonzero square.
+   */
   robustScale?: number;
   /** Match the contributor's compile-time robust.method; default tukey preserves earlier validation. */
   robustMethod?: 'huber' | 'tukey';
@@ -170,6 +182,8 @@ export type GPUPointCloudICPOutput = {
   transform: GraphDataView<'float32'>;
   /**
    * One vec3 per iteration: pre-update inlier count, RMSE, translation step length.
+   * Generalized ICP reports dimensionless Mahalanobis RMSE and translation about the
+   * weighted correspondence centroid.
    * Frozen rounds repeat their count and residual with a zero step. A rejected trimmed
    * update reports a zero step.
    */
@@ -185,8 +199,11 @@ export type GPUPointCloudICPOutput = {
    * `..._DEGENERATE` (3) the solution is not unique (the two largest eigenvalues of the Horn matrix
    * agree to 1e-6, or a pivot of the point-to-plane normal matrix, scaled to a unit diagonal, is at
    * or below 1e-5), `..._EIGENSOLVE_EXHAUSTED` (4) the point-to-point Jacobi eigensolve did not
-   * converge within eight cyclic sweeps (48 pair rotations). After a code of 2, 3 or 4 the transform is the
-   * last good iterate.
+   * converge within eight cyclic sweeps (48 pair rotations), `..._INVALID_COVARIANCE` (5) a
+   * generalized ICP covariance failed the GPU positive-definiteness check. Generalized ICP
+   * also reports `..._DEGENERATE` for coincident or nearly collinear matched target geometry
+   * and for ill-conditioned or nonfinite pose solves. A failure
+   * preserves the last good iterate. Code 5 publishes the initial pose and zero history/mask.
    */
   status: GraphDataView<'uint32'>;
   /** Optional diagnostics for the global initializer. Required when globalAlignment is true. */
@@ -215,7 +232,8 @@ export type GPUPointCloudICPProps = {
   initialTransform?: readonly number[];
   maximumDistance: number;
   /**
-   * Exact static target index, rebuilt each encoding. Target points outside this extent are excluded explicitly.
+   * Static target index, rebuilt each encoding. Only targets mapped inside the half-open grid
+   * participate. Integer cell placement handles displacements that can overflow.
    * Required above `GPU_POINT_CLOUD_MAXIMUM_UNINDEXED_WORK` source-target pairs: without it every
    * source point scans every target point and the constructor refuses larger inputs.
    */
@@ -225,10 +243,20 @@ export type GPUPointCloudICPProps = {
    * six-parameter system. Its Gauss-Newton moments are taken about the centroid of the matched
    * source points and the system is scaled to a unit diagonal, so the rank test does not depend on
    * the coordinate unit or on the distance from the origin.
+   * Generalized ICP uses both clouds' covariances and a bounded six-parameter update.
+   * It excludes pairs with a whitened residual component above 2^63 in magnitude before
+   * robust weighting. The moment sums and mean square must also fit in float32.
    */
-  metric?: 'point-to-point' | 'point-to-plane';
+  metric?: 'point-to-point' | 'point-to-plane' | 'generalized';
   targetNormals?: GraphDataView<'float32x3'>;
-  /** Iteratively reweighted rigid least squares; scale is in coordinate units. Default is unweighted. */
+  /** Generalized ICP only. Packed xx, xy, xz, yy, yz, zz in the source frame. */
+  sourceCovariance?: GraphDataView<'float32'>;
+  /** Generalized ICP only. Packed xx, xy, xz, yy, yz, zz in the target frame. */
+  targetCovariance?: GraphDataView<'float32'>;
+  /**
+   * Iteratively reweighted rigid least squares. Scale is dimensionless for generalized ICP
+   * and in coordinate units for the other metrics. The default is unweighted.
+   */
   robust?: {method: 'huber' | 'tukey'; scale: number};
   /**
    * Optional fixed source overlap in (0, 1]. Fit the closest ceil(source.length × overlapRatio)
@@ -261,6 +289,8 @@ export const GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES = 2;
 export const GPU_POINT_CLOUD_ICP_STATUS_DEGENERATE = 3;
 /** `GPUPointCloudICP` status code: the eigensolve did not converge. */
 export const GPU_POINT_CLOUD_ICP_STATUS_EIGENSOLVE_EXHAUSTED = 4;
+/** `GPUPointCloudICP` status code: a generalized ICP covariance failed GPU validation. */
+export const GPU_POINT_CLOUD_ICP_STATUS_INVALID_COVARIANCE = 5;
 
 const IDENTITY_TRANSFORM = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
@@ -344,6 +374,8 @@ const CONSTRUCTION_FIELDS = [
   'targetGrid',
   'metric',
   'targetNormals',
+  'sourceCovariance',
+  'targetCovariance',
   'robust',
   'overlapRatio',
   'globalAlignment',
@@ -367,7 +399,8 @@ type GPUPointCloudICPSnapshot = Readonly<
 >;
 
 /**
- * Bounded GPU iterative closest point registration with point-to-point and point-to-plane metrics and distance rejection.
+ * Bounded GPU iterative closest point registration with point-to-point, point-to-plane and
+ * generalized metrics and Euclidean correspondence rejection.
  * Per-frame: input contents and parameters (maximumDistance, robust scale, convergence tolerances
  * and initialTransform). Compile-time: maximumIterations, metric, robust
  * method, targetGrid, overlapRatio, globalAlignment, origin and view shapes.
@@ -455,10 +488,26 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
       props.globalAlignment === undefined || typeof props.globalAlignment === 'boolean',
       'globalAlignment must be a boolean'
     );
+    const generalized = props.metric === 'generalized';
+    if (generalized) {
+      validateRequirement(
+        this.id,
+        !props.globalAlignment,
+        "globalAlignment must be false or omitted for metric 'generalized'"
+      );
+    } else {
+      validateRequirement(
+        this.id,
+        props.sourceCovariance === undefined && props.targetCovariance === undefined,
+        "sourceCovariance and targetCovariance require metric 'generalized'"
+      );
+    }
     validateGraphPorts(this.id, props, {
       source: {required: true, viewType: 'data', formats: ['float32x3']},
       target: {required: true, viewType: 'data', formats: ['float32x3']},
       targetNormals: {required: false, viewType: 'data', formats: ['float32x3']},
+      sourceCovariance: {required: generalized, viewType: 'data', formats: ['float32']},
+      targetCovariance: {required: generalized, viewType: 'data', formats: ['float32']},
       parameters: {required: false, viewType: 'data', formats: ['float32']},
       'output.transform': {required: true, viewType: 'data', formats: ['float32']},
       'output.history': {required: true, viewType: 'data', formats: ['float32x3']},
@@ -470,6 +519,32 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
         formats: ['uint32']
       }
     });
+    if (generalized) {
+      validateMaximumCount(
+        this.id,
+        'source.length for generalized ICP',
+        props.source.length,
+        POINT_CLOUD_ICP_MAXIMUM_GENERALIZED_SOURCE_COUNT
+      );
+      validateMaximumCount(
+        this.id,
+        'target.length for generalized ICP',
+        props.target.length,
+        POINT_CLOUD_ICP_MAXIMUM_GENERALIZED_TARGET_COUNT
+      );
+      validateViewLength(
+        this.id,
+        'sourceCovariance',
+        props.sourceCovariance!,
+        props.source.length * GENERALIZED_ICP_COVARIANCE_WORDS
+      );
+      validateViewLength(
+        this.id,
+        'targetCovariance',
+        props.targetCovariance!,
+        props.target.length * GENERALIZED_ICP_COVARIANCE_WORDS
+      );
+    }
     this.props = props;
     const approximation = props.output.globalAlignment?.status.approximation;
     validatePointCloudPackedViews(
@@ -478,6 +553,8 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
         source: props.source,
         target: props.target,
         targetNormals: props.metric === 'point-to-plane' ? props.targetNormals : undefined,
+        sourceCovariance: props.sourceCovariance,
+        targetCovariance: props.targetCovariance,
         parameters: props.parameters
       },
       {
@@ -541,7 +618,7 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
       partialCount = Math.ceil(partialCount / POINT_CLOUD_ICP_MERGE_BLOCK_COUNT);
       mergeLevels++;
     }
-    this.estimatedCommandNodeCount =
+    const legacyNodeCount =
       4 +
       this.maximumIterations * (4 + mergeLevels * 2) +
       (props.targetGrid ? POINT_CLOUD_ICP_INDEX_NODE_ALLOWANCE : 0) +
@@ -551,6 +628,13 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
           (this.maximumIterations + 2) * POINT_CLOUD_ICP_TRIM_SORT_NODE_ALLOWANCE
         : 0) +
       (props.globalAlignment ? POINT_CLOUD_ICP_COARSE_NODE_ALLOWANCE : 0);
+    // Generalized ICP has nine setup/publication nodes plus gate, match, pair, moments and solve
+    // per round. The fixed-order merge tree contributes one node per level each round.
+    this.estimatedCommandNodeCount = generalized
+      ? 9 +
+        this.maximumIterations * (5 + mergeLevels) +
+        (props.targetGrid ? POINT_CLOUD_ICP_INDEX_NODE_ALLOWANCE : 0)
+      : legacyNodeCount;
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
     validateFiniteNumber(this.id, 'maximumDistance', props.maximumDistance);
     validateRequirement(
@@ -571,7 +655,8 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
     }
     validateOption(this.id, 'metric', props.metric ?? 'point-to-point', [
       'point-to-point',
-      'point-to-plane'
+      'point-to-plane',
+      'generalized'
     ]);
     if (props.metric === 'point-to-plane') {
       validateRequirement(
@@ -627,6 +712,26 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
+    if (this.props.metric === 'generalized') {
+      return getGeneralizedICPCommandNodes(
+        graph,
+        this.id,
+        {
+          ...this.props,
+          sourceCovariance: this.props.sourceCovariance!,
+          targetCovariance: this.props.targetCovariance!
+        },
+        this.maximumIterations,
+        this.localInitialTransform,
+        {
+          converged: GPU_POINT_CLOUD_ICP_STATUS_CONVERGED,
+          iterationLimit: GPU_POINT_CLOUD_ICP_STATUS_ITERATION_LIMIT,
+          insufficientMatches: GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES,
+          degenerate: GPU_POINT_CLOUD_ICP_STATUS_DEGENERATE,
+          invalidCovariance: GPU_POINT_CLOUD_ICP_STATUS_INVALID_COVARIANCE
+        }
+      );
+    }
     const {
       source,
       target,
@@ -757,7 +862,16 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
     const loadTransform = `let rotation = mat3x3f(vec3f(readState(0u),readState(1u),readState(2u)), vec3f(readState(4u),readState(5u),readState(6u)), vec3f(readState(8u),readState(9u),readState(10u)));
 let translation = vec3f(readState(12u),readState(13u),readState(14u));`;
     const indexed = this.props.targetGrid
-      ? createPointCloudGridIndex(graph, `${this.id}-target-index`, target, this.props.targetGrid)
+      ? createPointCloudGridIndex(
+          graph,
+          `${this.id}-target-index`,
+          target,
+          this.props.targetGrid,
+          false,
+          'north',
+          undefined,
+          true
+        )
       : undefined;
     if (indexed) nodes.push(...indexed.nodes);
     const maximumDistance = parameters
@@ -800,20 +914,14 @@ let translation = vec3f(readState(12u),readState(13u),readState(14u));`;
         })
       );
     }
-    let candidateStart = `for (var candidate=0u;candidate<${target.length}u;candidate++){`;
-    let candidateEnd = '}';
-    if (indexed && this.props.targetGrid) {
-      const grid = this.props.targetGrid;
-      // Clamp in floating point before integer conversion; large radius/cell ratios and
-      // queries outside the grid must not overflow signed cell coordinates.
-      candidateStart = `let displacement=position-vec3f(${grid.origin.map(getWGSLFloatLiteral).join(',')});
-let lower=vec3i(clamp(floor(getPointCloudQuotient3(displacement-vec3f(maximumDistance),${getWGSLFloatLiteral(grid.cellSize)}))-vec3f(1.0),vec3f(0.0),vec3f(${grid.dimensions.join(',')})));
-let upper=vec3i(clamp(floor(getPointCloudQuotient3(displacement+vec3f(maximumDistance),${getWGSLFloatLiteral(grid.cellSize)}))+vec3f(1.0),vec3f(-1.0),vec3f(${grid.dimensions.map(value => value - 1).join(',')})));
-for(var depth=lower.z;depth<=upper.z;depth++){for(var row=lower.y;row<=upper.y;row++){for(var column=lower.x;column<=upper.x;column++){
-let cell=(u32(depth)*${grid.dimensions[1]}u+u32(row))*${grid.dimensions[0]}u+u32(column);
-for(var slot=readOffsets(cell);slot<readOffsets(cell+1u);slot++){let candidate=readSortedIndices(slot);`;
-      candidateEnd = '}}}}';
-    }
+    const searchCorrespondence = getPointCloudICPCorrespondenceSource(
+      loadTransform,
+      maximumDistance,
+      maximumDistanceSquared,
+      target.length,
+      this.props.targetGrid,
+      indexed
+    );
     const writeCorrespondence = ranking
       ? 'writeResidualKeys(index, select(0xffffffffu, bitcast<u32>(distanceSquared) & 0x7fffffffu, nearestId != 0xffffffffu));'
       : `let weight=select(0.0,${weightExpression},nearestId!=0xffffffffu);
@@ -842,24 +950,8 @@ writeWeights(index,weight);`;
           ...(ranking ? {residualKeys: ranking.residualKeys} : {weights: weights!}),
           ...(matchIds ? {matchIds} : {matches})
         },
-        declarations: POINT_CLOUD_ICP_CORRESPONDENCE_WGSL,
-        body: `${loadTransform}
-let position = rotation * readSource(index) + translation;
-let maximumDistance = ${maximumDistance};
-let maximumDistanceSquared = ${maximumDistanceSquared};
-var nearest=vec3f(0.0);var nearestId=0xffffffffu;var distanceSquared=maximumDistanceSquared;
-if(all((bitcast<vec3u>(position) & vec3u(0x7f800000u)) != vec3u(0x7f800000u))){
- ${candidateStart}
- let point = readTargetPositions(candidate);
- let difference = point - position;
- if (!all((bitcast<vec3u>(difference) & vec3u(0x7fffffffu)) < vec3u(0x7f800000u))) { continue; }
- let distance = dot(difference, difference);
- if (!isPointCloudICPPairWithinCutoff(point, position, distance, maximumDistance, maximumDistanceSquared)) { continue; }
- if (!isPreferredPointCloudICPPair(point, position, distance, candidate, nearest, distanceSquared, nearestId)) { continue; }
- nearestId = candidate; nearest = point; distanceSquared = distance;
- ${candidateEnd}
-}
-${writeCorrespondence}${matchIds ? 'writeMatchIds(index,nearestId);' : 'writeMatches(index,nearest);'}`
+        declarations: POINT_CLOUD_ICP_CORRESPONDENCE_WGSL + (indexed?.declarations ?? ''),
+        body: `${searchCorrespondence}${writeCorrespondence}${matchIds ? 'writeMatchIds(index,nearestId);' : 'writeMatches(index,nearest);'}`
       });
       if (ranking) {
         // Stable equal-residual ties retain the ascending source row order of sourceRows.
@@ -1004,12 +1096,12 @@ let residual=sqrt(residualSum/max(weightSum,1e-30));
 writeHistory(readDispatchParameter(0u),vec3f(f32(count),residual,0.0));
 if(readState(16u)!=1.0){return;}if(count<${minimumFitCount}u||weightSum<=0.0){writeNext(16u,${GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES}.0);return;}
 covariance*=1.0/weightSum;
-${POINT_CLOUD_ICP_HORN_MATRIX_WGSL}
+${HORN_MATRIX_WGSL}
 if (decomposition.status != 0u) { writeNext(16u,${GPU_POINT_CLOUD_ICP_STATUS_EIGENSOLVE_EXHAUSTED}.0); return; }
 let largest = decomposition.values[3];
 let runnerUp = decomposition.values[2];
 if (!(largest - runnerUp > max(abs(largest) * 1e-6,1e-30))) { writeNext(16u,${GPU_POINT_CLOUD_ICP_STATUS_DEGENERATE}.0); return; }
-${POINT_CLOUD_ICP_HORN_ROTATION_WGSL}
+${HORN_ROTATION_WGSL}
 let deltaTranslation = targetMean - deltaRotation * sourceMean;
 let updatedRotation = deltaRotation * rotation; let updatedTranslation = deltaRotation * translation + deltaTranslation;
 for (var column = 0u; column < 3u; column++) { for (var row = 0u; row < 3u; row++) { writeNext(column*4u+row, updatedRotation[column][row]); } }

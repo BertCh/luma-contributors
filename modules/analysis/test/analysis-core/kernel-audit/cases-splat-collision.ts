@@ -3,6 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  GPUSplatClearanceCorridor,
+  GPU_SPLAT_CLEARANCE_CORRIDOR_PARAMETER_LENGTH,
   GPUSplatCollisionQuery,
   GPUSplatWalkableSurface,
   GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS,
@@ -16,15 +18,63 @@ import {
 } from '@luma-contributors/analysis/splat-analysis';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
-function buildCollisionQuery(
+function buildClearanceCorridor(
   {graph, view}: KernelAuditContext,
+  waypointCount: number,
   sceneCount: number,
   usePackedParameters: boolean
 ) {
-  const poseCount = GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS / sceneCount;
+  const sectionCount = waypointCount - 1;
+  const emptyBuffer = sceneCount === 0 ? view('float32x3', 1).buffer : undefined;
+  const sceneView = <Format extends 'float32' | 'float32x3' | 'float32x4' | 'uint32'>(
+    format: Format
+  ) =>
+    emptyBuffer
+      ? graph.createDataView(emptyBuffer, {format, length: 0, byteOffset: emptyBuffer.byteLength})
+      : view(format, sceneCount);
+  graph.add(
+    new GPUSplatClearanceCorridor({
+      search: 'exhaustive',
+      scene: {
+        positions: sceneView('float32x3'),
+        scales: sceneView('float32x3'),
+        rotations: sceneView('float32x4'),
+        opacities: sceneView('float32'),
+        mask: sceneView('uint32')
+      },
+      path: view('float32x3', waypointCount),
+      parameters: usePackedParameters
+        ? view('float32', GPU_SPLAT_CLEARANCE_CORRIDOR_PARAMETER_LENGTH)
+        : undefined,
+      output: {
+        positions: view('float32x3', sectionCount),
+        radii: view('float32', sectionCount),
+        clearance: view('float32', sectionCount),
+        validity: view('uint32', sectionCount),
+        obstacleIds: view('uint32', sectionCount),
+        rowStatus: view('uint32', sectionCount),
+        firstBlockedOrUnresolvedSection: view('uint32', 1),
+        status: {
+          count: view('uint32', 1),
+          complete: view('uint32', 1),
+          invalidCount: view('uint32', 1),
+          unresolvedCount: view('uint32', 1)
+        }
+      }
+    })
+  );
+}
+
+function buildCollisionQuery(
+  {graph, view}: KernelAuditContext,
+  sceneCount: number,
+  usePackedParameters: boolean,
+  search: 'exhaustive' | 'indexed' = 'exhaustive'
+) {
+  const poseCount = search === 'indexed' ? 128 : GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS / sceneCount;
   graph.add(
     new GPUSplatCollisionQuery({
-      search: 'exhaustive',
+      search,
       scene: {
         positions: view('float32x3', sceneCount),
         scales: view('float32x3', sceneCount),
@@ -37,6 +87,7 @@ function buildCollisionQuery(
         radii: view('float32x3', poseCount),
         rotations: view('float32x4', poseCount)
       },
+      ...(search === 'indexed' ? {sourceIds: view('uint32', sceneCount)} : {}),
       parameters: usePackedParameters
         ? view('float32', GPU_SPLAT_COLLISION_QUERY_PARAMETER_LENGTH)
         : undefined,
@@ -44,6 +95,7 @@ function buildCollisionQuery(
         collides: view('uint32', poseCount),
         collisionCount: view('uint32', poseCount),
         nearestMargin: view('float32', poseCount),
+        ...(search === 'indexed' ? {nearestSourceIds: view('uint32', poseCount)} : {}),
         validity: view('uint32', poseCount),
         status: {
           invalidCount: view('uint32', 1),
@@ -57,6 +109,21 @@ function buildCollisionQuery(
 
 export const SPLAT_COLLISION_CASES: KernelAuditCase[] = [
   {
+    exportName: 'GPUSplatClearanceCorridor',
+    name: 'maximum waypoints with packed runtime parameters',
+    build: context => buildClearanceCorridor(context, 4097, 12, true)
+  },
+  {
+    exportName: 'GPUSplatClearanceCorridor',
+    name: 'maximum prepared scene rows and near-maximum pairs',
+    build: context => buildClearanceCorridor(context, 2, 52428, false)
+  },
+  {
+    exportName: 'GPUSplatClearanceCorridor',
+    name: 'empty scene with zero-row views at the buffer end',
+    build: context => buildClearanceCorridor(context, 2, 0, false)
+  },
+  {
     exportName: 'GPUSplatCollisionQuery',
     name: 'maximum pairs with packed runtime parameters',
     build: context => buildCollisionQuery(context, 256, true)
@@ -65,6 +132,12 @@ export const SPLAT_COLLISION_CASES: KernelAuditCase[] = [
     exportName: 'GPUSplatCollisionQuery',
     name: 'maximum scene rows and pairs with default parameters',
     build: context => buildCollisionQuery(context, GPU_SPLAT_COLLISION_QUERY_MAXIMUM_ROWS, false)
+  },
+  {
+    exportName: 'GPUSplatCollisionQuery',
+    name: 'indexed scene and subtree task limits with mask, parameters and source IDs',
+    build: context =>
+      buildCollisionQuery(context, GPU_SPLAT_COLLISION_QUERY_MAXIMUM_ROWS, true, 'indexed')
   },
   {
     exportName: 'GPUSplatWalkableSurface',

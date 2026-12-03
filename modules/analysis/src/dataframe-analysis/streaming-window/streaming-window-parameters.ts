@@ -11,6 +11,8 @@ export const STREAMING_WINDOW_AGGREGATION_ID = 'streaming-window-aggregation';
 export const GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH = 5;
 /** Words in state.summary for each group. */
 export const GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT = 11;
+/** Words in state.summary for each group when values are float32. */
+export const GPU_STREAMING_WINDOW_AGGREGATION_FLOAT_SUMMARY_WORD_COUNT = 7;
 
 /** Both window endpoints are inclusive and use the timestamp column's unit and epoch. */
 export type GPUStreamingWindowAggregationSettings = {

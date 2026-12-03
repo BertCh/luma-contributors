@@ -5,11 +5,11 @@
 /**
  * Small WGSL helper declarations shared by the GPU contributor kernels.
  *
- * Each constant declares exactly one function, so a kernel interpolates only what it calls.
- * Declaring a function twice in one shader fails compilation, so kernels that concatenate several
- * declaration strings must include each constant once.
+ * Include each function declaration only once per shader. The finite-test and ordering float
+ * wrappers include their word-taking declarations. Kernels that read the words directly can
+ * include those declarations on their own.
  *
- * Float tests (contributor contract rule 11). New kernels use exactly these three names:
+ * Float tests (contributor contract rule 11). For `f32` operands, use these names:
  *
  * | Function | Constant | Meaning |
  * | --- | --- | --- |
@@ -86,13 +86,19 @@ fn isFiniteBits(x: f32) -> bool {
 }
 `;
 
+/** `isFiniteValueBits(bits)`: finite test on a binary32 storage word. @internal */
+export const IS_FINITE_VALUE_BITS_WGSL = /* wgsl */ `
+fn isFiniteValueBits(bits: u32) -> bool { return (bits & 0x7f800000u) != 0x7f800000u; }
+`;
+
 /**
  * `isFiniteValue(value)`: false for infinities and NaN, true otherwise (zeros and subnormals are
  * finite). Reads the exponent bits.
  * @internal
  */
 export const IS_FINITE_VALUE_WGSL = /* wgsl */ `
-fn isFiniteValue(value: f32) -> bool { return (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u; }
+${IS_FINITE_VALUE_BITS_WGSL}
+fn isFiniteValue(value: f32) -> bool { return isFiniteValueBits(bitcast<u32>(value)); }
 `;
 
 /**
@@ -104,6 +110,24 @@ export const IS_FINITE_FLOAT_WGSL = /* wgsl */ `
 fn isFiniteFloat(value: f32) -> bool { return (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u; }
 `;
 
+/** `getOrderedKeyFromBits(bits)`: ordered key of a binary32 storage word. @internal */
+export const GET_ORDERED_KEY_FROM_BITS_WGSL = /* wgsl */ `
+fn getOrderedKeyFromBits(bits: u32) -> u32 {
+  return select(bits ^ 0x80000000u, ~bits, (bits & 0x80000000u) != 0u);
+}
+`;
+
+/**
+ * Ordered key with both zero signs mapped to the positive-zero key. Include the declaration of
+ * `getOrderedKeyFromBits` once, either directly or through {@link GET_ORDERED_KEY_WGSL}.
+ * @internal
+ */
+export const GET_ZERO_NORMALIZED_ORDERED_KEY_FROM_BITS_WGSL = /* wgsl */ `
+fn getZeroNormalizedOrderedKeyFromBits(bits: u32) -> u32 {
+  return getOrderedKeyFromBits(select(bits, 0u, (bits & 0x7fffffffu) == 0u));
+}
+`;
+
 /**
  * `getOrderedKey(x)`: order-preserving `u32` key of an `f32`, so unsigned comparison orders values
  * numerically. The order is total: negative NaNs, `-inf`, negative values, `-0`, `+0`, positive
@@ -112,10 +136,8 @@ fn isFiniteFloat(value: f32) -> bool { return (bitcast<u32>(value) & 0x7f800000u
  * on floats, and the `'f32'` binary search of `binary-search-wgsl.ts`. @internal
  */
 export const GET_ORDERED_KEY_WGSL = /* wgsl */ `
-fn getOrderedKey(x: f32) -> u32 {
-  let bits = bitcast<u32>(x);
-  return select(bits ^ 0x80000000u, ~bits, (bits & 0x80000000u) != 0u);
-}
+${GET_ORDERED_KEY_FROM_BITS_WGSL}
+fn getOrderedKey(x: f32) -> u32 { return getOrderedKeyFromBits(bitcast<u32>(x)); }
 `;
 
 /** `decodeOrderedKey(key)`: inverse of {@link GET_ORDERED_KEY_WGSL}. @internal */

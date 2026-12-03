@@ -113,7 +113,7 @@ fn getMorphMass(logKernel: f32, sourceDual: f32, destinationDual: f32) -> f32 {
 export const MORPH_RESIDUAL_WGSL = /* wgsl */ `
 fn getMorphMarginalError(mass: f32, population: u32, lane: u32) -> f32 {
   // Three base-2^16 limbs retain 48 fractional bits of each published probability.
-  // Each tree sum is exact: at most 64 terms and at most 17 bits per term (mass < 2).
+  // Each tree sum is exact: at most 128 terms and at most 17 bits per term (mass < 2).
   let scaled = ldexp(mass, 16);
   let coarse = floor(scaled);
   let scaledRemainder = ldexp(scaled - coarse, 16);

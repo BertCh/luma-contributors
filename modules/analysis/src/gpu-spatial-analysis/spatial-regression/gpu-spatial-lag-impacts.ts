@@ -4,6 +4,11 @@
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {snapshotSpatialLagImpactsProps} from './spatial-lag-impacts-snapshot';
+import {getSpatialLagImpactsExtremeWGSL} from './spatial-lag-impacts-arithmetic-wgsl';
+import {
+  GPU_SPATIAL_LAG_IMPACTS_PARAMETER_LENGTH,
+  resolveSpatialLagImpactsBound
+} from './spatial-lag-impacts-parameters';
 
 import {
   type GPUCommandGraph,
@@ -18,7 +23,6 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
-  validateFiniteNumber,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
   validateSinglePackedView
@@ -34,14 +38,8 @@ import {
 const NORM = 'infinityNorm[infinityNormOffset]';
 const OPERATION = 'GPUSpatialLagImpacts';
 
-/** Largest finite WGSL f32, for the series parameter bound and intermediate product guard. */
-const IMPACTS_MAXIMUM_SHADER_FLOAT = 3.4028234663852886e38;
 const IMPACTS_SHADER_FLOAT_EPSILON = 2 ** -23;
 const IMPACTS_MINIMUM_NORMAL_SHADER_FLOAT = 2 ** -126;
-// Leave room for rounding in the division that checks the intermediate product.
-const IMPACTS_PRODUCT_LIMIT = IMPACTS_MAXIMUM_SHADER_FLOAT * (1 - 4 * IMPACTS_SHADER_FLOAT_EPSILON);
-/** Smallest positive WGSL f32, so a positive bound cannot round to zero. */
-const IMPACTS_MINIMUM_POSITIVE_SHADER_FLOAT = 2 ** -149;
 /** Coefficient address arithmetic is uint32 in WGSL. */
 const IMPACTS_MAXIMUM_COEFFICIENT_ELEMENT_COUNT = 0xffffffff;
 
@@ -88,14 +86,21 @@ export type GPUSpatialLagImpactsProps = {
     powerSums: GraphDataView<'float32'>;
     infinityNorm: GraphDataView<'float32'>;
   };
-  /** Optional fit status code (a model's `output.status.code`); any nonzero value turns every impact into NaN. */
+  /**
+   * Optional packed fit status with at least one uint32 row. A nonzero first
+   * word turns every impact into NaN.
+   */
   status?: GraphDataView<'uint32'>;
   /**
-   * Largest `|rho| * ||W||_inf` (the scaled series parameter) for which the series is evaluated;
-   * larger values give NaN. The series needs it below 1, which is the default and is correct for
-   * any `W` (row-standardized weights have `||W||_inf = 1`).
+   * Exclusive bound on `|rho| * ||W||_inf`, default 1. Retained for construction-time callers.
+   * The geometric tail guarantee requires `|rho| * ||W||_inf < 1`.
    */
   rhoBound?: number;
+  /**
+   * Per-submission float32 view `[rhoBound]`, packed with
+   * `getGPUSpatialLagImpactsParameterValues`. Omit the scalar `rhoBound` when supplying this view.
+   */
+  parameters?: GraphDataView<'float32'>;
   /** Caller-owned outputs. */
   output: GPUSpatialLagImpactsOutput;
 };
@@ -114,7 +119,17 @@ export type GPUSpatialLagImpactsProps = {
  * `1'(I - rho W)^-1 1 = n + sum_{q=1}^{Q} rho^q 1'W^q 1` truncated at `Q = maximumPower` (Horner
  * evaluation). The truncation error is below `n |rho|^(Q+1) / (1 - |rho|)` for a row-standardized
  * `W` (see `getSpatialMultiplierTruncationBound`); choose `Q` so that `|rho|^Q` is negligible.
- * Impacts are NaN when the fit `status` is nonzero, `rho` is not finite or `|rho| >= rhoBound`.
+ * Impacts are NaN when the fit `status` is nonzero, `rho` or the uploaded bound is invalid,
+ * or `|rho| * ||W||_inf >= rhoBound`. For extreme products or cancellation, the independent
+ * indirect series provides an error check on the ordinary subtraction.
+ * GPU publication of subnormal indirect effects may round to zero. If both full impacts
+ * overflow with the same sign, an exactly zero or overflowing indirect effect can be NaN.
+ * At zero dependence, the overflow-protected row average returns the coefficient word
+ * exactly. The ordinary path retains the legacy multiply then divide, with its rounding.
+ *
+ * Per-frame: coefficients, traces, fit status and the bound in `parameters`.
+ * Compile-time: row and predictor counts, coefficient stride and indices, maximum power,
+ * optional view presence, and the compatibility scalar `rhoBound` when provided.
  *
  * Reference: spreg 1.9.1 `GM_Lag(..., spat_impacts='full')` uses the same direct definition
  * (`tr((I - rho W)^-1) / n`) and, for a row-standardized `W`, the same total `1 / (1 - rho)`. For a
@@ -132,6 +147,7 @@ export class GPUSpatialLagImpacts implements GPUCommandNodeProducer {
   readonly id: string;
   /** Validated properties. */
   readonly props: GPUSpatialLagImpactsProps;
+  private readonly rhoBound: number;
 
   constructor(props: GPUSpatialLagImpactsProps) {
     props = snapshotSpatialLagImpactsProps(props);
@@ -155,13 +171,7 @@ export class GPUSpatialLagImpacts implements GPUCommandNodeProducer {
     if (rhoIndex >= firstPredictorIndex && rhoIndex < firstPredictorIndex + predictorCount) {
       throw new Error(`${id} rhoIndex must not be a predictor row`);
     }
-    validateFiniteNumber(
-      id,
-      'rhoBound',
-      props.rhoBound ?? 1,
-      IMPACTS_MINIMUM_POSITIVE_SHADER_FLOAT,
-      IMPACTS_MAXIMUM_SHADER_FLOAT
-    );
+    this.rhoBound = resolveSpatialLagImpactsBound(id, props.rhoBound, props.parameters !== undefined);
     validateSinglePackedView(props.coefficients, ['float32'], `${id} coefficients`);
     const lastRow = Math.max(rhoIndex, firstPredictorIndex + predictorCount - 1);
     validateCapacity(
@@ -188,25 +198,28 @@ export class GPUSpatialLagImpacts implements GPUCommandNodeProducer {
     }
     if (props.status) {
       validateSinglePackedView(props.status, ['uint32'], `${id} status`);
-      if (props.status.length < 1) {
-        throw new Error(`${id} status must hold one uint32 row`);
-      }
+      validateCapacity(id, 'status.length', props.status.length);
+    }
+    if (props.parameters !== undefined) {
+      validateSinglePackedView(props.parameters, ['float32'], `${id} parameters`);
+      validateCapacity(
+        id,
+        'parameters.length',
+        props.parameters.length,
+        GPU_SPATIAL_LAG_IMPACTS_PARAMETER_LENGTH,
+        GPU_SPATIAL_LAG_IMPACTS_PARAMETER_LENGTH
+      );
     }
     validateSinglePackedView(props.output.impacts, ['float32'], `${id} output.impacts`);
     if (props.output.impacts.length < predictorCount * GPU_SPATIAL_LAG_IMPACTS_STRIDE) {
       throw new Error(`${id} output.impacts must hold predictorCount * 3 float32 values`);
     }
-    validateGraphOutputsDisjointFromInputs(
-      id,
-      [props.output.impacts],
-      [
-        props.coefficients,
-        props.traces.powerTraces,
-        props.traces.powerSums,
-        props.traces.infinityNorm,
-        props.status
-      ]
-    );
+    validateGraphOutputsDisjointFromInputs(id, props.output, {
+      coefficients: props.coefficients,
+      ...props.traces,
+      status: props.status,
+      parameters: props.parameters
+    });
   }
 
   /** Returns the single impacts node. */
@@ -218,16 +231,19 @@ export class GPUSpatialLagImpacts implements GPUCommandNodeProducer {
       coefficients: props.coefficients,
       ...props.traces,
       status: props.status,
+      parameters: props.parameters,
       impacts: props.output.impacts
     });
     const {predictorCount, maximumPower, rowCount, coefficientStride, rhoIndex} = props;
     const firstPredictorIndex = props.firstPredictorIndex ?? 1;
+    const boundBits = new Uint32Array(Float32Array.of(this.rhoBound).buffer)[0];
     validateGraphViewsBelongToGraph(id, graph, [
       props.coefficients,
       props.traces.powerTraces,
       props.traces.powerSums,
       props.traces.infinityNorm,
       props.status,
+      props.parameters,
       props.output.impacts
     ]);
     const bindings: WGSLKernelBinding[] = [
@@ -238,9 +254,11 @@ export class GPUSpatialLagImpacts implements GPUCommandNodeProducer {
       ...(props.status
         ? [{name: 'status', view: props.status, type: 'u32', access: 'read'} as WGSLKernelBinding]
         : []),
+      ...(props.parameters
+        ? [{name: 'parameters', view: props.parameters, type: 'f32', access: 'read'} as const]
+        : []),
       {name: 'impacts', view: props.output.impacts, type: 'f32', access: 'read_write'}
     ];
-    const rhoBound = Math.fround(props.rhoBound ?? 1);
     return [
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-impacts`,
@@ -254,13 +272,13 @@ const ROWS: f32 = ${rowCount}.0;
 const STRIDE: u32 = ${coefficientStride}u;
 const RHO_ROW: u32 = ${rhoIndex}u;
 const FIRST_ROW: u32 = ${firstPredictorIndex}u;
-const RHO_BOUND: f32 = ${getWGSLFloatLiteral(rhoBound)};
+${props.parameters ? '' : `const RHO_BOUND_BITS: u32 = ${boundBits}u;`}
 ${getSpatialMultiplierTraceWGSL(maximumPower, 'powerTraces', rowCount, NORM)}
 ${getSpatialMultiplierTotalWGSL(maximumPower, 'powerSums', rowCount, NORM)}
+${getSpatialLagImpactsExtremeWGSL(maximumPower)}
 fn averageImpact(beta: f32, multiplier: f32) -> f32 {
-  let magnitude = abs(multiplier);
-  if (magnitude > 1.0 && abs(beta) >= ${getWGSLFloatLiteral(IMPACTS_PRODUCT_LIMIT)} / magnitude) {
-    return beta * (multiplier / ROWS);
+  if (impactProductMayOverflow(beta, multiplier)) {
+    return averageWideImpact(beta, multiplier);
   }
   return beta * multiplier / ROWS;
 }
@@ -320,7 +338,9 @@ fn evaluateIndirectImpact(rho: f32, norm: f32, beta: f32, scaledRho: f32, accumu
 }`,
         body: `let rho = coefficients[coefficientsOffset + RHO_ROW * STRIDE];
   let beta = coefficients[coefficientsOffset + (FIRST_ROW + index) * STRIDE];
-  var usable = isFiniteValue(rho) && abs(rho) * infinityNorm[infinityNormOffset] < RHO_BOUND;
+  var usable = isImpactBoundSatisfied(rho, ${NORM}, ${props.parameters
+    ? 'bitcast<u32>(parameters[parametersOffset])'
+    : 'RHO_BOUND_BITS'});
 ${props.status ? '  usable = usable && status[statusOffset] == 0u;\n' : ''}  var direct = getNaN();
   var indirect = getNaN();
   var total = getNaN();
@@ -330,17 +350,44 @@ ${props.status ? '  usable = usable && status[statusOffset] == 0u;\n' : ''}  var
     direct = averageImpact(beta, trace);
     total = averageImpact(beta, sum);
     // The indirect series can be finite even if a full impact overflows at publication.
-    let fullImpactsOverflow = (bitcast<u32>(direct) & 0x7fffffffu) == 0x7f800000u ||
-      (bitcast<u32>(total) & 0x7fffffffu) == 0x7f800000u;
+    let directBits = bitcast<u32>(direct);
+    let totalBits = bitcast<u32>(total);
+    let directOverflow = (directBits & 0x7fffffffu) == 0x7f800000u;
+    let totalOverflow = (totalBits & 0x7fffffffu) == 0x7f800000u;
+    let fullImpactsOverflow = directOverflow || totalOverflow;
     let canRecover = rho != 0.0 && ${NORM} != 0.0 && beta != 0.0 && isFiniteValue(beta) &&
       isFiniteValue(trace) && isFiniteValue(sum);
-    indirect = total - direct;
+    if (!fullImpactsOverflow) {
+      indirect = total - direct;
+    } else if (totalOverflow && (!directOverflow || ((totalBits ^ directBits) >> 31u) != 0u)) {
+      indirect = total;
+    } else if (!totalOverflow && directOverflow) {
+      indirect = bitcast<f32>(directBits ^ 0x80000000u);
+    }
     // Compare rounding in the full impacts with the accuracy needed by their difference.
     let subtractiveCancellation = isFiniteValue(indirect) &&
       abs(indirect) * ${getWGSLFloatLiteral(SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE)} <=
         ${getWGSLFloatLiteral(2 * IMPACTS_SHADER_FLOAT_EPSILON)} * max(abs(total), abs(direct));
     if (canRecover && (fullImpactsOverflow || subtractiveCancellation)) {
       indirect = recoverIndirectImpact(rho, beta, indirect);
+    }
+    // Near the unit boundary, Horner's longer effective memory can also make the
+    // two full polynomials inaccurate. Include this case even when subtraction
+    // of their rounded values does not by itself appear dangerous.
+    let nearUnitBoundary = abs(rho * ${NORM}) >= 0.875;
+    if (canRecover && (subtractiveCancellation || nearUnitBoundary || !isFiniteValue(indirect) ||
+        impactProductMayOverflow(beta, trace) || impactProductMayOverflow(beta, sum))) {
+      indirect = refineLagImpact(rho, ${NORM}, beta, indirect, INDIRECT_IMPACT_SERIES);
+    }
+    // Small full multipliers can lose relative accuracy in the constant term too.
+    // Keep the ordinary full-impact arithmetic until that cancellation is plausible.
+    if (canRecover && nearUnitBoundary) {
+      if (abs(sum) < 0.125 * ROWS) {
+        total = refineLagImpact(rho, ${NORM}, beta, total, TOTAL_IMPACT_SERIES);
+      }
+      if (abs(trace) < 0.125 * ROWS) {
+        direct = refineLagImpact(rho, ${NORM}, beta, direct, DIRECT_IMPACT_SERIES);
+      }
     }
   }
   impacts[impactsOffset + index * 3u] = direct;

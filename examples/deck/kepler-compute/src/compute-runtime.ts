@@ -306,7 +306,12 @@ export class ComputeRuntime {
       styles = new NativeStyleRuntime({
         session: this.session,
         requestUpdate: () => this.requestUpdate(),
-        onUnsupported: callbacks.onStyleUnsupported
+        onUnsupported: callbacks.onStyleUnsupported,
+        jenksMethod:
+          typeof location !== 'undefined' &&
+          new URLSearchParams(location.search).get('jenksMethod') === 'tiled-exact'
+            ? 'tiled-exact'
+            : 'native'
       });
       this.styles = styles;
       tableBinding.getDerivedJenksDomain = field =>
@@ -541,7 +546,17 @@ export class ComputeRuntime {
     for (const published of this.publications.values())
       published.encode(this.device.commandEncoder);
     this.pointAltitudes.encode(this.device.commandEncoder);
-    this.styles.encode(this.device.commandEncoder);
+    this.styles.encode(this.device.commandEncoder, (datasetId, mask, selectionRevision) => {
+      const scopes =
+        datasetId === this.explorer.dataset.id
+          ? this.tableBinding
+          : this.publications.get(datasetId)?.scopes;
+      return Boolean(
+        scopes?.canConsume &&
+        scopes.domainExplorer.selectionMask === mask &&
+        scopes.currentRevision + 1 === selectionRevision
+      );
+    });
     this.heatmaps.encode(this.device.commandEncoder);
     if (this.encodedPerformanceRevisions) {
       this.encodedPerformanceRevisions.clear();
@@ -588,6 +603,8 @@ export class ComputeRuntime {
 
   /** Called after Deck has submitted the render frame, never from a compute pass. */
   async readSummary(): Promise<void> {
+    // A newer frame can submit while an older summary is awaiting other readers.
+    this.styles.markSubmitted();
     if (
       this.destroyed ||
       this.isLayerRegistrationPending ||

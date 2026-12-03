@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// Writes lenses-data.json: sizes of the featured records and their view models, and the spread of
-// kernels per record. Run from website/:
+// Refreshes page metadata and execution facts for the lenses and kernels pages. Run from website/:
 //   node --experimental-strip-types src/components/meta/pages/lenses/generate-data.ts
 // Totals over all records are not repeated here: they live in src/lens/summary.json.
 
@@ -18,12 +17,14 @@ import {
   type LensPageEntry
 } from '../../../../lens/generation-metadata.ts';
 import {extractLensViewModel} from '../../../../lens/extract-lens-view-model.ts';
+import {createExplanationExecutionData} from '../recorded-execution/page-data.ts';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const generatedDirectory = path.resolve(directory, '../../../../lens/generated');
 const recordsDirectory = path.resolve(directory, '../../../../../../docs/lens-records');
 
 const entries: LensPageEntry[] = [];
+const explanationExecutionData = createExplanationExecutionData();
 const sourceFiles = fs
   .readdirSync(recordsDirectory)
   .filter(file => file.endsWith('.json'))
@@ -46,6 +47,7 @@ for (const file of sourceFiles) {
     );
   const record = envelope.record;
   validateLensModel(id, modelText, extractLensViewModel(id, record));
+  explanationExecutionData.addRecord(id, record);
   const graph = record.graphs.find(graph => graph.form === 'compiled') ?? record.graphs[0];
   // Display groups can mix compute and copy nodes; count original commands before grouping.
   const kernels = graph.nodes.filter(node => node.kind === 'compute').length;
@@ -57,5 +59,7 @@ for (const file of sourceFiles) {
   });
 }
 const page = createLensPageData(entries);
+const executionFiles = explanationExecutionData.serialize();
 fs.writeFileSync(path.join(directory, 'lenses-data.json'), `${JSON.stringify(page, null, 2)}\n`);
+for (const [file, text] of executionFiles) fs.writeFileSync(path.join(directory, '..', file), text);
 process.stdout.write(`wrote ${entries.length} scenarios\n`);

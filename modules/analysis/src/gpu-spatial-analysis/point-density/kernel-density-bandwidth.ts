@@ -79,6 +79,7 @@ export function createKernelDensityBandwidthNodes<Parameters>(
     bandwidthState: GraphDataView<'float32'>;
     populationCount?: GraphDataView<'uint32'>;
     studyWindow?: GPUPolygonStudyWindowViews;
+    forceChunkScratch?: boolean;
     edgeCorrection: 'none' | 'uniform' | 'diggle';
     props: {
       positions: GraphDataView<'float32x2'> | GraphVectorView<'float32x2'>;
@@ -95,7 +96,8 @@ export function createKernelDensityBandwidthNodes<Parameters>(
   const populationDeclarations = includedPopulation
     ? `${getDensityDomainConstantsWGSL(props.indexBounds)}${IS_FINITE_VALUE_WGSL}${rectangleWindow ? DENSITY_RECTANGLE_MEMBERSHIP_WGSL : ''}${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow) : ''}`
     : IS_FINITE_VALUE_WGSL;
-  const splitPointScratch = needsDensitySplitScratch(graph, props.positions.length);
+  const splitPointScratch =
+    inputs.forceChunkScratch || needsDensitySplitScratch(graph, props.positions.length);
   const terms = ['weight', 'weight-square', 'x', 'y'].map(name =>
     createDensityScalarScratch(
       graph,
@@ -111,6 +113,9 @@ export function createKernelDensityBandwidthNodes<Parameters>(
     createTransientView(graph, `${id}-bandwidth-sum-${name}`, 'float32', 1)
   );
   const [sumWeight, sumWeightSquare, sumX, sumY, sumSpreadX, sumSpreadY] = sums;
+  const sumCrossWeight = props.weights
+    ? createTransientView(graph, `${id}-bandwidth-sum-cross-weight`, 'float32', 1)
+    : undefined;
   const momentControls = createTransientView(
     graph,
     `${id}-bandwidth-moment-controls`,
@@ -305,6 +310,46 @@ termY[termYOffset + ROW_START + index] = weight * relative.y;`
   ] as const) {
     nodes.push(...createDensityWeightSumNodes(graph, `${id}-bandwidth-sum-${name}`, input, output));
   }
+  if (sumCrossWeight) {
+    // Near effective size one the largest positive weight is unique. Sum its cross weight
+    // with the remaining rows, and their cross weights with each other, without subtracting
+    // the two rounded scalar moments. For each tail weight w, w * ((total - w) + largest)
+    // counts all its tail pairs once in each direction and its pair with the largest twice.
+    // The rounded total only affects the small terms multiplicatively.
+    let crossRowStart = 0;
+    for (const [chunkIndex, chunk] of positionChunks.entries()) {
+      const start = crossRowStart;
+      crossRowStart += chunk.length;
+      if (chunk.length === 0) continue;
+      const scratchIndex = splitPointScratch ? chunkIndex : 0;
+      nodes.push(
+        createDensityPointPass<Parameters>(graph, {
+          id: `${id}-bandwidth-cross-weight-${chunkIndex}`,
+          operation: OPERATION,
+          variant: 'bandwidth-cross-weight',
+          invocationCount: chunk.length,
+          runtimeConstants: {ROW_START: splitPointScratch ? 0 : start},
+          bindings: [
+            {name: 'weights', view: termChunks[0][scratchIndex], type: 'f32', access: 'read'},
+            {name: 'crossTerms', view: termChunks[1][scratchIndex], type: 'f32', access: 'read_write'},
+            {name: 'sumWeight', view: sumWeight, type: 'f32', access: 'read'},
+            {name: 'maximumWeight', view: maximumWeight, type: 'f32', access: 'read'}
+          ],
+          body: `let row = ROW_START + index;
+let rawMaximum = maximumWeight[maximumWeightOffset];
+let largest = ldexp(rawMaximum, -frexp(rawMaximum).exp);
+let weight = weights[weightsOffset + row];
+let total = sumWeight[sumWeightOffset];
+crossTerms[crossTermsOffset + row] = select(0.0, weight * ((total - weight) + largest), weight < largest);`
+        })
+      );
+    }
+    // The squared weights have already been consumed. Keep the same scratch topology
+    // and reduce the cross terms independently from the original squared moment.
+    nodes.push(
+      ...createDensityWeightSumNodes(graph, `${id}-bandwidth-cross-total`, termWeightSquare, sumCrossWeight)
+    );
+  }
   rowStart = 0;
   nodes.push(
     createWGSLKernelNode<Parameters>(graph, {
@@ -378,6 +423,9 @@ termY[termYOffset + ROW_START + index] = select(0.0, weight * centered.y * cente
         {name: 'sumWeightSquare', view: sumWeightSquare, type: 'f32', access: 'read'},
         {name: 'sumSpreadX', view: sumSpreadX, type: 'f32', access: 'read'},
         {name: 'sumSpreadY', view: sumSpreadY, type: 'f32', access: 'read'},
+        ...(sumCrossWeight
+          ? [{name: 'sumCrossWeight', view: sumCrossWeight, type: 'f32', access: 'read'} as const]
+          : []),
         {name: 'bandwidthState', view: bandwidthState, type: 'f32', access: 'read_write'}
       ],
       invocationCount: 1,
@@ -387,11 +435,20 @@ termY[termYOffset + ROW_START + index] = select(0.0, weight * centered.y * cente
       // spread divided by 1 - sum(w^2) / sum(w)^2.
       body: `let total = sumWeight[sumWeightOffset];
 let totalSquare = sumWeightSquare[sumWeightSquareOffset];
-let effective = total * total / totalSquare;
+var effective = total * total / totalSquare;
 let correction = 1.0 - totalSquare / (total * total);
-let variance = 0.5 * (sumSpreadX[sumSpreadXOffset] + sumSpreadY[sumSpreadYOffset]) / (total * correction);
+var denominator = total * correction;
+var usableCorrection = effective > 1.0 && correction > 0.0;
+${sumCrossWeight ? `// A correction below 2^-10 has lost at least ten leading bits to cancellation.
+if (correction < 0.0009765625) {
+  let crossWeight = sumCrossWeight[sumCrossWeightOffset];
+  effective = 1.0 + crossWeight / totalSquare;
+  denominator = crossWeight / total;
+  usableCorrection = crossWeight > 0.0;
+}` : ''}
+let variance = 0.5 * (sumSpreadX[sumSpreadXOffset] + sumSpreadY[sumSpreadYOffset]) / denominator;
 let bandwidth = ${getGPUKernelDensityCanonicalBandwidthScale(kernel)} * pow(effective, -1.0 / 6.0) * sqrt(variance);
-let valid = total > 0.0 && totalSquare > 0.0 && effective > 1.0 && correction > 0.0 &&
+let valid = total > 0.0 && totalSquare > 0.0 && usableCorrection &&
   isFiniteValue(bandwidth) && bandwidth > 0.0;
 bandwidthState[bandwidthStateOffset] = select(getNaN(), bandwidth, valid);`
     })

@@ -21,20 +21,20 @@ import {
   createDiagram,
   createRecordTracts,
   getDiagramLayers,
-  ShapeBatch
+  layoutRecordLifetimes,
+  planRelaxationLifetimeSlots,
+  ShapeBatch,
+  type RecordLifetimeSlots
 } from '../../record-demo';
 import {createChartAxes, getChartRectangle, mergeText, type RunLabel} from '../../text';
 import {findBoxAt, getBoxGlyph, getCenter, type Box} from './_lib/record-probe';
-import {parameters} from './computation-record.parameters';
+import {MAXIMUM_RECORD_RELAXATION_ITERATIONS, parameters} from './computation-record.parameters';
 
 /** What the last run drew, for the pointer: the node boxes and the lifetime rows. */
 type Latest = {
   boxes: ReturnType<typeof createDiagram>['layout']['boxes'];
-  order: string[];
-  lifetimes: {box: Box; first: number; last: number}[];
-  /** The lifetime area and the number of nodes across it, for the position marker. */
-  area: {x0: number; x1: number; y0: number; y1: number};
-  span: number;
+  lifetimes: ReturnType<typeof layoutRecordLifetimes>;
+  area: Box;
 };
 
 const BAR_NAMES = ['nodes', 'edges', 'buffers', 'passed', 'kept', 'formulas'];
@@ -48,12 +48,16 @@ export default defineOperationRun({
   createInputs: ({random, world}) => ({
     tracts: createRecordTracts(random),
     world,
-    latest: null as Latest | null,
+    lifetimeSlots: null as RecordLifetimeSlots | null,
     focus: {id: ''}
   }),
-  build(builder, {tracts}, values) {
+  build(builder, inputs, values) {
+    const {tracts} = inputs;
+    inputs.lifetimeSlots ??= planRelaxationLifetimeSlots(
+      builder, tracts, MAXIMUM_RECORD_RELAXATION_ITERATIONS
+    );
     const recorder = new GPUComputationRecorder({sourceText: true});
-    buildRelaxation(builder, tracts, {
+    const {iterationByNode} = buildRelaxation(builder, tracts, {
       iterations: values.iterations,
       recorder,
       deviation: true,
@@ -61,7 +65,7 @@ export default defineOperationRun({
     });
     // The extra source and formula refs only change the record, which `afterRun` rebuilds, so the
     // graph is not rebuilt when they move.
-    return {outputs: {recorder}, update: () => undefined};
+    return {outputs: {recorder, iterationByNode, lifetimeSlots: inputs.lifetimeSlots}, update: () => undefined};
   },
   rebuildOn: ['iterations'],
   afterRun({compiled, device, outputs, inputs, values, upload}) {
@@ -103,46 +107,32 @@ export default defineOperationRun({
     const graph = record.graphs[0];
 
     const sourceIds = record.refs.sources.map(source => source.id);
+    const placement = {
+      iterationByNode: outputs.iterationByNode,
+      maximumIterations: MAXIMUM_RECORD_RELAXATION_ITERATIONS
+    };
     const diagram = createDiagram(
       upload,
       'record-graph',
       graph,
       {x0: 0.05 * width, y0: 0.52, x1: 0.95 * width, y1: 0.96},
-      node => (node.source ? 1 + (sourceIds.indexOf(node.source) % 7) : 0)
+      node => (node.source ? 1 + (sourceIds.indexOf(node.source) % 7) : 0),
+      undefined,
+      placement
     );
 
-    // Resource lifetimes: one row per resource, from its first to its last node.
-    const order = new Map(graph.nodes.map((node, index) => [node.id, index]));
-    const lifetimes = new ShapeBatch();
-    const resources = [...(graph.resources ?? [])].sort(
-      (first, second) =>
-        (order.get(first.firstNode ?? '') ?? 0) - (order.get(second.firstNode ?? '') ?? 0)
-    );
+    // Resource lifetimes use reserved rows and can span disjoint display columns.
     const area = {x0: 0.05 * width, x1: 0.6 * width, y0: 0.06, y1: 0.43};
-    const rowHeight = (area.y1 - area.y0) / Math.max(resources.length, 1);
-    const lifetimeRows: Latest['lifetimes'] = [];
-    resources.forEach((resource, row) => {
-      const first = order.get(resource.firstNode ?? '') ?? 0;
-      const last = order.get(resource.lastNode ?? '') ?? first;
-      const span = Math.max(graph.nodes.length, 1);
-      const rectangle = {
-        x0: area.x0 + ((area.x1 - area.x0) * first) / span,
-        x1: area.x0 + ((area.x1 - area.x0) * (last + 1)) / span,
-        y1: area.y1 - row * rowHeight,
-        y0: area.y1 - (row + 0.78) * rowHeight
-      };
-      lifetimeRows.push({box: rectangle, first, last});
-      lifetimes.addRectangle(
-        rectangle,
-        resource.ownership === 'transient' ? 2 : resource.ownership === 'imported' ? 1 : 0
-      );
-    });
-    inputs.latest = {
+    const lifetimeLayout = layoutRecordLifetimes(graph, area, outputs.lifetimeSlots);
+    const lifetimes = new ShapeBatch();
+    for (const {resource, boxes} of lifetimeLayout.rows) {
+      const color = resource.ownership === 'transient' ? 2 : resource.ownership === 'imported' ? 1 : 0;
+      for (const rectangle of boxes) lifetimes.addRectangle(rectangle, color);
+    }
+    const latest: Latest = {
       boxes: diagram.layout.boxes,
-      order: graph.nodes.map(node => node.id),
-      lifetimes: lifetimeRows,
-      area,
-      span: Math.max(graph.nodes.length, 1)
+      lifetimes: lifetimeLayout,
+      area
     };
     const marker = new ShapeBatch();
     marker.addRectangle(
@@ -164,6 +154,7 @@ export default defineOperationRun({
       index === 3 || index === 4 ? count : 0
     );
     return {
+      latest,
       dedup: upload('dedup', 'float32', dedup),
       diagram,
       lifetimes: lifetimes.uploadShapes(upload, 'lifetimes'),
@@ -179,31 +170,31 @@ export default defineOperationRun({
   interaction: {
     kind: 'probe',
     hint: 'hover a node',
-    rest: ({inputs}) => {
-      const box = inputs.latest?.boxes[0];
+    resolveAfterRun: true,
+    rest: ({inputs, extra}) => {
+      const box = extra?.latest.boxes[0];
       if (!box) return [0.2, 0.3];
       const [x, y] = getCenter(box);
       return [x / inputs.world.width, 1 - y];
     },
-    resolve(pointer, {inputs}) {
-      const latest = inputs.latest;
+    resolve(pointer, {inputs, extra}) {
+      const latest = extra?.latest;
       if (!latest || latest.boxes.length === 0) return {readout: 'hover a node'};
       const under = findBoxAt(latest.boxes, pointer.x, pointer.y);
       if (under) inputs.focus.id = under.node.id;
       const box =
         latest.boxes.find(candidate => candidate.node.id === inputs.focus.id) ?? latest.boxes[0];
-      const position = latest.order.indexOf(box.node.id);
-      const live = latest.lifetimes.filter(row => row.first <= position && position <= row.last);
-      // A vertical rule through the lifetime rows at the hovered node's place in the order.
-      const ruleX =
-        latest.area.x0 + ((latest.area.x1 - latest.area.x0) * (position + 0.5)) / latest.span;
+      const {order, rows, markerByNode} = latest.lifetimes;
+      const position = order.get(box.node.id) ?? 0;
+      const live = rows.filter(row => row.first <= position && position <= row.last);
+      const ruleX = markerByNode.get(box.node.id) ?? latest.area.x0;
       return {
         glyphs: [
           getBoxGlyph(box),
           {shape: 'line', from: [ruleX, latest.area.y0], to: [ruleX, latest.area.y1]},
-          ...live.map(row => getBoxGlyph(row.box, true))
+          ...live.flatMap(row => row.boxes.map(rectangle => getBoxGlyph(rectangle, true)))
         ],
-        readout: `node ${position + 1} of ${latest.order.length}: ${box.node.label}${box.node.op ? ` (${box.node.op})` : ''} · ${live.length} resources live`
+        readout: `node ${position + 1} of ${order.size}: ${box.node.label}${box.node.op ? ` (${box.node.op})` : ''} · ${live.length} resources live`
       };
     }
   },
@@ -235,7 +226,7 @@ export default defineOperationRun({
         role: 'title'
       },
       {
-        text: 'resource lifetimes: one row each, first to last node',
+        text: 'resource lifetimes: each row marks live nodes',
         at: [0.05 * world.width, 0.475],
         anchor: 'left',
         role: 'title'
@@ -269,7 +260,7 @@ export default defineOperationRun({
         kind: 'bars',
         values: extra.counts,
         range: [0, extra.maximum * BAR_HEADROOM],
-        rectangle: BAR_RECTANGLE,
+        panel: BAR_RECTANGLE,
         color: [...theme.categories[6], 1]
       },
       {
@@ -277,7 +268,7 @@ export default defineOperationRun({
         kind: 'bars',
         values: extra.dedup,
         range: [0, extra.maximum * BAR_HEADROOM],
-        rectangle: BAR_RECTANGLE,
+        panel: BAR_RECTANGLE,
         color: [...theme.categories[1], 1]
       },
       {

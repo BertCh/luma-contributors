@@ -31,9 +31,11 @@ function makeSource() {
 
 test('resident publication skips the CPU table and the CPU mosaic', async () => {
   const published: string[] = [];
+  const device = {} as Device;
+  const source = makeSource();
   const host = createRasterTerrainHost({
-    getDevice: () => ({}) as Device,
-    getTilesSource: () => makeSource(),
+    getDevice: () => device,
+    getTilesSource: () => source,
     publishTable: async () => {
       published.push('table');
     },
@@ -57,9 +59,10 @@ test('resident publication skips the CPU table and the CPU mosaic', async () => 
 
 test('without a device the resident publication is skipped and the table path answers', async () => {
   const published: string[] = [];
+  const source = makeSource();
   const host = createRasterTerrainHost({
     getDevice: () => undefined,
-    getTilesSource: () => makeSource(),
+    getTilesSource: () => source,
     publishTable: async () => {
       published.push('table');
     },
@@ -77,9 +80,11 @@ test('without a device the resident publication is skipped and the table path an
 });
 
 test('GeoTIFF export after a resident publication recomputes with a readback', async () => {
+  const device = {} as Device;
+  const source = makeSource();
   const host = createRasterTerrainHost({
-    getDevice: () => ({}) as Device,
-    getTilesSource: () => makeSource(),
+    getDevice: () => device,
+    getTilesSource: () => source,
     publishTable: async () => {},
     publishResident: async () => ({rowCount: 64, contributors: [], readbackBytes: 0})
   });

@@ -465,6 +465,11 @@ export function validateGPUComputationSidecars(
     for (const [id, node] of Object.entries(metrics.nodes)) {
       const nodePath = `${path}.nodes[${JSON.stringify(id)}]`;
       if (!nodeIds.has(id)) issue(nodePath, 'Unknown node');
+      if (!Number.isFinite(node.cpuEncodeMs) || node.cpuEncodeMs < 0)
+        issue(
+          `${nodePath}.cpuEncodeMs`,
+          'Expected a finite nonnegative CPU encode duration in milliseconds'
+        );
       if (
         node.gpuTimeMs !== undefined &&
         (typeof node.gpuTimeMs !== 'number' ||

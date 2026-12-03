@@ -15,6 +15,8 @@ import {
   GPU_COLUMN_QUANTILE_INTERPOLATION_CODES
 } from './column-quantiles-parameters';
 import {getColumnQuantilesOperationPorts} from './column-quantiles-operation-ports';
+import {getExactPercentileFilterRankOnCPU} from './classification-ranks-on-cpu';
+import {CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS} from './order-statistic-wgsl';
 import type {ColumnQuantilesOperationProps} from './gpu-column-quantiles-operation';
 
 export type CPUColumnQuantilesInput = {
@@ -37,8 +39,9 @@ export type CPUColumnQuantilesResult = {
  *
  * What differs from the GPU contributor:
  * - At most 16,777,216 valid rows: packed float ranks and filter products round to float32,
- *   as on GPU. Above that GPU row limit, CPU rank products retain float64 precision.
- *   Interpolation uses float64 with one float32 output rounding; rational ranks use exact integers.
+ *   as on GPU. Above that count, the rational route uses the GPU's integer rank policy for
+ *   quantiles and filter bounds. The float-only CPU route uses float64 rank products above that
+ *   count. CPU interpolation uses float64 with one float32 output rounding.
  * - The GPU's 64-quantile and float32 row-count limits are dropped; uint32 output counts remain.
  * - Non-finite values are missing and zero is canonicalized to +0, as on the GPU. Subnormal values
  *   are retained; devices may flush them to zero. Unknown interpolation codes use lower, as the kernel does.
@@ -70,9 +73,7 @@ export function computeColumnQuantilesOnCPU(
   }
   sorted.sort((first, second) => first - second);
   const count = sorted.length;
-  // GPU float-rank/filter routes support at most 2^24 rows. Larger CPU samples retain
-  // wide products so even endpoint ranks cannot round down or beyond the sample.
-  const usePackedFloatRanks = count <= 2 ** 24;
+  const usePackedFloatRanks = count <= CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS;
   const quantiles = new Float32Array(quantileCount).fill(NaN);
   const filterBounds = new Float32Array([NaN, NaN]);
   const outputMask = new Uint32Array(values.length);
@@ -110,16 +111,16 @@ export function computeColumnQuantilesOnCPU(
   if (count > 0) {
     const lowerFraction = Number.isNaN(rawLower) ? 0 : Math.max(0, Math.min(1, rawLower));
     const upperFraction = Number.isNaN(rawUpper) ? 1 : Math.max(0, Math.min(1, rawUpper));
-    const lowerProduct = count * lowerFraction;
-    const upperProduct = count * upperFraction;
-    const lowerIndex = Math.min(
-      count - 1,
-      Math.max(0, Math.floor(usePackedFloatRanks ? Math.fround(lowerProduct) : lowerProduct))
-    );
-    const upperIndex = Math.min(
-      count - 1,
-      Math.max(0, Math.ceil(usePackedFloatRanks ? Math.fround(upperProduct) : upperProduct) - 1)
-    );
+    const getFilterRank = (probability: number, upper: boolean) => {
+      if (rationalProbabilities && !usePackedFloatRanks) {
+        return getExactPercentileFilterRankOnCPU(count, probability, upper);
+      }
+      const product = count * probability;
+      const height = usePackedFloatRanks ? Math.fround(product) : product;
+      return Math.min(count - 1, Math.max(0, upper ? Math.ceil(height) - 1 : Math.floor(height)));
+    };
+    const lowerIndex = getFilterRank(lowerFraction, false);
+    const upperIndex = getFilterRank(upperFraction, true);
     filterBounds.set([sorted[lowerIndex], sorted[upperIndex]]);
     for (let row = 0; row < values.length; row++) {
       outputMask[row] = Number(

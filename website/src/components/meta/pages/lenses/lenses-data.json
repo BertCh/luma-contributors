@@ -3,7 +3,7 @@
     {
       "id": "gpu-spatial-analysis.kernel-density",
       "recordBytes": 95422,
-      "viewModelBytes": 45574
+      "viewModelBytes": 45546
     },
     {
       "id": "gpu-spatial-analysis.local-moran",

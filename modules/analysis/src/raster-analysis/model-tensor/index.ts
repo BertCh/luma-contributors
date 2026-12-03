@@ -9,6 +9,16 @@ export type {
   GPUModelTensorOutputOutput,
   GPUModelTensorOutputProps
 } from './gpu-model-tensor-output';
+export {
+  getGPUModelMaskDecoderParameterValues,
+  GPU_MODEL_MASK_UNKNOWN_LABEL,
+  GPUModelMaskDecoder
+} from './mask-decode/index';
+export type {
+  GPUModelMaskDecoderOutput,
+  GPUModelMaskDecoderParameterOptions,
+  GPUModelMaskDecoderProps
+} from './mask-decode/index';
 export {validateGPUModelCapability} from './model-capability';
 export type {
   GPUModelBandNormalization,

@@ -8,6 +8,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getGraphViewChunks,
   validateCommandNodeBudget,
@@ -22,6 +23,10 @@ import {
   getGPUColumnQuantilesRationalProbabilityLength,
   GPU_COLUMN_QUANTILES_MAXIMUM_QUANTILE_COUNT
 } from './column-quantiles-parameters';
+import {
+  CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS,
+  CLASSIFICATION_MAXIMUM_INTEGER_RANK_ROWS
+} from './order-statistic-wgsl';
 
 import {
   type ClassificationRows,
@@ -34,17 +39,6 @@ import {
 export type {GPUColumnQuantilesOutput} from './column-quantiles-nodes';
 
 const OPERATION = 'GPUColumnQuantiles';
-/**
- * Largest column of the float32 rank: row counts and ranks are held in float32, which is exact
- * only up to 2^24. The percentile filter ranks are float32 on both paths.
- */
-const MAXIMUM_ROW_COUNT = 2 ** 24;
-/**
- * Largest column with `rationalProbabilities`: counts and ranks are `u32` there, and the runtime
- * zero that blocks multiply-add fusion (`validCount >> 31`) needs a count below 2^31.
- * Chunks individually fit the device storage binding size; no full-column binding is needed.
- */
-const MAXIMUM_RATIONAL_ROW_COUNT = 2 ** 31 - 1;
 
 /**
  * Properties for {@link GPUColumnQuantiles}.
@@ -61,7 +55,7 @@ export type GPUColumnQuantilesProps<
   id?: string;
   /**
    * Packed or chunked float32 column. NaN and +-Infinity rows are missing and skipped. At most 2^24 rows;
-   * with `rationalProbabilities` and no filter output, up to 2^31 - 1 rows across chunks.
+   * with `rationalProbabilities`, up to 2^31 - 1 rows across chunks, including filtered results.
    */
   values: Rows;
   /** Optional row-aligned packed or chunked `uint32` mask; zero skips the row. */
@@ -100,13 +94,15 @@ export type GPUColumnQuantilesProps<
  * `midpoint` is `(x[lo] + x[ceil(h)]) / 2`. When the two order statistics compare equal the first
  * is returned unchanged. A probability that is NaN or outside `[0, 1]`, or `n == 0`, gives NaN.
  * This is `numpy.quantile(x[numpy.isfinite(x)], p, method=...)`; numpy keeps infinities and
- * raises on an invalid `p`. `GPUClassBreaks` and the `GPUGroupStatistics` medians and percentiles
- * use the same policy and the same `linear` arithmetic. When `x[hi] - x[lo]` overflows f32, the
+ * raises on an invalid `p`. Ordinary `GPUClassBreaks` and the `GPUGroupStatistics` medians and
+ * percentiles use the same rank policy and `linear` arithmetic. When `x[hi] - x[lo]` overflows f32, the
  * convex form `x[lo] * (1 - t) + x[hi] * t` keeps the result finite.
  *
- * The percentile filter follows deck.gl `lowerPercentile` / `upperPercentile` semantics with
- * fractions `fl`, `fu` in `[0, 1]` (NaN counts as 0 and 1): `lowerIndex = clamp(floor(n * fl), 0,
- * n - 1)` and `upperIndex = clamp(ceil(n * fu) - 1, 0, n - 1)`, with the products rounded to f32.
+ * The percentile filter selects observed values using fractions `fl`, `fu` in `[0, 1]`
+ * (NaN counts as 0 and 1): `lowerIndex = clamp(floor(n * fl), 0,
+ * n - 1)` and `upperIndex = clamp(ceil(n * fu) - 1, 0, n - 1)`. Through 2^24 valid rows the
+ * products round to float32. Above that count on the rational route the ranks use exact
+ * products of `n` and the packed binary32 bounds, with integer floor and ceiling.
  * `filterBounds` is `[x[lowerIndex], x[upperIndex]]` and `outputMask[row]` is 1 when the row is
  * valid and `lowerBound <= value <= upperBound` in ordered-key order. With `n == 0` the bounds are
  * NaN and the mask is all 0.
@@ -146,8 +142,8 @@ export type GPUColumnQuantilesProps<
  *
  * Limits: 64 probabilities. At most 2^24 rows on the default path (row counts and ranks use f32
  * arithmetic). With `rationalProbabilities` the column may be longer, up to 2^31 - 1 rows across
- * chunks (each chunk must fit one storage binding), provided no filter output (`outputMask`, `filterBounds`) is requested: the percentile filter ranks are float32 on
- * both paths.
+ * chunks (each chunk must fit one storage binding), including when `outputMask` or `filterBounds`
+ * is requested.
  * Values accept GraphVectorView. Mask and outputMask must follow the same chunk boundaries;
  * scalar controls and reduction outputs remain packed. Each histogram pass accumulates every
  * nonempty chunk before rank selection. Integer atomics make every result bitwise equal to
@@ -165,7 +161,25 @@ export class GPUColumnQuantiles<
   /** One histogram per nonempty chunk per pass, plus shared init/select/finish. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUColumnQuantilesProps<Rows>) {
+  constructor(inputProps: GPUColumnQuantilesProps<Rows>) {
+    const fields = captureConstructionFields(inputProps, [
+      'id',
+      'values',
+      'mask',
+      'parameters',
+      'rationalProbabilities',
+      'quantileCount',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...fields,
+      output: captureConstructionFields(fields.output, [
+        'quantiles',
+        'validCount',
+        'outputMask',
+        'filterBounds'
+      ])
+    });
     this.id = props.id ?? 'column-quantiles';
     this.props = props;
     const id = this.id;
@@ -195,19 +209,14 @@ export class GPUColumnQuantiles<
       );
       validateRequirement(
         id,
-        rows <= MAXIMUM_RATIONAL_ROW_COUNT,
-        `values length must be at most ${MAXIMUM_RATIONAL_ROW_COUNT} (2^31 - 1) with rationalProbabilities: row counts are uint32 and the kernel needs them below 2^31`
-      );
-      validateRequirement(
-        id,
-        rows <= MAXIMUM_ROW_COUNT || !(output.outputMask || output.filterBounds),
-        `values length must be at most ${MAXIMUM_ROW_COUNT} (2^24) when output.outputMask or output.filterBounds is requested: the percentile filter ranks are held in float32`
+        rows <= CLASSIFICATION_MAXIMUM_INTEGER_RANK_ROWS,
+        `values length must be at most ${CLASSIFICATION_MAXIMUM_INTEGER_RANK_ROWS} (2^31 - 1) with rationalProbabilities: row counts are uint32 and the kernel needs them below 2^31`
       );
     } else {
       validateRequirement(
         id,
-        rows <= MAXIMUM_ROW_COUNT,
-        `values length must be at most ${MAXIMUM_ROW_COUNT} (2^24): row counts and ranks are held in float32 and are exact only up to 2^24`
+        rows <= CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS,
+        `values length must be at most ${CLASSIFICATION_MAXIMUM_FLOAT_RANK_ROWS} (2^24): row counts and ranks are held in float32 and are exact only up to 2^24`
       );
     }
     validateClassificationRows(id, 'values', props.values, ['float32']);

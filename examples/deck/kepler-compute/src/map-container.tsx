@@ -6,7 +6,7 @@ import {getResidentMapSplitMode} from './resident-view-plan';
 import {SAMPLE_MAP_BACKGROUND_STYLE} from './sample-map-catalog';
 import {OPEN_FREE_MAP_STYLE_URLS} from '../../openfreemap';
 
-import React, {useState, useEffect, useContext} from 'react';
+import React, {useState, useEffect, useContext, useLayoutEffect, useMemo} from 'react';
 import {
   MapContainerFactory,
   MapViewStateContext,
@@ -51,9 +51,11 @@ import {
   updateMap,
   setLayerAnimationTime,
   removeFilter,
+  onMapClick,
   interactionConfigChange
 } from '@kepler.gl/actions';
 import {ChartManagerFactory, ChartPanelContentFactory} from '@kepler.gl/components/charts';
+import {getLayerHoverProp} from '@kepler.gl/reducers';
 import {createResidentChannelDomainReader} from './resident-channel-domain';
 import {DATASET_ID} from './sample-data';
 import {createResidentSelectGeometryFactory} from './resident-select-geometry-control';
@@ -68,6 +70,9 @@ import {
   createResidentChartPopoverFactory,
   createResidentChartPanelFactory
 } from './resident-chart-panel';
+import {ResidentPanelView, ResidentPanelViewContext} from './resident-panel-request';
+import {ResidentTooltipPins} from './resident-tooltip-pin';
+import {ResidentHoverIdentity} from './resident-hover-identity';
 import {ExportImageModalTiledFactory} from './native-export-image-tiled';
 import {createResidentDataTableModalFactory} from './resident-data-table';
 import {AUTO_PREPARE_LIMITS} from './native-auto-prepare';
@@ -96,8 +101,121 @@ import {rasterLiveHost} from './main-raster-live';
 import {getResidentAnalysisLayers} from './layers';
 import {store} from './app-store';
 import {isResidentDataset} from './publication';
-import {readSelectedGeometry, readNativeTooltip} from './selection';
+import {
+  getNativeTooltipClusterGeneration,
+  readSelectedGeometry,
+  readNativeTooltip
+} from './selection';
 import {nativeAutoPrepare} from './native-hosts';
+
+type NativeTooltipPick = Parameters<
+  React.ComponentProps<ReturnType<typeof MapContainerFactory>>['visStateActions']['onLayerClick']
+>[0];
+const readTooltipVisState = () => store.getState().keplerGl['compute']?.visState;
+
+function subscribeToTooltipHost(listener: () => void): () => void {
+  statusListeners.add(listener);
+  const unsubscribe = store.subscribe(listener);
+  return () => {
+    statusListeners.delete(listener);
+    unsubscribe();
+  };
+}
+
+function getTooltipExplorer(datasetId: string) {
+  const runtime = appState.runtime;
+  return datasetId === DATASET_ID
+    ? runtime?.explorer
+    : runtime?.publications.get(datasetId)?.consumer.explorer;
+}
+
+function getTooltipRevision(datasetId: string): string {
+  const runtime = appState.runtime;
+  const explorer = getTooltipExplorer(datasetId);
+  const selection = datasetId === DATASET_ID
+    ? runtime?.tableBinding
+    : runtime?.publications.get(datasetId)?.scopes;
+  return JSON.stringify([
+    appState.deviceGeneration,
+    explorer?.dataset.revision,
+    explorer?.currentRevision,
+    selection?.currentRevision,
+    explorer?.isCurrent,
+    runtime?.session.deviceLost
+  ]);
+}
+
+const residentTooltipPins = new ResidentTooltipPins({
+  getClicked: () => readTooltipVisState()?.clicked,
+  clearClicked: () => {
+    store.dispatch(wrapTo('compute', onMapClick()));
+  },
+  resolve: target => {
+    const visState = readTooltipVisState();
+    const layer = visState?.layers[target.layerIndex];
+    const explorer = getTooltipExplorer(target.datasetId);
+    if (
+      !visState?.datasets[target.datasetId] ||
+      !layer ||
+      layer.id !== target.layerId ||
+      layer.type !== target.layerType ||
+      layer.config.dataId !== target.datasetId ||
+      !explorer?.isCurrent ||
+      explorer.dataset.revision !== target.datasetRevision
+    )
+      return undefined;
+    return {
+      source: explorer,
+      revision: getTooltipRevision(target.datasetId),
+      clusterGeneration: target.layerType === 'cluster'
+        ? getNativeTooltipClusterGeneration(target.datasetId, target.layerId)
+        : undefined
+    };
+  },
+  subscribe: subscribeToTooltipHost
+});
+
+function captureResidentTooltipPin(view: ResidentPanelView, pick: NativeTooltipPick): void {
+  residentTooltipPins.clear();
+  const deckLayer = pick?.layer as
+    | {id: string; props?: {idx?: number; getPosition?: unknown}}
+    | null
+    | undefined;
+  const index = deckLayer?.props?.idx;
+  const visState = readTooltipVisState();
+  const layer = index === undefined ? undefined : visState?.layers[index];
+  const layerType = layer?.type;
+  const datasetId = layer?.config.dataId;
+  const explorer = datasetId ? getTooltipExplorer(datasetId) : undefined;
+  if (
+    !pick?.picked || !visState || !layer || !layerType || !datasetId ||
+    !visState.datasets[datasetId] || !explorer?.isCurrent || index === undefined
+  )
+    return;
+  const layerId = layer.id;
+  let picked: unknown;
+  try {
+    picked = getLayerHoverProp({
+      animationConfig: visState.animationConfig,
+      interactionConfig: visState.interactionConfig,
+      hoverInfo: pick,
+      layers: visState.layers,
+      layersToRender: {[layerId]: true},
+      datasets: visState.datasets
+    })?.data;
+  } catch {
+    return;
+  }
+  if (!(picked instanceof ResidentHoverIdentity)) return;
+  residentTooltipPins.capture({
+    datasetId,
+    datasetRevision: explorer.dataset.revision,
+    layerId,
+    layerIndex: index,
+    layerType,
+    sourceRowIndex: picked.sourceRowIndex
+  }, view, pick, deckLayer?.props?.getPosition);
+}
 
 /**
  * A swipe view is narrower than the map, and Deck reports its viewport size in view-state changes;
@@ -138,6 +256,21 @@ function ComputeMapContainerFactory(...dependencies: Parameters<typeof MapContai
     const [, setViewRevision] = useState(0);
     const viewStateContext = useContext(MapViewStateContext);
     const viewIndex = props.index ?? 0;
+    const panelView = useMemo(() => new ResidentPanelView(), [viewIndex, generation]);
+    const visStateActions = useMemo(
+      (): typeof props.visStateActions => ({
+        ...props.visStateActions,
+        onLayerClick(pick) {
+          captureResidentTooltipPin(panelView, pick);
+          return props.visStateActions.onLayerClick(pick);
+        }
+      }),
+      [panelView, props.visStateActions]
+    );
+    useLayoutEffect(() => {
+      panelView.mount();
+      return () => panelView.dispose();
+    }, [panelView]);
     useEffect(() => {
       if (!VIEWS_ENABLED) return undefined;
       // Only the primary view re-renders on a capture; the capturing view re-rendering itself would
@@ -158,51 +291,56 @@ function ComputeMapContainerFactory(...dependencies: Parameters<typeof MapContai
     if (viewIndex === 1) {
       // Capture-only: the primary Deck draws this map's layers in its second viewport.
       return (
-        <OriginalMapContainer
-          key={generation}
-          {...props}
-          mapStateActions={getViewportSizeFilteredActions(
-            props,
-            props.mapState.mapSplitMode === 'SWIPE_COMPARE'
-          )}
-          // The primary Deck draws this map's layers. Kepler mounts this map's basemap and controls
-          // inside its own (empty) Deck, so keep that Deck alive and sized (DeckGL mounts its basemap
-          // children only for a sized, attached canvas) but never paint or hit-test its canvas.
-          getMapboxRef={(mapRef, mapIndex) => {
-            props.getMapboxRef?.(mapRef, mapIndex);
-            // The basemap mounts while its container is still being sized; follow later size changes.
-            appState.secondaryMapResizeObserver?.disconnect();
-            appState.secondaryMapResizeObserver = null;
-            const map = mapRef?.getMap?.();
-            if (map && typeof ResizeObserver !== 'undefined') {
-              appState.secondaryMapResizeObserver = new ResizeObserver(() => map.resize());
-              appState.secondaryMapResizeObserver.observe(map.getContainer());
-            }
-          }}
-          onDeckInitialized={deck => {
-            appState.secondaryDeck = deck;
-            const canvas = deck.getCanvas();
-            if (canvas) Object.assign(canvas.style, {visibility: 'hidden', pointerEvents: 'none'});
-          }}
-          deckRenderCallbacks={{
-            onDeckRender: properties => {
-              setSecondaryView({
-                layers: properties['layers'],
-                viewState: properties['viewState'],
-                onViewStateChange: properties['onViewStateChange'] as
-                  | ((parameters: unknown) => void)
-                  | undefined
-              });
-              // The hidden Deck must not clear the shared canvas either (globe view clear flags).
-              return {
-                ...properties,
-                layers: [],
-                effects: [],
-                views: withoutGlobeViewClear(properties['views'], 'secondary')
-              };
-            }
-          }}
-        />
+        <ResidentPanelViewContext.Provider value={panelView}>
+          <OriginalMapContainer
+            key={generation}
+            {...props}
+            visStateActions={visStateActions}
+            mapStateActions={getViewportSizeFilteredActions(
+              props,
+              props.mapState.mapSplitMode === 'SWIPE_COMPARE'
+            )}
+            // The primary Deck draws this map's layers. Kepler mounts this map's basemap and controls
+            // inside its own (empty) Deck, so keep that Deck alive and sized (DeckGL mounts its basemap
+            // children only for a sized, attached canvas) but never paint or hit-test its canvas.
+            getMapboxRef={(mapRef, mapIndex) => {
+              props.getMapboxRef?.(mapRef, mapIndex);
+              // The basemap mounts while its container is still being sized; follow later size changes.
+              appState.secondaryMapResizeObserver?.disconnect();
+              appState.secondaryMapResizeObserver = null;
+              const map = mapRef?.getMap?.();
+              if (map && typeof ResizeObserver !== 'undefined') {
+                appState.secondaryMapResizeObserver = new ResizeObserver(() => map.resize());
+                appState.secondaryMapResizeObserver.observe(map.getContainer());
+              }
+            }}
+            onDeckInitialized={(deck, device) => {
+              panelView.bindDevice(device);
+              appState.secondaryDeck = deck;
+              const canvas = deck.getCanvas();
+              if (canvas) Object.assign(canvas.style, {visibility: 'hidden', pointerEvents: 'none'});
+            }}
+            deckRenderCallbacks={{
+              onDeckRender: properties => {
+                if (residentTooltipPins.current) queueMicrotask(residentTooltipPins.revalidate);
+                setSecondaryView({
+                  layers: properties['layers'],
+                  viewState: properties['viewState'],
+                  onViewStateChange: properties['onViewStateChange'] as
+                    | ((parameters: unknown) => void)
+                    | undefined
+                });
+                // The hidden Deck must not clear the shared canvas either (globe view clear flags).
+                return {
+                  ...properties,
+                  layers: [],
+                  effects: [],
+                  views: withoutGlobeViewClear(properties['views'], 'secondary')
+                };
+              }
+            }}
+          />
+        </ResidentPanelViewContext.Provider>
       );
     }
     if (props.mapState !== appState.previousNativeMapState) {
@@ -220,8 +358,12 @@ function ComputeMapContainerFactory(...dependencies: Parameters<typeof MapContai
       <OriginalMapContainer
         key={generation}
         {...props}
+        visStateActions={visStateActions}
         mapStateActions={mapStateActions}
-        onDeckInitialized={(deck, device) => initializeDevice(deck, device, generation)}
+        onDeckInitialized={(deck, device) => {
+          panelView.bindDevice(device);
+          initializeDevice(deck, device, generation);
+        }}
         deckRenderCallbacks={{
           onDeckRender: properties =>
             applySecondaryView(
@@ -270,6 +412,8 @@ function ComputeMapContainerFactory(...dependencies: Parameters<typeof MapContai
           onDeckAfterRender: properties => {
             const renderedRuntime = appState.runtime;
             queueMicrotask(() => {
+              // The cluster runtime publishes a new binding while resolving the draw layers.
+              residentTooltipPins.revalidate();
               if (appState.runtime === renderedRuntime) {
                 renderedRuntime?.labels.afterRender();
                 renderedRuntime?.pointAltitudes.afterRender();
@@ -285,7 +429,7 @@ function ComputeMapContainerFactory(...dependencies: Parameters<typeof MapContai
       />
     );
     return (
-      <>
+      <ResidentPanelViewContext.Provider value={panelView}>
         {VIEWS_ENABLED ? (
           // Stable wrapper under the flag so toggling split never remounts (and finalizes) the Deck.
           // In Dual mode the left wrapper hosts a Deck that spans both halves.
@@ -328,7 +472,7 @@ function ComputeMapContainerFactory(...dependencies: Parameters<typeof MapContai
         <div style={{position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 12}}>
           <InterpolationSurfaceTooltip store={interpolationSurfaceHover} />
         </div>
-      </>
+      </ResidentPanelViewContext.Provider>
     );
   };
 }
@@ -388,14 +532,9 @@ const computeInjector = chartInjector
     createResidentChartPopoverFactory({
       isResidentDataset,
       readTooltip: readNativeTooltip,
-      getRevisionKey: datasetId => {
-        const published = appState.runtime?.publications.get(datasetId);
-        return String(
-          datasetId === DATASET_ID
-            ? (appState.runtime?.tableBinding.currentRevision ?? 0)
-            : (published?.scopes.currentRevision ?? 0)
-        );
-      }
+      subscribe: subscribeToTooltipHost,
+      getRevisionKey: getTooltipRevision,
+      getPinnedTooltip: () => residentTooltipPins.current
     })
   )
   .provide(PlotContainerFactory, NativePlotContainerFactory)

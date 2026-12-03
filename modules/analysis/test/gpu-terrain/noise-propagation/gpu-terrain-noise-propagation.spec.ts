@@ -15,8 +15,8 @@ import {
   GPUTerrainNoisePropagation,
   GPU_TERRAIN_NOISE_PARAMETER_LENGTH,
   getGPUTerrainNoisePropagationParameterValues
-} from '../../../src/gpu-terrain/noise-propagation';
-import {makeGPURasterBand, makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
+} from '../../../src/gpu-terrain/noise-propagation/index';
+import {makeGPURasterBand, makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {
   createInputBuffer,
@@ -31,9 +31,16 @@ import {
   type TerrainNoiseOracleInput
 } from './terrain-noise-oracle';
 
+const RAW_BARRIER_NODATA = 42;
+
+// Encode the physical fixture heights in the graph's raw storage units.
+function encodeBarrierHeights(heights: Float32Array): Float32Array {
+  return Float32Array.from(heights, height => 2 * (height - 1));
+}
+
 function createFixture(
   device: Device,
-  initial: TerrainNoiseOracleInput,
+  initial: TerrainNoiseOracleInput & {declareBarrierNoData?: boolean},
   grid = makeGPURasterMetadata(initial),
   cellSizeMode: GPURasterCellSizeMode = 'uniform'
 ) {
@@ -44,6 +51,10 @@ function createFixture(
   const elevationMask = createInputBuffer(device, new Uint32Array(cells).fill(1));
   const ground = initial.groundRaster ? createInputBuffer(device, initial.groundRaster) : undefined;
   const groundMask = ground ? createInputBuffer(device, new Uint32Array(cells).fill(1)) : undefined;
+  const barrier = initial.barrierHeight
+    ? createInputBuffer(device, encodeBarrierHeights(initial.barrierHeight))
+    : undefined;
+  const barrierMask = barrier ? createInputBuffer(device, new Uint32Array(cells).fill(1)) : undefined;
   const positions = createInputBuffer(device, initial.sourcePositions);
   const spectra = createInputBuffer(device, initial.sourceSoundPowerLevels);
   const levels = createOutputBuffer(device, cells);
@@ -72,7 +83,9 @@ function createFixture(
     complete,
     approximation,
     ground,
-    groundMask
+    groundMask,
+    barrier,
+    barrierMask
   ];
   try {
     graph.add(
@@ -81,6 +94,15 @@ function createFixture(
         cellSizeMode,
         elevation: asBand('dem', elevation, elevationMask),
         groundFactor: ground && groundMask ? asBand('ground', ground, groundMask) : undefined,
+        barrierHeight:
+          barrier && barrierMask
+            ? {
+                ...asBand('barrier', barrier, barrierMask),
+                noDataValue: initial.declareBarrierNoData === false ? undefined : RAW_BARRIER_NODATA,
+                scale: 0.5,
+                offset: 1
+              }
+            : undefined,
         sourcePositions: importGraphBuffer(
           graph,
           'sources',
@@ -115,6 +137,8 @@ function createFixture(
         elevationMask.write(input.elevationValidity ?? new Uint32Array(cells).fill(1));
         if (input.groundRaster) ground?.write(input.groundRaster);
         groundMask?.write(input.groundValidity ?? new Uint32Array(cells).fill(1));
+        if (input.barrierHeight) barrier?.write(encodeBarrierHeights(input.barrierHeight));
+        barrierMask?.write(input.barrierValidity ?? new Uint32Array(cells).fill(1));
         positions.write(input.sourcePositions);
         spectra.write(input.sourceSoundPowerLevels);
         settings.write(
@@ -182,6 +206,250 @@ const INPUT: TerrainNoiseOracleInput = {
   groundFactor: 0,
   maximumProfileSamples: 16
 };
+
+function barrierLineInput(width: number, cellSize = 10): TerrainNoiseOracleInput {
+  return {
+    ...INPUT,
+    width,
+    height: 1,
+    cellSize: [cellSize, 1],
+    elevation: new Float32Array(width),
+    sourcePositions: Float32Array.of(0, 0, 1),
+    barrierHeight: new Float32Array(width)
+  };
+}
+
+function screenedLevelAtOneKilohertz(distance: number, excess: number): number {
+  return 89 - 20 * Math.log10(distance) - Math.min(20, 10 * Math.log10(3 + (20000 / 340) * excess));
+}
+
+it('screens a thin barrier on sloped terrain and keeps both endpoint altitudes tied to the DEM', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const input = {
+    ...INPUT,
+    width: 5,
+    height: 1,
+    elevation: Float32Array.of(50, 51, 52, 53, 54),
+    sourcePositions: Float32Array.of(0, 0, 1),
+    barrierHeight: new Float32Array(5)
+  };
+  const fixture = createFixture(device, input);
+  try {
+    const direct = Math.hypot(20, 2);
+    const freeField = await compare(fixture, input);
+    expect(freeField[2]).toBeCloseTo(92 - 20 * Math.log10(direct), 3);
+
+    const barrierHeight = Float32Array.of(99, 3, 80, 0, 0);
+    const screened = await compare(fixture, {...input, barrierHeight});
+    const excess = Math.hypot(10, 3) + Math.hypot(10, 1) - direct;
+    const diffraction = 10 * Math.log10(3 + (20000 / 340) * excess);
+    expect(screened[2]).toBeCloseTo(89 - 20 * Math.log10(direct) - diffraction, 3);
+    // Column 1 is an endpoint here, so the same tall barrier leaves its level alone.
+    expect(screened[1]).toBe(freeField[1]);
+
+    const reversed = await compare(fixture, {
+      ...input,
+      sourcePositions: Float32Array.of(2, 0, 1),
+      barrierHeight
+    });
+    expect(reversed[0]).toBeCloseTo(screened[2], 3);
+
+    for (const changes of [
+      {barrierHeight, barrierValidity: Uint32Array.of(1, 0, 1, 1, 1)},
+      {barrierHeight: Float32Array.of(99, -1, 80, 0, 0)}
+    ]) {
+      const unresolved = await compare(fixture, {...input, ...changes});
+      expect(unresolved[1]).toBe(freeField[1]);
+      expect(unresolved[2]).toBeNaN();
+    }
+    expect(await compare(fixture, input)).toEqual(freeField);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('limits edge ties to the final maximum clearance', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const input = {
+    ...barrierLineInput(7),
+    barrierHeight: Float32Array.of(0, 2, 2 + 2 ** -18, 2 + 2 ** -17, 0, 0, 0)
+  };
+  const fixture = createFixture(device, input);
+  try {
+    const levels = await compare(fixture, input);
+    // The maximum is at column 3. Column 2 is within its tolerance and has greater
+    // path excess. Column 1 has the largest excess but is outside the final tolerance.
+    const clearance = 1 + 2 ** -18;
+    const excess = Math.hypot(20, clearance) + Math.hypot(40, clearance) - 60;
+    expect(levels[6]).toBeCloseTo(screenedLevelAtOneKilohertz(60, excess), 3);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('uses the clearance bound at grazing and adds barrier height to interior DEM relief', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const clear = barrierLineInput(3);
+  const fixture = createFixture(device, clear);
+  try {
+    const grazing = await compare(fixture, {
+      ...clear,
+      barrierHeight: Float32Array.of(0, 1 + 2 ** -23, 0)
+    });
+    expect(grazing[2]).toBeCloseTo(92 - 20 * Math.log10(20), 3);
+    const clearance = 2 ** -12;
+    const aboveBound = await compare(fixture, {
+      ...clear,
+      barrierHeight: Float32Array.of(0, 1 + clearance, 0)
+    });
+    expect(aboveBound[2]).toBeCloseTo(
+      screenedLevelAtOneKilohertz(20, 2 * Math.hypot(10, clearance) - 20),
+      3
+    );
+
+    const ridge = {...clear, elevation: Float32Array.of(0, 2, 0)};
+    const withBarrier = await compare(fixture, {...ridge, barrierHeight: Float32Array.of(0, 1, 0)});
+    expect(withBarrier[2]).toBeCloseTo(screenedLevelAtOneKilohertz(20, 2 * Math.sqrt(104) - 20), 3);
+    const ridgeOnly = await compare(fixture, ridge);
+    expect(ridgeOnly[2]).toBeCloseTo(screenedLevelAtOneKilohertz(20, 2 * Math.sqrt(101) - 20), 3);
+    const legacyInput = {...ridge, barrierHeight: undefined};
+    const legacy = createFixture(device, legacyInput);
+    try {
+      expect(ridgeOnly).toEqual(await compare(legacy, legacyInput));
+    } finally {
+      legacy.destroy();
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('recognizes raw no-data before decoding a valid positive height', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  // The middle cell has a nonzero validity mask and raw value 42 on both graphs.
+  const input = {...barrierLineInput(3), barrierHeight: Float32Array.of(0, 22, 0)};
+  const withNoData = createFixture(device, input);
+  try {
+    const missing = await withNoData.run(input);
+    expect(missing.validity).toEqual([1, 1, 0]);
+    expect(missing.levels[2]).toBeNaN();
+    expect(missing.complete).toEqual([0]);
+    const withoutNoData = createFixture(device, {...input, declareBarrierNoData: false});
+    try {
+      const resolved = await compare(withoutNoData, input);
+      expect(resolved[2]).toBeCloseTo(69 - 20 * Math.log10(20), 3);
+    } finally {
+      withoutNoData.destroy();
+    }
+  } finally {
+    withNoData.destroy();
+  }
+});
+
+it('rewrites the range flag when a long path loses and regains its barrier sample', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const input = {...barrierLineInput(3, 600), barrierHeight: Float32Array.of(0, 3, 0)};
+  const fixture = createFixture(device, input);
+  try {
+    for (const middleValidity of [1, 0, 1]) {
+      const result = await fixture.run({
+        ...input,
+        barrierValidity: Uint32Array.of(1, middleValidity, 1)
+      });
+      expect(result.outOfRange).toEqual([0, 0, middleValidity]);
+      expect(result.validity).toEqual([1, 1, middleValidity]);
+      expect(result.complete).toEqual([middleValidity]);
+      expect(result.approximation).toEqual([1]);
+      if (middleValidity) expect(Number.isFinite(result.levels[2])).toBe(true);
+      else expect(result.levels[2]).toBeNaN();
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('accepts the barrier height limit and marks an above-limit corner unresolved', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const input = barrierLineInput(17);
+  const fixture = createFixture(device, input);
+  try {
+    const barrierHeight = new Float32Array(17);
+    barrierHeight[8] = 2 ** 116;
+    const atLimit = await compare(fixture, {...input, barrierHeight});
+    expect(atLimit[16]).toBeCloseTo(69 - 20 * Math.log10(160), 3);
+
+    // The next float32 above the inclusive limit must fail even when arithmetic would fit.
+    barrierHeight[8] = 2 ** 116 * (1 + 2 ** -23);
+    const aboveLimit = await compare(fixture, {...input, barrierHeight});
+    expect(aboveLimit[16]).toBeNaN();
+    expect(Number.isFinite(aboveLimit[8])).toBe(true);
+
+    barrierHeight[8] = 2 ** 124;
+    const extreme = await compare(fixture, {...input, barrierHeight});
+    expect(extreme[16]).toBeNaN();
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('bilinearly samples the barrier with a separate ground-factor raster', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const input = {
+    ...INPUT,
+    width: 3,
+    height: 2,
+    cellSize: [10, 10] as const,
+    elevation: new Float32Array(6),
+    groundRaster: Float32Array.of(0, 1, 0, 0, 1, 0),
+    sourcePositions: Float32Array.of(0.5, 0.5, 1)
+  };
+  const legacy = createFixture(device, input);
+  try {
+    const clear = {...input, barrierHeight: new Float32Array(6)};
+    const fixture = createFixture(device, clear);
+    try {
+      expect(await compare(fixture, clear)).toEqual(await compare(legacy, input));
+      const barrierHeight = Float32Array.of(0, 8, 0, 0, 0, 0);
+      const screened = await compare(fixture, {...input, barrierHeight});
+      // Receiver (2, 0) has one interior sample at (1.25, 0.25). Its barrier height
+      // is 8 × 0.75 × 0.75 = 4.5 m, with 3.5 m clearance over the horizontal ray.
+      const direct = Math.hypot(15, 5);
+      const excess = 2 * Math.hypot(direct / 2, 3.5) - direct;
+      const diffraction = 10 * Math.log10(3 + (20000 / 340) * excess);
+      expect(screened[2]).toBeCloseTo(89 - 20 * Math.log10(direct) - diffraction, 3);
+      const elevated = await compare(fixture, {
+        ...input,
+        barrierHeight,
+        elevation: new Float32Array(6).fill(2 ** 26)
+      });
+      expect(elevated[2]).toBe(screened[2]);
+
+      const masked = await compare(fixture, {
+        ...input,
+        barrierHeight,
+        barrierValidity: Uint32Array.of(1, 1, 1, 1, 1, 0)
+      });
+      expect(masked[2]).toBeNaN(); // The corner at (2, 1) has weight 1/16 at the midpoint.
+      const invalidGround = await compare(fixture, {
+        ...input,
+        barrierHeight,
+        groundValidity: Uint32Array.of(1, 0, 1, 1, 1, 1)
+      });
+      expect(invalidGround[2]).toBeNaN(); // The nearest ground-factor cell is (1, 0).
+    } finally {
+      fixture.destroy();
+    }
+  } finally {
+    legacy.destroy();
+  }
+});
 
 it('matches flat-ground spreading, atmospheric losses and the energetic A-weighted total on replay', async () => {
   const device = await getWebGPUTestDevice();

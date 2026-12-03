@@ -12,6 +12,26 @@ export const SPLAT_COLLISION_QUERY_ID = 'gpu-splat-collision-query';
 /** Caps each shape table at 16 MiB of prepared geometry. */
 export const GPU_SPLAT_COLLISION_QUERY_MAXIMUM_ROWS = 262_144;
 
+/** Maximum size of each bounded subtree walk, independent of scene and pose counts. @internal */
+export const SPLAT_COLLISION_INDEX_SUBTREE_LEAVES = 32;
+
+/** Storage bindings needed by the public BVH refits and the indexed walk. @internal */
+export const SPLAT_COLLISION_INDEX_STORAGE_BINDINGS = 8;
+
+/** Caps simultaneous pose/subtree walks and their four-word scratch at 16 MiB. */
+export const GPU_SPLAT_COLLISION_QUERY_MAXIMUM_INDEX_TASKS = 1_048_576;
+
+/** Topology dimensions for the published complete-binary BVH. @internal */
+export function getSplatCollisionIndexLayout(sceneCount: number) {
+  const depth = Math.ceil(Math.log2(Math.max(sceneCount, 1)));
+  const leafCapacity = 2 ** depth;
+  return {
+    depth,
+    leafCapacity,
+    subtreeCount: Math.max(1, leafCapacity / SPLAT_COLLISION_INDEX_SUBTREE_LEAVES)
+  };
+}
+
 /** Float32 parameter words in [sigmaLevel, maximumCollisionCount] order. */
 export const GPU_SPLAT_COLLISION_QUERY_PARAMETER_LENGTH = 2;
 

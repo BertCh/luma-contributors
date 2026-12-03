@@ -1026,7 +1026,30 @@ function declareFleetDwellZoneEventsRecipe<Parameters>(
     scratch.cellZones
   );
   const cellMask = getOrCreateView(graph, `${id}-cell-mask`, 'uint32', cellCount, scratch.cellMask);
-  const visitTable = scratch.visitTable;
+  let visitTable: GPUZoneVisitTableOutput | undefined;
+  const providedVisitTable = scratch.visitTable;
+  if (providedVisitTable) {
+    const status = providedVisitTable.status;
+    const capturedStatus =
+      status &&
+      captureWritableStatusFields(
+        id,
+        status,
+        ['count', 'overflow', 'candidateOverflow', 'requiredCount'],
+        'scratch.visitTable.status'
+      );
+    visitTable = {
+      ...captureConstructionFields(providedVisitTable, [
+        'ids',
+        'zones',
+        'visits',
+        'dwellTimes',
+        'firstEnterTimes',
+        'lastExitTimes'
+      ]),
+      status: capturedStatus
+    };
+  }
   const visitStatus = visitTable?.status;
   const visitStatusWrites = {
     'scratch.visitTable.status.count': visitStatus?.count,

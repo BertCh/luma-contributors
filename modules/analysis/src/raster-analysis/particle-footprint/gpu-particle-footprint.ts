@@ -38,12 +38,26 @@ import {
   validateMaximumCount,
   validateRequirement,
   validateSinglePackedView,
-  validateViewLength
+  validateViewLength,
+  validateWritableBuffersDisjointFromReadOnly
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {snapshotRasterGrid} from '../raster-band-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {createParticleFootprintNodes} from './particle-footprint-nodes';
+import {
+  captureParticleFootprintComposition,
+  getParticleFootprintCompositionRowCount,
+  type GPUParticleFootprintCompositionOutput
+} from './particle-footprint-composition';
+import {
+  captureParticleFootprintOriginAttribution,
+  captureParticleFootprintOriginOutput,
+  getParticleFootprintOriginAccumulatorLength,
+  type GPUParticleFootprintOriginAttribution,
+  type GPUParticleFootprintOriginOutput
+} from './particle-footprint-origin-attribution';
+import {PARTICLE_FOOTPRINT_ORIGIN_NODE_COUNT} from './particle-footprint-origin-nodes';
 import {
   getParticleFootprintInverseAxes,
   GPU_PARTICLE_FOOTPRINT_MAXIMUM_GRID_AXIS,
@@ -52,6 +66,7 @@ import {
   GPU_PARTICLE_FOOTPRINT_MAXIMUM_VELOCITY_ROWS,
   GPU_PARTICLE_FOOTPRINT_MAXIMUM_VISITS,
   GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH,
+  PARTICLE_FOOTPRINT_COMPOSITION_FALLBACK_COUNTER,
   PARTICLE_FOOTPRINT_OPERATION,
   validateParticleFootprintSliceSpacing
 } from './particle-footprint-parameters';
@@ -102,16 +117,22 @@ export type GPUParticleFootprintOutput = {
   sensitivity: GraphDataView<'float32'>;
   /** First entry along a resolved numerical chord, or initial seed time, in ticks. NaN if untouched. */
   firstArrivalTime?: GraphDataView<'float32'>;
+  /** Opt in to bounded flow-map composition and its per-release diagnostics. */
+  composition?: GPUParticleFootprintCompositionOutput;
   /**
    * `invalidCount` counts out-of-range seeds and trajectories stopped by unusable velocity
    * at a sample or within a chord's interpolation stencil.
    * `unresolvedCount` counts trajectories stopped by the cell traversal bound. It can also
-   * include an escaping particle when the unreported part of its chord reaches the boundary.
+   * include an escaping particle when the unreported part of its chord reaches the boundary,
+   * or a composed particle whose validated chord could not be replayed.
    * `complete` is one when at least one release reached the requested horizon or exited normally,
-   * with zero invalidCount and zero unresolvedCount over all releases.
+   * with zero invalidCount and zero unresolvedCount over all releases. With composition, it
+   * accounts for in-budget paths and resolved direct fallbacks.
    * `approximation` is one for midpoint integration and the piecewise-linear trajectory.
    */
   status: GPUParticleFootprintStatus;
+  /** Optional transition counts and endpoint labels. Supply originAttribution inputs as well. */
+  originAttribution?: GPUParticleFootprintOriginOutput;
 };
 
 /** Properties for {@link GPUParticleFootprint}. */
@@ -128,8 +149,11 @@ export type GPUParticleFootprintProps = {
   release: GPUParticleFootprintRelease;
   /** Fixed backward integration horizon in time steps, including zero. */
   maximumSteps: number;
-  /** Per-frame values from `getGPUParticleFootprintParameterValues`. */
+  /** Per-frame values from `getGPUParticleFootprintParameterValues` or, with composition,
+   * `getGPUParticleFootprintCompositionParameterValues`. */
   parameters: GraphDataView<'float32'>;
+  /** Optional categorical attribution on the same grid and affine as the velocity bands. */
+  originAttribution?: GPUParticleFootprintOriginAttribution;
   output: GPUParticleFootprintOutput;
 };
 
@@ -200,14 +224,30 @@ function captureVelocityBand(
  * of a step as their time quantum.
  * Integer atomics are order independent and cannot overflow under the declared visit budget.
  *
+ * Supplying `output.composition` builds one backward map per step at the grid's cell centers.
+ * Queries compose bilinearly interpolated displacements and their Jacobians. The maximum
+ * position discrepancy over the numerical chords is estimated against direct RK2 in pixel
+ * coordinates. The budget includes terminal float32 rounding, which must keep the reported
+ * position in its endpoint cell. The Jacobian and per-cell statistics have no separate error
+ * guarantee. A query that fails these position checks, encounters unusable support or exits
+ * the grid runs the direct route from its seed.
+ *
  * Sensitivity is average residence time per release. It estimates the response of a conservative
  * tracer to a source expressed as a mixing-ratio rate. Domain exits contribute no subsequent
  * time. The model follows deterministic advection without diffusion or decay.
  *
+ * When attribution is enabled, each in-grid release contributes one transition, one unknown or
+ * one resolved exit. Categorical labels are read in the cell containing the release or the
+ * accepted horizon endpoint, including the seed for a usable zero-step trajectory. Cells are
+ * half-open towards increasing column and row indices. No-data or incomplete traces produce
+ * unknowns, and a resolved raster exit takes precedence over missing labels. Invalid seed
+ * indices and empty masks produce no release. Attribution counts particles with unit weight.
+ *
  * Per-frame: contents of velocity bands, validity and release views, the raster affine,
- * release time, step duration and slice spacing packed into the parameter view.
+ * release time, step duration, slice spacing and optional error budget packed into the parameter
+ * view, and contents of the region label and label validity views.
  * Compile-time: grid shape, spatial and temporal interpretation, slice count and band metadata, release
- * mode and capacity, maximumSteps, view layouts and which optional output exists.
+ * mode and capacity, maximumSteps, region count, view layouts and which optional ports exist.
  */
 export class GPUParticleFootprint implements GPUCommandNodeProducer {
   readonly id: string;
@@ -228,6 +268,7 @@ export class GPUParticleFootprint implements GPUCommandNodeProducer {
       'release',
       'maximumSteps',
       'parameters',
+      'originAttribution',
       'output'
     ]);
     const id = captured.id ?? 'particle-footprint';
@@ -422,8 +463,34 @@ export class GPUParticleFootprint implements GPUCommandNodeProducer {
       'visitDensity',
       'sensitivity',
       'firstArrivalTime',
-      'status'
+      'composition',
+      'status',
+      'originAttribution'
     ]);
+    validateRequirement(
+      label,
+      (captured.originAttribution === undefined) ===
+        (capturedOutput.originAttribution === undefined),
+      'originAttribution and output.originAttribution must be supplied together'
+    );
+    const originAttribution =
+      captured.originAttribution === undefined
+        ? undefined
+        : captureParticleFootprintOriginAttribution(label, captured.originAttribution, cellCount);
+    const originOutput =
+      originAttribution && capturedOutput.originAttribution !== undefined
+        ? captureParticleFootprintOriginOutput(
+            label,
+            capturedOutput.originAttribution,
+            originAttribution.regionCount,
+            particleCount
+          )
+        : undefined;
+    if (originAttribution) {
+      const {storage, validity} = originAttribution.regionLabels;
+      inputs.push(storage.values);
+      if (validity) inputs.push(validity);
+    }
     validateRequirement(
       label,
       capturedOutput.status && typeof capturedOutput.status === 'object',
@@ -431,7 +498,22 @@ export class GPUParticleFootprint implements GPUCommandNodeProducer {
     );
     validateWritableStatusFields(label, capturedOutput.status, STATUS_FIELDS);
     const status = captureConstructionFields(capturedOutput.status, STATUS_FIELDS);
-    const output = Object.freeze({...capturedOutput, status});
+    const composition =
+      capturedOutput.composition === undefined
+        ? undefined
+        : captureParticleFootprintComposition(
+            label,
+            capturedOutput.composition,
+            captured.parameters,
+            particleCount,
+            cellCount * captured.maximumSteps
+          );
+    const output = Object.freeze({
+      ...capturedOutput,
+      status,
+      originAttribution: originOutput?.output,
+      composition: composition?.output
+    });
     if (output.firstArrivalTime) {
       validateMaximumCount(
         label,
@@ -457,11 +539,25 @@ export class GPUParticleFootprint implements GPUCommandNodeProducer {
       validateViewLength(label, name, view, 1);
       statusOutputs[name] = view;
     }
-    const namedOutputs = {...mapOutputs, ...statusOutputs};
+    const namedOutputs: Record<string, GraphDataView> = {
+      ...mapOutputs,
+      ...statusOutputs,
+      ...originOutput?.publishOutputs,
+      ...composition?.views
+    };
+    const originRegionId = originOutput?.output.originRegionId;
+    if (originRegionId) namedOutputs['output.originAttribution.originRegionId'] = originRegionId;
     validateGraphOutputsDisjointFromInputs(id, namedOutputs, inputs);
     validateDisjointWritableViews(id, namedOutputs, {separateDispatches: true});
     validateDisjointWritableViews(id, mapOutputs);
     validateDisjointWritableViews(id, statusOutputs);
+    if (composition) validateDisjointWritableViews(id, composition.views);
+    if (originOutput) {
+      validateDisjointWritableViews(id, originOutput.publishOutputs);
+      validateWritableBuffersDisjointFromReadOnly(label, originOutput.publishOutputs, {
+        'output.status.complete': status.complete
+      });
+    }
 
     this.id = id;
     this.cellCount = cellCount;
@@ -475,10 +571,15 @@ export class GPUParticleFootprint implements GPUCommandNodeProducer {
       temporalContext,
       velocitySlices,
       release,
+      originAttribution,
       output
     });
     this.estimatedCommandNodeCount =
-      4 + slices.length + (release.kind === 'mask' ? MASK_COMPACTION_NODE_ALLOWANCE : 0);
+      4 +
+      slices.length +
+      (composition ? 1 + Number(captured.maximumSteps > 0) : 0) +
+      (release.kind === 'mask' ? MASK_COMPACTION_NODE_ALLOWANCE : 0) +
+      (originAttribution ? PARTICLE_FOOTPRINT_ORIGIN_NODE_COUNT : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -492,7 +593,22 @@ export class GPUParticleFootprint implements GPUCommandNodeProducer {
       'packed velocity slices': cellCount * props.velocitySlices.length * 8,
       'visit and dwell accumulators': cellCount * (props.output.firstArrivalTime ? 16 : 12),
       'mask compaction view': props.release.kind === 'mask' ? cellCount * 4 : 0,
-      'particle counters': 20
+      'particle counters':
+        4 *
+        (PARTICLE_FOOTPRINT_COMPOSITION_FALLBACK_COUNTER + Number(Boolean(props.output.composition))),
+      ...(props.output.composition
+        ? {
+            'short maps and composition diagnostics':
+              8 * getParticleFootprintCompositionRowCount(particleCount, cellCount * props.maximumSteps)
+          }
+        : {}),
+      ...(props.originAttribution
+        ? {
+            'particle endpoints': particleCount * 4,
+            'origin transition counts':
+              getParticleFootprintOriginAccumulatorLength(props.originAttribution.regionCount) * 4
+          }
+        : {})
     });
     return createParticleFootprintNodes(graph, id, props, particleCount);
   }

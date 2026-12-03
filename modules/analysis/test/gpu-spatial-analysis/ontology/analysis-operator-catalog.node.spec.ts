@@ -354,6 +354,32 @@ it('registers multiview depth and its named graph operation', () => {
   });
 });
 
+it('registers calibrated plane-sweep depth and its named graph operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const primaryCapability = 'image-plane-sweep-depth';
+  const inputs = ['surface', 'attributes', 'parameters'];
+  const outputs = ['surface', 'attributes', 'summary'];
+  const coordinateModels = ['grid', 'local-cartesian'];
+  expect(
+    getGPUAnalysisOperator({package: packageName, exportName: 'GPUImagePlaneSweepDepth'})
+  ).toMatchObject({
+    primaryCapability,
+    inputs,
+    outputs,
+    coordinateModels,
+    cardinality: 'fixed-sized',
+    status: ['complete', 'approximation'],
+    forms: {gpu: {package: packageName, exportName: 'GPUImagePlaneSweepDepthOperation'}}
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    stage: 'analyze',
+    inputs,
+    outputs,
+    coordinateModels,
+    outputBound: 'fixed-sized'
+  });
+});
+
 it('registers MobileSAM segmentation and its named graph operation', () => {
   const packageName = '@luma-contributors/analysis/raster-analysis';
   const primaryCapability = 'image-segment-anything';
@@ -569,6 +595,32 @@ it('registers RF-DETR object detection and its named graph operation', () => {
     forms: {gpu: {package: packageName, exportName: 'GPUImageObjectDetectionOperation'}}
   });
   expect(operator?.limits?.map(({maximum}) => maximum)).toEqual([512, 256, 300]);
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    inputs,
+    outputs,
+    coordinateModels,
+    outputBound: 'capacity-bounded'
+  });
+});
+
+it('registers D-FINE head detection and its named graph operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const primaryCapability = 'dfine-object-detection-head';
+  const inputs = ['attributes', 'parameters'];
+  const outputs = ['regions', 'attributes', 'summary'];
+  const coordinateModels = ['grid', 'planar'];
+  expect(
+    getGPUAnalysisOperator({package: packageName, exportName: 'GPUDFineObjectDetectionHead'})
+  ).toMatchObject({
+    primaryCapability,
+    inputs,
+    outputs,
+    coordinateModels,
+    cardinality: 'capacity-bounded',
+    status: ['complete', 'count', 'invalidCount', 'overflow', 'requiredCount'],
+    readback: 'none',
+    forms: {gpu: {package: packageName, exportName: 'GPUDFineObjectDetectionHeadOperation'}}
+  });
   expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
     inputs,
     outputs,
@@ -1029,7 +1081,7 @@ it('finds acoustic wave propagation by receiver history and stopping status', ()
   expect(operator).toMatchObject({
     package: packageName,
     primaryCapability: 'raster-acoustic-wave-field',
-    dimensionality: '2d',
+    dimensionality: 'mixed',
     cardinality: 'mixed',
     summary: expect.stringContaining('stepCount × receiverCount rows'),
     readback: 'none',
@@ -1044,6 +1096,7 @@ it('finds acoustic wave propagation by receiver history and stopping status', ()
     ]
   });
   expect(queryGPUAnalysisOperators({input: 'surface', output: 'time-series'})).toContain(operator);
+  expect(queryGPUAnalysisOperators({input: 'voxel-grid', output: 'voxel-grid'})).toContain(operator);
   expect(queryGPUAnalysisOperators({package: packageName, status: 'numericalFailure'})).toContain(
     operator
   );
@@ -1053,7 +1106,7 @@ it('finds acoustic wave propagation by receiver history and stopping status', ()
     operators: ['GPUAcousticWaveField'],
     outputBound: 'mixed',
     summary: expect.stringContaining('stepCount × receiverCount rows'),
-    outputs: ['surface', 'time-series', 'summary']
+    outputs: ['surface', 'voxel-grid', 'time-series', 'summary']
   });
 });
 
@@ -1270,7 +1323,7 @@ it('publishes fixed raster flow histories with per-trace diagnostics', () => {
     readback: 'none'
   });
   expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === capability)).toMatchObject({
-    operators: [exportName],
+    operators: [exportName, 'GPUFlowRibbonFrames'],
     outputBound: 'fixed-sized'
   });
 });
@@ -1284,7 +1337,7 @@ it('publishes fixed raster footprints, per-release sensitivity and escape counts
     cardinality: 'fixed-sized',
     coordinateModels: ['grid', 'planar'],
     inputs: ['surface', 'parameters'],
-    outputs: ['surface', 'summary'],
+    outputs: ['surface', 'points', 'attributes', 'summary'],
     status: [
       'approximation',
       'complete',
@@ -1292,6 +1345,7 @@ it('publishes fixed raster footprints, per-release sensitivity and escape counts
       'invalidCount',
       'particleCount',
       'stepCount',
+      'uncertainCount',
       'unresolvedCount'
     ],
     readback: 'none'
@@ -1350,6 +1404,27 @@ it('publishes fixed grid-sized signed distance and validity surfaces', () => {
     outputBound: 'fixed-sized',
     summary: expect.stringContaining('grid.width * grid.height')
   });
+});
+
+it('discovers mesh signed distances as a fixed-size voxel field with a logical graph form', () => {
+  const packageName = '@luma-contributors/analysis/gpu-spatial-analysis' as const;
+  const operator = getGPUAnalysisOperator({
+    package: packageName,
+    exportName: 'GPUMeshSignedDistanceField'
+  });
+  expect(operator).toMatchObject({
+    primaryCapability: 'raster-mesh-signed-distance-field',
+    dimensionality: '3d',
+    cardinality: 'fixed-sized',
+    tier: 'reference',
+    inputs: ['triangle-mesh', 'parameters'],
+    outputs: ['voxel-grid', 'summary'],
+    readback: 'none',
+    forms: {gpu: {package: packageName, exportName: 'GPUMeshSignedDistanceFieldOperation'}}
+  });
+  expect(queryGPUAnalysisOperators({input: 'triangle-mesh', output: 'voxel-grid'})).toContain(
+    operator
+  );
 });
 
 it('publishes tensor eigendecomposition and its qualified packed-tensor graph form', () => {
@@ -1691,16 +1766,36 @@ it('discovers tensor-field street tracing as a bounded planar network constructi
   expect(
     getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'raster-tensor-street-tracing')
   ).toMatchObject({
-    operators: ['GPUTensorFieldStreetTracing'],
+    operators: ['GPUTensorFieldStreetTracing', 'GPUStreetParcelExtraction'],
     outputBound: 'capacity-bounded'
   });
 });
 
+it('discovers bounded planar street parcels and their source diagnostics', () => {
+  const operator = getGPUAnalysisOperator({
+    package: '@luma-contributors/analysis/gpu-network',
+    exportName: 'GPUStreetParcelExtraction'
+  });
+  expect(operator).toMatchObject({
+    primaryCapability: 'raster-tensor-street-tracing',
+    inputs: ['network'],
+    outputs: ['polygons', 'attributes', 'summary'],
+    coordinateModels: ['planar'],
+    dimensionality: '2d',
+    cardinality: 'capacity-bounded',
+    deterministic: true,
+    tier: 'reference',
+    readback: 'none',
+    status: expect.arrayContaining(['complete', 'inputIncomplete', 'invalidCount', 'unresolvedCount'])
+  });
+  expect(queryGPUAnalysisOperators({input: 'network', output: 'polygons'})).toContain(operator);
+});
+
 it('keeps the original exports unchanged and adds the other entry points beside them', () => {
   // Consumers (the website inventory generator, the kepler catalog bindings) enumerate these.
-  expect(GPU_SPATIAL_ANALYSIS_OPERATORS).toHaveLength(263);
+  expect(GPU_SPATIAL_ANALYSIS_OPERATORS).toHaveLength(265);
   expect(GPU_SPATIAL_ANALYSIS_CAPABILITIES).toHaveLength(49);
-  expect(GPU_SPATIAL_ANALYSIS_AUDIT.operatorCount).toBe(263);
+  expect(GPU_SPATIAL_ANALYSIS_AUDIT.operatorCount).toBe(265);
   const packages = new Set(GPU_SPATIAL_ANALYSIS_OPERATORS.map(({package: name}) => name));
   // GPUParameterBuffer is catalogued here but exported only from analysis-core (STD-09).
   expect([...packages].sort()).toEqual([
@@ -1710,28 +1805,48 @@ it('keeps the original exports unchanged and adds the other entry points beside 
   ]);
 
   const all = getGPUAnalysisOperatorCatalog();
-  // 407 operators in the additive entry-point families, plus the other qualified registrations.
+  // 451 operators in the additive entry-point families, plus the other qualified registrations.
   expect(all.length).toBe(
-    263 +
+    265 +
       1 + // Network traversal adapter.
+      1 + // Batched delta-stepping routing.
+      1 + // Explicit graph Fourier coefficients.
+      1 + // Graph neural operator.
       2 + // Raster model tensor preparation and restoration.
+      1 + // Georeferenced model mask decoding.
       3 + // Inverse-problem testing helpers.
       3 + // Raster spectral factorization.
-      407 +
+      451 +
+      1 + // Bounded progressive density.
+      2 + // Differentiable flow-field sampling and scalar lag fitting.
+      1 + // Street parcel extraction.
+      1 + // Paged branching terrain transport.
+      1 + // Segregation counterfactual tables.
       SPATIOTEMPORAL_REVIEW_OPERATORS.length +
       FITTING_KERNEL_OPERATORS.length +
       REUSED_ANALYSIS_OPERATORS.length +
       2 + // Named reference and local tessellation routes added after the historical catalog.
       1 + // Qualified network addVisibilityGraphRecipe, appended separately.
       2 + // GAP-03 nearest POIs and street statistics.
+      2 + // GAP-03 street simplification and turn angles.
       1 + // Point-cloud coverage validity, registered alongside ground/surface operations.
+      1 + // Bounded cloth ground filtering.
       1 + // Capacitated p-median.
+      1 + // Kriging mutual information.
+      1 + // Dynamic first-difference spatial panel regression.
       2 + // Viewshed coverage placement and mask preparation.
-      43 // Splat analysis.
+      1 + // Splat clearance corridor.
+      1 + // Depth-assisted frame odometry.
+      1 + // Incremental terrain cast shadow.
+      1 + // Weighted planar sample elimination.
+      2 + // Runoff rainfall calibration and multilevel Monte Carlo.
+      1 + // D-FINE object detection head.
+      1 + // Host-paged D8 accumulation.
+      53 // Splat analysis.
   );
   expect(
     all
-      .slice(0, 263)
+      .slice(0, 265)
       .map(
         ({
           cpuTwin: _cpuTwin,
@@ -1793,6 +1908,38 @@ it('records a tier for every operator and the limits of every reference operator
   expect(reference).not.toContain('GPUNetworkReachability');
 });
 
+it('discovers the fixed-margin segregation null by route tier', () => {
+  const packageName = '@luma-contributors/analysis/gpu-spatial-analysis';
+  const exportName = 'GPUSegregationChange';
+  const reference = queryGPUAnalysisOperators({package: packageName, tier: 'reference'}).find(
+    operator => operator.exportName === exportName
+  );
+  expect(reference).toMatchObject({
+    tier: 'scale',
+    routes: [
+      {
+        name: 'person-allocation',
+        tier: 'reference',
+        kind: 'hard-limit',
+        scope: 'domain',
+        unit: 'rows',
+        maximum: 1024,
+        appliesWhen: "randomization.model === 'person-allocation'"
+      },
+      {
+        name: 'person-allocation-population',
+        tier: 'reference',
+        kind: 'hard-limit',
+        scope: 'domain',
+        unit: 'elements',
+        maximum: 1024,
+        appliesWhen: "randomization.model === 'person-allocation'"
+      }
+    ]
+  });
+  expect(queryGPUAnalysisOperators({package: packageName, tier: 'scale'})).toContain(reference);
+});
+
 it('discovers projected splat training as a planar reference operator', () => {
   const packageName = '@luma-contributors/analysis/splat-analysis';
   expect(
@@ -1818,7 +1965,10 @@ it('discovers splat contributors as local Cartesian operators with named limits'
     )
   );
   for (const operator of operators) {
-    if (operator.exportName === 'GPUVolumeSplatFit') {
+    if (
+      operator.exportName === 'GPUVolumeSplatFit' ||
+      operator.exportName === 'GPUVolumeSplatFitSequence'
+    ) {
       expect(operator.tier, operator.exportName).toBe('reference');
       expect(operator.limits?.length ?? 0, operator.exportName).toBeGreaterThan(0);
       continue;
@@ -1858,7 +2008,12 @@ it('matches every splat operator status and named limit to its source declaratio
       entry
     );
     const props = constructorType.getConstructSignatures()[0].getParameters()[0];
-    const outputs = memberTypes(checker.getTypeOfSymbolAtLocation(props, entry), 'output');
+    const propsType = checker.getTypeOfSymbolAtLocation(props, entry);
+    const frameTypes = memberTypes(propsType, 'frames').flatMap(frames => {
+      const frameType = checker.getIndexTypeOfType(frames, typescript.IndexKind.Number);
+      return frameType ? branches(frameType) : [];
+    });
+    const outputs = [propsType, ...frameTypes].flatMap(owner => memberTypes(owner, 'output'));
     const statusNames = new Set(
       outputs.flatMap(output =>
         memberTypes(output, 'status').flatMap(status =>
@@ -1866,7 +2021,33 @@ it('matches every splat operator status and named limit to its source declaratio
         )
       )
     );
-    expect(statusNames.size, operator.exportName).toBeGreaterThan(0);
+    if (operator.exportName === 'GPUSplatBlockedTransportMorph') {
+      expect(statusNames.size, operator.exportName).toBe(0);
+      const diagnosticNames = new Set(
+        outputs.flatMap(output =>
+          memberTypes(output, 'blockDiagnostics').flatMap(diagnostics =>
+            diagnostics.getProperties().map(field => field.name)
+          )
+        )
+      );
+      expect([...diagnosticNames].sort(), operator.exportName).toEqual([
+        'approximation',
+        'complete',
+        'converged',
+        'destinationMass',
+        'destinationUnmatchedMass',
+        'invalidCount',
+        'iterationCount',
+        'iterationLimitReached',
+        'matchedMass',
+        'maximumMarginalError',
+        'sourceMass',
+        'sourceUnmatchedMass',
+        'unresolvedCount'
+      ]);
+    } else {
+      expect(statusNames.size, operator.exportName).toBeGreaterThan(0);
+    }
     expect(operator.status, operator.exportName).toEqual([...statusNames].sort());
     for (const limit of operator.limits ?? []) {
       const source = limit.source && program.getSourceFile(resolve(limit.source));
@@ -1896,6 +2077,7 @@ it('matches every splat operator status and named limit to its source declaratio
       if (
         variable &&
         (limit.name === 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS' ||
+          limit.name === 'GPU_SPLAT_TRIPLET_MAXIMUM_ROWS' ||
           limit.name === 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_DENSITY')
       ) {
         // These constants are computed at module load and their declaration types are number.
@@ -1913,7 +2095,7 @@ it('records the facility search limit as candidates, not demand rows', () => {
 });
 
 it('describes added operators with a summary, existing documentation and a spec', () => {
-  const added = getGPUAnalysisOperatorCatalog().slice(263);
+  const added = getGPUAnalysisOperatorCatalog().slice(265);
   for (const operator of added) {
     expect(operator.summary, operator.exportName).toBeTruthy();
     expect(existsSync(resolve(operator.evidence.tests)), operator.evidence.tests).toBe(true);
@@ -2004,6 +2186,14 @@ it('queries operators by package, tier and capability', () => {
   });
   expect(network.length).toBeGreaterThanOrEqual(37);
   expect(network.map(({exportName}) => exportName)).toContain('GPUNetworkReachability');
+  expect(network.find(({exportName}) => exportName === 'GPUNetworkDeltaSteppingRouting')).toMatchObject({
+    primaryCapability: 'network-routing',
+    coordinateModels: ['topological'],
+    cardinality: 'capacity-bounded',
+    inputs: ['network', 'attributes'],
+    outputs: ['attributes'],
+    tier: 'scale'
+  });
   expect(network.find(({exportName}) => exportName === 'GPUGraphCoarsening')).toMatchObject({
     primaryCapability: 'network-construction',
     coordinateModels: ['topological'],
@@ -2034,6 +2224,25 @@ it('queries signed height over scattered ground by its transform capability', ()
     outputs: ['attributes'],
     cardinality: 'source-sized',
     readback: 'none'
+  });
+});
+
+it('queries cloth ground filtering by capability and sweep budget status', () => {
+  const operators = queryGPUAnalysisOperators({
+    package: '@luma-contributors/analysis/pointcloud-analysis',
+    primaryCapability: 'pointcloud-cloth-ground',
+    status: 'iterationLimitReached'
+  });
+  expect(operators.map(({exportName}) => exportName)).toEqual(['GPUPointCloudClothGround']);
+  expect(operators[0]).toMatchObject({
+    tier: 'scale',
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['surface', 'attributes'],
+    coordinateModels: ['planar'],
+    cardinality: 'mixed',
+    semantics: 'approximate',
+    readback: 'none',
+    status: ['complete', 'converged', 'iterationCount', 'iterationLimitReached', 'approximation']
   });
 });
 
@@ -2077,8 +2286,9 @@ it('queries point-cloud normal orientation by capability and convergence status'
   expect(operators.map(({exportName}) => exportName)).toEqual(['GPUPointCloudNormalOrientation']);
   expect(operators[0]).toMatchObject({
     tier: 'scale',
-    inputs: ['attributes', 'parameters'],
+    inputs: ['points', 'attributes', 'parameters'],
     outputs: ['attributes', 'summary'],
+    coordinateModels: ['planar', 'local-cartesian'],
     cardinality: 'source-sized',
     readback: 'none',
     status: [
@@ -2191,7 +2401,7 @@ it('GEO-129 records package-qualified CPU and GPU operation forms without extra 
       expect(getGPUAnalysisOperator(form)).toBeUndefined();
     }
   }
-  expect(GPU_SPATIAL_ANALYSIS_OPERATORS).toHaveLength(263);
+  expect(GPU_SPATIAL_ANALYSIS_OPERATORS).toHaveLength(265);
 });
 
 it('review B4 queries the dispatcher by its route kinds without a network result', () => {

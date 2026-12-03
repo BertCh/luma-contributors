@@ -15,11 +15,11 @@ import {
   type WGSLKernelBinding
 } from '../analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  createRasterGatedLoopNodes,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  type RasterGatedRound
-} from './cost-distance/raster-relaxation';
+  createGatedLoopNodes,
+  createIterationResetNode,
+  createIterationState,
+  type GatedRound
+} from '../analysis-core/kernels/iteration-gate/index';
 import {validateRasterBuffersDistinct, validateRasterGrid} from './raster-band-utils';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUIterationStatusPort} from '../analysis-core/contracts/status';
@@ -171,13 +171,13 @@ export function createRasterJacobiLoopNodes<Parameters>(
     roundCount: number;
     status: RasterIterationStatusOutputs;
     createRound: (
-      round: RasterGatedRound<Parameters>,
+      round: GatedRound<Parameters>,
       statusView: GraphDataView<'uint32'>
     ) => GPUCommandNode<Parameters>;
   }
 ): GPUCommandNode<Parameters>[] {
   const {id, operation} = props;
-  const state = createRasterIterationState<Parameters>(
+  const state = createIterationState<Parameters>(
     graph,
     `${id}-rounds`,
     operation,
@@ -192,8 +192,8 @@ export function createRasterJacobiLoopNodes<Parameters>(
     if (view) bindings.push({name, view, type: 'u32', access: 'read_write'});
   }
   return [
-    createRasterIterationResetNode<Parameters>(graph, {id: `${id}-reset`, operation, state}),
-    ...createRasterGatedLoopNodes<Parameters>(graph, {
+    createIterationResetNode<Parameters>(graph, {id: `${id}-reset`, operation, state}),
+    ...createGatedLoopNodes<Parameters>(graph, {
       id: `${id}-round`,
       gateId: `${id}-gate`,
       operation,

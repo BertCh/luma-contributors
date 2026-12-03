@@ -32,6 +32,18 @@ compares the infinity norm of the diagonally scaled residual with `solverToleran
 default budget is 64 updates per step. A zero budget checks the initial guess. If the budget is
 exhausted, the graph commits the latest iterate and proceeds to the next step.
 
+The first residual check uses the initial guess, even when updates are available. The residual
+sum recovers local float32 addition errors so that a small term can survive cancellation.
+If an open face has a positive weight that rounds to zero after diagonal scaling, that cell
+contributes to `invalidCount`. The solve clears convergence and completeness and retains the
+last completed time step. The optional `iterationLimitReached` view reports exhaustion in
+any committed step.
+
+For a cell-centered cosine mode `(k, l)` on a constant-diffusivity Neumann grid of width `W`,
+height `H` and spacing `h`, the discrete negative-Laplacian eigenvalue is
+`λ = 4 (sin²(π k / (2 W)) + sin²(π l / (2 H))) / h²`. Each backward-Euler step divides
+the mode amplitude by `1 + timeStep * diffusivity * λ`.
+
 ### Per-submission parameters
 
 Pack these six `float32` values in order with `getGPURasterDiffusionParameterValues`. Write the
@@ -58,6 +70,14 @@ positive normal `float32` values. The maximum diffusivity must be zero or a posi
 steps and 0–512 implicit updates per step, within a 32,768 estimated command-node budget. Packed
 face indexing allows up to 1,073,741,823 cells. Device limits bind first because face weights
 need 16 bytes per cell in a single storage binding.
+
+The graph checks `maxStorageBuffersPerShaderStage` before reserving scratch. Implicit Jacobi
+requires eight storage-buffer bindings per shader stage. Explicit FTCS requires seven, or
+eight when the state has a validity view and both optional bands are present.
+
+The optional `diffusivity` and `source` texture views can come from the ESM or CommonJS entry
+of `@luma.gl/graph/gpu-core`. They must match the raster extent and band format, have sampled
+usage and belong to the graph receiving the contributor.
 
 ### Status and mass balance
 

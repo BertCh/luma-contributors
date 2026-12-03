@@ -20,3 +20,5 @@ import './remote-sensing.scenarios';
 import './raster-contrast-equalization.lens';
 
 import './raster-embedding-quantize.lens';
+
+import '../../../gpu-raster/computation-pack/reconstruction-error/reconstruction-error.lens';

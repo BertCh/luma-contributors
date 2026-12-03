@@ -40,6 +40,7 @@ type Settings = {
   requiredCount?: number;
   overflow?: number;
   zoneValidity?: number[];
+  offsetZoneDiagnostics?: boolean;
 };
 function createDistribution(device: Device, settings: Settings) {
   const rig = createParityGraph(device);
@@ -97,6 +98,15 @@ function createDistribution(device: Device, settings: Settings) {
     validity: rig.output('validity', zoneCount, 'uint32'),
     status: rig.output('status', zoneCount, 'uint32')
   };
+  const diagnosticBuffer = settings.offsetZoneDiagnostics
+    ? rig.output('packed-zone-diagnostics', 2 + 6 * zoneCount, 'uint32')
+    : undefined;
+  const getDiagnosticView = (column: number) =>
+    rig.graph.createDataView(diagnosticBuffer!.view.buffer, {
+      format: 'uint32',
+      byteOffset: 4 * (1 + column * zoneCount),
+      length: zoneCount
+    });
   const grid = {
     width: settings.polygon?.width ?? settings.values.length,
     height: settings.polygon?.height ?? 1,
@@ -156,13 +166,23 @@ function createDistribution(device: Device, settings: Settings) {
         quantiles: output.quantiles.view,
         quantileValidity: output.quantileValidity.view,
         validity: output.validity.view,
-        status: output.status.view
+        status: diagnosticBuffer ? getDiagnosticView(0) : output.status.view,
+        zoneStatus: diagnosticBuffer
+          ? {
+              incompleteCoverage: getDiagnosticView(1),
+              invalidInput: getDiagnosticView(2),
+              noValidSupport: getDiagnosticView(3),
+              insufficientSampleSupport: getDiagnosticView(4),
+              nonFiniteResult: getDiagnosticView(5)
+            }
+          : undefined
       }
     })
   );
   return {
     ...rig,
     output,
+    diagnosticBuffer,
     observationWeights,
     cellAreas,
     values,
@@ -176,6 +196,54 @@ function createDistribution(device: Device, settings: Settings) {
     probabilities
   };
 }
+
+it('rewrites all named status flags and the packed word at caller offsets on replay', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createDistribution(device, {
+    values: [2, 6, 12, 1, 5],
+    fractions: [1, 1, 1, 1, -0.5],
+    observationWeights: [1, 1, 1, 2 ** 100, 1],
+    zoneIds: [0, 0, 1, 3, 4],
+    zoneCount: 5,
+    zoneValidity: [0, 1, 1, 1, 1],
+    offsetZoneDiagnostics: true
+  });
+  const buffer = rig.diagnosticBuffer!.buffer;
+  const sentinel = 0xc001d00d;
+  buffer.write(new Uint32Array(32).fill(sentinel));
+  const compiled = await rig.graph.compileAsync();
+  try {
+    submitGraph(device, compiled, undefined);
+    expect(await readUint32(buffer)).toEqual([
+      sentinel,
+      ...[1, 8, 12, 24, 14], // Packed status of the five zones.
+      ...[1, 0, 0, 0, 0], // incompleteCoverage
+      ...[0, 0, 0, 0, 1], // invalidInput
+      ...[0, 0, 1, 0, 1], // noValidSupport
+      ...[0, 1, 1, 1, 1], // insufficientSampleSupport
+      ...[0, 0, 0, 1, 0], // nonFiniteResult
+      sentinel
+    ]);
+    rig.zoneValidity.buffer.write(Uint32Array.of(1, 1, 1, 1, 1));
+    rig.fractions.buffer.write(Float32Array.of(1, 1, 1, 1, 1));
+    rig.observationWeights!.buffer.write(Float32Array.of(1, 1, 1, 1, 1));
+    submitGraph(device, compiled, undefined);
+    expect(await readUint32(buffer)).toEqual([
+      sentinel,
+      ...[0, 8, 12, 8, 8],
+      ...[0, 0, 0, 0, 0],
+      ...[0, 0, 0, 0, 0],
+      ...[0, 0, 1, 0, 0],
+      ...[0, 1, 1, 1, 1],
+      ...[0, 0, 0, 0, 0],
+      sentinel
+    ]);
+  } finally {
+    compiled.destroy();
+    rig.destroy();
+  }
+});
 
 function expectNumbers(actual: number[], expected: (number | null)[], label: string) {
   expect(actual.length, label).toBe(expected.length);

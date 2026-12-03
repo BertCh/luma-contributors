@@ -125,6 +125,29 @@ export type GPUContourBoxplotProps = {
   output: GPUContourBoxplotOutput;
 };
 
+type ContourBoxplotSource = {
+  grid: Readonly<GPURasterMetadata>;
+  output: GPUContourBoxplotOutput;
+  inputViews: Readonly<Record<string, GraphDataView | undefined>>;
+};
+
+// Both package entry conditions share the validated source records in this realm.
+const CONTOUR_BOXPLOT_SOURCE_KEY = Symbol.for(
+  '@luma-contributors/analysis/contour-boxplot-sources/v1'
+);
+const sharedContourBoxplotRegistry = globalThis as typeof globalThis & {
+  [CONTOUR_BOXPLOT_SOURCE_KEY]?: WeakMap<object, ContourBoxplotSource>;
+};
+const contourBoxplotSources = (sharedContourBoxplotRegistry[CONTOUR_BOXPLOT_SOURCE_KEY] ??=
+  new WeakMap<object, ContourBoxplotSource>());
+
+/** Returns the validated lattice and ports used by the vector recipe. @internal */
+export function getContourBoxplotSource(boxplot: unknown): ContourBoxplotSource | undefined {
+  return boxplot != null && typeof boxplot === 'object'
+    ? contourBoxplotSources.get(boxplot)
+    : undefined;
+}
+
 /**
  * Set band depth with j=2 and an explicit epsilon, following Whitaker, Mirzargar and Kirby (2013).
  * Containment uses separate directional mismatches relative to the pair intersection and the
@@ -306,6 +329,7 @@ export class GPUContourBoxplot implements GPUCommandNodeProducer {
     this.inputs = inputs;
     this.outputs = outputs;
     this.props = {id, grid, members, parameters, maximumIterations, output};
+    contourBoxplotSources.set(this, {grid, output, inputViews: inputs});
   }
 
   getCommandNodes<Parameters>(

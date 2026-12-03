@@ -3,39 +3,35 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import assert from 'node:assert/strict';
-import {readFile, writeFile} from 'node:fs/promises';
+import {writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {addMetersToLngLat, getDistanceScales} from '@math.gl/geospatial/web-mercator';
+import {prepareShowcaseBixiFlows} from '../../../../scripts/data-cache/fetch-data.mjs';
 import {EARTH_RADIUS_METERS, measureHaversineDistance} from './lib/geodesy.mjs';
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(scriptDirectory, '../../../..');
-const dataDirectory = path.join(
-  repositoryRoot,
-  'examples/deck/spatial-analysis-showcase/public/data/bixi-flows'
-);
 const outputPath = path.join(
   repositoryRoot,
   'examples/deck/spatial-analysis-showcase/reference/bixi-models-reference.json'
 );
 
-async function readColumn(name, Type) {
-  const bytes = await readFile(path.join(dataDirectory, `${name}.bin`));
+const {columns, manifest} = await prepareShowcaseBixiFlows();
+
+function readColumn(name, Type) {
+  const bytes = columns.get(`${name}.bin`);
+  if (!bytes) throw new Error(`Missing prepared BIXI column ${name}`);
   return new Type(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 }
 
-const manifest = JSON.parse(await readFile(path.join(dataDirectory, 'manifest.json'), 'utf8'));
 const stationNames = manifest.properties.stationNames;
-const [locations, departures, arrivals, pairOrigins, pairDestinations, pairCounts] =
-  await Promise.all([
-    readColumn('locations', Float32Array),
-    readColumn('stationDepartures', Uint32Array),
-    readColumn('stationArrivals', Uint32Array),
-    readColumn('origin', Uint16Array),
-    readColumn('destination', Uint16Array),
-    readColumn('count', Uint16Array)
-  ]);
+const locations = readColumn('locations', Float32Array);
+const departures = readColumn('stationDepartures', Uint32Array);
+const arrivals = readColumn('stationArrivals', Uint32Array);
+const pairOrigins = readColumn('origin', Uint16Array);
+const pairDestinations = readColumn('destination', Uint16Array);
+const pairCounts = readColumn('count', Uint16Array);
 
 const stationIds = Array.from({length: departures.length}, (_, station) => station)
   .sort((left, right) => departures[right] + arrivals[right] - departures[left] - arrivals[left] || left - right)

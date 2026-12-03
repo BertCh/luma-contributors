@@ -36,7 +36,7 @@ import {
 } from './terrain-processing-utils';
 
 import {createTerrainResidentTileNodes} from './terrain-tiled-resident';
-import {validateRasterIterations} from '../../raster-analysis/cost-distance/raster-relaxation';
+import {validateIterationBudget} from '../../analysis-core/kernels/iteration-gate/index';
 import {validateTerrainBranchingFlowScratch} from './terrain-branching-flow-budget';
 
 import {
@@ -268,7 +268,7 @@ export class GPUTerrainTiledFlow implements GPUCommandNodeProducer {
     validateTerrainFlowDirectionEncoding(this.id, props.directionEncoding);
     const maximumIterations =
       props.maximumIterations ?? clamp(props.grid.width + props.grid.height, 128, 1024);
-    validateRasterIterations(this.id, 'maximumIterations', maximumIterations);
+    validateIterationBudget(this.id, 'maximumIterations', maximumIterations);
     validateRequirement(this.id, props.tiles.length > 0, 'tiles must contain at least one tile');
     for (const [tileIndex, tile] of props.tiles.entries()) {
       for (const [port, view, expectedFormat] of [

@@ -46,7 +46,7 @@ type CompleteStatus = Required<Pick<GPUCompletenessStatusPort, 'complete'>>;
 export type SAM2Weights = Readonly<Record<string, GraphDataView<'float32'>>>;
 
 export type GPUImageSegmentAnything2EncodeOutput = {
-  /** 64 × 64 pixels with 256 interleaved channels, including the learned no-memory vector. */
+  /** 64 × 64 pixels with 256 interleaved channels. Image mode includes the learned no-memory vector. */
   embedding: GraphDataView<'float32'>;
   /** 256 × 256 × 32, then 128 × 128 × 64. Each feature map is pixel-major with interleaved channels. */
   highResolutionFeatures: readonly [GraphDataView<'float32'>, GraphDataView<'float32'>];
@@ -82,6 +82,8 @@ type SharedProps = {
 
 export type GPUImageSegmentAnything2EncodeProps = SharedProps & {
   stage: 'encode';
+  /** Defaults to image. Video returns raw features for GPUVideoSegmentAnything2. */
+  embeddingMode?: 'image' | 'video';
   /** Three planar float32 RGB buffer bands calibrated to [0, 255]. */
   image: MobileSAMImageBands;
   output: GPUImageSegmentAnything2EncodeOutput;
@@ -122,7 +124,7 @@ export type GPUImageSegmentAnything2Props =
  * caller-owned. Encode and decode publish NaNs and complete=0 if their input or result is invalid.
  * Decoder query and key projection components must be finite with absolute value at most 1e18.
  *
- * Compile-time: stage, device, grid, view topology, point count, prompt presence, output mode and
+ * Compile-time: stage, device, grid, view topology, point count, prompt presence, embedding mode, output mode and
  * coordinate model. Per-frame: the contents of all bound views. Raster rows are consumed in the
  * input grid's order. Geometry prompts use zero-based image pixels, independent of world CRS.
  */
@@ -182,7 +184,7 @@ export class GPUImageSegmentAnything2 implements GPUCommandNodeProducer {
   }
 }
 
-function checkView<Format extends 'float32' | 'uint32'>(
+export function checkView<Format extends 'float32' | 'uint32'>(
   id: string,
   name: string,
   view: GraphDataView<Format> | undefined,
@@ -214,14 +216,14 @@ function checkStatus(id: string, name: string, status: CompleteStatus) {
   return checkView(id, `${name}.complete`, complete, 'uint32', 1);
 }
 
-function resolveFeatureViews(
+export function resolveFeatureViews(
   id: string,
   name: string,
   features: GPUImageSegmentAnything2EncodeOutput
 ): MobileSAMBindings {
   validateRequirement(
     id,
-    Boolean(features),
+    Boolean(features) && typeof features === 'object',
     `${name} must supply embedding, highResolutionFeatures and status.complete`
   );
   const {embedding, highResolutionFeatures, status} = captureConstructionFields(features, [
@@ -262,7 +264,16 @@ function resolveFeatureViews(
 }
 
 function resolveEncoder(id: string, props: GPUImageSegmentAnything2EncodeProps, grid: SAM2Grid) {
-  const {image, output} = captureConstructionFields(props, ['image', 'output']);
+  const {image, output, embeddingMode = 'image'} = captureConstructionFields(props, [
+    'image',
+    'output',
+    'embeddingMode'
+  ]);
+  validateRequirement(
+    id,
+    embeddingMode === 'image' || embeddingMode === 'video',
+    "embeddingMode must be 'image' or 'video'"
+  );
   validateRequirement(
     id,
     Array.isArray(image) && image.length === 3,
@@ -300,7 +311,7 @@ function resolveEncoder(id: string, props: GPUImageSegmentAnything2EncodeProps, 
     return validity !== undefined;
   });
   const outputs = resolveFeatureViews(id, 'output', output);
-  return {inputs, outputs, program: planSAM2Encoder(SAM2_HIERA_TINY, grid, masks)};
+  return {inputs, outputs, program: planSAM2Encoder(SAM2_HIERA_TINY, grid, masks, embeddingMode)};
 }
 
 function resolveDecoder(id: string, props: GPUImageSegmentAnything2DecodeProps, grid: SAM2Grid) {
@@ -337,6 +348,20 @@ function resolveDecoder(id: string, props: GPUImageSegmentAnything2DecodeProps, 
     'points, box or maskPrompt must supply at least one prompt'
   );
   const inputs = resolveFeatureViews(id, 'features', features);
+  const prompt = resolveSAM2PromptViews(id, {points, box, maskPrompt}, inputs);
+  const outputs = resolveSAM2DecodeOutputViews(id, output, grid, multimask);
+  return {
+    inputs,
+    outputs,
+    program: planSAM2Decoder(SAM2_HIERA_TINY, grid, {...prompt, multimask, dynamicMultimask})
+  };
+}
+
+export function resolveSAM2PromptViews(
+  id: string,
+  {points, box, maskPrompt}: Pick<GPUImageSegmentAnything2DecodeProps, 'points' | 'box' | 'maskPrompt'>,
+  inputs: MobileSAMBindings
+) {
   let pointCount = 0;
   if (points !== undefined) {
     const {count, coordinates, labels} = captureConstructionFields(points, [
@@ -365,6 +390,15 @@ function resolveDecoder(id: string, props: GPUImageSegmentAnything2DecodeProps, 
       (SAM2_HIERA_TINY.imageSize / 4) ** 2
     );
   }
+  return {pointCount, hasBox: box !== undefined, hasMask: maskPrompt !== undefined};
+}
+
+export function resolveSAM2DecodeOutputViews(
+  id: string,
+  output: GPUImageSegmentAnything2DecodeOutput,
+  grid: SAM2Grid,
+  multimask: boolean
+) {
   validateRequirement(
     id,
     Boolean(output),
@@ -379,7 +413,7 @@ function resolveDecoder(id: string, props: GPUImageSegmentAnything2DecodeProps, 
       'status'
     ]);
   const sizes = getSAM2OutputSizesForModel(grid, multimask, SAM2_HIERA_TINY);
-  const outputs: MobileSAMBindings = {
+  return {
     'output.lowResolutionLogits': checkView(
       id,
       'output.lowResolutionLogits',
@@ -403,16 +437,5 @@ function resolveDecoder(id: string, props: GPUImageSegmentAnything2DecodeProps, 
       sizes.objectScoreLogit
     ),
     'output.status.complete': checkStatus(id, 'output.status', status)
-  };
-  return {
-    inputs,
-    outputs,
-    program: planSAM2Decoder(SAM2_HIERA_TINY, grid, {
-      pointCount,
-      hasBox: box !== undefined,
-      hasMask: maskPrompt !== undefined,
-      multimask,
-      dynamicMultimask
-    })
   };
 }

@@ -5,7 +5,8 @@
 import {
   captureConstructionFields,
   captureConstructionFieldSubset,
-  validateWritableStatusFields
+  captureWritableStatusFields,
+  type WritableStatusFieldCache
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {DataframePropKeys} from '../calendar-buckets/dataframe-constructor-contracts';
 import {
@@ -472,12 +473,15 @@ export class GPUGroupStatistics<
     // pre-rename `sumValues`) or a getter-added `complete` cannot leave a caller buffer unwritten.
     const isRecord = (value: unknown): value is object =>
       typeof value === 'object' && value !== null;
-    // A record shared by several parents (one output object for two columns) is captured once,
-    // so alias validation sees one consistent set of destinations.
-    const capturedRecords = new Map<object, object>();
-    const captureRecord = <Record extends object, const Keys extends readonly (keyof Record)[]>(
+    // Shared records with the same field list retain their first reads for alias validation.
+    // Check live destinations on reuse, and check each different list against its own writers.
+    const capturedRecords = new Map<object, Map<readonly string[], WritableStatusFieldCache>>();
+    const captureRecord = <
+      Record extends object,
+      const Keys extends readonly (keyof Record & string)[]
+    >(
       record: Record,
-      fields: Keys,
+      fields: Keys & (number extends Keys['length'] ? never : unknown),
       path: string
     ): Readonly<Pick<Record, Keys[number]>> => {
       if (!isRecord(record)) {
@@ -485,19 +489,25 @@ export class GPUGroupStatistics<
           Pick<Record, Keys[number]>
         >;
       }
-      const previous = capturedRecords.get(record);
-      if (previous) {
-        return previous as Readonly<Pick<Record, Keys[number]>>;
+      let captures = capturedRecords.get(record);
+      if (!captures) {
+        captures = new Map();
+        capturedRecords.set(record, captures);
       }
-      const supportedFields = fields as readonly PropertyKey[];
-      validateWritableStatusFields(instanceId, record, supportedFields, path);
-      const captured = captureConstructionFieldSubset(record, fields) as Readonly<
-        Pick<Record, Keys[number]>
-      >;
-      // A supported getter may add an unsupported destination while it is being captured.
-      validateWritableStatusFields(instanceId, record, supportedFields, path);
-      capturedRecords.set(record, captured);
-      return captured;
+      let cache = captures.get(fields);
+      if (!cache) {
+        cache = {};
+        captures.set(fields, cache);
+      }
+      return captureWritableStatusFields<Record, Keys>(
+        instanceId,
+        record,
+        fields,
+        path,
+        'views',
+        'supported-order',
+        {cache}
+      );
     };
     const tableOutput = captureRecord<Props['output'], typeof GROUP_STATISTICS_OUTPUT_FIELDS>(
       declaredProps.output,

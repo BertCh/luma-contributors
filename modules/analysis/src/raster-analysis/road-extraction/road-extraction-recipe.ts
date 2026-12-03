@@ -133,6 +133,8 @@ export type GPURoadExtractionRecipeProps = Pick<
 
 export type GPURoadExtractionRecipeResult = GPURecipeResult<
   GPURoadExtractionRecipeOutput & {
+    /** Exact per-cell evidence for cross-tile retracing, before local thinning or contraction. */
+    stitchingMask: {values: GraphDataView<'uint32'>; validity: GraphDataView<'uint32'>};
     /** Packed lines with connectors to the contracted representatives, for planar noding. */
     lines: GPUPackedGeometryPort<GPULineGeometryPort>;
     /** Live-row adjacency and build evidence for routing. */
@@ -422,7 +424,10 @@ function declareRoadExtractionRecipe<Parameters>(
     builder.addAdapter(target => closing.addToGraph(target));
   }
   builder.add(skeletonNetwork);
-  builder.addGlue('directed-csr', getRoadCSRNodes(graph, id, output));
+  builder.addGlue(
+    'directed-csr',
+    getRoadCSRNodes(graph, id, skeleton.edges, csrStorage, skeleton.edges.status.count)
+  );
   const uncertainCount = word('routing-uncertain-count');
   builder.addGlue(
     'publish-network',
@@ -440,6 +445,7 @@ function declareRoadExtractionRecipe<Parameters>(
     contributors: builder.contributors,
     outputs: {
       ...output,
+      stitchingMask: {values: closed.storage.values, validity: closed.validity},
       lines: {kind: 'lines', ...noding},
       routing: {
         topology: {...csrStorage, nodePositions: skeleton.nodes.positions},

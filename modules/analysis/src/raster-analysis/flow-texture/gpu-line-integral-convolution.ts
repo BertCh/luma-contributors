@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
@@ -108,6 +109,12 @@ export type GPULineIntegralConvolutionProps = {
  * The constructor and packer require the packed grid affine's normalized determinant
  * `|a*e - b*d| / (|a*e| + |b*d|)` to be at least
  * `GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT` (2^-12).
+ * Near-cancelling adjugate products are subtracted as integer significands when their
+ * rounding could erase a pixel-axis component.
+ *
+ * Velocity magnitudes must yield a finite, normal float32 squared norm for portable
+ * tracing. Extremely small velocities can have a squared norm that underflows to zero
+ * even with `minimumSpeed: 0`. Their traces then stop and the reported centre speed is zero.
  *
  * Source field samples have signed cell sizes and an outer-corner origin. A north-up field can be
  * uploaded with a top-edge origin and negative cellHeight. Velocity components are in world units;
@@ -296,6 +303,7 @@ const WIDTH: u32 = ${width}u;`,
         bindings,
         invocationCount: pixelCount,
         declarations: `${getFieldSamplingWGSL('velocities', props.fieldWidth, props.fieldHeight)}
+${UINT64_WGSL}
 const WIDTH: u32 = ${width}u;
 const HEIGHT: u32 = ${height}u;
 const STEP_COUNT: u32 = ${stepCount}u;
@@ -317,20 +325,17 @@ fn sampleOutputPixel(position: vec2<f32>, fieldExtent: vec4<f32>) -> vec3<f32> {
   let worldOffset = pixel * diagonal + pixel.yx * offDiagonal;
   return sampleField(worldOffset, vec4<f32>(fieldExtent.xy - origin, fieldExtent.zw));
 }
-// Signed flow, or (0, 0, 0) where the trace must stop.
+// Signed world velocity and its positive speed, or (0, 0, 0) where the trace must stop.
 fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32, minimumSpeed: f32) -> vec3<f32> {
-  let sample = sampleOutputPixel(position, fieldExtent);
-  if (sample.z == 0.0) {
+  let fieldSample = sampleOutputPixel(position, fieldExtent);
+  if (fieldSample.z == 0.0) {
     return vec3<f32>(0.0);
   }
-  let speed = length(sample.xy);
+  let speed = length(fieldSample.xy);
   if (!(speed > 0.0) || speed < minimumSpeed) {
     return vec3<f32>(0.0);
   }
-  if (readParameter(15u) != 0.0) {
-    return vec3<f32>(directionSign * sample.xy, 1.0);
-  }
-  return vec3<f32>(directionSign * sample.xy / speed, 1.0);
+  return vec3<f32>(directionSign * fieldSample.xy, speed);
 }
 struct DirectionComponent {
   fraction: f32,
@@ -353,6 +358,39 @@ fn getDirectionComponent(value: f32, exponent: i32) -> DirectionComponent {
 fn divideDirectionComponent(flow: DirectionComponent, axis: DirectionComponent) -> DirectionComponent {
   return getDirectionComponent(flow.fraction / axis.fraction, flow.exponent - axis.exponent);
 }
+fn hasDirectionCancellation(first: f32, second: f32) -> bool {
+  // Products within a few float32 ulps can lose most or all of the difference.
+  return first != 0.0 && second != 0.0 && ((first < 0.0) == (second < 0.0)) &&
+    abs(first - second) <= abs(first) * (1.0 / 1048576.0);
+}
+fn getDirectionSignificand(fraction: f32) -> u32 {
+  return (bitcast<u32>(fraction) & 0x007fffffu) | 0x00800000u;
+}
+fn subtractAdjugateProducts(
+  firstFlow: DirectionComponent, firstAxis: DirectionComponent,
+  secondFlow: DirectionComponent, secondAxis: DirectionComponent
+) -> DirectionComponent {
+  let firstExponent = firstFlow.exponent + firstAxis.exponent;
+  let secondExponent = secondFlow.exponent + secondAxis.exponent;
+  let commonExponent = min(firstExponent, secondExponent);
+  // The normalized operands have 24-bit significands in units of 2^-24. Products near
+  // cancellation share a sign and their base exponents differ by at most two, so both
+  // 48-bit products fit exactly after alignment to units of 2^(commonExponent - 48).
+  let first = shiftLeftUint64(
+    multiplyUint32Wide(getDirectionSignificand(firstFlow.fraction), getDirectionSignificand(firstAxis.fraction)),
+    u32(firstExponent - commonExponent)
+  );
+  let second = shiftLeftUint64(
+    multiplyUint32Wide(getDirectionSignificand(secondFlow.fraction), getDirectionSignificand(secondAxis.fraction)),
+    u32(secondExponent - commonExponent)
+  );
+  let firstIsSmaller = isLessUint64(first, second);
+  var magnitude = subtractUint64(first, second);
+  if (firstIsSmaller) { magnitude = subtractUint64(second, first); }
+  let firstIsNegative = (firstFlow.fraction < 0.0) != (firstAxis.fraction < 0.0);
+  let directionSign = select(1.0, -1.0, firstIsNegative != firstIsSmaller);
+  return getDirectionComponent(directionSign * uint64ToFloat(magnitude), commonExponent - 48i);
+}
 fn getAdjugateComponent(
   firstFlow: DirectionComponent, firstAxis: DirectionComponent,
   secondFlow: DirectionComponent, secondAxis: DirectionComponent
@@ -360,43 +398,84 @@ fn getAdjugateComponent(
   let first = getDirectionComponent(firstFlow.fraction * firstAxis.fraction, firstFlow.exponent + firstAxis.exponent);
   let second = getDirectionComponent(secondFlow.fraction * secondAxis.fraction, secondFlow.exponent + secondAxis.exponent);
   let exponent = max(first.exponent, second.exponent);
-  // Align the contributing products, then measure the exponent left after cancellation.
-  let difference = ldexp(first.fraction, first.exponent - exponent) - ldexp(second.fraction, second.exponent - exponent);
-  return getDirectionComponent(difference, exponent);
+  let alignedFirst = ldexp(first.fraction, first.exponent - exponent);
+  let alignedSecond = ldexp(second.fraction, second.exponent - exponent);
+  if (hasDirectionCancellation(alignedFirst, alignedSecond)) {
+    return subtractAdjugateProducts(firstFlow, firstAxis, secondFlow, secondAxis);
+  }
+  return getDirectionComponent(alignedFirst - alignedSecond, exponent);
+}
+struct PixelAdjugate {
+  column: DirectionComponent,
+  row: DirectionComponent,
+}
+fn getPixelAdjugate(
+  direction: vec2<f32>, diagonal: vec2<f32>, offDiagonal: vec2<f32>
+) -> PixelAdjugate {
+  let flowX = getDirectionComponent(direction.x, 0i);
+  let flowY = getDirectionComponent(direction.y, 0i);
+  let columnX = getDirectionComponent(diagonal.x, 0i);
+  let rowY = getDirectionComponent(diagonal.y, 0i);
+  return PixelAdjugate(
+    getAdjugateComponent(flowX, rowY, flowY, getDirectionComponent(offDiagonal.x, 0i)),
+    getAdjugateComponent(flowY, columnX, flowX, getDirectionComponent(offDiagonal.y, 0i))
+  );
+}
+fn normalizeScaledStep(
+  column: DirectionComponent, row: DirectionComponent, orientation: f32, stepLength: f32
+) -> vec2<f32> {
+  if (column.fraction == 0.0 && row.fraction == 0.0) { return vec2<f32>(0.0); }
+  // Reconstruct both components in a common scale so the largest is in [0.5, 1).
+  let exponent = max(column.exponent, row.exponent);
+  let pixelDirection = orientation * vec2<f32>(
+    ldexp(column.fraction, column.exponent - exponent),
+    ldexp(row.fraction, row.exponent - exponent)
+  );
+  return pixelDirection * (stepLength / length(pixelDirection));
+}
+fn getScaledStepVector(
+  direction: vec2<f32>, diagonal: vec2<f32>, offDiagonal: vec2<f32>,
+  determinantSign: f32, stepLength: f32
+) -> vec2<f32> {
+  let offDiagonalBits = bitcast<u32>(offDiagonal.x) | bitcast<u32>(offDiagonal.y);
+  if ((offDiagonalBits & 0x7fffffffu) == 0u) {
+    let column = divideDirectionComponent(getDirectionComponent(direction.x, 0i), getDirectionComponent(diagonal.x, 0i));
+    let row = divideDirectionComponent(getDirectionComponent(direction.y, 0i), getDirectionComponent(diagonal.y, 0i));
+    return normalizeScaledStep(column, row, 1.0, stepLength);
+  }
+  let adjugate = getPixelAdjugate(direction, diagonal, offDiagonal);
+  return normalizeScaledStep(adjugate.column, adjugate.row, determinantSign, stepLength);
 }
 // Apply the inverse linear affine, then normalize in the output pixel axes.
-fn getStepVector(direction: vec2<f32>, stepLength: f32) -> vec2<f32> {
+fn getStepVector(flow: vec3<f32>, stepLength: f32) -> vec2<f32> {
   let diagonal = vec2<f32>(readParameter(6u), readParameter(7u));
   let offDiagonal = vec2<f32>(readParameter(12u), readParameter(13u));
-  var pixelDirection: vec2<f32>;
+  let determinant = readParameter(14u);
   if (readParameter(15u) != 0.0) {
-    let flowX = getDirectionComponent(direction.x, 0i);
-    let flowY = getDirectionComponent(direction.y, 0i);
-    let columnX = getDirectionComponent(diagonal.x, 0i);
-    let rowY = getDirectionComponent(diagonal.y, 0i);
-    var column: DirectionComponent;
-    var row: DirectionComponent;
-    var determinantSign = 1.0;
-    let offDiagonalBits = bitcast<u32>(offDiagonal.x) | bitcast<u32>(offDiagonal.y);
-    if ((offDiagonalBits & 0x7fffffffu) == 0u) {
-      column = divideDirectionComponent(flowX, columnX);
-      row = divideDirectionComponent(flowY, rowY);
-    } else {
-      column = getAdjugateComponent(flowX, rowY, flowY, getDirectionComponent(offDiagonal.x, 0i));
-      row = getAdjugateComponent(flowY, columnX, flowX, getDirectionComponent(offDiagonal.y, 0i));
-      determinantSign = readParameter(14u);
-    }
-    if (column.fraction == 0.0 && row.fraction == 0.0) { return vec2<f32>(0.0); }
-    // Reconstruct both components in a common scale so the largest is in [0.5, 1).
-    let exponent = max(column.exponent, row.exponent);
-    pixelDirection = determinantSign * vec2<f32>(
-      ldexp(column.fraction, column.exponent - exponent),
-      ldexp(row.fraction, row.exponent - exponent)
-    );
-  } else if (offDiagonal.x == 0.0 && offDiagonal.y == 0.0) {
+    return getScaledStepVector(flow.xy, diagonal, offDiagonal, determinant, stepLength);
+  }
+  let direction = flow.xy / flow.z;
+  var pixelDirection: vec2<f32>;
+  if (offDiagonal.x == 0.0 && offDiagonal.y == 0.0) {
     pixelDirection = direction / diagonal;
   } else {
-    pixelDirection = (direction * diagonal.yx - direction.yx * offDiagonal) / readParameter(14u);
+    let first = direction * diagonal.yx;
+    let second = direction.yx * offDiagonal;
+    let numerator = first - second;
+    // A small component can still cross a pixel boundary over a long step.
+    let columnSuspect = hasDirectionCancellation(first.x, second.x);
+    let rowSuspect = hasDirectionCancellation(first.y, second.y);
+    if (columnSuspect || rowSuspect) {
+      // Use world velocity before the speed division rounds the components separately.
+      let adjugate = getPixelAdjugate(flow.xy, diagonal, offDiagonal);
+      // Keep the ordinary normalization when both computations give zero on each suspect axis.
+      let correctColumn = columnSuspect && (numerator.x != 0.0 || adjugate.column.fraction != 0.0);
+      let correctRow = rowSuspect && (numerator.y != 0.0 || adjugate.row.fraction != 0.0);
+      if (correctColumn || correctRow) {
+        return normalizeScaledStep(adjugate.column, adjugate.row, sign(determinant), stepLength);
+      }
+    }
+    pixelDirection = numerator / determinant;
   }
   return pixelDirection * (stepLength / length(pixelDirection));
 }`,
@@ -428,11 +507,11 @@ fn getStepVector(direction: vec2<f32>, stepLength: f32) -> vec2<f32> {
       if (first.z == 0.0) {
         break;
       }
-      let middle = getDirection(position + 0.5 * getStepVector(first.xy, stepLength), fieldExtent, directionSign, minimumSpeed);
+      let middle = getDirection(position + 0.5 * getStepVector(first, stepLength), fieldExtent, directionSign, minimumSpeed);
       if (middle.z == 0.0) {
         break;
       }
-      position = position + getStepVector(middle.xy, stepLength);
+      position = position + getStepVector(middle, stepLength);
       if (getDirection(position, fieldExtent, directionSign, minimumSpeed).z == 0.0) {
         break;
       }

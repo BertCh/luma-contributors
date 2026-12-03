@@ -30,6 +30,38 @@ import {
 /** Fixed-point scale of the digital line slope: `slopeFixed = round(minor / major * 65536)`. @internal */
 export const TERRAIN_SWEEP_SLOPE_SCALE = 65536;
 
+/** Float32 terrain sweep arithmetic for hull and bounded ray evaluation. @internal */
+export const TERRAIN_SWEEP_SAMPLE_WGSL = /* wgsl */ `
+fn getTerrainSweepGroundStep(groundCell: vec2<f32>, xMajor: bool, slopeFixed: i32) -> f32 {
+  let slope = f32(slopeFixed) / ${TERRAIN_SWEEP_SLOPE_SCALE}.0;
+  return length(select(vec2<f32>(slope, 1.0), vec2<f32>(1.0, slope), xMajor) * groundCell);
+}
+
+fn getTerrainSweepReferenceCurvature(curvature: f32, referenceStep: f32) -> f32 {
+  return curvature * referenceStep * referenceStep;
+}
+
+fn getTerrainSweepRankRise(elevation: f32, centerElevation: f32, zFactor: f32,
+                           referenceCurvature: f32, majorSteps: f32) -> f32 {
+  return zFactor * (elevation - centerElevation) -
+    referenceCurvature * (majorSteps * majorSteps);
+}
+
+// Compare in major-step units. Both searches keep the nearer candidate on ties.
+fn isTerrainSweepTangentGreater(candidateRise: f32, candidateSteps: f32,
+                                bestRise: f32, bestSteps: f32) -> bool {
+  return candidateRise * bestSteps > bestRise * candidateSteps;
+}
+
+// Re-evaluate only the selected sample using the observer's metric step length.
+fn getTerrainSweepHorizonAngle(elevation: f32, centerElevation: f32, zFactor: f32,
+                               curvature: f32, groundDistance: f32) -> f32 {
+  let rise = zFactor * (elevation - centerElevation) -
+    curvature * groundDistance * groundDistance;
+  return atan(rise / groundDistance) * RADIANS_TO_DEGREES;
+}
+`;
+
 /** Largest grid extent supported by the 32-bit fixed-point line geometry. @internal */
 export const TERRAIN_SWEEP_MAXIMUM_EXTENT = 32767;
 
@@ -696,9 +728,8 @@ ${
   let curvature = settings[settingsOffset + 3u];
   sweepMaximumDistance = settings[settingsOffset + 6u];
   sweepStepPixelLength = stepPixelLength;
-  let slope = f32(slopeFixed) / ${TERRAIN_SWEEP_SLOPE_SCALE}.0;
-  let referenceStep = length(select(vec2<f32>(slope, 1.0), vec2<f32>(1.0, slope), xMajor) * referenceCell);
-  sweepCurvature = curvature * referenceStep * referenceStep;
+  let referenceStep = getTerrainSweepGroundStep(referenceCell, xMajor, slopeFixed);
+  sweepCurvature = getTerrainSweepReferenceCurvature(curvature, referenceStep);
   var previous = NONE;
   for (var stepIndex = 0; stepIndex < sweepMajorExtent; stepIndex++) {
     let major = select(stepIndex, sweepMajorExtent - 1 - stepIndex, travelSign > 0);
@@ -743,9 +774,8 @@ ${
           horizonAngle = 0.0;
         } else {
           let groundDistance = getDistanceIndex(best) * pixelStep;
-          let rise = sweepZ * (elevationValues[elevationValuesOffset + best] - sweepElevation) -
-            curvature * groundDistance * groundDistance;
-          horizonAngle = atan(rise / groundDistance) * RADIANS_TO_DEGREES;
+          horizonAngle = getTerrainSweepHorizonAngle(elevationValues[elevationValuesOffset + best],
+            sweepElevation, sweepZ, curvature, groundDistance);
         }
       }
     }
@@ -763,6 +793,7 @@ const HEIGHT: u32 = ${props.height}u;
 const NONE: u32 = 0xffffffffu;
 const MAXIMUM_RADIUS: f32 = ${getWGSLFloatLiteral(props.maximumRadius)};
 ${TERRAIN_ILLUMINATION_WGSL_CONSTANTS}
+${TERRAIN_SWEEP_SAMPLE_WGSL}
 ${getTerrainHorizonGroundCellSizeWGSL(props.cellSizeMode, props.sourceGridIndex)}
 var<private> sweepXMajor: bool;
 var<private> sweepSlopeFixed: i32;
@@ -783,9 +814,7 @@ fn getFixedOffset(slopeFixed: i32, major: i32) -> i32 {
 }
 // Ground length of one major step on the pixel row, using the row's cell size.
 fn getStepLength(row: u32, xMajor: bool, slopeFixed: i32) -> f32 {
-  let slope = f32(slopeFixed) / 65536.0;
-  let cell = getGroundCellSize(row);
-  return length(select(vec2<f32>(slope, 1.0), vec2<f32>(1.0, slope), xMajor) * cell);
+  return getTerrainSweepGroundStep(getGroundCellSize(row), xMajor, slopeFixed);
 }
 // Canonical elevation is NaN exactly where a pixel is invalid.
 fn isValidPixel(pixel: u32) -> bool {
@@ -799,14 +828,14 @@ fn getDistanceIndex(pixel: u32) -> f32 {
 }
 // Hull-metric rise for the sample at distance index kf (curvature uses the reference step).
 fn getRise(pixel: u32, kf: f32) -> f32 {
-  return sweepZ * (elevationValues[elevationValuesOffset + pixel] - sweepElevation) -
-    sweepCurvature * (kf * kf);
+  return getTerrainSweepRankRise(elevationValues[elevationValuesOffset + pixel],
+    sweepElevation, sweepZ, sweepCurvature, kf);
 }
 // True when sample r has a strictly larger tangent than sample c (cross-multiplied, exact ties).
 fn isGrowing(r: u32, c: u32) -> bool {
   let kr = getDistanceIndex(r);
   let kc = getDistanceIndex(c);
-  return getRise(r, kr) * kc > getRise(c, kc) * kr;
+  return isTerrainSweepTangentGreater(getRise(r, kr), kr, getRise(c, kc), kc);
 }
 fn isInsideWindow(pixel: u32) -> bool {
   let kf = getDistanceIndex(pixel);

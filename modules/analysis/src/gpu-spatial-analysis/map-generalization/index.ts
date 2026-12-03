@@ -14,3 +14,16 @@ export {
   getGPUMapGeneralizationParameterValues
 } from './map-generalization-parameters';
 export type {GPUMapGeneralizationParameters} from './map-generalization-parameters';
+
+export {GPUMapBufferClosing} from './gpu-map-buffer-closing';
+export type {
+  GPUMapBufferClosingCapacity,
+  GPUMapBufferClosingMembership,
+  GPUMapBufferClosingOutput,
+  GPUMapBufferClosingProps
+} from './gpu-map-buffer-closing';
+export {
+  GPU_MAP_BUFFER_CLOSING_PARAMETER_LENGTH,
+  getGPUMapBufferClosingParameterValues
+} from './map-buffer-closing-parameters';
+export type {GPUMapBufferClosingParameters} from './map-buffer-closing-parameters';

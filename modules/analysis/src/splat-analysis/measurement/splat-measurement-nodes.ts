@@ -36,6 +36,7 @@ import {
   SPLAT_MEASUREMENT_GEOMETRY_WGSL,
   SPLAT_MEASUREMENT_READ_TRIANGLE_WGSL
 } from './splat-measurement-kernels';
+import {addSplatMeasurementPageNodes, type SplatMeasurementScenePlan} from './splat-measurement-pages';
 import {
   getSplatMeasurementParameterWGSL,
   MEASUREMENT_INVALID_WORD,
@@ -49,8 +50,8 @@ const MEASUREMENT_DIAGNOSTIC_LENGTH = 4;
 
 type SplatMeasurementNodeProps = {
   id: string;
-  scene: GPUSplatScene;
-  comparisonScene?: GPUSplatScene;
+  scene: SplatMeasurementScenePlan;
+  comparisonScene?: SplatMeasurementScenePlan;
   queries?: GPUSplatMeasurementQueries;
   queryCount: number;
   grid: GPUSplatVoxelGrid;
@@ -253,11 +254,12 @@ function addSurfaceNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   nodes: GPUCommandNode<Parameters>[],
   id: string,
-  scene: GPUSplatScene,
+  scenePlan: SplatMeasurementScenePlan,
   {grid, cellCount, triangleCapacity, maximumReachCells}: SplatMeasurementNodeProps,
   stageParameters: StageParameters,
   diagnostics: GraphDataView<'uint32'>
 ): MeasurementMesh {
+  const scene = addSplatMeasurementPageNodes(graph, nodes, `${id}-pages`, scenePlan);
   const localization = addSceneLocalizationNodes(graph, nodes, id, scene, stageParameters.voxel);
   const density = createTransientView(graph, `${id}-density`, 'float32', cellCount);
   const voxelStatus = {

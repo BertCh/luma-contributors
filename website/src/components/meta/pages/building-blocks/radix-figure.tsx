@@ -75,10 +75,10 @@ export function RadixFigure({kernelIds}: {kernelIds: readonly string[]}) {
         active={active}
         onActive={setActive}
       />
-      <div className="building-blocks-figure building-blocks-figure--narrow">
+      <div className="building-blocks-figure building-blocks-figure--narrow meta-scroll">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="building-blocks-svg"
+          className="building-blocks-svg building-blocks-svg--radix"
           role="img"
           aria-label={`Twelve keys written in base 4 are sorted in two passes. Each pass counts the keys per digit, scans the counts into first slots and scatters stably. Result: ${sorted.join(', ')}.`}
         >

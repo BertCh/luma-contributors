@@ -8,7 +8,10 @@ import {
   snapshotProbitWeightsPair
 } from './probit-regression-construction';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateViewLength
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -25,7 +28,13 @@ import type {CPURegressionWeights} from './cpu-regression-weights';
 import {getCPUErrorDot as getDotProduct, getCPUErrorMean} from './cpu-spatial-error-regression';
 import {getChiSquareSurvival} from './ordinary-least-squares-statistics';
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
-import {isProbitStepWithinTolerance, resolveProbitConvergenceTolerance} from './probit-convergence';
+import {
+  isProbitStepWithinTolerance,
+  MAXIMUM_PROBIT_CONVERGENCE_TOLERANCE,
+  MINIMUM_GPU_PROBIT_CONVERGENCE_THRESHOLD,
+  resolveProbitConvergenceTolerance
+} from './probit-convergence';
+import {GPU_PROBIT_REGRESSION_PARAMETER_LENGTH} from './probit-regression-parameters';
 import {
   getProbitStatusFailureComparison,
   GPU_PROBIT_SPATIAL_LAG_STATUS
@@ -776,7 +785,11 @@ function computeDiagnostics(
   result.status[0] = 0;
 }
 
-/** CPU twin; no GPU shape caps. The caller's iteration budget and output layouts are retained. */
+/**
+ * CPU twin with no GPU shape caps. It retains the caller's iteration budget and output layouts.
+ * The optional parameters input supplies the same effective float32 threshold as the GPU.
+ * The scalar retains float64 precision.
+ */
 export class CPUProbitRegressionOperation extends GPUCPUOperation {
   constructor(props: ProbitRegressionOperationProps) {
     props = snapshotProbitRegressionProps(props, 'named');
@@ -797,6 +810,18 @@ export class CPUProbitRegressionOperation extends GPUCPUOperation {
         const response = getCPUOperationFloat32Rows(id, inputs, 'response');
         if (response.length !== props.rowCount)
           throw new Error(`${id} response length must equal rowCount`);
+        let tolerance = props.tolerance;
+        if (props.parameters !== undefined) {
+          const parameters = getCPUOperationFloat32Rows(id, inputs, 'parameters');
+          validateViewLength(id, 'parameters', parameters, GPU_PROBIT_REGRESSION_PARAMETER_LENGTH);
+          const parameterTolerance = parameters[0];
+          tolerance = Number.isFinite(parameterTolerance)
+            ? Math.min(
+                Math.fround(MAXIMUM_PROBIT_CONVERGENCE_TOLERANCE),
+                Math.max(MINIMUM_GPU_PROBIT_CONVERGENCE_THRESHOLD, parameterTolerance)
+              )
+            : MINIMUM_GPU_PROBIT_CONVERGENCE_THRESHOLD;
+        }
         const result = computeProbitRegressionOnCPU(
           {
             predictors: getCPUOperationFloat32Rows(id, inputs, 'predictors'),
@@ -834,7 +859,11 @@ export class CPUProbitRegressionOperation extends GPUCPUOperation {
                 }
               : undefined
           },
-          props
+          {
+            predictorCount: props.predictorCount,
+            maximumIterations: props.maximumIterations,
+            tolerance
+          }
         );
         return {
           ...Object.fromEntries(

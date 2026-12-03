@@ -32,10 +32,13 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {snapshotRasterGrid, validateRasterGrid} from '../raster-band-utils';
 import {
+  REGISTRATION_PYRAMID_PAIR_NODE_COUNT,
+  REGISTRATION_PYRAMID_RADIUS
+} from '../similarity-registration/registration-pyramid-nodes';
+import {
   DENSE_DISPLACEMENT_MOMENT_WORD_COUNT,
   DENSE_DISPLACEMENT_OPERATION,
   DENSE_DISPLACEMENT_PARAMETER_COUNT,
-  DENSE_DISPLACEMENT_PYRAMID_RADIUS,
   DENSE_DISPLACEMENT_WORKGROUP_SIZE,
   MAXIMUM_DENSE_DISPLACEMENT_CELL_COUNT,
   MAXIMUM_DENSE_DISPLACEMENT_DIMENSION,
@@ -267,7 +270,7 @@ export class GPURasterDenseDisplacement implements GPUCommandNodeProducer {
       2 * Number(usesDenseDisplacementIntegerOrigin(reference, moving)) +
       Number(levels.length > 1) +
       Number(captured.parameters === undefined) +
-      5 * (levels.length - 1) +
+      REGISTRATION_PYRAMID_PAIR_NODE_COUNT * (levels.length - 1) +
       levels.length * (3 + (5 + Number(prefilter)) * maximumIterations);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.id = id;
@@ -311,7 +314,7 @@ export class GPURasterDenseDisplacement implements GPUCommandNodeProducer {
     );
     // The published stencil uses an 8×8 workgroup with float32 values and uint32 validity.
     const stencilWidth =
-      8 + (configuration.levels.length > 1 ? 2 * DENSE_DISPLACEMENT_PYRAMID_RADIUS : 0);
+      8 + (configuration.levels.length > 1 ? 2 * REGISTRATION_PYRAMID_RADIUS : 0);
     validateRequirement(
       id,
       limits.maxComputeWorkgroupStorageSize >= stencilWidth * 8 * 8,

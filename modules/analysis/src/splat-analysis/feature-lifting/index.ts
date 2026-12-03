@@ -18,3 +18,33 @@ export {
   getGPUSplatFeatureLiftingParameterValues
 } from './splat-feature-lifting-parameters';
 export type {GPUSplatFeatureLiftingSettings} from './splat-feature-lifting-parameters';
+
+export {
+  GPUSplatCodebookEncode,
+  GPUSplatCodebookQuery,
+  GPU_SPLAT_CODEBOOK_MAXIMUM_CODEBOOK_COUNT,
+  GPU_SPLAT_CODEBOOK_MISSING_INDEX
+} from './codebook-query/index';
+export type {
+  GPUSplatCodebookEncodeInputStatus,
+  GPUSplatCodebookEncodeOutput,
+  GPUSplatCodebookEncodeProps,
+  GPUSplatCodebookQueryInputStatus,
+  GPUSplatCodebookQueryOutput,
+  GPUSplatCodebookQueryProps,
+  GPUSplatCodebookShape,
+  GPUSplatCodebookStatus
+} from './codebook-query/index';
+export {
+  GPUSplatSemanticComponents,
+  GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ITERATIONS,
+  GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ROWS,
+  GPU_SPLAT_SEMANTIC_COMPONENTS_MISSING_ID,
+  GPU_SPLAT_SEMANTIC_COMPONENTS_PARAMETER_LENGTH,
+  getGPUSplatSemanticComponentsParameterValues
+} from './semantic-components/index';
+export type {
+  GPUSplatSemanticComponentsOutput,
+  GPUSplatSemanticComponentsProps,
+  GPUSplatSemanticComponentsSettings
+} from './semantic-components/index';

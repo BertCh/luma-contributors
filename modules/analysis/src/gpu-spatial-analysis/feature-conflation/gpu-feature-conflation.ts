@@ -258,37 +258,57 @@ export class GPUFeatureConflation implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, props, leftCount, rightCount, maximumVerticesPerFeature, candidateCapacity} = this;
-    const views = {...getInputViews(props), ...getOutputViews(props.output)};
-    validateGraphViewsBelongToGraph(id, graph, Object.values(views));
+    return getGPUFeatureConflationCommandNodes(graph, this);
+  }
+}
+
+/**
+ * Declares conflation for a composed graph. An optional one-row uint32 activity view enables
+ * overlap component rounds when nonzero. The caller still supplies safe geometry for every row.
+ * @internal
+ */
+export function getGPUFeatureConflationCommandNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  contributor: GPUFeatureConflation,
+  componentActivity?: GraphDataView<'uint32'>
+): readonly GPUCommandNode<Parameters>[] {
+  const {id, props, leftCount, rightCount, maximumVerticesPerFeature, candidateCapacity} =
+    contributor;
+  const views = {...getInputViews(props), ...getOutputViews(props.output), componentActivity};
+  validateGraphViewsBelongToGraph(id, graph, Object.values(views));
+  validateMaximumCount(
+    id,
+    'storage bindings per pass',
+    8,
+    graph.device.limits.maxStorageBuffersPerShaderStage
+  );
+  if (leftCount > 0 && rightCount > 0 && contributor.maximumIterations > 0) {
     validateMaximumCount(
       id,
-      'storage bindings per pass',
-      8,
-      graph.device.limits.maxStorageBuffersPerShaderStage
+      'component workgroup size',
+      COMPONENT_WORKGROUP_SIZE,
+      Math.min(
+        graph.device.limits.maxComputeWorkgroupSizeX,
+        graph.device.limits.maxComputeInvocationsPerWorkgroup
+      )
     );
-    if (leftCount > 0 && rightCount > 0 && this.maximumIterations > 0) {
-      validateMaximumCount(
-        id,
-        'component workgroup size',
-        COMPONENT_WORKGROUP_SIZE,
-        Math.min(
-          graph.device.limits.maxComputeWorkgroupSizeX,
-          graph.device.limits.maxComputeInvocationsPerWorkgroup
-        )
-      );
-    }
-    const leafCapacity = getNextPowerOfTwo(Math.max(rightCount, 1));
-    const featureStride = FEATURE_HEADER_WORDS + EDGE_WORDS * maximumVerticesPerFeature;
-    validateSpatialJoinBindings(graph, id, views, {
-      'left feature scratch': Math.max(leftCount, 1) * featureStride * 4,
-      'right feature scratch': Math.max(rightCount, 1) * featureStride * 4,
-      'per-feature state': Math.max(leftCount + rightCount, 1) * 8,
-      'candidate pairs': candidateCapacity * 8,
-      'component offsets': (leftCount + rightCount + 1) * 4,
-      'BVH node bounds/children': (2 * leafCapacity - 1) * 8,
-      'dispatch gate': 24
-    });
-    return getFeatureConflationNodes(graph, this, leafCapacity, featureStride);
   }
+  const leafCapacity = getNextPowerOfTwo(Math.max(rightCount, 1));
+  const featureStride = FEATURE_HEADER_WORDS + EDGE_WORDS * maximumVerticesPerFeature;
+  validateSpatialJoinBindings(graph, id, views, {
+    'left feature scratch': Math.max(leftCount, 1) * featureStride * 4,
+    'right feature scratch': Math.max(rightCount, 1) * featureStride * 4,
+    'per-feature state': Math.max(leftCount + rightCount, 1) * 8,
+    'candidate pairs': candidateCapacity * 8,
+    'component offsets': (leftCount + rightCount + 1) * 4,
+    'BVH node bounds/children': (2 * leafCapacity - 1) * 8,
+    'dispatch gate': 24
+  });
+  return getFeatureConflationNodes(
+    graph,
+    contributor,
+    leafCapacity,
+    featureStride,
+    componentActivity
+  );
 }

@@ -165,7 +165,7 @@ it('trace plans share exact/stochastic selection, forced maximum, padded scratch
     expect(() => new GPUSpatialWeightsTraces(excessive)).toThrow(/16384.*stochastic/);
   }));
 
-it('rank plans cross at 64 states and suggest sorted only without bounded diagnostics', () =>
+it('rank plans cross at 64 rows and suggest sorted for valid tiled diagnostics', () =>
   withViews(view => {
     const props = (rows: number) => ({
       values: view('float32', rows * 2),
@@ -190,6 +190,14 @@ it('rank plans cross at 64 states and suggest sorted only without bounded diagno
     expect(getGPURankMarkovExecutionPlan(input).feasible).toBe(false);
     expect(() => new GPURankMarkov(input)).toThrow(/requested diagnostics/);
     expect(() => new GPURankMarkov(input)).not.toThrow(/use rankingMethod: 'sorted'/);
+    const validDiagnostic = {
+      ...input,
+      output: {...input.output, steadyStates: view('float32', 65)}
+    };
+    expect(() => new GPURankMarkov(validDiagnostic)).toThrow(/use rankingMethod: 'sorted'/);
+    expect(
+      getGPURankMarkovExecutionPlan({...validDiagnostic, rankingMethod: 'sorted'}).feasible
+    ).toBe(true);
   }));
 
 it('geographic plans cross at 64 groups with separate 256-group forced chunked limit', () =>

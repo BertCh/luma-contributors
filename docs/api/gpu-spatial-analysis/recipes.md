@@ -89,6 +89,17 @@ Retained committed metadata is detached from the temporary preparation graph aft
 Raster recipes return a frozen snapshot of declared grid provenance, including affine/origin arrays
 and nested CRS metadata. Retaining only this snapshot retains neither graph nor the caller's props;
 later caller metadata edits cannot change the returned provenance.
+
+Prepared status capture shares each supported field read between preparation and commit for
+recipes such as fleet dwell, period comparison, clock encounters, drive-time catchment and road
+extraction. It checks live property descriptors and rejects changes that would drop a binding,
+including installing a GPU destination in an existing metadata field. The error names the field
+and occurs before the caller's graph changes. For own data properties, drive-time catchment uses
+declared values for status validation, while clock encounters and road extraction use effective
+Proxy reads. Unsupported status accessor bodies stay unread. Preparation uses mirrored views and
+commit binds the original caller views. Space-time hot spots binds only the first word of a
+larger `uint32` view supplied for `groupOverflow` or `groupRequiredCount`.
+
 The original 28-builder rollback matrix covers its explicit fixture set; that tested set is
 separate from the current 29-export total. `addStopValueCubeRecipe` is an additional public builder,
 not evidence that a historical 28-case run covered it. The public family inventory also lists
@@ -230,9 +241,9 @@ Notes:
   A failed refresh replaces the previous readback with missing data; a prior successful count or
   dwell total is not presented as current after that read fails. A later successful refresh restores it.
 
-- The space-time recipe counts events into a dense `cell * sliceCount + slice` cube with integer atomics,
-  because `GPUCellAggregation` keys must be valid Quadbin or H3 cells. Passing the sorted-path scratch
-  views or `output.status.groupOverflow` selects the `GPUGroupStatistics` path instead.
+- The space-time recipe counts events into a dense `cell * sliceCount + slice` cube with integer atomics.
+  The composite cube index cannot be represented as a cell key for `GPUCellAggregation`. Passing the
+  sorted-path scratch views or `output.status.groupOverflow` selects the `GPUGroupStatistics` path instead.
   Group status views need at least one packed uint32 word; spare words are untouched.
   On the supplied-cell-ID route, the `weights` status stage preserves both `overflow` and
   `candidateOverflow`; a nonzero flag means neighborhood inference is incomplete. These input

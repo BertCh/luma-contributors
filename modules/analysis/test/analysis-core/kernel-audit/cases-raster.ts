@@ -2,12 +2,27 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUMeshSignedDistanceField,
+  GPU_MESH_SIGNED_DISTANCE_FIELD_PARAMETER_LENGTH
+} from '../../../src/gpu-spatial-analysis/index';
 import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isobands-parameters';
 import {GPU_ISOLINES_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isolines-parameters';
 import {
   GPUChangeDetection,
   GPUCostDistance,
   GPUCostDistancePath,
+  GPUSplineTrajectoryFit,
+  GPU_SPLINE_TRAJECTORY_MAXIMUM_CONTROL_COUNT,
+  GPU_SPLINE_TRAJECTORY_MAXIMUM_ITERATIONS,
+  GPU_SPLINE_TRAJECTORY_MAXIMUM_SAMPLES_PER_SPAN,
+  GPU_SPLINE_TRAJECTORY_PARAMETER_LENGTH,
+  GPUMPPIController,
+  GPU_MPPI_CONTROLLER_PARAMETER_LENGTH,
+  MAXIMUM_MPPI_ROLLOUT_COUNT,
+  MAXIMUM_MPPI_STEP_COUNT,
+  type GPUMPPIControllerProps,
   GPUDistanceField,
   GPUWeightedVoronoiField,
   GPU_WEIGHTED_VORONOI_PARAMETER_LENGTH,
@@ -23,11 +38,18 @@ import {
   GPUIsobandRings,
   GPUParticleAdvection,
   GPUFlowPathlines,
+  GPUDifferentiableFieldSampling,
+  GPU_DIFFERENTIABLE_FIELD_SAMPLING_PARAMETER_LENGTH,
+  GPUFlowParameterInverse,
+  GPU_FLOW_PARAMETER_INVERSE_PARAMETER_LENGTH,
   GPU_FLOW_PATHLINES_MAXIMUM_ITERATIONS,
   GPU_FLOW_PATHLINES_MAXIMUM_RELEASE_COUNT,
   GPU_FLOW_PATHLINES_MAXIMUM_SNAPSHOT_COUNT,
   GPU_FLOW_PATHLINES_MAXIMUM_STACKED_CELL_COUNT,
   GPU_FLOW_PATHLINES_MAXIMUM_VERTEX_COUNT,
+  GPUFlowRibbonFrames,
+  GPU_FLOW_RIBBON_FRAMES_MAXIMUM_VERTEX_COUNT,
+  GPU_FLOW_RIBBON_FRAMES_PARAMETER_COUNT,
   GPUPolygonRasterization,
   getGPURasterJoinMaximumSummedZoneCount,
   getGPURasterJoinMaximumZoneCount,
@@ -39,6 +61,11 @@ import {
   GPURasterArithmetic,
   GPURasterConnectedComponents,
   GPU_RASTER_CONNECTED_COMPONENTS_PARAMETER_LENGTH,
+  getGPURasterSuperpixelsParameterValues,
+  GPU_RASTER_SUPERPIXELS_PARAMETER_LENGTH,
+  GPURasterSuperpixels,
+  GPURasterOccupancyFrontiers,
+  GPU_RASTER_OCCUPANCY_FRONTIERS_PARAMETER_LENGTH,
   GPUTileSeamReconciliation,
   GPU_TILE_SEAM_PARAMETER_LENGTH,
   type GPUTileSeamReconciliationTile,
@@ -79,14 +106,21 @@ import {
   type GPUIsolinesTile
 } from '@luma-contributors/analysis/raster-analysis';
 import {
+  GPU_WINDING_NUMBER_MAXIMUM_MESH_POSITION_COUNT,
+  GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT,
+  GPU_WINDING_NUMBER_MAXIMUM_TILE_BUDGET
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {
   type GPURasterBand,
   type GPURasterMetadata,
   type GPURasterScalarFormat
 } from '@luma.gl/graph/gpu-raster';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {NEURAL_CELLULAR_AUTOMATON_AUDIT_CASE} from '../../gpu-raster/neural-cellular-automaton/neural-cellular-automaton-kernel-audit';
+import {RASTER_QUALITY_MASK_AUDIT_CASES} from '../../gpu-raster/quality-mask/raster-quality-mask-kernel-audit';
 import {RASTER_DIFFUSION_AUDIT_CASES} from '../../gpu-raster/raster-diffusion/raster-diffusion-kernel-audit';
 import {createComponentTestOutput} from '../../gpu-raster/connected-components/connected-components-oracle';
+import {createFrontierTestOutput} from '../../gpu-raster/new-frontiers/occupancy-frontiers-oracle';
 import {CROWD_SIMULATION_AUDIT_CASES} from '../../gpu-raster/crowd-simulation/crowd-simulation-kernel-audit';
 import {RASTER_CONTRAST_EQUALIZATION_CASES} from './cases-raster-contrast-equalization';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
@@ -102,6 +136,80 @@ const LARGE_CELLS = LARGE_SIDE * LARGE_SIDE;
 const TEXTURE_SIDE = 2048;
 
 type Context = KernelAuditContext;
+
+function addSplineTrajectoryFit(
+  {construct, graph, view}: Context,
+  controlCount: number,
+  samplesPerSpan: number,
+  maximumIterations: number
+): void {
+  const grid = makeGrid(2048, 2048);
+  const cellCount = grid.width * grid.height;
+  const sampleCount = (controlCount - 3) * samplesPerSpan + 1;
+  const fit = construct(GPUSplineTrajectoryFit, {
+    grid,
+    clearance: {
+      id: 'clearance',
+      format: 'float32',
+      storage: {kind: 'buffer', values: view('float32', cellCount)},
+      validity: view('uint32', cellCount)
+    },
+    clearanceStatus: {complete: view('uint32', 1)},
+    initialControlPoints: view('float32x2', controlCount),
+    parameters: view('float32', GPU_SPLINE_TRAJECTORY_PARAMETER_LENGTH),
+    samplesPerSpan,
+    maximumIterations,
+    output: {
+      controlPoints: view('float32x2', controlCount),
+      positions: view('float32x2', sampleCount),
+      derivatives: view('float32x2', sampleCount),
+      secondDerivatives: view('float32x2', sampleCount),
+      constraintResiduals: view('float32', sampleCount),
+      validity: view('uint32', sampleCount),
+      status: {
+        iterationCount: view('uint32', 1),
+        converged: view('uint32', 1),
+        iterationLimitReached: view('uint32', 1),
+        unresolvedCount: view('uint32', 1),
+        complete: view('uint32', 1),
+        approximation: view('uint32', 1)
+      }
+    }
+  });
+  graph.add(fit);
+}
+
+const SPLINE_TRAJECTORY_FIT_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUSplineTrajectoryFit',
+    name: 'maximum grid, controls, sampling and iterations with all ports',
+    build: context =>
+      addSplineTrajectoryFit(
+        context,
+        GPU_SPLINE_TRAJECTORY_MAXIMUM_CONTROL_COUNT,
+        GPU_SPLINE_TRAJECTORY_MAXIMUM_SAMPLES_PER_SPAN,
+        GPU_SPLINE_TRAJECTORY_MAXIMUM_ITERATIONS
+      )
+  },
+  {
+    exportName: 'GPUSplineTrajectoryFit',
+    name: 'controls above the maximum',
+    build: context =>
+      addSplineTrajectoryFit(context, GPU_SPLINE_TRAJECTORY_MAXIMUM_CONTROL_COUNT + 1, 8, 1)
+  },
+  {
+    exportName: 'GPUSplineTrajectoryFit',
+    name: 'samples per span above the maximum',
+    build: context =>
+      addSplineTrajectoryFit(context, 4, GPU_SPLINE_TRAJECTORY_MAXIMUM_SAMPLES_PER_SPAN + 1, 1)
+  },
+  {
+    exportName: 'GPUSplineTrajectoryFit',
+    name: 'iterations above the maximum',
+    build: context =>
+      addSplineTrajectoryFit(context, 4, 8, GPU_SPLINE_TRAJECTORY_MAXIMUM_ITERATIONS + 1)
+  }
+];
 
 function makeGrid(width: number, height: number, cellSize: number | [number, number] = 1) {
   return makeGPURasterMetadata({width, height, cellSize, origin: [0, height]});
@@ -281,6 +389,7 @@ type CostDistanceOptions = {
   maximumIterations?: number;
   maximumTieIterations?: number;
   sweepAfterIteration?: number;
+  repair?: boolean;
 };
 
 function addCostDistance(context: Context, options: CostDistanceOptions): void {
@@ -305,6 +414,15 @@ function addCostDistance(context: Context, options: CostDistanceOptions): void {
       maximumIterations: options.maximumIterations,
       maximumTieIterations: options.maximumTieIterations,
       sweepAfterIteration: options.sweepAfterIteration,
+      ...(options.repair
+        ? {
+            repair: {
+              previousCosts: view('float32', cellCount),
+              previousConverged: view('uint32', 1),
+              editBounds: view('uint32', 4)
+            }
+          }
+        : {}),
       costBreaks: view('float32', breakCount),
       output: {
         costs: view('float32', cellCount),
@@ -318,6 +436,19 @@ function addCostDistance(context: Context, options: CostDistanceOptions): void {
 }
 
 const COST_DISTANCE_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUCostDistance',
+    name: 'local cost-field repair with back-links and status',
+    build: context =>
+      addCostDistance(context, {
+        ...MODERATE,
+        friction: 'float32',
+        sourceCapacity: 64,
+        breakCount: 8,
+        maximumIterations: 32,
+        repair: true
+      })
+  },
   {
     exportName: 'GPUCostDistance',
     name: 'every option, maximum iterations, uniform cells, float32 friction',
@@ -466,6 +597,109 @@ const COST_DISTANCE_PATH_CASES: KernelAuditCase[] = [
           }
         })
       )
+  }
+];
+
+function makeMPPIAuditProps(
+  {view}: Context,
+  stepCount = MAXIMUM_MPPI_STEP_COUNT,
+  rolloutCount = MAXIMUM_MPPI_ROLLOUT_COUNT
+): GPUMPPIControllerProps {
+  const grid = makeGrid(MODERATE.width, MODERATE.height);
+  const cellCount = grid.width * grid.height;
+  return {
+    grid,
+    fieldMode: 'distance',
+    field: {
+      id: 'clearance',
+      format: 'float32',
+      storage: {kind: 'buffer', values: view('float32', cellCount)},
+      validity: view('uint32', cellCount),
+      scale: 0.5,
+      offset: 0.125,
+      noDataValue: -99
+    },
+    stepCount,
+    rolloutCount,
+    controls: view('float32x2', stepCount),
+    parameters: view('uint32', GPU_MPPI_CONTROLLER_PARAMETER_LENGTH),
+    output: {
+      controls: view('float32x2', stepCount),
+      weights: view('float32', rolloutCount),
+      effectiveSupport: view('float32', 1),
+      trajectories: view('float32x2', rolloutCount * (stepCount + 1)),
+      status: {
+        complete: view('uint32', 1),
+        invalidCount: view('uint32', 1),
+        approximation: view('uint32', 1)
+      }
+    }
+  };
+}
+
+const MPPI_CONTROLLER_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUMPPIController',
+    name: 'maximum rollouts and steps, masked field, trajectories and all status views',
+    build(context) {
+      const contributor = context.construct(GPUMPPIController, makeMPPIAuditProps(context));
+      // Graph ownership is a categorical refusal. The numeric refusal table requires a limit.
+      const foreignGraph = new GPUCommandGraph(context.device);
+      let foreignGraphRefused = false;
+      try {
+        contributor.getCommandNodes(foreignGraph);
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'mppi-controller views must belong to the target graph') {
+          throw error;
+        }
+        foreignGraphRefused = true;
+      }
+      if (!foreignGraphRefused) {
+        throw new Error('mppi-controller must refuse views from another graph');
+      }
+      const nodes = contributor.getCommandNodes(context.graph);
+      if (nodes.length > contributor.estimatedCommandNodeCount) {
+        throw new Error('mppi-controller estimatedCommandNodeCount must cover all declared nodes');
+      }
+      context.graph.add(nodes);
+    }
+  },
+  {
+    exportName: 'GPUMPPIController',
+    name: 'one step above the maximum horizon',
+    build(context) {
+      context.construct(
+        GPUMPPIController,
+        makeMPPIAuditProps(context, MAXIMUM_MPPI_STEP_COUNT + 1, 1)
+      );
+    }
+  },
+  {
+    exportName: 'GPUMPPIController',
+    name: 'one rollout above the maximum batch',
+    build(context) {
+      context.construct(
+        GPUMPPIController,
+        makeMPPIAuditProps(context, 1, MAXIMUM_MPPI_ROLLOUT_COUNT + 1)
+      );
+    }
+  },
+  {
+    exportName: 'GPUMPPIController',
+    name: 'contribution scratch one byte above the device binding limit',
+    build(context) {
+      const contributor = context.construct(GPUMPPIController, makeMPPIAuditProps(context));
+      const {limits} = context.device;
+      const {maxStorageBufferBindingSize} = limits;
+      const contributionBytes =
+        Float32Array.BYTES_PER_ELEMENT * MAXIMUM_MPPI_ROLLOUT_COUNT * (2 * MAXIMUM_MPPI_STEP_COUNT + 3);
+      Object.assign(limits, {maxStorageBufferBindingSize: contributionBytes - 1});
+      try {
+        context.declare(() => contributor.getCommandNodes(context.graph));
+      } finally {
+        Object.assign(limits, {maxStorageBufferBindingSize});
+      }
+    }
   }
 ];
 
@@ -683,6 +917,80 @@ const SIGNED_DISTANCE_FIELD_CASES: KernelAuditCase[] = [
       )
   }
 ];
+
+function addMeshSignedDistanceField(
+  {graph, view, construct}: Context,
+  dimensions: readonly [number, number, number],
+  triangleCount: number,
+  {
+    positionCount = 3,
+    maximumIterations
+  }: {positionCount?: number; maximumIterations?: number} = {}
+): void {
+  const cellCount = dimensions[0] * dimensions[1] * dimensions[2];
+  graph.add(
+    construct(GPUMeshSignedDistanceField, {
+      grid: {
+        dimensions,
+        sampleLocation: 'cell-center',
+        parameters: view('float32', GPU_MESH_SIGNED_DISTANCE_FIELD_PARAMETER_LENGTH)
+      },
+      positions: view('float32x3', positionCount),
+      triangles: view('uint32x3', triangleCount),
+      maximumIterations,
+      output: {
+        distances: view('float32', cellCount),
+        unsignedDistances: view('float32', cellCount),
+        windingNumber: view('float32', cellCount),
+        validity: view('uint32', cellCount),
+        status: {
+          complete: view('uint32', 1),
+          unresolvedCount: view('uint32', 1),
+          iterationCount: view('uint32', 1),
+          converged: view('uint32', 1),
+          iterationLimitReached: view('uint32', 1)
+        }
+      }
+    })
+  );
+}
+
+const MESH_SIGNED_DISTANCE_FIELD_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUMeshSignedDistanceField',
+    name: 'maximum mesh, tile budget and sample-triangle pairs',
+    build: context =>
+      addMeshSignedDistanceField(context, [32, 32, 1], GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT, {
+        positionCount: GPU_WINDING_NUMBER_MAXIMUM_MESH_POSITION_COUNT,
+        maximumIterations: GPU_WINDING_NUMBER_MAXIMUM_TILE_BUDGET
+      })
+  },
+  {
+    exportName: 'GPUMeshSignedDistanceField',
+    name: 'maximum grid and reduction storage',
+    build: context => addMeshSignedDistanceField(context, [256, 256, 1], 256)
+  },
+  {
+    exportName: 'GPUMeshSignedDistanceField',
+    name: 'triangle count above the maximum',
+    build: context =>
+      addMeshSignedDistanceField(context, [32, 32, 1], GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT + 1)
+  },
+  {
+    exportName: 'GPUMeshSignedDistanceField',
+    name: 'tile budget above the maximum',
+    build: context =>
+      addMeshSignedDistanceField(context, [32, 32, 1], 64, {
+        maximumIterations: GPU_WINDING_NUMBER_MAXIMUM_TILE_BUDGET + 1
+      })
+  },
+  {
+    exportName: 'GPUMeshSignedDistanceField',
+    name: 'sample-triangle pairs above the maximum',
+    build: context => addMeshSignedDistanceField(context, [256, 256, 1], 257)
+  }
+];
+
 
 /* ------------------------------------------------------------------------------------------ */
 /* GPULineIntegralConvolution, GPUStreamlines                                                 */
@@ -1957,6 +2265,51 @@ const CONNECTED_COMPONENTS_CASE: KernelAuditCase = {
   }
 };
 
+const OCCUPANCY_FRONTIERS_CASE: KernelAuditCase = {
+  exportName: 'GPURasterOccupancyFrontiers',
+  name: 'eight neighbors, occupancy validity, nodata settings and source IDs',
+  build: ({graph, view}) => {
+    const grid = makeGrid(100, 80);
+    const cellCount = grid.width * grid.height;
+    graph.add(
+      new GPURasterOccupancyFrontiers({
+        grid,
+        input: {
+          id: 'occupancy',
+          format: 'uint32',
+          storage: {kind: 'buffer', values: view('uint32', cellCount)},
+          validity: view('uint32', cellCount)
+        },
+        sourceIds: view('uint32', cellCount),
+        parameters: view('uint32', GPU_RASTER_OCCUPANCY_FRONTIERS_PARAMETER_LENGTH),
+        connectivity: 8,
+        maximumIterations: 1024,
+        output: createFrontierTestOutput(length => view('uint32', length), cellCount, cellCount)
+      })
+    );
+  }
+};
+
+const LOG_ODDS_FRONTIERS_CASE: KernelAuditCase = {
+  exportName: 'GPURasterOccupancyFrontiers',
+  name: 'signed log odds with observed-cell validity',
+  build: ({graph, view}) => {
+    const grid = makeGrid(8, 6);
+    const cellCount = grid.width * grid.height;
+    graph.add(new GPURasterOccupancyFrontiers({
+      grid,
+      input: {
+        id: 'log-odds',
+        format: 'sint32',
+        storage: {kind: 'buffer', values: view('sint32', cellCount)},
+        validity: view('uint32', cellCount)
+      },
+      connectivity: 4,
+      output: createFrontierTestOutput(length => view('uint32', length), cellCount, cellCount)
+    }));
+  }
+};
+
 const TILE_SEAM_RECONCILIATION_CASE: KernelAuditCase = {
   exportName: 'GPUTileSeamReconciliation',
   name: 'eight neighbors, ragged tile cores, signed classes and all optional ports',
@@ -2973,6 +3326,8 @@ export const RASTER_CASES: KernelAuditCase[] = [
   ...CHANGE_DETECTION_CASES,
   ...COST_DISTANCE_CASES,
   ...COST_DISTANCE_PATH_CASES,
+  ...SPLINE_TRAJECTORY_FIT_CASES,
+  ...MPPI_CONTROLLER_CASES,
   ...CROWD_SIMULATION_AUDIT_CASES,
   ...DISTANCE_FIELD_CASES,
   ...(['exact', 'jump-flood'] as const).flatMap(mode =>
@@ -3007,12 +3362,81 @@ export const RASTER_CASES: KernelAuditCase[] = [
     )
   ),
   ...SIGNED_DISTANCE_FIELD_CASES,
+  ...MESH_SIGNED_DISTANCE_FIELD_CASES,
   ...LINE_INTEGRAL_CONVOLUTION_CASES,
   ...STREAMLINES_CASES,
   ...ISOLINES_CASES,
   ...ISOBANDS_CASES,
   ...ISOBAND_RINGS_CASES,
   ...PARTICLE_ADVECTION_CASES,
+  ...([
+    ['maximum field cells and queries with field validity', 1048576],
+    ['queries above the maximum', 1048577]
+  ] as const).map(
+    ([name, positionCount]): KernelAuditCase => ({
+      exportName: 'GPUDifferentiableFieldSampling',
+      name,
+      build: ({graph, view, construct}) => {
+        graph.add(
+          construct(GPUDifferentiableFieldSampling, {
+            fieldWidth: LARGE_SIDE,
+            fieldHeight: LARGE_SIDE,
+            velocities: view('float32x2', LARGE_CELLS),
+            fieldValidity: view('uint32', LARGE_CELLS),
+            positions: view('float32x2', positionCount),
+            parameters: view('float32', GPU_DIFFERENTIABLE_FIELD_SAMPLING_PARAMETER_LENGTH),
+            output: {
+              velocities: view('float32x2', positionCount),
+              jacobians: view('float32x4', positionCount),
+              validity: view('uint32', positionCount)
+            }
+          })
+        );
+      }
+    })
+  ),
+  ...([
+    ['maximum field cells, observations and trials with both masks', 16384, 128],
+    ['observations above the maximum', 16385, 128],
+    ['trials above the maximum', 16384, 129]
+  ] as const).map(
+    ([name, observationCount, maximumIterations]): KernelAuditCase => ({
+      exportName: 'GPUFlowParameterInverse',
+      name,
+      build: ({graph, view, construct}) => {
+        const statusWord = () => view('uint32', 1);
+        graph.add(
+          construct(GPUFlowParameterInverse, {
+            fieldWidth: LARGE_SIDE,
+            fieldHeight: LARGE_SIDE,
+            velocities: view('float32x2', LARGE_CELLS),
+            fieldValidity: view('uint32', LARGE_CELLS),
+            positions: view('float32x2', observationCount),
+            directions: view('float32x2', observationCount),
+            observedVelocities: view('float32x2', observationCount),
+            mask: view('uint32', observationCount),
+            parameters: view('float32', GPU_FLOW_PARAMETER_INVERSE_PARAMETER_LENGTH),
+            maximumIterations,
+            output: {
+              fittedParameter: view('float32', 1),
+              gradient: view('float32', 1),
+              residual: view('float32', 1),
+              sensitivity: view('float32', 1),
+              lossHistory: view('float32', maximumIterations + 1),
+              validity: statusWord(),
+              status: {
+                iterationCount: statusWord(),
+                converged: statusWord(),
+                iterationLimitReached: statusWord(),
+                invalidCount: statusWord(),
+                unresolvedCount: statusWord()
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
   ...(['pathline', 'streakline', 'ribbon'] as const).map(
     (mode): KernelAuditCase => ({
       exportName: 'GPUFlowPathlines',
@@ -3068,6 +3492,31 @@ export const RASTER_CASES: KernelAuditCase[] = [
       }
     })
   ),
+  {
+    exportName: 'GPUFlowRibbonFrames',
+    name: 'maximum trajectory length with XYZW positions, mask and all status ports',
+    build: ({graph, view}) => {
+      const vertexCount = GPU_FLOW_RIBBON_FRAMES_MAXIMUM_VERTEX_COUNT;
+      graph.add(
+        new GPUFlowRibbonFrames({
+          positions: view('float32x4', vertexCount),
+          mask: view('uint32', vertexCount),
+          samplesPerTrajectory: vertexCount,
+          parameters: view('float32', GPU_FLOW_RIBBON_FRAMES_PARAMETER_COUNT),
+          output: {
+            frames: view('float32x3', 3 * vertexCount),
+            ribbonEdges: view('float32x3', 2 * vertexCount),
+            validity: view('uint32', vertexCount),
+            status: {
+              uncertainCount: view('uint32', 1),
+              unresolvedCount: view('uint32', 1),
+              approximation: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
   ...POLYGON_RASTERIZATION_CASES,
   ...RASTER_JOIN_CASES,
   ...RECLASSIFY_CASES,
@@ -3076,6 +3525,7 @@ export const RASTER_CASES: KernelAuditCase[] = [
   ...CONDITIONAL_CASES,
   ...ARITHMETIC_CASES,
   ...RASTER_DIFFUSION_AUDIT_CASES,
+  ...RASTER_QUALITY_MASK_AUDIT_CASES,
   NEURAL_CELLULAR_AUTOMATON_AUDIT_CASE,
   ...BLOCK_CODEC_CASES,
   ...BLOCK_COMPRESSED_STATISTICS_CASES,
@@ -3108,6 +3558,52 @@ export const RASTER_CASES: KernelAuditCase[] = [
     }
   },
   CONNECTED_COMPONENTS_CASE,
+  {
+    exportName: 'GPURasterSuperpixels',
+    name: 'four masked features, packed nodata, ragged seed tiles and maximal round budgets',
+    build: ({device, graph, view}) => {
+      const grid = makeGrid(101, 81);
+      const cellCount = grid.width * grid.height;
+      const parameters = new GPUParameterBuffer(device, {
+        id: 'superpixel-parameters',
+        format: 'float32',
+        length: GPU_RASTER_SUPERPIXELS_PARAMETER_LENGTH,
+        values: getGPURasterSuperpixelsParameterValues({
+          compactness: 1,
+          noDataValues: [-99, -98, -97, -96]
+        })
+      });
+      graph.add(
+        new GPURasterSuperpixels({
+          grid,
+          bands: Array.from({length: 4}, (_, bandIndex) => ({
+            id: `feature-${bandIndex}`,
+            format: 'float32' as const,
+            storage: {kind: 'buffer' as const, values: view('float32', cellCount)},
+            validity: view('uint32', cellCount)
+          })),
+          seedSpacing: 32,
+          parameters: parameters.importToGraph(graph),
+          connectivity: 4,
+          maximumIterations: 64,
+          maximumConnectivityIterations: 64,
+          output: {
+            labels: view('uint32', cellCount),
+            validity: view('uint32', cellCount),
+            status: {
+              iterationCount: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1),
+              complete: view('uint32', 1),
+              approximation: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  OCCUPANCY_FRONTIERS_CASE,
+  LOG_ODDS_FRONTIERS_CASE,
   TILE_SEAM_RECONCILIATION_CASE,
   ...(['median', 'highest-quality', 'closest-date'] as const).map(kind => ({
     exportName: 'GPURasterMosaic',

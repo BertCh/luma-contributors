@@ -9,7 +9,11 @@ import type {
   PreparedKeplerGeometryGPUVectors
 } from './geometry-preparation';
 import type {GPUVector} from '@luma.gl/graph/gpu-data';
-import type {KeplerArrowDataset, KeplerComputeSession} from '@luma-contributors/kepler';
+import type {
+  KeplerArrowDataset,
+  KeplerComputeSession,
+  KeplerDatasetSnapshot
+} from '@luma-contributors/kepler';
 import {KeplerResidentStyleCache} from '@luma-contributors/kepler';
 import type {KeplerResidentStyle} from '@luma-contributors/kepler';
 import {getKeplerResidentStyleKey, type KeplerResidentStyleDomain} from '@luma-contributors/kepler';
@@ -19,6 +23,7 @@ import {assertExactFloat32IntegerRange} from './integer-style-range';
 import {readNativeJenksThresholds} from './native-jenks-reader';
 import {computeJenksBreaksInWorker} from './native-jenks-worker-client';
 import type {NativeNaturalBreaks} from './native-jenks-breaks';
+import {getTiledJenksGPUByteLength} from './tiled-jenks-plan';
 import {GeometryRuntime} from './geometry-runtime';
 import {TripRuntime} from './trip-runtime';
 import {
@@ -122,11 +127,21 @@ type H3Entry = {
 };
 type JenksEntry = {
   key: string;
-  request: Omit<Parameters<typeof readNativeJenksThresholds>[0], 'reserveMemory' | 'computeBreaks'>;
+  request: Omit<
+    Parameters<typeof readNativeJenksThresholds>[0],
+    'reserveMemory' | 'computeBreaks' | 'signal' | 'isCurrent'
+  >;
+  controller: AbortController;
+  isSubmittedMaskCurrent?: () => boolean;
   controls?: NativeJenksThresholds;
   pending?: Promise<void>;
   reason?: string;
 };
+type JenksMaskCurrent = (
+  datasetId: string,
+  mask: GPUVector<'uint32'>,
+  selectionRevision: number
+) => boolean;
 /** Float32 widening of a prepared Int32/Uint32 numeric column, owned by one layer entry. */
 type WidenedColumnEntry = {
   evaluator?: GPUVectorEvaluator;
@@ -142,7 +157,7 @@ type LayerEntry = {
   mapped: Set<NativeStyleChannel>;
   channels: Map<NativeStyleChannel, StyleEntry>;
   properties: Map<NativeStyleChannel, PropertyEntry>;
-  /** Derived native Jenks thresholds, keyed by source, field, classes and selection revision. */
+  /** Derived Jenks thresholds, keyed by source, field, classes and selection revision. */
   jenks: Map<NativeStyleChannel, JenksEntry>;
   colorOverride?: boolean;
   reason?: string;
@@ -156,6 +171,8 @@ export type NativeStyleRuntimeProps = {
   requestUpdate(): void;
   onUnsupported?: (layerId: string, reason: string | null) => void;
   workingMemoryBudgetBytesPerStyle?: number;
+  /** Defaults to the pinned Kepler method. Tiled exact uses the GPU's double-single objective. */
+  jenksMethod?: 'native' | 'tiled-exact';
   /** Pinned native Jenks implementation; defaults to the installed Kepler utility. */
   naturalBreaks?: (values: number[], classCount: number) => number[];
 };
@@ -165,7 +182,9 @@ export type NativeStyleRuntimeProps = {
  */
 export class NativeStyleRuntime {
   private readonly cache: KeplerResidentStyleCache;
+  private readonly jenksMethod: NonNullable<NativeStyleRuntimeProps['jenksMethod']>;
   private readonly layers = new Map<string, LayerEntry>();
+  private encodedJenksMasks = new Map<JenksEntry, () => boolean>();
   private readonly retirements = new Set<Promise<void>>();
   private readonly datasetRetirements = new Map<string, Set<Promise<void>>>();
   private readonly diagnostics = new Map<string, string | null>();
@@ -175,6 +194,7 @@ export class NativeStyleRuntime {
   private destruction?: Promise<void>;
 
   constructor(private readonly props: NativeStyleRuntimeProps) {
+    this.jenksMethod = props.jenksMethod ?? 'native';
     this.cache = new KeplerResidentStyleCache({
       session: props.session,
       workingMemoryBudgetBytesPerStyle: props.workingMemoryBudgetBytesPerStyle ?? 32 * 1024 * 1024,
@@ -192,14 +212,18 @@ export class NativeStyleRuntime {
   ): ResidentDatasetBinding {
     // Flow and Flow Field layers draw through their own runtimes and have no style channels.
     // The 3D scenegraph layer takes its look from the glTF model, not style channels.
-    if (layer.type === 'flow' || layer.type === 'flowField' || (layer.type as string) === '3D')
+    if (layer.type === 'flow' || layer.type === 'flowField' || (layer.type as string) === '3D') {
+      this.cancelJenks(this.layers.get(layer.id));
       return binding;
+    }
     const datasetId = layer.config.dataId;
     const dataset = datasetId
       ? this.props.session.registry.getDataset<KeplerArrowDataset>(datasetId)
       : undefined;
-    if (this.destroyed || !dataset)
+    if (this.destroyed || !dataset) {
+      this.cancelJenks(this.layers.get(layer.id));
       return this.unsupported(layer.id, binding, 'Resident style source is unavailable.');
+    }
     let entry = this.layers.get(layer.id);
     if (!entry || entry.datasetId !== dataset.id || entry.sourceRevision !== dataset.revision) {
       if (entry) this.removeLayer(layer.id, this.createCompletion());
@@ -242,8 +266,15 @@ export class NativeStyleRuntime {
       if (
         options.domainMask &&
         (!Number.isSafeInteger(options.domainRevision) || (options.domainRevision ?? 0) < 1)
-      )
+      ) {
+        this.cancelJenks(entry);
         throw new Error('Selected style domains require a positive semantic revision.');
+      }
+      const {
+        thresholds: jenksThresholds,
+        pending: jenksPending,
+        failure: jenksFailure
+      } = this.resolveJenks(layer, entry, dataset, options);
       // Prepared Int32/Uint32 numeric columns (including widened Int8/16, Uint8/16) are converted
       // once on the GPU to a Float32 style source after a bounded GPU min/max check rejects any
       // column outside the exact ±2^24 integer range; Int64/Uint64 are rejected earlier by Arrow
@@ -448,56 +479,7 @@ export class NativeStyleRuntime {
         this.retireH3(entry.h3, this.createCompletion());
         entry.h3 = undefined;
       }
-      const jenksThresholds: NonNullable<NativeStylePlanContext['jenksThresholds']> = {
-        ...options.jenksThresholds
-      };
-      let jenksPending = false;
-      for (const channel of ['fillColor', 'strokeColor', 'targetColor'] as const) {
-        const stroke = channel === 'strokeColor';
-        const field = stroke ? layer.config.strokeColorField : layer.config.colorField;
-        const palette = stroke
-          ? layer.config.visConfig.strokeColorRange
-          : layer.config.visConfig.colorRange;
-        const scale = stroke ? layer.config.strokeColorScale : layer.config.colorScale;
-        const vector = field
-          ? (entry.widened.get(field.name)?.vector ?? dataset.value.columns[field.name])
-          : undefined;
-        if (
-          scale !== 'jenks' ||
-          !field ||
-          !palette ||
-          vector?.format !== 'float32' ||
-          jenksThresholds[channel] ||
-          (channel === 'targetColor' && layer.type !== 'arc' && layer.type !== 'line')
-        ) {
-          entry.jenks.delete(channel);
-          continue;
-        }
-        const selectionRevision = options.domainMask ? options.domainRevision : undefined;
-        const request = {
-          source: {datasetId: dataset.id, revision: dataset.revision},
-          column: field.name,
-          classCount: palette.colors.length,
-          values: vector as GPUVector<'float32'>,
-          validity: dataset.value.analytics.validity[field.name],
-          mask: options.domainMask,
-          selectionRevision
-        };
-        const key = JSON.stringify([
-          request.source,
-          request.column,
-          request.classCount,
-          selectionRevision
-        ]);
-        let derived = entry.jenks.get(channel);
-        if (!derived || derived.key !== key) {
-          derived = {key, request};
-          entry.jenks.set(channel, derived);
-        } else derived.request = request;
-        if (derived.reason) throw new Error(`${channel}: ${derived.reason}`);
-        if (derived.controls) jenksThresholds[channel] = derived.controls;
-        else jenksPending = true;
-      }
+      if (jenksFailure) throw new Error(jenksFailure);
       if (jenksPending) {
         // Thresholds are derived after the submitted selection revision exists; keep drawing off.
         entry.reason = 'Native Jenks thresholds are pending the current submitted revision.';
@@ -896,9 +878,19 @@ export class NativeStyleRuntime {
     };
   }
 
-  encode(encoder: CommandEncoder): void {
+  encode(encoder: CommandEncoder, isMaskCurrent?: JenksMaskCurrent): void {
     if (this.destroyed) return;
+    this.encodedJenksMasks.clear();
     for (const entry of this.layers.values()) {
+      if (isMaskCurrent) {
+        for (const derived of entry.jenks.values()) {
+          const {mask, selectionRevision, source} = derived.request;
+          if (mask && selectionRevision !== undefined) {
+            const matches = () => isMaskCurrent(source.datasetId, mask, selectionRevision);
+            if (matches()) this.encodedJenksMasks.set(derived, matches);
+          }
+        }
+      }
       entry.h3?.metadata.encode(encoder);
       if (entry.reason) continue;
       for (const channel of entry.channels.values()) channel.style.encode(encoder);
@@ -910,12 +902,21 @@ export class NativeStyleRuntime {
     }
   }
   discardEncoding(): void {
+    this.encodedJenksMasks.clear();
     for (const entry of this.layers.values()) {
       entry.h3?.metadata.discardEncoding();
       entry.h3?.runtime?.discardEncoding();
       for (const channel of entry.channels.values()) channel.style.discardEncoding();
       for (const property of entry.properties.values()) property.runtime.discardEncoding();
     }
+  }
+
+  /** Acknowledge the requests captured after the selection scopes encoded this submitted frame. */
+  markSubmitted(): void {
+    for (const [derived, matches] of this.encodedJenksMasks) {
+      if (!derived.controller.signal.aborted) derived.isSubmittedMaskCurrent = matches;
+    }
+    this.encodedJenksMasks.clear();
   }
 
   /** Call after submission; unchanged revisions perform no additional readback. */
@@ -945,22 +946,29 @@ export class NativeStyleRuntime {
       }
       for (const [channel, derived] of entry.jenks) {
         if (derived.controls || derived.reason) continue;
+        const maskCurrent = derived.isSubmittedMaskCurrent;
+        if (derived.request.mask && !maskCurrent?.()) continue;
         if (!derived.pending) {
-          const key = derived.key;
-          const pending = this.readJenks(derived)
+          const isCurrent = () =>
+            this.layers.get(layerId) === entry &&
+            entry.jenks.get(channel) === derived &&
+            !derived.controller.signal.aborted &&
+            (!derived.request.mask || Boolean(maskCurrent?.()));
+          const pending = this.readJenks(derived, isCurrent)
             .then(controls => {
-              if (this.layers.get(layerId) === entry && entry.jenks.get(channel)?.key === key)
-                derived.controls = controls;
+              if (isCurrent()) derived.controls = controls;
             })
             .catch(error => {
-              if (entry.jenks.get(channel)?.key === key)
+              if (isCurrent() && !(error instanceof DOMException && error.name === 'AbortError'))
                 derived.reason = error instanceof Error ? error.message : String(error);
             })
             .finally(() => {
               derived.pending = undefined;
-              if (this.layers.get(layerId) === entry) this.requestUpdate();
+              if (isCurrent()) this.requestUpdate();
             });
           derived.pending = pending;
+          // Source retirement must wait for a cancelled read to drain its borrowed GPU buffers.
+          this.trackDatasetRetirement(entry.datasetId, pending);
         }
         reads.push(derived.pending);
       }
@@ -1023,23 +1031,36 @@ export class NativeStyleRuntime {
     const derived = entry?.jenks.get(channel);
     return derived?.controls &&
       derived.controls.source.datasetId === entry?.datasetId &&
-      derived.controls.source.revision === entry?.sourceRevision
+      derived.controls.source.revision === entry?.sourceRevision &&
+      (!derived.request.mask || derived.isSubmittedMaskCurrent?.())
       ? derived.controls
       : undefined;
   }
-  /** Column-keyed lookup for table-bridge domains, which carry no layer identity. */
+  /** The column-only bridge can seed an editor when every matching request agrees. */
   getDerivedJenksThresholdsForColumn(
     datasetId: string,
     column: string
   ): NativeJenksThresholds | undefined {
+    let shared: NativeJenksThresholds | undefined;
     for (const [layerId, entry] of this.layers) {
       if (entry.datasetId !== datasetId) continue;
-      for (const channel of entry.jenks.keys()) {
+      for (const [channel, request] of entry.jenks) {
+        if (request.request.column !== column) continue;
         const derived = this.getDerivedJenksThresholds(layerId, channel);
-        if (derived?.column === column) return derived;
+        if (!derived) return undefined;
+        const previous = shared;
+        if (
+          previous &&
+          (derived.classCount !== previous.classCount ||
+            derived.selectionRevision !== previous.selectionRevision ||
+            derived.values.length !== previous.values.length ||
+            derived.values.some((value, index) => !Object.is(value, previous.values[index])))
+        )
+          return undefined;
+        shared = derived;
       }
     }
-    return undefined;
+    return shared;
   }
   getLegend(layerId: string, channel: NativeStyleChannel): ResidentStyleLegendSnapshot | null {
     const entry = this.layers.get(layerId);
@@ -1082,6 +1103,7 @@ export class NativeStyleRuntime {
   destroy(completion: PromiseLike<unknown>): Promise<void> {
     if (this.destruction) return this.destruction;
     this.destroyed = true;
+    this.encodedJenksMasks.clear();
     this.listeners.clear();
     for (const layerId of this.layers.keys()) this.removeLayer(layerId, completion);
     this.destruction = Promise.allSettled([
@@ -1093,23 +1115,115 @@ export class NativeStyleRuntime {
     });
     return this.destruction;
   }
-  private async readJenks(derived: JenksEntry): Promise<NativeJenksThresholds> {
+  private resolveJenks(
+    layer: NativeStyleLayer,
+    entry: LayerEntry,
+    dataset: KeplerDatasetSnapshot<KeplerArrowDataset>,
+    options: NativeStyleResolveOptions
+  ) {
+    const thresholds: NonNullable<NativeStylePlanContext['jenksThresholds']> = {
+      ...options.jenksThresholds
+    };
+    const selectionRevision = options.domainMask ? options.domainRevision : undefined;
+    let pending = false;
+    let failure: string | undefined;
+    for (const channel of ['fillColor', 'strokeColor', 'targetColor'] as const) {
+      const stroke = channel === 'strokeColor';
+      const field = stroke ? layer.config.strokeColorField : layer.config.colorField;
+      const palette = stroke
+        ? layer.config.visConfig.strokeColorRange
+        : layer.config.visConfig.colorRange;
+      const scale = stroke ? layer.config.strokeColorScale : layer.config.colorScale;
+      const vector = field
+        ? (entry.widened.get(field.name)?.vector ?? dataset.value.columns[field.name])
+        : undefined;
+      let derived = entry.jenks.get(channel);
+      if (
+        scale !== 'jenks' ||
+        !field ||
+        !palette ||
+        vector?.format !== 'float32' ||
+        thresholds[channel] ||
+        (channel === 'targetColor' && layer.type !== 'arc' && layer.type !== 'line')
+      ) {
+        derived?.controller.abort();
+        entry.jenks.delete(channel);
+        continue;
+      }
+      const request = {
+        source: {datasetId: dataset.id, revision: dataset.revision},
+        column: field.name,
+        classCount: palette.colors.length,
+        values: vector as GPUVector<'float32'>,
+        validity: dataset.value.analytics.validity[field.name],
+        mask: options.domainMask,
+        selectionRevision
+      };
+      const key = JSON.stringify([request.column, palette.colors, selectionRevision]);
+      if (
+        !derived ||
+        derived.key !== key ||
+        derived.request.values !== request.values ||
+        derived.request.validity !== request.validity ||
+        derived.request.mask !== request.mask
+      ) {
+        derived?.controller.abort();
+        derived = {key, request, controller: new AbortController()};
+        entry.jenks.set(channel, derived);
+        if (request.mask) this.requestUpdate();
+      }
+      if (derived.reason) failure ??= `${channel}: ${derived.reason}`;
+      const controls = this.getDerivedJenksThresholds(layer.id, channel);
+      if (controls) thresholds[channel] = controls;
+      else pending = true;
+    }
+    return {thresholds, pending, failure};
+  }
+  private async readJenks(
+    derived: JenksEntry,
+    isCurrent: () => boolean
+  ): Promise<NativeJenksThresholds> {
     const injected = this.props.naturalBreaks;
-    return readNativeJenksThresholds({
+    const signal = derived.controller.signal;
+    const workerOptions = {signal, transferValues: true};
+    const thresholds = await readNativeJenksThresholds({
       ...derived.request,
+      signal,
+      isCurrent,
       reserveMemory: byteLength =>
         this.props.session.registry.reserveMemory(byteLength, 'cpu', 'readback'),
-      // Exact native breaks at every size: a module Worker, or in place without Worker support.
-      computeBreaks: async (values, classCount) =>
-        injected
-          ? injected(Array.from(values), classCount)
-          : computeJenksBreaksInWorker({values, classCount}, async () => {
-              const keplerUtilities = (await import('@kepler.gl/utils')) as unknown as {
-                naturalBreaks: NativeNaturalBreaks;
-              };
-              return keplerUtilities.naturalBreaks;
-            })
+      computeBreaks: async (values, classCount) => {
+        if (this.jenksMethod === 'tiled-exact') {
+          const byteLength = getTiledJenksGPUByteLength(values.length, classCount);
+          const reservation = byteLength
+            ? this.props.session.registry.reserveMemory(byteLength, 'gpu', 'scratch')
+            : undefined;
+          try {
+            return await computeJenksBreaksInWorker(
+              {method: 'tiled-exact', values, classCount},
+              undefined,
+              workerOptions
+            );
+          } finally {
+            reservation?.release();
+          }
+        }
+        if (injected) return injected(Array.from(values), classCount);
+        return computeJenksBreaksInWorker(
+          {values, classCount},
+          async () => {
+            const keplerUtilities = (await import('@kepler.gl/utils')) as unknown as {
+              naturalBreaks: NativeNaturalBreaks;
+            };
+            return keplerUtilities.naturalBreaks;
+          },
+          workerOptions
+        );
+      }
     });
+    return this.jenksMethod === 'tiled-exact'
+      ? {...thresholds, objective: 'fisher-jenks-tiled-exhaustive-double-single'}
+      : thresholds;
   }
   private unsupported(
     layerId: string,
@@ -1143,10 +1257,16 @@ export class NativeStyleRuntime {
     }
     return null;
   }
+  private cancelJenks(entry: LayerEntry | undefined): void {
+    if (!entry) return;
+    for (const derived of entry.jenks.values()) derived.controller.abort();
+    entry.jenks.clear();
+  }
   private removeLayer(layerId: string, completion: PromiseLike<unknown>): Promise<void>[] {
     const entry = this.layers.get(layerId);
     if (!entry) return [];
     this.layers.delete(layerId);
+    this.cancelJenks(entry);
     const pending = [...entry.channels.values()].map(channel =>
       this.cache.remove(channel.style.currentPlan.id, completion)
     );

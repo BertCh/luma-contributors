@@ -26,6 +26,8 @@ import {
 import {
   getGPUGridIndexMaximumCellCount,
   getGraphViewChunks,
+  isGraphVectorView,
+  GPU_MAXIMUM_COMMAND_NODE_COUNT,
   validateGraphViewTopology,
   validateCapacity,
   validateFiniteNumber,
@@ -37,9 +39,11 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  createFillNode,
   createWGSLKernelNode,
   getWGSLFloatLiteral,
-  type WGSLKernelBinding
+  type WGSLKernelBinding,
+  type WGSLKernelProps
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
@@ -48,6 +52,7 @@ import {
 } from '../../analysis-core/contracts/index';
 import {
   resolveGPUStudyWindow,
+  type GPUPolygonStudyWindowViews,
   type GPUStudyWindow
 } from '../../analysis-core/contracts/study-window';
 import {getStudyWindowBinding} from '../../analysis-core/kernels/study-window-wgsl';
@@ -100,7 +105,9 @@ const SPATIAL_CONTEXT_SUPPORT = Object.freeze({
 
 import {
   createDensityPointPass,
+  DENSITY_MAXIMUM_SORT_ROW_COUNT,
   stageDensityOutputViews,
+  validateDensityIndexedScratch,
   validateDensityScratchBindings,
   validateDensityViewBindings,
   validateDensityWritableViews
@@ -118,10 +125,12 @@ import {
 const KERNEL_DENSITY_CHUNK_COMMAND_NODE_ALLOWANCE = 23;
 function getKernelDensityChunkCommandAllowance(
   bandwidthRule: GPUKernelDensityBandwidthRule | undefined,
-  populationCount: boolean
+  populationCount: boolean,
+  weighted: boolean
 ): number {
   return (
-    KERNEL_DENSITY_CHUNK_COMMAND_NODE_ALLOWANCE + (bandwidthRule ? 4 + Number(populationCount) : 0)
+    KERNEL_DENSITY_CHUNK_COMMAND_NODE_ALLOWANCE +
+    (bandwidthRule ? 4 + Number(populationCount) + (weighted ? 3 : 0) : 0)
   );
 }
 
@@ -138,11 +147,71 @@ export const GPU_KERNEL_DENSITY_MAXIMUM_POINT_COUNT = 0xffffffff;
 /** Exact gather emits each index dimension as a WGSL uint32 literal. */
 const KERNEL_DENSITY_MAXIMUM_INDEX_DIMENSION = 0xffffffff;
 
+/** Below this exclusive radius bound, the squared support fits float32. */
+const KERNEL_DENSITY_EXACT_RADIUS_LIMIT = 2 ** 64;
+
+/** Round a local support endpoint and its absolute reconstruction outwards. */
+const DENSITY_QUERY_ROUNDING_WGSL = /* wgsl */ `
+fn roundDensityEndpointOut(value: f32, upward: bool) -> f32 {
+  let bits = bitcast<u32>(value);
+  let magnitude = bits & 0x7fffffffu;
+  if (magnitude >= 0x7f800000u) { return value; }
+  // Use a normal endpoint around zero so flushing subnormals cannot tighten the query.
+  if (magnitude < 0x00800000u) {
+    return bitcast<f32>(select(0x80800000u, 0x00800000u, upward));
+  }
+  return bitcast<f32>(select(bits - 1u, bits + 1u, upward == ((bits >> 31u) == 0u)));
+}
+
+fn getDensityQueryEdge(origin: vec2f, localEdge: vec2f, upward: bool) -> vec2f {
+  let expanded = vec2f(
+    roundDensityEndpointOut(localEdge.x, upward),
+    roundDensityEndpointOut(localEdge.y, upward)
+  );
+  let absoluteEdge = origin + expanded;
+  return vec2f(
+    roundDensityEndpointOut(absoluteEdge.x, upward),
+    roundDensityEndpointOut(absoluteEdge.y, upward)
+  );
+}`;
+
 /**
- * Binned fixed passes plus an allowance for eight published hierarchical reductions. Each
- * packed u32-indexed reduction needs at most 32 levels; chunk point passes are counted separately.
+ * Fixed passes plus an allowance for published hierarchical reductions. Chunk point passes and
+ * local index builds are counted separately.
  */
-const KERNEL_DENSITY_BINNED_COMMAND_NODE_ALLOWANCE = 512;
+const KERNEL_DENSITY_FIXED_COMMAND_NODE_ALLOWANCE = 512;
+
+/** One grid build, stable sort and gather. At most eight radix digits, each with a
+ * histogram, scatter and a hierarchical scan (at most seven scan nodes for u32 sizes).
+ * The remaining nodes cover the index build, cell scan and chunk statistics.
+ */
+const KERNEL_DENSITY_EXACT_CHUNK_COMMAND_NODE_ALLOWANCE = 128;
+
+function getKernelDensityCommandEstimate(
+  method: GPUKernelDensityMethod,
+  chunked: boolean,
+  nonemptyChunkCount: number,
+  bandwidthRule: GPUKernelDensityBandwidthRule | undefined,
+  populationCount: boolean,
+  masked: boolean,
+  weighted: boolean
+): number | undefined {
+  if (method === 'binned') {
+    return (
+      KERNEL_DENSITY_FIXED_COMMAND_NODE_ALLOWANCE +
+      (getKernelDensityChunkCommandAllowance(bandwidthRule, populationCount, weighted || masked) +
+        Number(masked)) *
+        nonemptyChunkCount
+    );
+  }
+  if (method === 'exact' && chunked) {
+    return (
+      KERNEL_DENSITY_FIXED_COMMAND_NODE_ALLOWANCE +
+      KERNEL_DENSITY_EXACT_CHUNK_COMMAND_NODE_ALLOWANCE * nonemptyChunkCount
+    );
+  }
+  return undefined;
+}
 
 /** Number of float32 elements in a {@link GPUKernelDensity} parameter view. */
 export const GPU_KERNEL_DENSITY_PARAMETER_LENGTH = 9;
@@ -271,7 +340,8 @@ export type GPUKernelDensityOutput = {
    * power -2 (points per square meter for a meter frame); `'probability'` is the same divided by
    * the sum of included weights, yielding a density in position units to the power -2. With uniform edge correction its integral
    * depends on event locations; use diggle correction for mass conservation, allowing for truncation and raster quadrature. NaN where the cell center is outside the edge-correction window, the grid or
-   * bandwidth is invalid, or (probability) no weight is included. Rows beyond grid.width * grid.height
+   * bandwidth is invalid, the exact support radius reaches `2^64`, or (probability) no weight
+   * is included. Rows beyond grid.width * grid.height
    * are unspecified; outputBand exposes only the grid-sized prefix.
    */
   values: GraphDataView<'float32'>;
@@ -292,9 +362,9 @@ export type GPUKernelDensityOutput = {
   /** Optional diagnostic scalars. */
   status?: {
     /**
-     * Optional one-row uint32 count of input rows that were excluded: a non-finite position or
-     * weight, a negative weight, a position outside `indexBounds`, or (with edge correction)
-     * outside the window. Zero-weight rows are included.
+     * Optional one-row uint32 count of input rows that were excluded: a zero mask, a non-finite
+     * position or weight, a negative weight, a position outside `indexBounds`, or (with edge
+     * correction) outside the window. Zero-weight rows with a nonzero mask are included.
      */
     invalidCount?: GraphDataView<'uint32'>;
     /**
@@ -343,16 +413,19 @@ export type GPUKernelDensityProps<
    */
   studyWindow?: GPUStudyWindow;
   /**
-   * Packed point positions in the same units as the grid and bandwidth. `method: 'binned'`
-   * also accepts a chunked vector; view lengths and chunk boundaries are compile-time.
+   * Packed point positions in the same planar frame as the grid, window, index bounds and
+   * bandwidth. Exact and binned also accept a chunked vector with compile-time chunk boundaries.
    */
   positions: Positions;
   /**
    * Optional per-point weights, for example populations or counts. Non-finite and negative
    * weights exclude the point. Without weights every point has weight one. Chunked weights
-   * must have the same chunk boundaries as positions (`method: 'binned'` only).
+   * must have the same chunk boundaries as positions.
    */
   weights?: Weights;
+  /** Optional per-row uint32 inclusion mask, aligned to the positions and their chunk boundaries.
+   * Nonzero includes a row in density and automatic bandwidth. Contents are per-frame. */
+  mask?: GraphDataView<'uint32'> | GraphVectorView<'uint32'>;
   /** Per-frame float32 view of at least 9 values written with {@link getGPUKernelDensityParameterValues}. */
   parameters: GraphDataView<'float32'>;
   /**
@@ -379,7 +452,7 @@ export type GPUKernelDensityProps<
    * `scipy.stats.gaussian_kde`; in two dimensions both give the factor `n_eff^(-1/6)` and so the
    * same Gaussian-scale value: `h = n_eff^(-1/6) * sqrt((varianceX + varianceY) / 2)`, with the unbiased weighted
    * covariance (`numpy.cov(aweights = w)`) and `n_eff = (sum w)^2 / sum w^2`. Rows with a
-   * non-finite position, or a non-finite or negative weight, are skipped (the index domain and
+   * zero mask, a non-finite position, or a non-finite or negative weight are skipped (the index domain and
    * the study window are not applied by the default 'all-finite' population). A normal-reference rule oversmooths clustered data. For
    * the compact `'quartic'` and `'epanechnikov'` kernels the Gaussian-scale value is multiplied by
    * their canonical-bandwidth ratio (`getGPUKernelDensityCanonicalBandwidthScale`) so that the
@@ -421,6 +494,9 @@ export type GPUKernelDensityProps<
    * - `'exact'` (default): every output cell gathers the points inside the kernel support (the
    *   gaussian is truncated at 5 bandwidths). Cost grows with the number of cells inside the
    *   support, `(5 h / cell)^2` per output cell times the local point density.
+   *   The encoded support radius must be below `2^64` position units so its square fits
+   *   float32. A frame beyond this limit publishes NaN density, including on the exact branch
+   *   of `'auto'`.
    * - `'binned'` (gaussian kernel only): each included weight is split over the four nearest cell
    *   centers (linear, or cloud-in-cell, binning, Wand 1994) with the deterministic fixed-point
    *   accumulator, and the bins are blurred along x then y by an almost-gaussian filter: three
@@ -466,8 +542,12 @@ export type GPUKernelDensityExecutionShape = {
   pointCount: number;
   gridSize: readonly [number, number];
   indexGridSize: readonly [number, number];
+  /** Supply even for a singleton vector. Omit for packed positions. */
   positionChunkLengths?: readonly number[];
+  /** Supply for a weight vector, including a singleton. Requires matching position chunks. */
   weightChunkLengths?: readonly number[];
+  /** Supply for a mask vector, including a singleton. Requires matching position chunks. */
+  maskChunkLengths?: readonly number[];
   method?: GPUKernelDensityMethod;
   kernel?: GPUKernelDensityKernelName;
   binnedPadding?: number;
@@ -487,6 +567,7 @@ const CONSTRUCTION_FIELDS = [
   'indexBounds',
   'indexGridSize',
   'kernel',
+  'mask',
   'method',
   'normalization',
   'output',
@@ -553,9 +634,12 @@ type KernelDensityConstructionSnapshot<
  * effective bandwidth to be at least 3 cells on both axes; optional
  * `output.status.bandwidthBelowThreeCells` reports a binned frame outside this condition. The binned route accepts chunked positions
  * and aligned weights, dispatching each chunk into the same fixed-point grid. Its global scale
- * and total row count make the cell accumulator bit-identical to packed input. The exact and
- * auto routes require packed inputs for indexed random access. Edge correction, normalization and the NaN
- * rules are unchanged. Corrected weights, exclusion flags and bandwidth moment terms follow
+ * and total row count make the cell accumulator bit-identical to packed input. Chunked exact KDE
+ * builds and walks one local index at a time in the common coordinate frame and accumulates into
+ * one reusable raster-sized buffer. It applies edge correction and normalization after summing
+ * all chunks (Diggle's point correction still precedes gathering). Chunk order can change the
+ * last float32 bits relative to the packed gather. Gaussian auto requires packed input.
+ * Corrected weights, exclusion flags and bandwidth moment terms follow
  * the input chunks when global scalar scratch cannot fit, with four bytes per point per
  * scratch binding. Packed scratch keeps its established reduction order; split totals use
  * fixed-point accumulation and can differ in the last float32 bits. Totals may exceed one
@@ -564,7 +648,7 @@ type KernelDensityConstructionSnapshot<
  * Total input rows are limited to 4,294,967,295 on every route. Binned and Gaussian auto
  * declarations limit the entire padded grid to 11,184,810 cells (three words per cell in
  * 128 MiB), and the actual scratch must also fit the device's binding and buffer limits.
- * The binned route's estimated command-node budget is 32,768 across all input chunks.
+ * Binned and chunked exact declarations share the 32,768 command-node budget across chunks.
  *
  * Bandwidth: choose it in ground units for the question being asked, or set `bandwidthRule` to
  * have the GPU compute Scott's/Silverman's rule of thumb from the points with no read-back.
@@ -671,6 +755,24 @@ export class GPUKernelDensity<
       route = frame.useBinned ? 'binned' : 'exact';
     const chunks = shape.positionChunkLengths ?? [shape.pointCount];
     const weights = shape.weightChunkLengths ?? [];
+    const masks = shape.maskChunkLengths ?? [];
+    const chunked = shape.positionChunkLengths !== undefined;
+    const hasVectorInput =
+      chunked || shape.weightChunkLengths !== undefined || shape.maskChunkLengths !== undefined;
+    const supportFactor = kernel === 'gaussian' ? GPU_KERNEL_DENSITY_GAUSSIAN_TRUNCATION : 1;
+    const exactRadiusTooLarge =
+      route === 'exact' &&
+      shape.bandwidth !== undefined &&
+      Math.fround(supportFactor * Math.fround(shape.bandwidth)) >= KERNEL_DENSITY_EXACT_RADIUS_LIMIT;
+    const commandEstimate = getKernelDensityCommandEstimate(
+      declared,
+      chunked,
+      declared === 'binned' ? chunks.length : chunks.filter(length => length > 0).length,
+      shape.bandwidthRule,
+      Boolean(shape.bandwidthPopulationCount),
+      shape.maskChunkLengths !== undefined,
+      shape.weightChunkLengths !== undefined
+    );
     const indexCells = shape.indexGridSize[0] * shape.indexGridSize[1];
     const limits: GPUAnalysisRoute[] = [
       this.limits[0],
@@ -723,8 +825,8 @@ export class GPUKernelDensity<
         kind: 'hard-limit',
         quantity: 'estimated command count',
         unit: 'commands',
-        appliesWhen: 'binned declaration',
-        maximum: 32768,
+        appliesWhen: 'binned and chunked exact declarations',
+        maximum: GPU_MAXIMUM_COMMAND_NODE_COUNT,
         scope: 'domain',
         accuracyImplications: '',
         source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-kernel-density.ts'
@@ -757,13 +859,27 @@ export class GPUKernelDensity<
           source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-kernel-density.ts'
         })
       ),
+      ...masks.map(
+        (_, index): GPUAnalysisRoute => ({
+          name: `mask-${index}`,
+          kind: 'allocation',
+          quantity: 'mask chunk',
+          unit: 'bytes',
+          appliesWhen: 'mask supplied',
+          maximum: byteLimit,
+          byteExpression: 'chunkRows * 4',
+          scope: 'chunk',
+          accuracyImplications: '',
+          source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-kernel-density.ts'
+        })
+      ),
       {
-        name: 'packed-exact',
+        name: 'packed-auto',
         kind: 'hard-limit',
-        quantity: 'position chunk count',
+        quantity: 'vector inputs supplied',
         unit: 'elements',
-        appliesWhen: 'exact and auto declarations',
-        maximum: declared === 'binned' ? Number.MAX_SAFE_INTEGER : 1,
+        appliesWhen: 'Gaussian auto declaration',
+        maximum: 0,
         scope: 'domain',
         accuracyImplications: '',
         source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-kernel-density.ts'
@@ -787,6 +903,40 @@ export class GPUKernelDensity<
         appliesWhen: 'weights supplied',
         maximum: 0,
         scope: 'domain',
+        accuracyImplications: '',
+        source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-kernel-density.ts'
+      },
+      {
+        name: 'mask-topology',
+        kind: 'hard-limit',
+        quantity: 'mask topology mismatch',
+        unit: 'elements',
+        appliesWhen: 'mask supplied',
+        maximum: 0,
+        scope: 'domain',
+        accuracyImplications: '',
+        source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-kernel-density.ts'
+      },
+      {
+        name: 'index-chunk-rows',
+        kind: 'hard-limit',
+        quantity: 'largest index chunk row count',
+        unit: 'rows',
+        appliesWhen: 'chunked exact declaration',
+        maximum: DENSITY_MAXIMUM_SORT_ROW_COUNT,
+        scope: 'chunk',
+        accuracyImplications: '',
+        source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-kernel-density.ts'
+      },
+      {
+        name: 'chunk-index-scratch',
+        kind: 'allocation',
+        quantity: 'index offset scratch',
+        unit: 'bytes',
+        appliesWhen: 'chunked exact declaration',
+        maximum: byteLimit,
+        byteExpression: '(indexCells + 1) * 4',
+        scope: 'binding',
         accuracyImplications: '',
         source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-kernel-density.ts'
       },
@@ -818,32 +968,39 @@ export class GPUKernelDensity<
       limits,
       [
         shape.pointCount,
-        paddedWidth * paddedHeight,
+        declared === 'exact' ? 0 : paddedWidth * paddedHeight,
         width * height * 4,
         declared === 'exact' ? 0 : paddedWidth * paddedHeight * 12,
         indexCells,
-        declared === 'binned'
-          ? KERNEL_DENSITY_BINNED_COMMAND_NODE_ALLOWANCE +
-            getKernelDensityChunkCommandAllowance(
-              shape.bandwidthRule,
-              Boolean(shape.bandwidthPopulationCount)
-            ) *
-              chunks.length
-          : 0,
+        commandEstimate ?? 0,
         ...chunks.map(length => length * 8),
         ...weights.map(length => length * 4),
-        chunks.length,
+        ...masks.map(length => length * 4),
+        Number(declared === 'auto' && hasVectorInput),
         hasDensityShapeRows(shape.pointCount, chunks) &&
-        (shape.weightChunkLengths === undefined || hasDensityShapeRows(shape.pointCount, weights))
+        (shape.weightChunkLengths === undefined || hasDensityShapeRows(shape.pointCount, weights)) &&
+        (shape.maskChunkLengths === undefined || hasDensityShapeRows(shape.pointCount, masks))
           ? 0
           : 1,
-        shape.weightChunkLengths !== undefined &&
-        ((declared !== 'binned' && weights.length !== 1) ||
-          weights.length !== chunks.length ||
-          weights.some((length, index) => length !== chunks[index]))
+        Number(
+          shape.weightChunkLengths !== undefined &&
+            (!chunked ||
+              weights.length !== chunks.length ||
+              weights.some((length, index) => length !== chunks[index]))
+        ),
+        Number(
+          shape.maskChunkLengths !== undefined &&
+            (!chunked ||
+              masks.length !== chunks.length ||
+              masks.some((length, index) => length !== chunks[index]))
+        ),
+        declared === 'exact' && chunked
+          ? chunks.reduce((largest, length) => Math.max(largest, length), 0)
+          : 0,
+        declared === 'exact' && chunked ? (indexCells + 1) * 4 : 0,
+        exactRadiusTooLarge || (shape.bandwidth !== undefined && shape.cellSize && !frame.valid)
           ? 1
           : 0,
-        shape.bandwidth !== undefined && shape.cellSize && !frame.valid ? 1 : 0,
         method === 'binned' && kernel !== 'gaussian' ? 1 : 0
       ],
       [
@@ -878,8 +1035,9 @@ export class GPUKernelDensity<
   readonly method: GPUKernelDensityMethod;
   /** Resolved `binnedPadding`. */
   readonly binnedPadding: number;
-  /** Conservative node bound for the chunk-capable binned route. */
+  /** Conservative node bound for binned and chunked exact declarations. */
   readonly estimatedCommandNodeCount: number | undefined;
+  private readonly usesChunkedExact: boolean;
   /** `grid.width * grid.height`. */
   readonly cellCount: number;
 
@@ -947,21 +1105,25 @@ export class GPUKernelDensity<
     );
     this.method =
       requestedMethod === 'auto' && this.kernel !== 'gaussian' ? 'exact' : requestedMethod;
+    this.usesChunkedExact = this.method === 'exact' && isGraphVectorView(props.positions);
     validateMaximumCount(
       id,
       'positions.length',
       props.positions.length,
       GPU_KERNEL_DENSITY_MAXIMUM_POINT_COUNT
     );
-    this.estimatedCommandNodeCount =
+    const positionChunks = getGraphViewChunks(props.positions);
+    this.estimatedCommandNodeCount = getKernelDensityCommandEstimate(
+      this.method,
+      this.usesChunkedExact,
       this.method === 'binned'
-        ? KERNEL_DENSITY_BINNED_COMMAND_NODE_ALLOWANCE +
-          getKernelDensityChunkCommandAllowance(
-            props.bandwidthRule,
-            Boolean(props.output.bandwidthPopulationCount)
-          ) *
-            getGraphViewChunks(props.positions).length
-        : undefined;
+        ? positionChunks.length
+        : positionChunks.filter(chunk => chunk.length > 0).length,
+      props.bandwidthRule,
+      Boolean(props.output.bandwidthPopulationCount),
+      Boolean(props.mask),
+      Boolean(props.weights)
+    );
     if (this.estimatedCommandNodeCount !== undefined) {
       validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     }
@@ -1026,10 +1188,18 @@ export class GPUKernelDensity<
       ),
       `indexBounds must be finite and ordered`
     );
-    for (const chunk of getGraphViewChunks(props.positions)) {
+    for (const [index, chunk] of positionChunks.entries()) {
       validateSinglePackedView(chunk, ['float32x2'], `${id} positions`);
+      if (this.usesChunkedExact) {
+        validateMaximumCount(
+          id,
+          `positions chunk ${index} rows`,
+          chunk.length,
+          DENSITY_MAXIMUM_SORT_ROW_COUNT
+        );
+      }
     }
-    if (this.method !== 'binned') {
+    if (this.method === 'auto') {
       validateSinglePackedView(props.positions, ['float32x2'], `${id} positions`);
       if (props.weights) {
         validateSinglePackedView(props.weights, ['float32'], `${id} weights`);
@@ -1046,6 +1216,12 @@ export class GPUKernelDensity<
         `weights length must equal positions length`
       );
       validateGraphViewTopology(id, 'weights', props.positions, props.weights);
+    }
+    if (props.mask) {
+      for (const chunk of getGraphViewChunks(props.mask)) {
+        validateSinglePackedView(chunk, ['uint32'], `${id} mask`);
+      }
+      validateGraphViewTopology(id, 'mask', props.positions, props.mask);
     }
     validateSinglePackedView(props.parameters, ['float32'], `${id} parameters`);
     validateRequirement(
@@ -1134,7 +1310,7 @@ export class GPUKernelDensity<
         props.output.bandwidth,
         props.output.bandwidthPopulationCount
       ],
-      [props.positions, props.weights, props.parameters]
+      [props.positions, props.weights, props.mask, props.parameters]
     );
   }
 
@@ -1142,18 +1318,22 @@ export class GPUKernelDensity<
    * Returns the grid index build and the in-cell sort of the exact gather, with the cell offsets
    * and sorted IDs it reads.
    */
-  private getIndexNodes<Parameters>(graph: GPUCommandGraph<Parameters>): {
+  private getIndexNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>,
+    id: string,
+    positions: GraphDataView<'float32x2'>
+  ): {
     nodes: GPUCommandNode<Parameters>[];
     cellOffsets: GraphDataView<'uint32'>;
     sortedIds: GraphDataView<'uint32'>;
   } {
-    const {id, props} = this;
-    const pointCount = props.positions.length;
+    const {props} = this;
+    const pointCount = positions.length;
     const {indexGridSize, indexBounds} = props;
     const index = createPointNeighborGridIndexNodes<Parameters>(graph, {
       id,
       indexId: `${id}-index`,
-      positions: props.positions as GraphDataView<'float32x2'>,
+      positions,
       gridSize: indexGridSize,
       bounds: indexBounds,
       rowCount: pointCount
@@ -1188,19 +1368,24 @@ export class GPUKernelDensity<
     const {id, props, kernel, edgeCorrection, normalization, method} = this;
     const {output: callerOutput, grid, indexBounds} = props;
     let output = callerOutput;
-    // Preserve the named index capacity refusal before checking its (cellCount + 1) scratch.
-    validateMaximumCount(
-      id,
-      'indexGridSize cells',
-      props.indexGridSize[0] * props.indexGridSize[1],
-      getGPUGridIndexMaximumCellCount(graph.device)
-    );
+    const indexCellCount = props.indexGridSize[0] * props.indexGridSize[1];
+    // The packed route retains its index capacity preflight order. Check actual chunk ranges
+    // first for chunked exact, before sizing any internal column or index.
+    if (!this.usesChunkedExact) {
+      validateMaximumCount(
+        id,
+        'indexGridSize cells',
+        indexCellCount,
+        getGPUGridIndexMaximumCellCount(graph.device)
+      );
+    }
     validateDensityViewBindings(
       graph,
       id,
       [
         ['positions', props.positions],
         ['weights', props.weights],
+        ['mask', props.mask],
         ['parameters', props.parameters],
         ['output.values', output.values],
         ['output.weightSum', output.weightSum],
@@ -1212,7 +1397,19 @@ export class GPUKernelDensity<
       ],
       {skipEmptyChunks: true}
     );
-    if (method !== 'binned') {
+    if (this.usesChunkedExact) {
+      validateMaximumCount(
+        id,
+        'indexGridSize cells',
+        indexCellCount,
+        getGPUGridIndexMaximumCellCount(graph.device)
+      );
+      const largestChunk = getGraphViewChunks(props.positions).reduce(
+        (largest, chunk) => Math.max(largest, chunk.length),
+        0
+      );
+      validateDensityIndexedScratch(graph, id, largestChunk, indexCellCount);
+    } else if (method !== 'binned') {
       validateDensityScratchBindings(graph, id, [
         ['index offset scratch', (props.indexGridSize[0] * props.indexGridSize[1] + 1) * 4]
       ]);
@@ -1273,11 +1470,12 @@ export class GPUKernelDensity<
         studyWindow.packed
       ]);
     }
-    const needsExact = method !== 'binned';
+    const positionChunks = getGraphViewChunks(props.positions);
     const {width, height} = grid;
     validateGraphViewsBelongToGraph(id, graph, [
       props.positions,
       props.weights,
+      props.mask,
       props.parameters,
       output.values,
       output.weightSum,
@@ -1335,11 +1533,17 @@ export class GPUKernelDensity<
     }
 
     // The binned path never reads the index; only the exact gather does.
-    const exactIndex = needsExact ? this.getIndexNodes(graph) : undefined;
+    const exactIndex =
+      method !== 'binned' && !this.usesChunkedExact
+        ? this.getIndexNodes(graph, id, positionChunks[0])
+        : undefined;
     if (exactIndex) {
       nodes.push(...exactIndex.nodes);
     }
 
+    // Encode excluded rows as non-finite weights once for both eligibility passes. This
+    // retains an eight-binding layout even with a polygon and the bandwidth diagnostics.
+    const weights = props.mask ? this.getMaskedWeights(graph, props.mask, nodes) : props.weights;
     // Bandwidth rule on the GPU: the density kernels read `bandwidthState` instead of parameters[4].
     const bandwidthState = props.bandwidthRule
       ? (output.bandwidth ?? createTransientView(graph, `${id}-bandwidth-state`, 'float32', 1))
@@ -1348,12 +1552,13 @@ export class GPUKernelDensity<
       nodes.push(
         ...createKernelDensityBandwidthNodes(graph, {
           id,
-          props,
+          props: {...props, weights},
           kernel,
           bandwidthState,
           populationCount: output.bandwidthPopulationCount,
           studyWindow,
-          edgeCorrection
+          edgeCorrection,
+          forceChunkScratch: this.usesChunkedExact
         })
       );
     }
@@ -1369,7 +1574,8 @@ export class GPUKernelDensity<
     const needsRawWeights =
       edgeCorrection === 'diggle' && (normalization === 'probability' || Boolean(output.weightSum));
     const needsWeightSum = normalization === 'probability' || Boolean(output.weightSum);
-    const splitPointScratch = needsDensitySplitScratch(graph, props.positions.length);
+    const splitPointScratch =
+      this.usesChunkedExact || needsDensitySplitScratch(graph, props.positions.length);
     const pointWeights = createDensityScalarScratch(
       graph,
       `${id}-point-weights`,
@@ -1400,8 +1606,7 @@ export class GPUKernelDensity<
     const excludedChunks = excluded ? getGraphViewChunks(excluded) : undefined;
     const domainConstants = getDensityDomainConstantsWGSL(indexBounds);
     const hasEdgeCorrection = edgeCorrection !== 'none';
-    const positionChunks = getGraphViewChunks(props.positions);
-    const weightChunks = props.weights ? getGraphViewChunks(props.weights) : undefined;
+    const weightChunks = weights ? getGraphViewChunks(weights) : undefined;
     let rowStart = 0;
     for (const [chunkIndex, positions] of positionChunks.entries()) {
       const start = rowStart;
@@ -1412,11 +1617,11 @@ export class GPUKernelDensity<
       const weightBindings: WGSLKernelBinding[] = [
         ...(studyWindow ? [getStudyWindowBinding(studyWindow)] : []),
         {name: 'positions', view: positions, type: 'f32', access: 'read'},
-        ...(props.weights
+        ...(weightChunks
           ? [
               {
                 name: 'inputWeights',
-                view: weightChunks![chunkIndex],
+                view: weightChunks[chunkIndex],
                 type: 'f32',
                 access: 'read'
               } as const
@@ -1467,7 +1672,7 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
   let windowMin = vec2f(params[paramsOffset + 5u], params[paramsOffset + 6u]) - gridStart;
   let windowMax = vec2f(params[paramsOffset + 7u], params[paramsOffset + 8u]) - gridStart;
   let position = vec2f(positions[positionsOffset + 2u * index], positions[positionsOffset + 2u * index + 1u]);
-  let weight = ${props.weights ? 'inputWeights[inputWeightsOffset + index]' : '1.0'};
+  let weight = ${weightChunks ? 'inputWeights[inputWeightsOffset + index]' : '1.0'};
   var included = isFiniteValue(position.x) && isFiniteValue(position.y) &&
     all(position >= DOMAIN_MIN) && all(position <= DOMAIN_MAX) &&
     isFiniteValue(weight) && weight >= 0.0;
@@ -1502,6 +1707,52 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
           excluded,
           output.status.invalidCount
         )
+      );
+    }
+    if (this.usesChunkedExact) {
+      const accumulated = createTransientView(graph, `${id}-chunk-totals`, 'float32', this.cellCount);
+      const clear = createFillNode(graph, {
+        id: `${id}-chunk-totals-clear`,
+        operation: OPERATION,
+        view: accumulated,
+        type: 'f32',
+        value: '0.0'
+      });
+      nodes.push(clear);
+      let previousGather = clear.id;
+      for (const [chunkIndex, positions] of positionChunks.entries()) {
+        if (positions.length === 0) continue;
+        const chunkId = `${id}-exact-chunk-${chunkIndex}`;
+        const localIndex = this.getIndexNodes(graph, chunkId, positions);
+        // Independent index builds would otherwise overlap in the graph's ready waves.
+        // Disjoint index/sort lifetimes let the graph reuse physical transient buffers.
+        nodes.push(
+          ...localIndex.nodes.map(node => ({
+            ...node,
+            dependsOn: [...(node.dependsOn ?? []), previousGather]
+          }))
+        );
+        const gather = this.getGatherNode(graph, {
+          chunkId,
+          positions,
+          exactIndex: localIndex,
+          values: accumulated,
+          pointWeights: pointWeightChunks[chunkIndex],
+          bandwidthBindings,
+          bandwidthExpression
+        });
+        nodes.push(gather);
+        previousGather = gather.id;
+      }
+      nodes.push(
+        this.getChunkFinishNode(graph, {
+          accumulated,
+          values: output.values,
+          bandwidthBindings,
+          bandwidthExpression,
+          weightSum,
+          studyWindow
+        })
       );
     }
 
@@ -1539,6 +1790,7 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
         : undefined;
       nodes.push(
         this.getGatherNode(graph, {
+          positions: positionChunks[0],
           exactIndex,
           gathered,
           values: output.values,
@@ -1588,10 +1840,44 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
     return nodes;
   }
 
+  private getMaskedWeights<Parameters>(
+    graph: GPUCommandGraph<Parameters>,
+    mask: GraphDataView<'uint32'> | GraphVectorView<'uint32'>,
+    nodes: GPUCommandNode<Parameters>[]
+  ): GraphDataView<'float32'> | GraphVectorView<'float32'> {
+    const {id, props} = this;
+    const maskedWeights = createDensityScalarScratch(graph, `${id}-masked-weights`, mask, 'float32');
+    const outputChunks = getGraphViewChunks(maskedWeights);
+    const inputChunks = props.weights ? getGraphViewChunks(props.weights) : undefined;
+    for (const [chunkIndex, maskChunk] of getGraphViewChunks(mask).entries()) {
+      if (maskChunk.length === 0) continue;
+      nodes.push(
+        createDensityPointPass<Parameters>(graph, {
+          id: `${id}-mask-weights-${chunkIndex}`,
+          operation: OPERATION,
+          variant: 'mask-weights',
+          invocationCount: maskChunk.length,
+          bindings: [
+            {name: 'rowMask', view: maskChunk, type: 'u32', access: 'read'},
+            ...(inputChunks
+              ? [{name: 'inputWeights', view: inputChunks[chunkIndex], type: 'u32', access: 'read'} as const]
+              : []),
+            {name: 'maskedWeights', view: outputChunks[chunkIndex], type: 'u32', access: 'read_write'}
+          ],
+          body: `let weightBits = ${inputChunks ? 'inputWeights[inputWeightsOffset + index]' : '0x3f800000u'};
+  maskedWeights[maskedWeightsOffset + index] = select(0x7fc00000u, weightBits, rowMask[rowMaskOffset + index] != 0u);`
+        })
+      );
+    }
+    return maskedWeights;
+  }
+
   /** Per-cell exact gather over the sorted grid index, optionally gated by `method: 'auto'`. */
   private getGatherNode<Parameters>(
     graph: GPUCommandGraph<Parameters>,
     inputs: {
+      chunkId?: string;
+      positions: GraphDataView<'float32x2'>;
       exactIndex: {cellOffsets: GraphDataView<'uint32'>; sortedIds: GraphDataView<'uint32'>};
       pointWeights: GraphDataView<'float32'>;
       gathered?: GraphDataView<'float32'>;
@@ -1606,8 +1892,8 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
     }
   ): GPUCommandNode<Parameters> {
     const {id, props, cellCount, kernel} = this;
-    const edgeCorrection = inputs.gathered ? 'none' : this.edgeCorrection;
-    const normalization = inputs.gathered ? 'intensity' : this.normalization;
+    const edgeCorrection = inputs.gathered || inputs.chunkId ? 'none' : this.edgeCorrection;
+    const normalization = inputs.gathered || inputs.chunkId ? 'intensity' : this.normalization;
     const {grid, indexGridSize, indexBounds} = props;
     const {width, height} = grid;
     const {pointWeights, bandwidthBindings, bandwidthExpression, weightSum, gate} = inputs;
@@ -1616,7 +1902,7 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
     const gatherBindings: WGSLKernelBinding[] = [
       {
         name: 'positions',
-        view: props.positions as GraphDataView<'float32x2'>,
+        view: inputs.positions,
         type: 'f32',
         access: 'read'
       },
@@ -1643,10 +1929,12 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
           continue;
         }
         total += pointWeight * getKernelValue(distanceSquared, bandwidth);`;
-    return createWGSLKernelNode<Parameters>(graph, {
-      id: `${id}-gather`,
+    const gatherProps: WGSLKernelProps<Parameters> = {
+      id: `${inputs.chunkId ?? id}-gather`,
       operation: OPERATION,
-      variant: `gather-${kernel}-${edgeCorrection}-${normalization}`,
+      variant: inputs.chunkId
+        ? `chunk-gather-${kernel}`
+        : `gather-${kernel}-${edgeCorrection}-${normalization}`,
       bindings: gatherBindings,
       invocationCount: cellCount,
       workgroupSize: 64,
@@ -1656,8 +1944,10 @@ const HEIGHT: u32 = ${height}u;
 const INDEX_WIDTH: u32 = ${indexGridSize[0]}u;
 const INDEX_HEIGHT: u32 = ${indexGridSize[1]}u;
 const SUPPORT_FACTOR: f32 = ${getWGSLFloatLiteral(supportRadiusFactor)};
+const MAXIMUM_SUPPORT_RADIUS: f32 = ${getWGSLFloatLiteral(KERNEL_DENSITY_EXACT_RADIUS_LIMIT)};
 ${domainConstants}
 ${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${GPU_GRID_COORDINATE_WGSL}
+${DENSITY_QUERY_ROUNDING_WGSL}
 ${getKernelValueWGSL(kernel)}
 ${edgeCorrection === 'none' ? '' : getWindowMassWGSL(kernel)}`,
       body: `let column = index % WIDTH;
@@ -1671,18 +1961,76 @@ ${edgeCorrection === 'none' ? '' : getWindowMassWGSL(kernel)}`,
   let cellOffset = (vec2f(f32(column), f32(rasterRow)) + vec2f(0.5)) * cellSize;
   let center = gridStart + cellOffset;
   let radius = SUPPORT_FACTOR * bandwidth;
-  let supportSquared = radius * radius;
-  let queryMin = center - vec2f(radius);
-  let queryMax = center + vec2f(radius);
   let valid = isFiniteValue(center.x) && isFiniteValue(center.y) &&
-    isFiniteValue(bandwidth) && bandwidth > 0.0 && isFiniteValue(radius) &&
+    isFiniteValue(bandwidth) && bandwidth > 0.0 && radius < MAXIMUM_SUPPORT_RADIUS &&
     all(gridEnd != gridStart);
   var total = 0.0;
-  if (valid && all(queryMax >= DOMAIN_MIN) && all(queryMin <= DOMAIN_MAX)) {
-    ${getDensityNeighborBoundsWGSL()}
-    ${getRectangleScanWGSL(visit)}
+  if (valid) {
+    let supportSquared = radius * radius;
+    let expandedRadius = roundDensityEndpointOut(radius, true);
+    let queryMin = getDensityQueryEdge(gridStart, cellOffset - vec2f(expandedRadius), false);
+    let queryMax = getDensityQueryEdge(gridStart, cellOffset + vec2f(expandedRadius), true);
+    if (all(queryMax >= DOMAIN_MIN) && all(queryMin <= DOMAIN_MAX)) {
+      ${getDensityNeighborBoundsWGSL()}
+      ${getRectangleScanWGSL(visit)}
+    }
   }
-  ${getKernelDensityResultWGSL(edgeCorrection, normalization)}`
+  ${inputs.chunkId ? 'valuesOut[valuesOutOffset + index] += total;' : getKernelDensityResultWGSL(edgeCorrection, normalization)}`
+    };
+    return inputs.chunkId
+      ? createDensityPointPass(graph, gatherProps)
+      : createWGSLKernelNode(graph, gatherProps);
+  }
+
+  /** Finalizes the complete chunk sum with the same frame and edge rules as the packed gather. */
+  private getChunkFinishNode<Parameters>(
+    graph: GPUCommandGraph<Parameters>,
+    inputs: {
+      accumulated: GraphDataView<'float32'>;
+      values: GraphDataView<'float32'>;
+      bandwidthBindings: WGSLKernelBinding[];
+      bandwidthExpression: string;
+      weightSum?: GraphDataView<'float32'>;
+      studyWindow?: GPUPolygonStudyWindowViews;
+    }
+  ): GPUCommandNode<Parameters> {
+    const {id, props, kernel, edgeCorrection, normalization} = this;
+    const {width, height} = props.grid;
+    const {studyWindow, weightSum, bandwidthBindings, bandwidthExpression} = inputs;
+    const supportFactor = kernel === 'gaussian' ? GPU_KERNEL_DENSITY_GAUSSIAN_TRUNCATION : 1;
+    return createWGSLKernelNode(graph, {
+      id: `${id}-chunk-finish`,
+      operation: OPERATION,
+      variant: `chunk-finish-${kernel}-${edgeCorrection}-${normalization}`,
+      invocationCount: this.cellCount,
+      workgroupSize: 64,
+      bindings: [
+        {name: 'accumulated', view: inputs.accumulated, type: 'f32', access: 'read'},
+        {name: 'params', view: props.parameters, type: 'f32', access: 'read'},
+        ...bandwidthBindings,
+        ...(studyWindow ? [getStudyWindowBinding(studyWindow)] : []),
+        ...(normalization === 'probability' && weightSum
+          ? [{name: 'weightSum', view: weightSum, type: 'f32', access: 'read'} as const]
+          : []),
+        {name: 'valuesOut', view: inputs.values, type: 'f32', access: 'read_write'}
+      ],
+      declarations: `${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${GPU_GRID_COORDINATE_WGSL}
+${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 'uniform' ? kernel : undefined) : edgeCorrection === 'uniform' ? getWindowMassWGSL(kernel) : ''}`,
+      body: `let gridStart = vec2f(params[paramsOffset], params[paramsOffset + 1u]);
+  let gridEnd = vec2f(params[paramsOffset + 2u], params[paramsOffset + 3u]);
+  let bandwidth = ${bandwidthExpression};
+  let windowMin = vec2f(params[paramsOffset + 5u], params[paramsOffset + 6u]) - gridStart;
+  let windowMax = vec2f(params[paramsOffset + 7u], params[paramsOffset + 8u]) - gridStart;
+  let cellSize = (gridEnd - gridStart) / vec2f(${width}.0, ${height}.0);
+  let cellOffset = (vec2f(f32(index % ${width}u), f32(index / ${width}u)) + vec2f(0.5)) * cellSize;
+  let center = gridStart + cellOffset;
+  let radius = ${getWGSLFloatLiteral(supportFactor)} * bandwidth;
+  let total = accumulated[accumulatedOffset + index];
+  let valid = isFiniteValue(center.x) && isFiniteValue(center.y) &&
+    isFiniteValue(bandwidth) && bandwidth > 0.0 &&
+    radius < ${getWGSLFloatLiteral(KERNEL_DENSITY_EXACT_RADIUS_LIMIT)} &&
+    all(gridEnd != gridStart)${studyWindow ? ' && isFiniteValue(total) && isStudyWindowUsable()' : ''};
+  ${getKernelDensityResultWGSL(edgeCorrection, normalization, Boolean(studyWindow))}`
     });
   }
 }

@@ -37,6 +37,7 @@ import {store} from './app-store';
 import {scheduleRecoveryCheckpoint} from './recovery';
 import {getSampleMapProvenance, SAMPLE_MAP_METADATA_KEY} from './sample-map-provenance';
 import {getActiveRuntime} from './native-config';
+import {publishKeplerGeoParquetUpload, resolveKeplerGeoParquetGeometryRole} from './geoparquet-upload';
 
 /**
  * The globe basemap's resident tiles are painter-ordered (no depth), so they must draw right after
@@ -396,6 +397,9 @@ async function publishSourceNow(
     });
     return;
   }
+  const mapGeometryColumn = resolveKeplerGeoParquetGeometryRole(candidate, geometryColumn);
+  if (mapGeometryColumn !== geometryColumn) tripOptions = undefined;
+  geometryColumn = mapGeometryColumn;
   const activeRuntime = getActiveRuntime();
   normalization = {
     ...normalization,
@@ -417,9 +421,10 @@ async function publishSourceNow(
   if (h3Column) preparePublishedH3(candidate.table, h3Column);
   const uploadStartMilliseconds = performance.now();
   const uploadBytesBefore = activeRuntime.uploadBytes ?? 0;
-  const dataset = activeRuntime.session.importArrowDataset({
+  const isCurrent = () => appState.runtime === activeRuntime && candidate.isCurrent();
+  const importSource = ({table}: Pick<SourceCandidate, 'table'>) => activeRuntime.session.importArrowDataset({
     id: nativeReplacement?.datasetId ?? createPublicationId(activeRuntime),
-    table: candidate.table,
+    table,
     normalization,
     metadata: {
       ...(candidate.analysisResult
@@ -431,6 +436,11 @@ async function publishSourceNow(
         : {})
     }
   });
+  const dataset = candidate.parquetSource && geometryColumn && !tripOptions && !h3Column && !coordinates
+    ? await publishKeplerGeoParquetUpload(
+        activeRuntime.device, candidate, geometryColumn, normalization.columns, importSource, isCurrent
+      )
+    : importSource(candidate);
   try {
     if (!candidate.isCurrent()) throw new Error('Source changed during upload');
     await attachPublishedDataset(

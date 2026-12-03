@@ -126,8 +126,9 @@ export type GPUCellTableCompareProps = {
   id?: string;
   /**
    * First table, written by {@link GPUCellAggregation} or {@link GPUCellRollup}: ascending keys in
-   * rows `[0, count)`. Both tables must use the same grid family and resolution; the contributor
-   * cannot check that.
+   * rows `[0, count)`. Both tables must use the same grid family and resolution. Report input loss
+   * through `status.overflow` or `status.candidateOverflow`. A supplied `status.complete` is a
+   * construction error on either table.
    */
   before: GPUCellTable;
   /** Second table, same family and resolution as `before`. */
@@ -152,6 +153,7 @@ function snapshotCellTableCompareProps(inputProps: GPUCellTableCompareProps) {
     'zScore',
     'output'
   ]);
+  const id = fields.id ?? 'cell-table-compare';
   const outputFields = captureConstructionFields(fields.output, [
     'cells',
     'presence',
@@ -164,17 +166,20 @@ function snapshotCellTableCompareProps(inputProps: GPUCellTableCompareProps) {
     'zScore',
     'status'
   ]);
-  const before = snapshotCellTable(fields.before);
+  const before = snapshotCellTable(fields.before, {id, path: 'before', access: 'read'});
   return Object.freeze({
     ...fields,
     before,
-    after: fields.after === fields.before ? before : snapshotCellTable(fields.after),
+    after:
+      fields.after === fields.before
+        ? before
+        : snapshotCellTable(fields.after, {id, path: 'after', access: 'read'}),
     output: Object.freeze({
       ...outputFields,
       // Every listed word has a writer; a view-valued destination such as `complete` is rejected.
       status:
         outputFields.status &&
-        captureWritableStatusFields(fields.id ?? 'cell-table-compare', outputFields.status, [
+        captureWritableStatusFields(id, outputFields.status, [
           'count',
           'overflow',
           'candidateOverflow',

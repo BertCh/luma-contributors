@@ -10,7 +10,8 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateGPUNetworkTimeRoutingDeclarations,
-  validateNetworkTimeRoutingResolvedRows
+  validateNetworkTimeRoutingResolvedRows,
+  type NetworkTimeRoutingSchedule
 } from '../network-optimization/network-time-routing-parameters';
 import {
   GPUNetworkTravelTimePercentiles,
@@ -24,13 +25,15 @@ export type NetworkTravelTimePercentilesOperationProps = Omit<
   NetworkTimeRoutingOperationProps,
   'endpoints' | 'departure' | 'output'
 > & {
+  /** Closed departure windows or timetable legs. Use `schedule.maximumIterations` for the budget. */
+  schedule?: NetworkTimeRoutingSchedule;
   vertexCount: number;
   departureCount: number;
   /** Percentages in (0, 100], not fractions: probability .95 is percentile 95. */
   percentiles: readonly number[];
   /** uint32, one row. */
   initialState: string;
-  /** float32, two rows: first relative departure and step. */
+  /** Float32 first departure and signed step. Schedule mode rounds the step product and sum separately. */
   window: string;
   output: {
     travelTimes: string;
@@ -100,6 +103,7 @@ export class GPUNetworkTravelTimePercentilesOperation extends GPUContributorOper
           costModel: props.costModel,
           samplesPerTransition: props.samplesPerTransition,
           waitingPolicy: props.waitingPolicy,
+          schedule: props.schedule,
           maximumRelaxations: props.maximumRelaxations,
           stateVertices,
           transitions,

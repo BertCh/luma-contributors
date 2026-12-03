@@ -58,6 +58,8 @@ export type GPUPredictionReconciliationSummaryOutput = {
  * Completeness covers all requested outputs. Unresolved work includes conflation pairs, zoning
  * failures and matched area ratios outside the supported footprint coverage range. Iteration
  * diagnostics describe overlap component labelling separately from mutual-best correspondence.
+ * With competing overlap edges and a finite budget, the component solver's update order can
+ * change its iteration and stopping words across otherwise identical submissions.
  */
 export type GPUPredictionReconciliationStatus = Required<
   Pick<
@@ -72,7 +74,7 @@ export type GPUPredictionReconciliationStatus = Required<
     | 'iterationLimitReached'
   >
 > & {
-  /** One if supplied input status reports loss or withholds its completeness certificate. */
+  /** One if input status reports loss, withholds certification, or predictionCount exceeds capacity. */
   inputIncomplete: GPUStatusScalar;
 };
 
@@ -121,8 +123,15 @@ export type GPUPredictionReconciliationProps = {
   id?: string;
   /** The same native planar frame and coordinate units apply to both inputs and to zoning. */
   spatialContext?: GPUSpatialContext;
-  /** Packed geometry with one live row per adjacent feature offset pair. */
+  /** Packed geometry with one row per adjacent feature offset pair. */
   prediction: GPUPackedGeometryPort<GPUPolygonGeometryPort>;
+  /**
+   * Optional live prediction prefix, read on each submission from one packed uint32 row.
+   * With this view, prediction.featureOffsets and output.prediction are capacity sized.
+   * The inactive output rows have validity zero, missing keys and NaN metrics and distances.
+   * A count greater than capacity sets output.status.inputIncomplete and withholds results.
+   */
+  predictionCount?: GPUStatusScalar;
   reference: GPUPackedGeometryPort<GPUPolygonGeometryPort>;
   /** Optional supplied upstream loss flags and certificates. */
   predictionStatus?: ReconciliationInputStatus;

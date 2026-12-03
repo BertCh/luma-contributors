@@ -110,8 +110,19 @@
       "types": []
     },
     "./gpu-raster/computation-pack/index": {
-      "values": ["createViewPack"],
-      "types": []
+      "values": [
+        "FewShotMapCorrectionLens",
+        "RASTER_RECONSTRUCTION_ERROR_SCENARIO_ID",
+        "createViewPack",
+        "mountFewShotMapCorrectionLens"
+      ],
+      "types": [
+        "FewShotMapCorrectionCommit",
+        "FewShotMapCorrectionEdit",
+        "FewShotMapCorrectionFrame",
+        "FewShotMapCorrectionImport",
+        "FewShotMapCorrectionLensProps"
+      ]
     },
     "./gpu-spatial-analysis/computation-pack/index": {
       "values": ["createViewPack"],

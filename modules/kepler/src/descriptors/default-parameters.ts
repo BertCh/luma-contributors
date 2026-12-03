@@ -4,6 +4,7 @@
 
 import {EMERGING_HOT_SPOTS_LIMITS} from '../curated/bindings/curated-emerging-hot-spots-binding';
 import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/catalog';
+import {isRootObjectPrototype} from '@luma-contributors/analysis/analysis-core';
 
 import {
   guessGPUAnalysisMeasurementLevel,
@@ -521,7 +522,7 @@ export function captureKeplerOperationOverrides(
   const names = new Set<string>();
   for (
     let owner: object | null = overrides;
-    owner && owner !== Object.prototype;
+    owner && !isRootObjectPrototype(owner);
     owner = Object.getPrototypeOf(owner)
   ) {
     for (const name of Object.getOwnPropertyNames(owner)) {

@@ -17,6 +17,7 @@ import './spatial-weights-transform.lens';
 import './spatial-lag.lens';
 import './neighbor-search.lens';
 import './spatial-weights-algebra.lens';
+import './chunked-spatial-weights-algebra/index';
 import './spatial-weights-summary.lens';
 import './spatial-weights-transpose.lens';
 import './spatial-weights-validation.lens';

@@ -11,6 +11,7 @@ import {
   submitGPUCommandGraphWithTimings,
   validateGPUComputationRecord,
   validateGPUComputationSidecars,
+  type GPUComputationRecord,
   type GPUComputationAttributeValue,
   type GPUComputationCapture,
   type GPUComputationAxes,
@@ -185,8 +186,20 @@ export async function readCompleteSpatialCaptures(
  * Imported buffers remain caller-owned; compiled transients are always released here.
  * Node timings are recorded when the device wrote timestamps, never estimated.
  */
-export async function runSpatialScenario(
+export function runSpatialScenario(
   props: SpatialScenarioRun
+): Promise<GPUComputationRecordWithSidecars> {
+  return buildSpatialScenarioRecord(props, true);
+}
+
+/** Compiles the same observation graph as a live run and describes it before submission. */
+export function describeSpatialScenario(props: SpatialScenarioRun): Promise<GPUComputationRecord> {
+  return buildSpatialScenarioRecord(props, false);
+}
+
+async function buildSpatialScenarioRecord(
+  props: SpatialScenarioRun,
+  captureReadback: boolean
 ): Promise<GPUComputationRecordWithSidecars> {
   const choices = props.entry.choices.map(template => {
     validateRequirement(
@@ -237,6 +250,7 @@ export async function runSpatialScenario(
       ]
     });
     assertValidLensRecord(record);
+    if (!captureReadback) return record;
     const submission = submitGPUCommandGraphWithTimings(
       props.graph.device,
       compiled,

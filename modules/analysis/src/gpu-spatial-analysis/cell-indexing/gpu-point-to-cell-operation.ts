@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {resolveCellPrecision} from './cell-precision';
+import {resolvePointToCellPrecision} from './cell-precision';
 import {resolveCellLongitudePolicy} from './cell-longitude-policy';
 import {validateCellIndexResolution} from './cell-index-families';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {captureWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
+import {createFillNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT,
   GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT_SUPPORT,
@@ -27,26 +29,54 @@ export type PointToCellOperationProps = Omit<
   positions: string;
   /** Optional uint32 row mask. */
   mask?: string;
-  output: {cells: string; validity?: string};
+  output: {
+    cells: string;
+    validity?: string;
+    /** Optional one-row uint32 graph value for S2 double-single. */
+    status?: {unresolvedCount?: string};
+  };
 };
+
+/** Shared construction snapshot for the two named operation forms. @internal */
+export function snapshotPointToCellOperationProps(inputProps: PointToCellOperationProps) {
+  const fields = snapshotCellConstruction(inputProps, [
+    'id',
+    'family',
+    'resolution',
+    'precision',
+    'longitudePolicy',
+    'spatialContext',
+    'positions',
+    'mask',
+    'rowCount',
+    'output'
+  ]);
+  const output = snapshotCellConstruction(fields.output, ['cells', 'validity', 'status']);
+  const status =
+    output.status &&
+    captureWritableStatusFields(
+      fields.id ?? 'point-to-cell',
+      output.status,
+      ['unresolvedCount'],
+      'output.status',
+      'resource-names'
+    );
+  return Object.freeze({...fields, output: status ? Object.freeze({...output, status}) : output});
+}
 
 /** Vector operation form. */
 export class GPUPointToCellOperation extends GPUContributorOperation {
   constructor(inputProps: PointToCellOperationProps) {
-    const props = snapshotCellConstruction(inputProps, [
-      'id',
-      'family',
-      'resolution',
-      'precision',
-      'longitudePolicy',
-      'spatialContext',
-      'positions',
-      'mask',
-      'rowCount',
-      ['output', ['cells', 'validity']]
-    ]);
+    const props = snapshotPointToCellOperationProps(inputProps);
     const id = props.id ?? 'point-to-cell';
-    resolveCellPrecision(id, props.precision, props.family === 'h3');
+    const unresolvedCount = props.output.status?.unresolvedCount;
+    resolvePointToCellPrecision(
+      id,
+      props.family,
+      props.resolution,
+      props.precision,
+      unresolvedCount !== undefined
+    );
     resolveCellLongitudePolicy(id, props.longitudePolicy);
     validateCellIndexResolution(id, props.family, props.resolution);
     validateCapacity(id, 'rowCount', props.rowCount, 0);
@@ -69,13 +99,33 @@ export class GPUPointToCellOperation extends GPUContributorOperation {
                 format: 'uint32' as const,
                 length: props.rowCount
               }
-            })
+            }),
+        ...(unresolvedCount === undefined
+          ? {}
+          : {unresolvedCount: {value: unresolvedCount, format: 'uint32' as const, length: 1}})
       },
       createContributor: getView => {
         const positions = getView<'float32x2'>('positions', 'float32x2');
         const mask = props.mask === undefined ? undefined : getView<'uint32'>('mask', 'uint32');
         validatePointOperationRows(id, props.rowCount, positions, mask);
-        if (props.rowCount === 0) return {getCommandNodes: () => []};
+        const unresolved =
+          unresolvedCount === undefined ? undefined : getView<'uint32'>('unresolvedCount');
+        if (props.rowCount === 0) {
+          return {
+            getCommandNodes: graph =>
+              unresolved
+                ? [
+                    createFillNode(graph, {
+                      id: `${id}-unresolved-count-empty`,
+                      operation: 'GPUPointToCell',
+                      view: unresolved,
+                      type: 'u32',
+                      value: '0u'
+                    })
+                  ]
+                : []
+          };
+        }
         return new GPUPointToCell({
           ...props,
           positions,
@@ -83,7 +133,8 @@ export class GPUPointToCellOperation extends GPUContributorOperation {
           output: {
             cells: getView<'uint32x2'>('cells'),
             validity:
-              props.output.validity === undefined ? undefined : getView<'uint32'>('validity')
+              props.output.validity === undefined ? undefined : getView<'uint32'>('validity'),
+            ...(unresolved ? {status: {unresolvedCount: unresolved}} : {})
           }
         });
       }

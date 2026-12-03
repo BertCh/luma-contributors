@@ -21,6 +21,8 @@ import {GPU_RASTER_FRACTIONAL_COVERAGE_PARAMETER_LENGTH} from '../gpu-raster-fra
 import {GPU_RASTER_FRACTIONAL_ZONAL_DISTRIBUTION_STATUS as STATUS} from '../gpu-raster-fractional-zonal-distribution';
 import type {RasterFractionalZonalDistributionOperationProps} from './gpu-raster-fractional-zonal-distribution-operation';
 import {
+  FRACTIONAL_DISTRIBUTION_ZONE_STATUS_MASKS,
+  getRasterFractionalDistributionZoneStatusEntries,
   validateRasterFractionalDistributionOptions,
   snapshotRasterFractionalDistributionOutput
 } from './raster-fractional-distribution-options';
@@ -77,6 +79,51 @@ type CoverageRecord = {
   flags: number;
 };
 
+// Express a finite binary64 input as an integer in units of 2^-1074. The CPU twin uses
+// calibrated binary64 values and unrounded products of coverage and reliability weights.
+function getFractionalMomentUnits(value: number, bytes: DataView): bigint {
+  bytes.setFloat64(0, value);
+  const bits = bytes.getBigUint64(0);
+  const exponent = (bits >> 52n) & 0x7ffn;
+  const significand = (bits & 0xfffffffffffffn) | (exponent === 0n ? 0n : 1n << 52n);
+  const magnitude = significand << (exponent === 0n ? 0n : exponent - 1n);
+  return (bits >> 63n) === 0n ? magnitude : -magnitude;
+}
+
+function getExactFractionalMean(observations: readonly CoverageRecord[]) {
+  const bytes = new DataView(new ArrayBuffer(8));
+  let numerator = 0n;
+  let weightSum = 0n;
+  for (const {value, weight} of observations) {
+    const weightUnits = getFractionalMomentUnits(weight, bytes);
+    numerator += getFractionalMomentUnits(value, bytes) * weightUnits;
+    weightSum += weightUnits;
+  }
+  if (numerator === 0n) return {mean: 0, float32Mean: 0};
+  const negative = numerator < 0n;
+  if (negative) numerator = -numerator;
+  let leading = numerator.toString(2).length - weightSum.toString(2).length;
+  if (
+    leading >= 0
+      ? numerator < (weightSum << BigInt(leading))
+      : (numerator << BigInt(-leading)) < weightSum
+  ) {
+    leading--;
+  }
+  const round = (precision: number, minimumExponent: number): number => {
+    const exponent = Math.max(minimumExponent, leading - 1074 - (precision - 1));
+    const divisor = weightSum << BigInt(exponent + 1074);
+    let significand = numerator / divisor;
+    const twiceRemainder = (numerator % divisor) * 2n;
+    if (twiceRemainder > divisor || (twiceRemainder === divisor && (significand & 1n) !== 0n)) {
+      significand++;
+    }
+    const magnitude = Number(significand) * 2 ** exponent;
+    return negative ? -magnitude : magnitude;
+  };
+  return {mean: round(53, -1074), float32Mean: round(24, -149)};
+}
+
 /**
  * Computes coverage/reliability weighted moments and exactextract distinct-value interpolated
  * quantiles (or inverse weighted CDF) in the contributor's zone-major output layout. Non-uniform
@@ -85,6 +132,7 @@ type CoverageRecord = {
  *
  * What differs from the GPU contributor:
  * - Calibration, weighted moments and quantile interpolation use float64; final arrays round once.
+ *   Near mean cancellation, exact binary significands recover the first moment before rounding.
  *   NON_FINITE_RESULT checks final float32 representability rather than float32 intermediates.
  *   Calibrated observations beyond float32 range can contribute instead of becoming GPU nodata.
  * - Ground-area row scales use the existing float64 helper before final area output rounding.
@@ -230,6 +278,7 @@ export function computeRasterFractionalZonalDistributionOnCPU(
       squaredWeight += record.weight ** 2;
     }
     let mean = NaN;
+    let float32Mean: number | undefined;
     let populationVariance = NaN;
     let sampleVariance = NaN;
     let effectiveSupport = 0;
@@ -240,10 +289,26 @@ export function computeRasterFractionalZonalDistributionOnCPU(
         observations.reduce((sum, record) => sum + record.weight * (record.value - anchor), 0) /
         weight;
       mean = anchor + centeredMean;
+      let useRecoveredMean = false;
+      // A loss of 24 or more bits here can affect the eventual float32 word even though
+      // every individual centered term is comfortably within the float64 exponent range.
+      if (anchor !== 0 && Math.abs(mean) <= Math.abs(anchor) * 2 ** -24) {
+        const recovered = getExactFractionalMean(observations);
+        useRecoveredMean =
+          recovered.mean !== mean ||
+          observations.some(({value}) => (value - anchor) + anchor !== value);
+        mean = recovered.mean;
+        float32Mean = recovered.float32Mean;
+      }
       // Binary64 keeps the weighted products for float32 inputs in range, even when the GPU
       // must incorporate the divisor before rounding the individual terms to binary32.
       const secondMoment = observations.reduce(
-        (sum, record) => sum + record.weight * (record.value - anchor - centeredMean) ** 2,
+        (sum, record) => {
+          const difference = useRecoveredMean
+            ? record.value - mean
+            : record.value - anchor - centeredMean;
+          return sum + record.weight * difference ** 2;
+        },
         0
       );
       populationVariance = secondMoment / weight;
@@ -264,7 +329,7 @@ export function computeRasterFractionalZonalDistributionOnCPU(
       if (observations.length >= 2 && denominator > 0) sampleVariance = secondMoment / denominator;
       if (
         ![
-          mean,
+          float32Mean ?? mean,
           populationVariance,
           effectiveSupport,
           weight,
@@ -286,7 +351,7 @@ export function computeRasterFractionalZonalDistributionOnCPU(
           STATUS.NON_FINITE_RESULT)) ===
       0;
     if (valid) {
-      result.mean[zone] = mean;
+      result.mean[zone] = float32Mean ?? mean;
       result.populationVariance[zone] = populationVariance;
       result.sampleVariance[zone] = sampleVariance;
     }
@@ -309,7 +374,7 @@ export function computeRasterFractionalZonalDistributionOnCPU(
     probabilities.forEach((probability, probabilityIndex) => {
       if (!valid || !Number.isFinite(probability) || probability < 0 || probability > 1) return;
       const outputIndex = zone * probabilities.length + probabilityIndex;
-      if (options.quantileMethod === 'inverse-cdf' && probability === 1) {
+      if (probability === 1) {
         const maximum = groups[groups.length - 1].value;
         result.quantiles[outputIndex] = maximum;
         result.quantileValidity[outputIndex] = Number(Number.isFinite(Math.fround(maximum)));
@@ -371,7 +436,10 @@ export class CPURasterFractionalZonalDistributionOperation extends GPUCPUOperati
       'cellAreas',
       'output'
     ]);
-    const output = snapshotRasterFractionalDistributionOutput(captured.output);
+    const id = captured.id ?? 'raster-fractional-zonal-distribution';
+    const output = snapshotRasterFractionalDistributionOutput(id, captured.output);
+    const {zoneStatus, ...packedOutput} = output;
+    const statusEntries = getRasterFractionalDistributionZoneStatusEntries(zoneStatus);
     const coverage = captureConstructionFields(captured.coverage, [
       'zoneIds',
       'cellIds',
@@ -394,7 +462,6 @@ export class CPURasterFractionalZonalDistributionOperation extends GPUCPUOperati
       }),
       output
     });
-    const id = props.id ?? 'raster-fractional-zonal-distribution';
     validateRasterOperationBand(id, props.input, props.grid);
     validateRasterFractionalDistributionOptions(id, props, props.cellAreas !== undefined);
     // The operation base requires nonempty graph outputs, even though the pure function accepts zero zones.
@@ -426,12 +493,15 @@ export class CPURasterFractionalZonalDistributionOperation extends GPUCPUOperati
       ...(props.cellAreas !== undefined ? {cellAreas: props.cellAreas} : {}),
       ...(props.parameters !== undefined ? {parameters: props.parameters} : {})
     };
-    validateOperationGraphNames(id, inputs, props.output);
+    validateOperationGraphNames(id, inputs, {
+      ...packedOutput,
+      ...Object.fromEntries(statusEntries.map(([field, value]) => [`zoneStatus.${field}`, value]))
+    });
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.entries(props.output).map(([port, value]) => [
+      outputs: Object.fromEntries([
+        ...Object.entries(packedOutput).map(([port, value]) => [
           value,
           gpuGraph.vector(
             port === 'validity' || port === 'status' || port === 'quantileValidity'
@@ -443,8 +513,12 @@ export class CPURasterFractionalZonalDistributionOperation extends GPUCPUOperati
                 (port === 'quantiles' || port === 'quantileValidity' ? props.probabilityCount : 1)
             }
           )
+        ]),
+        ...statusEntries.map(([, value]) => [
+          value,
+          gpuGraph.vector('uint32', {length: props.zoneCount})
         ])
-      ),
+      ]),
       execute({inputs}) {
         const input = readRasterOperationBand(
           id,
@@ -487,12 +561,18 @@ export class CPURasterFractionalZonalDistributionOperation extends GPUCPUOperati
           },
           props
         );
-        return Object.fromEntries(
-          Object.entries(props.output).map(([port, value]) => [
+        return Object.fromEntries([
+          ...Object.entries(packedOutput).map(([port, value]) => [
             value,
             result[port as keyof typeof result]
+          ]),
+          ...statusEntries.map(([field, value]) => [
+            value,
+            result.status.map(word =>
+              Number((word & FRACTIONAL_DISTRIBUTION_ZONE_STATUS_MASKS[field]) !== 0)
+            )
           ])
-        );
+        ]);
       }
     });
   }

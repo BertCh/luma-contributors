@@ -10,6 +10,9 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {POINT_NEIGHBOR_RING_BOUND_WGSL} from '../../analysis-core/kernels/point-neighbor-ring-bound-wgsl';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {ERFC_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {QUADRAT_INDEX_WGSL} from './quadrat-index-wgsl';
@@ -17,7 +20,8 @@ import {
   validateRequirement,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
-  validateSinglePackedView
+  validateSinglePackedView,
+  validateWritableBuffersDisjointFromReadOnly
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createPairStatisticsClearNode,
@@ -69,6 +73,23 @@ const LOG_GAMMA_MAXIMUM_SHIFT_COUNT = 9;
 /** The seven-word Clark-Evans layout preserves n and guards the six result fields at 1–6. */
 const CLARK_EVANS_FIRST_GUARDED_FIELD = 1;
 const CLARK_EVANS_GUARDED_FIELD_COUNT = GPU_CLARK_EVANS_LENGTH - CLARK_EVANS_FIRST_GUARDED_FIELD;
+
+const POINT_PATTERN_DISTANCE_LIMITS_WGSL = /* wgsl */ `
+const MAXIMUM_SQUARED_DISTANCE: f32 = 3.0e38;
+// Two ordinary components have a squared sum at most 2e38. The larger component cap
+// exceeds sqrt(MAXIMUM_SQUARED_DISTANCE) and keeps each individual square finite.
+const ORDINARY_DISTANCE_COMPONENT_LIMIT: f32 = 1.0e19;
+const MAXIMUM_DISTANCE_COMPONENT: f32 = 1.75e19;
+// Equivalent to a squared distance of 3.2e38, leaving room on both sides for rounding.
+const MAXIMUM_QUARTER_SQUARED_DISTANCE: f32 = 8.0e37;
+`;
+
+/** Builds the pre-migration index and ring traversal for regression comparisons. @internal */
+export function createLegacyPointPatternIndicesForTesting(
+  props: GPUPointPatternIndicesProps
+): GPUPointPatternIndices {
+  return Reflect.construct(GPUPointPatternIndices, [props, true]) as GPUPointPatternIndices;
+}
 
 /**
  * `getNormalPValue(z, alternative)`: p-value of a standard-normal statistic. Alternative codes
@@ -211,11 +232,15 @@ ${
 /** Id written to `nearestNeighborIds` when a row has no nearest neighbor. */
 export const GPU_NO_NEAREST_NEIGHBOR = 0xffffffff;
 
-/** Caller-owned output views of {@link GPUPointPatternIndices}. */
+/**
+ * Caller-owned output views of {@link GPUPointPatternIndices}. Output byte ranges must be disjoint.
+ * The two nearest-neighbor views also require disjoint aligned storage bindings. When both quadrat
+ * counts and quadrat statistics are supplied, they require separate buffers.
+ */
 export type GPUPointPatternIndicesOutput = {
   /**
    * Optional caller-owned distance to the nearest included neighbor, one row per input row. Quiet
-   * NaN for excluded rows and when fewer than two rows are included.
+   * NaN when the row is excluded or no other included row has a squared distance at most `3.0e38`.
    */
   nearestNeighborDistances?: GraphDataView<'float32'>;
   /**
@@ -298,17 +323,21 @@ export type GPUPointPatternIndicesProps = {
  *
  * Definition, which the GPU result matches within the bounds below:
  * - The window is the per-frame bounds rectangle or prepared polygon with area `A`. Included rows have a nonzero mask
- *   (when given) and a finite position inside the window. `n` is the included row count.
+ *   (when given) and a finite position inside the window. Window extents must be finite in f32.
+ *   `n` is the included row count.
  * - Nearest neighbor: for each included row, the included row with the smallest f32 squared
  *   distance `dx * dx + dy * dy`, ties to the smallest row index, found by an expanding ring search
- *   over the shared lattice cells that stops once the ring's smallest possible distance exceeds
- *   the best found. It is exact for any distance (isolated points search the whole lattice) and
- *   independent of `indexCellSizeHint`, which only
- *   sizes the cells and changes search work; it never truncates nearest-neighbor distances.
+ *   over the shared lattice cells. The search stops when the lower bound on all unvisited cells
+ *   exceeds the best squared distance (initially `3.0e38`). It exhausts the lattice when the bound
+ *   excludes nothing. `indexCellSizeHint` sizes the cells and changes search work, while the
+ *   squared-distance ceiling remains fixed.
  * - Clark-Evans: `observed = mean of nearest-neighbor distances`, `ratio R = observed / expected`
  *   (below 1 clustered, above 1 dispersed), `z = (observed - expected) / standardError`. All but
  *   `n` are NaN when `n < 2` or the window has no area. The mean is a deterministic fixed-order
- *   tree sum of f32 distances. The expectation depends on the per-frame `clarkEvansCorrection`:
+ *   tree sum of f32 distances. A focus row without a representable nearest distance leaves the
+ *   observed mean, ratio, z-score and p-value missing. Expected distance and standard error depend
+ *   on the window and population sizes and remain available when those inputs are usable.
+ *   The expectation depends on the per-frame `clarkEvansCorrection`:
  *   `'donnelly'` (default) is Donnelly (1978, in Hodder (ed.), Simulation Studies in Archaeology,
  *   Cambridge University Press, pp. 91-95) for a rectangular window of area `A` and perimeter `P`:
  *   `expected = 0.5 sqrt(A / n) + (0.0514 + 0.041 / sqrt(n)) P / n`,
@@ -357,21 +386,74 @@ export class GPUPointPatternIndices implements GPUCommandNodeProducer {
   readonly spatialContext: GPUSpatialContext;
   /** Resolved compile-time study window. */
   readonly studyWindow: GPUStudyWindow;
+  private readonly legacyIndex: boolean;
 
-  constructor(props: GPUPointPatternIndicesProps) {
-    this.id = props.id ?? 'point-pattern-indices';
+  constructor(props: GPUPointPatternIndicesProps);
+  constructor(suppliedProps: GPUPointPatternIndicesProps, legacyIndex: boolean = false) {
+    const captured = captureConstructionFields(suppliedProps, [
+      'id',
+      'spatialContext',
+      'studyWindow',
+      'positions',
+      'parameters',
+      'gridSize',
+      'mask',
+      'quadratGrid',
+      'quadratSamples',
+      'output'
+    ]);
+    const id = captured.id ?? 'point-pattern-indices';
+    validateRequirement(
+      id,
+      captured.output !== null &&
+        typeof captured.output === 'object' &&
+        !Array.isArray(captured.output),
+      'output needs at least one view'
+    );
+    const output = captureConstructionFields(captured.output, [
+      'nearestNeighborDistances',
+      'nearestNeighborIds',
+      'clarkEvans',
+      'quadratCounts',
+      'quadratAreas',
+      'quadratStatistics'
+    ]);
+    const wantsQuadrats = output.quadratCounts || output.quadratStatistics || output.quadratAreas;
+    const quadratGrid = captured.quadratGrid;
+    validateRequirement(
+      id,
+      Boolean(wantsQuadrats) || quadratGrid === undefined,
+      'quadratGrid needs output.quadratCounts, output.quadratAreas or output.quadratStatistics'
+    );
+    if (wantsQuadrats) {
+      validateRequirement(
+        id,
+        Array.isArray(quadratGrid) && quadratGrid.length === 2,
+        `quadratGrid must be two positive integers with columns * rows <= ${GPU_QUADRAT_MAXIMUM_COUNT}`
+      );
+    }
+    validateRequirement(
+      id,
+      Array.isArray(captured.gridSize) && captured.gridSize.length === 2,
+      'gridSize must be two positive integers with columns * rows < 2^24 (16777216)'
+    );
+    const props = Object.freeze({
+      ...captured,
+      gridSize: Object.freeze([captured.gridSize[0], captured.gridSize[1]] as const),
+      quadratGrid: quadratGrid && Object.freeze([quadratGrid[0], quadratGrid[1]] as const),
+      output
+    });
+    this.legacyIndex = legacyIndex;
+    this.id = id;
     this.props = props;
-    const id = this.id;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext);
     this.studyWindow = resolveGPUStudyWindow(id, props.studyWindow, this.spatialContext);
-    const {output} = props;
     const rows = validatePairStatisticsInputs(id, {
       ...props,
       parameterLength: GPU_POINT_PATTERN_INDICES_PARAMETER_LENGTH
     });
     const wantsNearest =
       output.nearestNeighborDistances || output.nearestNeighborIds || output.clarkEvans;
-    const wantsQuadrats = output.quadratCounts || output.quadratStatistics || output.quadratAreas;
     validateRequirement(
       id,
       Boolean(wantsNearest || wantsQuadrats),
@@ -405,13 +487,8 @@ export class GPUPointPatternIndices implements GPUCommandNodeProducer {
         `output.clarkEvans length ${output.clarkEvans.length} must hold at least ${GPU_CLARK_EVANS_LENGTH} rows`
       );
     }
-    if (wantsQuadrats) {
+    if (wantsQuadrats && props.quadratGrid) {
       const quadratGrid = props.quadratGrid;
-      validateRequirement(
-        id,
-        quadratGrid !== undefined,
-        `quadratGrid must be two positive integers with columns * rows <= ${GPU_QUADRAT_MAXIMUM_COUNT}`
-      );
       validateRequirement(
         id,
         Number.isInteger(quadratGrid[0]) &&
@@ -457,24 +534,33 @@ export class GPUPointPatternIndices implements GPUCommandNodeProducer {
           `output.quadratStatistics length ${output.quadratStatistics.length} must hold at least ${GPU_QUADRAT_STATISTICS_LENGTH} rows`
         );
       }
-    } else if (props.quadratGrid) {
-      validateRequirement(
-        id,
-        false,
-        'quadratGrid needs output.quadratCounts, output.quadratAreas or output.quadratStatistics'
-      );
     }
     validateGraphOutputsDisjointFromInputs(
       id,
-      [
-        output.nearestNeighborDistances,
-        output.nearestNeighborIds,
-        output.clarkEvans,
-        output.quadratCounts,
-        output.quadratAreas,
-        output.quadratStatistics
-      ],
-      [props.positions, props.parameters, props.mask]
+      output,
+      {positions: props.positions, parameters: props.parameters, mask: props.mask}
+    );
+    validateDisjointWritableViews(
+      id,
+      {
+        'output.nearestNeighborDistances': output.nearestNeighborDistances,
+        'output.nearestNeighborIds': output.nearestNeighborIds,
+        'output.clarkEvans': output.clarkEvans,
+        'output.quadratCounts': output.quadratCounts,
+        'output.quadratAreas': output.quadratAreas,
+        'output.quadratStatistics': output.quadratStatistics
+      },
+      {separateDispatches: true}
+    );
+    // The nearest kernel writes both views. The quadrat summary reads counts as it writes statistics.
+    validateDisjointWritableViews(id, {
+      'output.nearestNeighborDistances': output.nearestNeighborDistances,
+      'output.nearestNeighborIds': output.nearestNeighborIds
+    });
+    validateWritableBuffersDisjointFromReadOnly(
+      id,
+      {'output.quadratStatistics': output.quadratStatistics},
+      {'output.quadratCounts': output.quadratCounts}
     );
   }
 
@@ -537,7 +623,7 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
       gridSize,
       mask: props.mask,
       studyWindow,
-      legacyIndex: true,
+      legacyIndex: this.legacyIndex,
       cellSizeHintOnly: true
     });
     const nodes = [...(windowParameters?.nodes ?? []), ...inputs.nodes];
@@ -573,7 +659,9 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
             {name: 'ids', view: ids, type: 'u32', access: 'read_write'}
           ],
           invocationCount: rows,
-          declarations: sharedWGSL,
+          declarations: `${sharedWGSL}${POINT_PATTERN_DISTANCE_LIMITS_WGSL}${
+            this.legacyIndex ? '' : POINT_NEIGHBOR_RING_BOUND_WGSL
+          }`,
           // Thread `index` searches for the row at cell-order slot `index` (threads of a workgroup
           // share cells: coalesced candidate reads, coherent ring loops) and writes the result at
           // that row. Excluded rows sort last and only get the "no neighbor" result.
@@ -588,19 +676,38 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
     let queryRow = i32(getCellRow(lattice, y));
     let lastColumn = i32(lattice.columns) - 1;
     let lastRow = i32(lattice.rows) - 1;
-    var bestSquared = 3.0e38;
+    var bestSquared = MAXIMUM_SQUARED_DISTANCE;
     var bestId = 0xffffffffu;
-    let ringCount = max(lattice.columns, lattice.rows);
-    // Absolute slack covering f32 rounding of the cell assignment (as in the kNN search).
+    let ringCount = ${this.legacyIndex
+      ? 'max(lattice.columns, lattice.rows)'
+      : 'u32(max(max(queryColumn, lastColumn - queryColumn), max(queryRow, lastRow - queryRow))) + 1u'};
+${this.legacyIndex ? `    // Absolute slack covering f32 rounding of the cell assignment (as in the kNN search).
     let slack = (lattice.cellWidth + lattice.cellHeight) * 0.0009765625 +
       (abs(lattice.minimumX) + abs(lattice.maximumX) + abs(lattice.minimumY) + abs(lattice.maximumY)) * 0.00000095367431640625;
-    for (var ringIndex = 0u; ringIndex < ringCount; ringIndex++) {
+` : `    // On unusually large axes the initial squared-distance ceiling can prune cells even
+    // before finding a neighbor. Ordinary windows need the bound only after finding one.
+    let canPruneAtDistanceCeiling =
+      lattice.maximumX - lattice.minimumX > POINT_NEIGHBOR_MAXIMUM_CLEARANCE ||
+      lattice.maximumY - lattice.minimumY > POINT_NEIGHBOR_MAXIMUM_CLEARANCE;
+`}    for (var ringIndex = 0u; ringIndex < ringCount; ringIndex++) {
       let ring = i32(ringIndex);
       let firstColumn = max(queryColumn - ring, 0);
       let endColumn = min(queryColumn + ring, lastColumn);
       let firstRow = max(queryRow - ring, 0);
       let endRow = min(queryRow + ring, lastRow);
-      for (var cellRow = firstRow; cellRow <= endRow; cellRow++) {
+${this.legacyIndex ? `      for (var cellRow = firstRow; cellRow <= endRow; cellRow++) {` : `      var firstSearchRow = firstRow;
+      var lastSearchRow = endRow;
+      var rowStep = 1;
+      if (queryColumn - ring < 0 && queryColumn + ring > lastColumn) {
+        // Both side columns are outside the grid. Jump directly between the two full rows,
+        // using only the one that exists when the ring extends beyond an edge.
+        let upperRow = queryRow - ring;
+        let lowerRow = queryRow + ring;
+        firstSearchRow = select(lowerRow, upperRow, upperRow >= 0);
+        lastSearchRow = select(upperRow, lowerRow, lowerRow <= lastRow);
+        rowStep = 2 * ring;
+      }
+      for (var cellRow = firstSearchRow; cellRow <= lastSearchRow; cellRow += rowStep) {`}
         let rowBase = u32(cellRow) * lattice.columns;
         // The top and bottom rows of the ring are full (one contiguous slot range, as cells are
         // row major); the others only hold its two end cells.
@@ -626,6 +733,16 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
               }
               let deltaX = bitcast<f32>(sortedPoints[sortedPointsOffset + slot * 3u]) - x;
               let deltaY = bitcast<f32>(sortedPoints[sortedPointsOffset + slot * 3u + 1u]) - y;
+              let maximumComponent = max(abs(deltaX), abs(deltaY));
+              if (maximumComponent > ORDINARY_DISTANCE_COMPONENT_LIMIT) {
+                if (maximumComponent > MAXIMUM_DISTANCE_COMPONENT) { continue; }
+                // Above this quarter-square cutoff the full square is over 3.2e38, safely
+                // above the 3.0e38 comparison ceiling. Both quarter-squares and their sum
+                // are finite after the component guard. The ordinary calculation is unchanged.
+                let halfX = deltaX * 0.5;
+                let halfY = deltaY * 0.5;
+                if (halfX * halfX + halfY * halfY > MAXIMUM_QUARTER_SQUARED_DISTANCE) { continue; }
+              }
               let distanceSquared = deltaX * deltaX + deltaY * deltaY;
               if (distanceSquared < bestSquared || (distanceSquared == bestSquared && neighbor < bestId)) {
                 bestSquared = distanceSquared;
@@ -637,7 +754,7 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
           cellColumn += step;
         }
       }
-      // Clearance of the visited box on each side; a side at the lattice edge has nothing beyond
+${this.legacyIndex ? `      // Clearance of the visited box on each side; a side at the lattice edge has nothing beyond
       // it. Every unvisited point is at least that far away, so stop once the best is strictly
       // closer (ties at the best distance therefore always resolve to the lowest ID).
       var clearance = 3.0e38;
@@ -661,11 +778,23 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
       if (!open) {
         break;
       }
-      let safeClearance = max(clearance - slack, 0.0);
+      let safeClearance = clamp(clearance - slack, 0.0, MAXIMUM_DISTANCE_COMPONENT);
       if (bestId != 0xffffffffu && bestSquared < safeClearance * safeClearance) {
         break;
       }
-    }
+` : `      // When all cells qualify, visit every ring through the furthest cell, including the
+      // single-cell case. A strict bound keeps equal-distance rows eligible for the ID tie-break.
+      if ((bestId != 0xffffffffu || canPruneAtDistanceCeiling) && ringIndex + 1u < ringCount) {
+        let columnClearance = getPointNeighborAxisClearance(
+          x, lattice.minimumX, lattice.maximumX, lattice.cellWidth, firstColumn, endColumn, lastColumn);
+        let rowClearance = getPointNeighborAxisClearance(
+          y, lattice.minimumY, lattice.maximumY, lattice.cellHeight, firstRow, endRow, lastRow);
+        let safeClearance = min(columnClearance, rowClearance);
+        if (bestSquared < safeClearance * safeClearance) {
+          break;
+        }
+      }
+`}    }
     if (bestId != 0xffffffffu) {
       nearestDistance = sqrt(bestSquared);
       nearestId = bestId;
@@ -679,19 +808,39 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
       if (output.clarkEvans) {
         const terms = createTransientView(graph, `${id}-nearest-terms`, 'float32', rows);
         const total = createTransientView(graph, `${id}-nearest-total`, 'float32', 1);
+        // Bit 0 marks any accepted row missing a distance. Bit 1 marks a missing guard focus.
+        const missingDistances = createTransientView(graph, `${id}-missing-distances`, 'uint32', 1);
         nodes.push(
+          createPairStatisticsClearNode<Parameters>(
+            graph,
+            `${id}-clear-missing-distances`,
+            OPERATION,
+            missingDistances
+          ),
           createWGSLKernelNode<Parameters>(graph, {
             id: `${id}-nearest-terms`,
             operation: OPERATION,
             variant: 'nearest-terms',
             bindings: [
               {name: 'distances', view: distances, type: 'f32', access: 'read'},
+              {name: 'cellKeys', view: inputs.cellKeys, type: 'u32', access: 'read'},
+              {
+                name: 'missingDistances',
+                view: missingDistances,
+                type: 'atomic<u32>',
+                access: 'read_write'
+              },
               {name: 'terms', view: terms, type: 'f32', access: 'read_write'}
             ],
             invocationCount: rows,
-            declarations: PAIR_STATISTICS_FLOAT_WGSL,
+            declarations: `${PAIR_STATISTICS_FLOAT_WGSL}
+const CELL_COUNT: u32 = ${cellCount}u;`,
             body: `let distance = distances[distancesOffset + index];
-  terms[termsOffset + index] = select(0.0, distance, isFiniteValue(distance));`
+  let hasDistance = isFiniteValue(distance);
+  if (!hasDistance && cellKeys[cellKeysOffset + index] < CELL_COUNT) {
+    atomicOr(&missingDistances[missingDistancesOffset], 1u);
+  }
+  terms[termsOffset + index] = select(0.0, distance, hasDistance);`
           }),
           ...getPairStatisticsTotalSumNodes<Parameters>(graph, {
             id: `${id}-nearest-sum`,
@@ -707,6 +856,7 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
               ...(studyWindow ? [getStudyWindowBinding(studyWindow)] : []),
               {name: 'total', view: total, type: 'f32', access: 'read'},
               {name: 'cellOffsets', view: inputs.cellOffsets, type: 'u32', access: 'read'},
+              {name: 'missingDistances', view: missingDistances, type: 'u32', access: 'read'},
               {name: 'parameters', view: parameters, type: 'f32', access: 'read'},
               {name: 'clarkEvans', view: output.clarkEvans, type: 'f32', access: 'read_write'}
             ],
@@ -729,7 +879,6 @@ const CELL_COUNT: u32 = ${cellCount}u;`,
   var zScore = nan;
   var pValue = nan;
   if (n >= 2.0 && isFiniteValue(area) && area > 0.0) {
-    observed = total[totalOffset] / n;
     expected = 0.5 * sqrt(area / n);
     standardError = 0.26136 * sqrt(area) / n;
     if (correction == 1u) {
@@ -739,9 +888,12 @@ const CELL_COUNT: u32 = ${cellCount}u;`,
       expected += (0.0514 + 0.041 / sqrt(n)) * perimeter / n;
       standardError = sqrt(0.0703 * area / (n * n) + 0.037 * perimeter * sqrt(area) / (n * n * sqrt(n)));
     }
-    ${studyWindow ? 'if (correction == 1u) { expected = nan; standardError = nan; }' : ''}${studyWindow ? '\n    ' : ''}ratio = observed / expected;
-    zScore = (observed - expected) / standardError;
-    pValue = getNormalPValue(zScore, alternative);
+    ${studyWindow ? 'if (correction == 1u) { expected = nan; standardError = nan; }\n    ' : ''}if ((missingDistances[missingDistancesOffset] & 1u) == 0u) {
+      observed = total[totalOffset] / n;
+      ratio = observed / expected;
+      zScore = (observed - expected) / standardError;
+      pValue = getNormalPValue(zScore, alternative);
+    }
   }
   clarkEvans[clarkEvansOffset] = n;
   clarkEvans[clarkEvansOffset + 1u] = observed;
@@ -752,8 +904,7 @@ const CELL_COUNT: u32 = ${cellCount}u;`,
   clarkEvans[clarkEvansOffset + 6u] = pValue;`
           })
         );
-        // Keep legacy rectangle kernels byte-identical. The per-frame guard pass overwrites
-        // the summary only for code 2, and never changes nearest-neighbor outputs.
+        // The per-frame guard pass overwrites the summary only for code 2.
         const guardTerms = createTransientView(graph, `${id}-guard-terms`, 'float32', rows);
         const guardFocus = createTransientView(graph, `${id}-guard-focus`, 'float32', rows);
         const guardTotal = createTransientView(graph, `${id}-guard-total`, 'float32', 1);
@@ -767,16 +918,24 @@ const CELL_COUNT: u32 = ${cellCount}u;`,
               {name: 'positions', view: positions, type: 'f32', access: 'read'},
               {name: 'parameters', view: parameters, type: 'f32', access: 'read'},
               {name: 'distances', view: distances, type: 'f32', access: 'read'},
+              {name: 'cellKeys', view: inputs.cellKeys, type: 'u32', access: 'read'},
+              {
+                name: 'missingDistances',
+                view: missingDistances,
+                type: 'atomic<u32>',
+                access: 'read_write'
+              },
               {name: 'guardTerms', view: guardTerms, type: 'f32', access: 'read_write'},
               {name: 'guardFocus', view: guardFocus, type: 'f32', access: 'read_write'},
               ...(studyWindow ? [getStudyWindowBinding(studyWindow)] : [])
             ],
             invocationCount: rows,
-            declarations: `${PAIR_STATISTICS_FLOAT_WGSL}${windowWGSL}`,
+            declarations: `${PAIR_STATISTICS_FLOAT_WGSL}${windowWGSL}
+const CELL_COUNT: u32 = ${cellCount}u;`,
             body: `let distance = distances[distancesOffset + index];
   let guardDistance = parameters[parametersOffset + 7u];
   var focus = false;
-  if (parameters[parametersOffset + 5u] == 2.0 && isFiniteValue(distance) &&
+  if (parameters[parametersOffset + 5u] == 2.0 && cellKeys[cellKeysOffset + index] < CELL_COUNT &&
       isFiniteValue(guardDistance) && guardDistance > 0.0) {
     let point = vec2f(positions[positionsOffset + index * 2u], positions[positionsOffset + index * 2u + 1u]);
     let boundaryDistance = ${
@@ -787,7 +946,11 @@ const CELL_COUNT: u32 = ${cellCount}u;`,
     };
     focus = boundaryDistance >= guardDistance;
   }
-  guardTerms[guardTermsOffset + index] = select(0.0, distance, focus);
+  let hasDistance = isFiniteValue(distance);
+  if (focus && !hasDistance) {
+    atomicOr(&missingDistances[missingDistancesOffset], 2u);
+  }
+  guardTerms[guardTermsOffset + index] = select(0.0, distance, focus && hasDistance);
   guardFocus[guardFocusOffset + index] = select(0.0, 1.0, focus);`
           }),
           ...getPairStatisticsTotalSumNodes<Parameters>(graph, {
@@ -809,6 +972,7 @@ const CELL_COUNT: u32 = ${cellCount}u;`,
             bindings: [
               {name: 'guardTotal', view: guardTotal, type: 'f32', access: 'read'},
               {name: 'guardCount', view: guardCount, type: 'f32', access: 'read'},
+              {name: 'missingDistances', view: missingDistances, type: 'u32', access: 'read'},
               {name: 'parameters', view: parameters, type: 'f32', access: 'read'},
               {name: 'clarkEvans', view: output.clarkEvans, type: 'f32', access: 'read_write'},
               ...(studyWindow ? [getStudyWindowBinding(studyWindow)] : [])
@@ -825,16 +989,18 @@ ${NORMAL_P_VALUE_WGSL}`,
   let nan = getQuietNaN(index);
   for (var row = ${CLARK_EVANS_FIRST_GUARDED_FIELD}u; row < ${CLARK_EVANS_FIRST_GUARDED_FIELD + CLARK_EVANS_GUARDED_FIELD_COUNT}u; row++) { clarkEvans[clarkEvansOffset + row] = nan; }
   if (count >= 2.0 && focusCount > 0.0 && isFiniteValue(area) && area > 0.0) {
-    let observed = guardTotal[guardTotalOffset] / focusCount;
     let expected = 0.5 * sqrt(area / count);
     let standardError = 0.26136 * sqrt(area / (count * focusCount));
-    let zScore = (observed - expected) / standardError;
-    clarkEvans[clarkEvansOffset + 1u] = observed;
     clarkEvans[clarkEvansOffset + 2u] = expected;
-    clarkEvans[clarkEvansOffset + 3u] = observed / expected;
     clarkEvans[clarkEvansOffset + 4u] = standardError;
-    clarkEvans[clarkEvansOffset + 5u] = zScore;
-    clarkEvans[clarkEvansOffset + 6u] = getNormalPValue(zScore, u32(parameters[parametersOffset + 6u] + 0.5));
+    if ((missingDistances[missingDistancesOffset] & 2u) == 0u) {
+      let observed = guardTotal[guardTotalOffset] / focusCount;
+      let zScore = (observed - expected) / standardError;
+      clarkEvans[clarkEvansOffset + 1u] = observed;
+      clarkEvans[clarkEvansOffset + 3u] = observed / expected;
+      clarkEvans[clarkEvansOffset + 5u] = zScore;
+      clarkEvans[clarkEvansOffset + 6u] = getNormalPValue(zScore, u32(parameters[parametersOffset + 6u] + 0.5));
+    }
   }`
           })
         );

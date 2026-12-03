@@ -34,7 +34,7 @@ import {
 import {getRasterBandViews} from '../raster-band-utils';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
-import {CROWD_AGENT_STATE_STRIDE} from './crowd-simulation-kernels';
+import {getCrowdAgentStateStride} from './crowd-simulation-kernels';
 import {
   CROWD_FIXED_COMMAND_NODE_COUNT,
   CROWD_STEP_COMMAND_NODE_COUNT,
@@ -44,6 +44,7 @@ import {
   CROWD_INDEX_COMMAND_NODE_ALLOWANCE,
   CROWD_SIMULATION_ID,
   getCrowdGridAffine,
+  validateCrowdDestinationCount,
   validateCrowdGridCRS,
   type CrowdGridAffine,
   GPU_CROWD_SIMULATION_MAXIMUM_AGENT_COUNT,
@@ -76,10 +77,23 @@ export type GPUCrowdSimulationOutput = {
   density: {
     /** Final non-arrived agents per square native unit, in grid affine row order. */
     values: GraphDataView<'float32'>;
-    /** One on traversable cells. Closed cells have NaN density. */
+    /** One where any supplied destination can traverse. Closed cells have NaN density. */
     validity: GraphDataView<'uint32'>;
   };
   status: GPUCrowdSimulationStatus;
+};
+
+/** Packed navigation for explicit destination selection, with one whole grid per destination. */
+export type CrowdNavigationStack<Value, Row> = {
+  kind: 'destination-stack';
+  /** Number of fields (1–16), up to 4,194,304 total cells. */
+  count: number;
+  /** One uint32 field row per agent. Rows outside [0, count) invalidate the agent. */
+  agentDestinationRows: Row;
+  /** Nonnegative, unscaled float32 costs, in destination order then affine cell order. */
+  values: Value;
+  /** Optional uint32 flags in the same order as values. Zero or a nonfinite cost closes a cell. */
+  validity?: Row;
 };
 
 export type GPUCrowdSimulationProps = {
@@ -93,8 +107,10 @@ export type GPUCrowdSimulationProps = {
   positions: GraphDataView<'float32x2'>;
   velocities: GraphDataView<'float32x2'>;
   goals: GraphDataView<'float32x2'>;
-  /** Nonnegative travel time or cost. Use identity calibration and validity or NaN for no-data. */
-  navigation: GPURasterBufferBand<'float32'>;
+  /** An identity-calibrated shared raster band or a packed stack of destination-specific costs. */
+  navigation:
+    | GPURasterBufferBand<'float32'>
+    | CrowdNavigationStack<GraphDataView<'float32'>, GraphDataView<'uint32'>>;
   /** Nonzero traversable, zero blocked. Use identity calibration and zero for no-data. */
   passability: GPURasterBufferBand<'uint32'>;
   /** Float32 record from getGPUCrowdSimulationParameterValues, in a GPUParameterBuffer. */
@@ -102,6 +118,18 @@ export type GPUCrowdSimulationProps = {
   /** Upper time horizon in steps, including zero for initial-state diagnostics. */
   maximumSteps: number;
   output: GPUCrowdSimulationOutput;
+};
+
+/** Validated kernel ports in a common packed layout. @internal */
+export type CrowdSimulationNodeProps = Omit<GPUCrowdSimulationProps, 'navigation'> & {
+  navigation: {
+    values: GraphDataView<'float32'>;
+    validity?: GraphDataView<'uint32'>;
+  };
+  destinations?: Pick<
+    CrowdNavigationStack<GraphDataView<'float32'>, GraphDataView<'uint32'>>,
+    'count' | 'agentDestinationRows'
+  >;
 };
 
 export const CROWD_STATUS_KEYS = [
@@ -114,16 +142,20 @@ export const CROWD_STATUS_KEYS = [
 ] as const;
 
 /**
- * Evolves point pedestrians over a common travel-time or cost field. The steepest downhill
- * difference along each raster axis supplies steering. A linear speed-density diagram and local
- * repulsion constrain movement, and a swept wall test and axis fallback keep paths in open cells.
+ * Evolves point pedestrians over shared or destination-specific travel-time or cost fields.
+ * The steepest downhill difference along each raster axis supplies steering. A linear speed-density
+ * diagram and local repulsion constrain movement, and a swept wall test and axis fallback keep
+ * paths in open cells.
  * Once an agent reaches its goal it stops, and it is removed from neighbor queries and density.
+ * All live agents share occupancy and neighbor queries, regardless of destination. The selected
+ * field governs cell traversability for an agent, together with the common passability band.
  * The GPU skips movement and indexing once no live agents remain.
  *
  * Per-frame: every input view's contents. Compile-time: view shapes and bindings, band metadata,
- * grid shape, affine and coordinate model, and the maximumSteps horizon. Each encoding starts from its
- * supplied positions and velocities, with fresh arrival counts and diagnostics. Output buffers
- * belong to the caller and must be distinct from inputs and one another.
+ * destination count, grid shape, affine and coordinate model, and the maximumSteps horizon.
+ * Each encoding starts from its supplied positions and velocities, with fresh arrival counts
+ * and diagnostics. Output buffers belong to the caller and must be distinct from inputs and
+ * one another.
  *
  * `invalidCount` counts rejected agents, `unresolvedCount` counts valid agents still moving or
  * waiting at the end, and `candidateOverflow` records any visited bucket that exceeded the force
@@ -135,7 +167,7 @@ export const CROWD_STATUS_KEYS = [
 export class GPUCrowdSimulation implements GPUCommandNodeProducer {
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
-  private readonly props: Readonly<GPUCrowdSimulationProps>;
+  private readonly props: Readonly<CrowdSimulationNodeProps>;
   private readonly affine: CrowdGridAffine;
 
   constructor(props: GPUCrowdSimulationProps) {
@@ -173,13 +205,29 @@ export class GPUCrowdSimulation implements GPUCommandNodeProducer {
       GPU_CROWD_SIMULATION_PARAMETER_LENGTH
     );
     const cellCount = grid.width * grid.height;
-    const navigation = captureCrowdBand(
-      id,
-      'navigation',
-      captured.navigation,
-      'float32',
-      cellCount
-    );
+    const inputNavigation = captured.navigation;
+    let navigation: CrowdSimulationNodeProps['navigation'];
+    let destinations: CrowdSimulationNodeProps['destinations'] = undefined;
+    if (inputNavigation && typeof inputNavigation === 'object' && 'kind' in inputNavigation) {
+      const stack = captureCrowdNavigationStack(id, inputNavigation, cellCount);
+      const navigationCellCount = cellCount * stack.count;
+      validateCrowdView(
+        id,
+        'navigation.agentDestinationRows',
+        stack.agentDestinationRows,
+        'uint32',
+        agentCount
+      );
+      validateCrowdView(id, 'navigation.values', stack.values, 'float32', navigationCellCount);
+      if (stack.validity !== undefined) {
+        validateCrowdView(id, 'navigation.validity', stack.validity, 'uint32', navigationCellCount);
+      }
+      navigation = {values: stack.values, validity: stack.validity};
+      destinations = {count: stack.count, agentDestinationRows: stack.agentDestinationRows};
+    } else {
+      const band = captureCrowdBand(id, 'navigation', inputNavigation, 'float32', cellCount);
+      navigation = {values: band.storage.values, validity: band.validity};
+    }
     const passability = captureCrowdBand(
       id,
       'passability',
@@ -228,6 +276,7 @@ export class GPUCrowdSimulation implements GPUCommandNodeProducer {
       goals,
       parameters,
       navigation,
+      destinations,
       passability,
       output,
       maximumSteps: captured.maximumSteps
@@ -259,6 +308,7 @@ export class GPUCrowdSimulation implements GPUCommandNodeProducer {
     const {id, props} = this;
     const agentCount = props.positions.length;
     const cellCount = props.grid.width * props.grid.height;
+    const destinationCount = props.destinations?.count ?? 1;
     const views = [
       ...getCrowdInputViews(props),
       ...Object.values(getCrowdOutputViews(props.output))
@@ -269,8 +319,10 @@ export class GPUCrowdSimulation implements GPUCommandNodeProducer {
       id,
       views.filter(view => view.length > 0),
       {
-        'agent state': agentCount * CROWD_AGENT_STATE_STRIDE * Float32Array.BYTES_PER_ELEMENT,
-        'navigation and occupancy': cellCount * Float32Array.BYTES_PER_ELEMENT,
+        'agent state':
+          agentCount * getCrowdAgentStateStride(destinationCount) * Float32Array.BYTES_PER_ELEMENT,
+        navigation: cellCount * destinationCount * Float32Array.BYTES_PER_ELEMENT,
+        occupancy: cellCount * Uint32Array.BYTES_PER_ELEMENT,
         'grid index offsets':
           agentCount > 0 && props.maximumSteps > 0
             ? (cellCount + 1) * Uint32Array.BYTES_PER_ELEMENT
@@ -279,6 +331,28 @@ export class GPUCrowdSimulation implements GPUCommandNodeProducer {
     );
     return getCrowdSimulationNodes(graph, id, props, this.affine);
   }
+}
+
+/** Captures the destination stack layout shared by both graph forms. @internal */
+export function captureCrowdNavigationStack<Value, Row>(
+  id: string,
+  navigation: CrowdNavigationStack<Value, Row>,
+  cellCount: number
+): Readonly<CrowdNavigationStack<Value, Row>> {
+  const captured = captureConstructionFields(navigation, [
+    'kind',
+    'count',
+    'agentDestinationRows',
+    'values',
+    'validity'
+  ]);
+  validateRequirement(
+    id,
+    captured.kind === 'destination-stack',
+    "navigation.kind must be 'destination-stack' for a packed destination stack"
+  );
+  validateCrowdDestinationCount(id, captured.count, cellCount);
+  return captured;
 }
 
 /** Captures the declared grid fields before inspecting the affine. @internal */
@@ -422,13 +496,15 @@ function validateCrowdView(
   validateViewLength(id, name, view, length);
 }
 
-function getCrowdInputViews(props: GPUCrowdSimulationProps): GraphDataView[] {
+function getCrowdInputViews(props: CrowdSimulationNodeProps): GraphDataView[] {
   return [
     props.positions,
     props.velocities,
     props.goals,
     props.parameters,
-    ...getRasterBandViews(props.navigation),
+    ...(props.destinations ? [props.destinations.agentDestinationRows] : []),
+    props.navigation.values,
+    ...(props.navigation.validity ? [props.navigation.validity] : []),
     ...getRasterBandViews(props.passability)
   ];
 }

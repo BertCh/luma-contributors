@@ -26,7 +26,10 @@ const kernelSources: Record<string, string[]> = {
     `${SOURCE_DIRECTORY}/neighbor-search/gpu-neighbor-search.ts`,
     `${SOURCE_DIRECTORY}/neighbor-search/neighbor-search-kernels.ts`
   ],
-  GPUSpatialWeightsSummary: [`${SOURCE_DIRECTORY}/spatial-weights/gpu-spatial-weights-summary.ts`]
+  GPUSpatialWeightsSummary: [`${SOURCE_DIRECTORY}/spatial-weights/gpu-spatial-weights-summary.ts`],
+  GPUChunkedSpatialWeightsAlgebra: [
+    `${SOURCE_DIRECTORY}/spatial-weights/spatial-weights-row-local-stages.ts`
+  ]
 };
 
 const EXPECTED_ELEMENTS = [
@@ -42,12 +45,13 @@ const EXPECTED_ELEMENTS = [
   'GPUSpatialWeightsTranspose',
   'GPUSpatialWeightsValidation',
   'GPUMapColoring',
+  'GPUChunkedSpatialWeightsAlgebra',
   'GPUChunkedSpatialWeightsValidation',
   'GPUChunkedSpatialWeightsTranspose',
   'GPUChunkedSpatialWeightsTransform'
 ];
 
-test('the weights pack covers exactly its fifteen elements', () => {
+test('the weights pack covers exactly its sixteen elements', () => {
   expect(Object.keys(WEIGHTS_OPERATORS).sort()).toEqual([...EXPECTED_ELEMENTS].sort());
 });
 

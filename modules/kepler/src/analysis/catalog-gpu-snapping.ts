@@ -2,25 +2,36 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUNetworkSnapping} from '@luma-contributors/analysis/gpu-network';
+import {
+  computeMapMatchingOnCPU,
+  getGPUMapMatchingParameterValues,
+  GPU_MAP_MATCHING_NONE,
+  GPU_NETWORK_SNAPPING_NONE,
+  GPUNetworkSnapping
+} from '@luma-contributors/analysis/gpu-network';
+import {normalizeKeplerScalarRange} from '../selection/scalar-range';
 import type {CatalogGpuContext} from './catalog-binding-types';
 import type {CatalogPosition} from './catalog-geojson';
+import {makeLocalFrame} from './catalog-local-frame';
 import {
-  makeProjector,
-  snapPointToNetwork,
+  getNetworkSnapSegmentLowerBound,
+  getNetworkSnapSegments,
+  getNetworkSegmentProjection,
+  makeSnappedNetworkPoint,
+  snapProjectedNetworkPoint,
   type NetworkGraph,
+  type NetworkSnapSegment,
   type SnappedPoint
 } from './catalog-network';
 import {withCatalogGpuSession} from './catalog-gpu-session';
-
-/** Sentinel written by GPUNetworkSnapping when a point snaps to no edge. */
-const NO_EDGE = 0xffffffff;
 
 /** Point-by-segment products at or above this size use the BVH candidate search instead of the full scan. */
 export const SNAP_INDEX_PRODUCT_THRESHOLD = 1 << 16;
 
 /** Candidate edges reserved per point on the BVH path; an overflow reruns the exact scan. */
 const SNAP_CANDIDATES_PER_POINT = 16;
+/** Leave headroom for float32 squared distances and dot products at large coordinate magnitudes. */
+const MAXIMUM_PADDED_SNAP_MAGNITUDE = 2 ** 60;
 
 export type CatalogSnapIndexMode = 'auto' | 'bvh' | 'scan';
 
@@ -38,14 +49,102 @@ export type CatalogSnapResult = {
   fallbackReason?: string;
 };
 
+/** Give each polyline segment a CSR slot in edge, then segment order for both searches. */
+function prepareSnapTopology(segments: readonly NetworkSnapSegment[]) {
+  const nodeValues: number[] = [];
+  const neighborValues: number[] = [];
+  const offsets = new Uint32Array(2 * segments.length + 1);
+  segments.forEach(({start, end}, row) => {
+    nodeValues.push(start[0], start[1], end[0], end[1]);
+    // Node 2s owns one slot to node 2s + 1, so slot s is segment s; node 2s + 1 owns none.
+    neighborValues.push(2 * row + 1);
+    offsets[2 * row] = row;
+    offsets[2 * row + 1] = row + 1;
+  });
+  offsets[2 * segments.length] = segments.length;
+  return {nodeValues, neighborValues, offsets};
+}
+
+/**
+ * Seed the search with the CPU map-matching twin on losslessly packed coordinates. Verify
+ * candidates that can beat that bound using the original coordinates and radius. Reconstructing
+ * the foot before measuring the distance can give different results for a road and its reverse.
+ */
+export function snapCatalogPointsOnCpu(
+  graph: NetworkGraph,
+  points: readonly CatalogPosition[],
+  maximumDistance: number
+): (SnappedPoint | null)[] {
+  if (!points.length) return [];
+  const frame = makeLocalFrame(graph.coordinateSystem, graph.nodes);
+  const segments = Array.from(getNetworkSnapSegments(graph, frame.forward));
+  if (!segments.length) return points.map(() => null);
+  const snapReference = (point: CatalogPosition, seed?: NetworkSnapSegment) =>
+    snapProjectedNetworkPoint(graph, segments, point, maximumDistance, seed);
+  const projectedPoints = points.map(frame.forward);
+  if (!Number.isFinite(maximumDistance) || maximumDistance < 0)
+    return projectedPoints.map(point => snapReference(point));
+  const {minimum: searchRadius, empty} = normalizeKeplerScalarRange(
+    'float32',
+    maximumDistance,
+    Number.MAX_VALUE
+  );
+  if (empty) return projectedPoints.map(point => snapReference(point));
+  const {nodeValues, neighborValues, offsets} = prepareSnapTopology(segments);
+  if (nodeValues.some(value => !isLosslesslyPacked(value)))
+    return projectedPoints.map(point => snapReference(point));
+
+  const pointRows: number[] = [];
+  const pointValues: number[] = [];
+  const snapped = projectedPoints.map((point, pointIndex) => {
+    const [horizontal, vertical] = point;
+    if (!isLosslesslyPacked(horizontal) || !isLosslesslyPacked(vertical)) return snapReference(point);
+    pointRows.push(pointIndex);
+    pointValues.push(horizontal, vertical);
+    return null;
+  });
+  if (!pointRows.length) return snapped;
+  // A cellSize at least as large as the radius prevents clamping, while sigma keeps the
+  // isolated fix's emission score well above the twin's invalid-score cutoff.
+  const scale = Math.max(1, searchRadius);
+  const {matchedEdges} = computeMapMatchingOnCPU(
+    {
+      positions: Float32Array.from(pointValues),
+      trackOffsets: Uint32Array.from({length: pointRows.length + 1}, (_, index) => index),
+      parameters: getGPUMapMatchingParameterValues({
+        sigma: scale,
+        beta: 1,
+        searchRadius
+      }),
+      topology: {
+        offsets,
+        neighbors: Uint32Array.from(neighborValues),
+        nodePositions: Float32Array.from(nodeValues)
+      }
+    },
+    {cellSize: scale, candidateCount: 1}
+  );
+  pointRows.forEach((pointIndex, row) => {
+    const segment = matchedEdges[row];
+    snapped[pointIndex] = snapReference(
+      projectedPoints[pointIndex],
+      segment === GPU_MAP_MATCHING_NONE ? undefined : segments[segment]
+    );
+  });
+  return snapped;
+}
+
+function isLosslesslyPacked(value: number): boolean {
+  return Number.isFinite(value) && Math.fround(value) === value;
+}
+
 /**
  * Snaps points to a network on the GPU with GPUNetworkSnapping.
  *
- * Graph edges are polylines while the contributor snaps to straight node-to-node edges, so each
- * polyline segment becomes its own two-node edge of a disconnected segment topology. The nearest
- * segment per point is then mapped back to its owning edge and the fraction along the whole edge
- * is rebuilt from cumulative lengths, which is exactly the CPU rule. Distances are meters in the
- * same local frame the CPU snap uses (float32 on the GPU, ties go to the smallest segment row).
+ * Each polyline segment becomes its own two-node edge of a disconnected segment topology.
+ * The nearest segment maps back to its owning edge and the fraction along the whole edge is
+ * rebuilt from cumulative lengths. The host resolves distance limits and competing segments
+ * when the float32 results cannot certify the winner.
  */
 export async function snapCatalogPointsOnGpu(
   context: CatalogGpuContext,
@@ -55,46 +154,41 @@ export async function snapCatalogPointsOnGpu(
   options: CatalogSnapOptions = {}
 ): Promise<(SnappedPoint | null)[]> {
   if (!points.length) return [];
-  const project = makeProjector(graph.coordinateSystem, graph.nodes);
-  const segmentEdge: number[] = [];
-  const segmentIndex: number[] = [];
-  const nodeValues: number[] = [];
-  const neighborValues: number[] = [];
-  const weightValues: number[] = [];
-  graph.edges.forEach((edge, edgeIndex) => {
-    for (let index = 1; index < edge.coordinates.length; index++) {
-      const [ax, ay] = project(edge.coordinates[index - 1]);
-      const [bx, by] = project(edge.coordinates[index]);
-      const segment = segmentEdge.length;
-      segmentEdge.push(edgeIndex);
-      segmentIndex.push(index);
-      nodeValues.push(ax, ay, bx, by);
-      // Node 2s owns one slot to node 2s + 1, so slot s is segment s; node 2s + 1 owns none.
-      neighborValues.push(2 * segment + 1);
-      weightValues.push(Math.hypot(bx - ax, by - ay));
-    }
+  const frame = makeLocalFrame(graph.coordinateSystem, graph.nodes);
+  const segments = Array.from(getNetworkSnapSegments(graph, frame.forward));
+  if (!segments.length) return points.map(() => null);
+  const {nodeValues, neighborValues, offsets} = prepareSnapTopology(segments);
+  const weights = new Float32Array(segments.length);
+  segments.forEach(({start, end}, segment) => {
+    weights[segment] = Math.hypot(end[0] - start[0], end[1] - start[1]);
   });
-  if (!segmentEdge.length) return points.map(() => null);
-  const offsets = new Uint32Array(2 * segmentEdge.length + 1);
-  for (let segment = 0; segment < segmentEdge.length; segment++) {
-    offsets[2 * segment] = segment;
-    offsets[2 * segment + 1] = segment + 1;
+  const projectedPoints = points.map(frame.forward);
+  const packedPoints = new Float32Array(points.length * 2);
+  let magnitude = Math.abs(maximumDistance);
+  let finiteTopology = true;
+  for (const value of nodeValues) {
+    if (Number.isFinite(value)) magnitude = Math.max(magnitude, Math.abs(value));
+    else finiteTopology = false;
   }
-  offsets[2 * segmentEdge.length] = segmentEdge.length;
-  const projectedPoints = new Float32Array(points.length * 2);
-  points.forEach((point, pointIndex) => {
-    const [x, y] = project(point);
-    projectedPoints[2 * pointIndex] = x;
-    projectedPoints[2 * pointIndex + 1] = y;
+  projectedPoints.forEach(([horizontal, vertical], pointIndex) => {
+    if (Number.isFinite(horizontal) && Number.isFinite(vertical))
+      magnitude = Math.max(magnitude, Math.abs(horizontal), Math.abs(vertical));
+    packedPoints[2 * pointIndex] = horizontal;
+    packedPoints[2 * pointIndex + 1] = vertical;
   });
-  const segmentCount = segmentEdge.length;
+  // Pad for float32 input rounding and segment projection. The minimum padding covers the
+  // range in which squaring small float32 coordinates can underflow.
+  const canPad =
+    finiteTopology && maximumDistance >= 0 && magnitude <= MAXIMUM_PADDED_SNAP_MAGNITUDE;
+  const boundaryTolerance = canPad ? Math.max(2 ** -60, magnitude * 2 ** -18) : 0;
+  const candidateRadius = maximumDistance + 2 * boundaryTolerance;
   const mode = options.spatialIndex ?? 'auto';
-  // The BVH path needs a positive radius; zero or non-finite distances keep the exact scan.
-  const canIndex = maximumDistance > 0 && Number.isFinite(maximumDistance);
+  // Keep the original search selection for ordinary cases and exact zero-radius requests.
+  const canIndex = maximumDistance > 0 && canPad;
   const useIndex =
     canIndex &&
     (mode === 'bvh' ||
-      (mode === 'auto' && points.length * segmentCount >= SNAP_INDEX_PRODUCT_THRESHOLD));
+      (mode === 'auto' && points.length * segments.length >= SNAP_INDEX_PRODUCT_THRESHOLD));
   const runSnap = (indexed: boolean) =>
     withCatalogGpuSession(context.device, 'catalog-snapping', async session => {
       const snappedEdges = session.output('snapped-edges', 'uint32', points.length);
@@ -103,16 +197,16 @@ export async function snapCatalogPointsOnGpu(
       const overflow = session.output('snap-overflow', 'uint32', 1);
       session.graph.add(
         new GPUNetworkSnapping({
-          positions: session.input('points', projectedPoints, 'float32x2'),
+          positions: session.input('points', packedPoints, 'float32x2'),
           topology: {
             offsets: session.input('offsets', offsets, 'uint32'),
             neighbors: session.input('neighbors', Uint32Array.from(neighborValues), 'uint32'),
-            weights: session.input('weights', Float32Array.from(weightValues), 'float32'),
+            weights: session.input('weights', weights, 'float32'),
             nodePositions: session.input('nodes', Float32Array.from(nodeValues), 'float32x2')
           },
           maximumSnapDistance: session.input(
             'maximum-distance',
-            Float32Array.of(maximumDistance),
+            Float32Array.of(candidateRadius),
             'float32'
           ),
           ...(indexed
@@ -150,23 +244,39 @@ export async function snapCatalogPointsOnGpu(
     search = 'scan-after-overflow';
   }
   options.onSearch?.(search);
-  return points.map((_, pointIndex) => {
-    const segment = result.edges[pointIndex];
-    if (segment === NO_EDGE || segment >= segmentEdge.length) return null;
-    const edgeIndex = segmentEdge[segment];
-    const edge = graph.edges[edgeIndex];
-    const index = segmentIndex[segment];
-    const u = Math.max(0, Math.min(1, result.fractions[pointIndex]));
-    const along =
-      edge.cumulative[index - 1] + u * (edge.cumulative[index] - edge.cumulative[index - 1]);
-    const start = edge.coordinates[index - 1];
-    const end = edge.coordinates[index];
-    return {
-      edge: edgeIndex,
-      fraction: edge.length > 0 ? along / edge.length : 0,
-      distance: result.distances[pointIndex],
-      position: [start[0] + (end[0] - start[0]) * u, start[1] + (end[1] - start[1]) * u]
-    };
+  return projectedPoints.map((point, pointIndex) => {
+    if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) return null;
+    const row = result.edges[pointIndex];
+    const segment = row === GPU_NETWORK_SNAPPING_NONE ? undefined : segments[row];
+    if (!segment && canPad && maximumDistance > 0) return null;
+    if (segment && canPad) {
+      const distance = result.distances[pointIndex];
+      const fraction = result.fractions[pointIndex];
+      const host = getNetworkSegmentProjection(point, segment.start, segment.end);
+      // The GPU only returns one candidate. A competitor inside this interval could have
+      // lost a float32 tie despite being closer on the original coordinates.
+      const competingDistance = Math.max(distance, host.distance) + 2 * boundaryTolerance;
+      if (
+        Number.isFinite(fraction) &&
+        distance > boundaryTolerance &&
+        distance < maximumDistance - boundaryTolerance &&
+        host.distance > boundaryTolerance &&
+        host.distance < maximumDistance - boundaryTolerance &&
+        !segments.some(
+          other =>
+            other !== segment && getNetworkSnapSegmentLowerBound(other, point) <= competingDistance
+        )
+      ) {
+        return makeSnappedNetworkPoint(
+          graph,
+          segment,
+          Math.max(0, Math.min(1, fraction)),
+          distance,
+          point
+        );
+      }
+    }
+    return snapProjectedNetworkPoint(graph, segments, point, maximumDistance, segment);
   });
 }
 
@@ -179,7 +289,7 @@ export async function snapCatalogPoints(
   options: CatalogSnapOptions = {}
 ): Promise<CatalogSnapResult> {
   const snapOnCpu = (fallbackReason?: string): CatalogSnapResult => ({
-    snapped: points.map(point => snapPointToNetwork(graph, point, maximumDistance)),
+    snapped: snapCatalogPointsOnCpu(graph, points, maximumDistance),
     engine: 'cpu-reference',
     ...(fallbackReason ? {fallbackReason} : {})
   });

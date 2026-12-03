@@ -22,7 +22,7 @@ import {
   packSignedBytes,
   quantizeComponent
 } from './_lib/embedding';
-import {createInsetBacking, getInsetBackingLayer} from '../space-time-models/_lib/inset';
+import {createInsetBacking, getInsetBackingLayer} from '../_shared/run-helpers/inset';
 import {getPaddedRectangle, type InsetFractions} from './_lib/insets';
 import {addComponentExtract} from './_lib/kernels';
 import {parameters} from './raster-embedding-dequantize.parameters';

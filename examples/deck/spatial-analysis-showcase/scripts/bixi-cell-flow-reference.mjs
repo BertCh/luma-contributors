@@ -3,24 +3,28 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import * as h3 from 'h3-js';
+import {prepareShowcaseBixiFlows} from '../../../../scripts/data-cache/fetch-data.mjs';
 
-const dataDirectory = new URL('../public/data/bixi-flows/', import.meta.url);
-
-async function readColumn(name, Type) {
-  const bytes = await readFile(new URL(`${name}.bin`, dataDirectory));
-  return new Type(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-}
+let prepared;
 
 /** Independent source-row accounting: no scene preprocessing or GPU algorithm is imported. */
 export async function loadBixiCellFlowReference(resolution) {
-  const [positions, origins, destinations, values, departures, manifestText] = await Promise.all([
-    readColumn('locations', Float32Array), readColumn('origin', Uint16Array),
-    readColumn('destination', Uint16Array), readColumn('count', Uint16Array),
-    readColumn('stationDepartures', Uint32Array), readFile(new URL('manifest.json', dataDirectory), 'utf8')
-  ]);
-  const manifest = JSON.parse(manifestText);
+  prepared ??= prepareShowcaseBixiFlows().catch(error => {
+    prepared = undefined;
+    throw error;
+  });
+  const {columns, manifest} = await prepared;
+  function readColumn(name, Type) {
+    const bytes = columns.get(`${name}.bin`);
+    if (!bytes) throw new Error(`Missing prepared BIXI column ${name}`);
+    return new Type(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  }
+  const positions = readColumn('locations', Float32Array);
+  const origins = readColumn('origin', Uint16Array);
+  const destinations = readColumn('destination', Uint16Array);
+  const values = readColumn('count', Uint16Array);
+  const departures = readColumn('stationDepartures', Uint32Array);
   const stationCells = Array.from({length: positions.length / 2}, (_, row) => h3.latLngToCell(positions[row * 2 + 1], positions[row * 2], resolution));
   const cells = new Map([...new Set(stationCells)].map(key => [key, {outgoing: 0, incoming: 0}]));
   const pairTotals = new Map();

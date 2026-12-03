@@ -213,6 +213,7 @@ export async function readGPUColumnStatistics(props: {
   populationRows: number;
   histogramBinCount?: number;
   isCurrent(): boolean;
+  onSubmitted?(): void;
 }): Promise<GPUColumnStatistics | null> {
   const {device, values} = props;
   const histogramBinCount = props.histogramBinCount ?? DEFAULT_GPU_COLUMN_STATISTICS_BINS;
@@ -227,8 +228,9 @@ export async function readGPUColumnStatistics(props: {
   if (!route.supported) throw new Error(route.reason);
   const buffers: Buffer[] = [];
   let compiled: CompiledGPUCommandGraph | undefined;
+  let encoder: CommandEncoder | undefined;
   try {
-    const encoder = device.createCommandEncoder();
+    encoder = device.createCommandEncoder();
     const packed = packVector(device, encoder, route.copies, rowCount, 'column-statistics-values');
     buffers.push(packed);
     const makeOutput = (id: string, length: number) => {
@@ -307,8 +309,11 @@ export async function readGPUColumnStatistics(props: {
     );
     // Starts every pipeline compile before waiting, instead of compiling them one by one.
     compiled = await graph.compileAsync();
+    if (!props.isCurrent()) return null;
     compiled.encode(encoder, {parameters: undefined});
+    if (!props.isCurrent()) return null;
     device.submit(encoder.finish());
+    props.onSubmitted?.();
     const [statisticsBytes, countsBytes, histogramBytes] = await Promise.all([
       statisticsBuffer.readAsync(0, GPU_COLUMN_PROFILE_STATISTIC_COUNT * 4),
       countsBuffer.readAsync(0, 8),
@@ -336,6 +341,7 @@ export async function readGPUColumnStatistics(props: {
       histogram: new Uint32Array(histogramBytes.slice().buffer)
     };
   } finally {
+    encoder?.destroy();
     compiled?.destroy();
     for (const buffer of buffers) buffer.destroy();
   }

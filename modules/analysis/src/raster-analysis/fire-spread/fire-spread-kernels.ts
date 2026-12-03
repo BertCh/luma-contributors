@@ -13,23 +13,25 @@ import {
   createFillNode,
   createWGSLKernelNode,
   getWGSLFloatLiteral,
-  getWGSLKernelBinding
+  getWGSLKernelBinding,
+  type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getRasterGridWGSL} from '../cost-distance/raster-grid-utils';
 import {
-  createRasterIterationFinalizeNode,
-  createRasterIterationGateNode,
-  createRasterIterationResetNode,
-  createRasterIterationState,
-  getRasterIterationCondition,
-  RASTER_RELAXATION_TILE_SIZE
-} from '../cost-distance/raster-relaxation';
+  createIterationFinalizeNode,
+  createIterationGateNode,
+  createIterationResetNode,
+  createIterationState,
+  getIterationCondition,
+  ITERATION_GATE_WORKGROUP_SIZE
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {getRasterBufferBandNodes} from '../raster-band-utils';
 import {
   GPU_RASTER_FIRE_SPREAD_MAXIMUM_ANGLE,
   GPU_RASTER_FIRE_SPREAD_MAXIMUM_LENGTH_TO_BREADTH
 } from './fire-spread-parameters';
-import type {GPURasterFireSpreadProps} from './gpu-raster-fire-spread';
+import {getFireFrontierNodes} from './fire-spread-frontier';
+import type {GPURasterFireSpreadOutput, GPURasterFireSpreadProps} from './gpu-raster-fire-spread';
 
 const FIRE_STEP_WGSL = /* wgsl */ `
 const KNIGHT_STEPS = array<vec2i, 8>(
@@ -148,6 +150,31 @@ fn isEarlier(first: vec2f, second: vec2f) -> bool {
 }
 `;
 
+const FIRE_RELAX_LABEL_WGSL = /* wgsl */ `
+  let previousWord = previousOffset + 3u * cell;
+  let previousTime = vec2f(previous[previousWord], previous[previousWord + 1u]);
+  var bestTime = previousTime;
+  var bestMove = previous[previousWord + 2u];
+  if (isPassable(cell) && previousTime.x != 0.0) {
+    let destination = vec2i(i32(cell % GRID_WIDTH), i32(cell / GRID_WIDTH));
+    for (var direction = 0u; direction < STENCIL_SIZE; direction++) {
+      let step = getStepOffset(direction);
+      let origin = destination - step;
+      if (any(origin < vec2i(0)) || any(origin >= vec2i(i32(GRID_WIDTH), i32(GRID_HEIGHT)))) { continue; }
+      let originWord = previousOffset + 3u * getCellIndex(origin);
+      let originTime = vec2f(previous[originWord], previous[originWord + 1u]);
+      if (!isFiniteValue(originTime.x) || !isEarlier(originTime, bestTime)) { continue; }
+      let groundStep = getGroundStep(step, destination.y);
+      let edgeTime = getEdgeTime(origin, destination, step, groundStep);
+      if (!isFiniteValue(edgeTime.x) || edgeTime.x <= 0.0) { continue; }
+      let candidate = addEdgeTime(originTime, edgeTime);
+      if (isFiniteValue(candidate.x) && isEarlier(candidate, bestTime)) {
+        bestTime = candidate;
+        bestMove = f32(direction + 1u);
+      }
+    }
+  }`;
+
 function getIntegerHeadRateWGSL(band: GPURasterBand<'uint32' | 'sint32'>): string {
   const scale = Math.fround(band.scale ?? 1);
   const offset = Math.fround(band.offset ?? 0);
@@ -178,7 +205,8 @@ export function getRasterFireSpreadNodes<Parameters>(
   operation: string,
   props: Readonly<GPURasterFireSpreadProps>,
   maximumIterations: number,
-  needsConversion: boolean
+  needsConversion: boolean,
+  frontierCapacity: number | undefined
 ): readonly GPUCommandNode<Parameters>[] {
   const {grid, output} = props;
   const {width, height} = grid;
@@ -194,8 +222,6 @@ export function getRasterFireSpreadNodes<Parameters>(
   const physics = createTransientView(graph, `${id}-physics`, 'float32x4', cellCount);
   // Each label stores the rounded arrival, its residual, and the one-based incoming step.
   const first = createTransientView(graph, `${id}-first-state`, 'float32x3', cellCount);
-  const second = createTransientView(graph, `${id}-second-state`, 'float32x3', cellCount);
-  const iteration = createRasterIterationState(graph, `${id}-iteration`, operation, cellCount, id);
   const settingsBinding = getWGSLKernelBinding('settings', props.parameters);
   const optionalPhysicsBindings = [
     ['barrierMask', props.barrierMask],
@@ -281,7 +307,70 @@ fn readHeadRate(index: u32) -> f32 {
   physics[word + 1u] = eccentricity * (1.0 + eccentricity) * squaredRatio;
   physics[word + 2u] = cos(angle);
   physics[word + 3u] = sin(angle);`
-    }),
+    })
+  );
+
+  const relaxDeclarations = /* wgsl */ `
+${gridWGSL}
+${FIRE_STEP_WGSL}
+${FIRE_COST_WGSL}
+const STENCIL_SIZE: u32 = ${props.stencil ?? 16}u;`;
+  const seedTime = /* wgsl */ `
+  let burning = ignitionMask[ignitionMaskOffset + index] != 0u && physics[physicsOffset + 4u * index] > 0.0;
+  let initialTime = select(getInfinity(), 0.0, burning);
+  first[firstOffset + 3u * index] = initialTime;
+  first[firstOffset + 3u * index + 1u] = 0.0;
+  first[firstOffset + 3u * index + 2u] = 0.0;`;
+  const approximation = output.status.approximation;
+  if (approximation) {
+    nodes.push(
+      createFillNode(graph, {
+        id: `${id}-approximation`,
+        operation,
+        view: approximation,
+        type: 'u32',
+        value: '1u'
+      })
+    );
+  }
+  if (frontierCapacity !== undefined) {
+    nodes.push(
+      ...getFireFrontierNodes(graph, {
+        id,
+        operation,
+        cellCount,
+        maximumIterations,
+        frontierCapacity,
+        first,
+        physics,
+        ignitionMask: props.ignitionMask,
+        status: output.status,
+        settingsBinding,
+        gridWGSL,
+        stepDeclarations: `${gridWGSL}\n${FIRE_STEP_WGSL}\nconst STENCIL_SIZE: u32 = ${props.stencil ?? 16}u;`,
+        relaxDeclarations,
+        relaxLabel: FIRE_RELAX_LABEL_WGSL,
+        seedTime
+      }),
+      createFireSpreadPublishNode(graph, {
+        id,
+        operation,
+        cellCount,
+        settingsBinding,
+        gridWGSL,
+        output,
+        labelBindings: [getWGSLKernelBinding('first', first)],
+        readLabel: `
+  let time = first[firstOffset + 3u * index];
+  let incomingStep = first[firstOffset + 3u * index + 2u];`
+      })
+    );
+    return nodes;
+  }
+
+  const second = createTransientView(graph, `${id}-second-state`, 'float32x3', cellCount);
+  const iteration = createIterationState(graph, `${id}-iteration`, operation, cellCount, id);
+  nodes.push(
     createWGSLKernelNode(graph, {
       id: `${id}-seed`,
       operation,
@@ -296,16 +385,12 @@ fn readHeadRate(index: u32) -> f32 {
       ],
       declarations: gridWGSL,
       body: /* wgsl */ `
-  let burning = ignitionMask[ignitionMaskOffset + index] != 0u && physics[physicsOffset + 4u * index] > 0.0;
-  let initialTime = select(getInfinity(), 0.0, burning);
-  first[firstOffset + 3u * index] = initialTime;
-  first[firstOffset + 3u * index + 1u] = 0.0;
-  first[firstOffset + 3u * index + 2u] = 0.0;
+  ${seedTime}
   second[secondOffset + 3u * index] = initialTime;
   second[secondOffset + 3u * index + 1u] = 0.0;
   second[secondOffset + 3u * index + 2u] = 0.0;`
     }),
-    createRasterIterationResetNode(graph, {id: `${id}-reset`, operation, state: iteration})
+    createIterationResetNode(graph, {id: `${id}-reset`, operation, state: iteration})
   );
 
   for (let round = 0; round < maximumIterations; round++) {
@@ -317,9 +402,8 @@ fn readHeadRate(index: u32) -> f32 {
         operation,
         variant: 'relax',
         invocationCount: cellCount,
-        // The shared raster iteration state uses 256 invocations per indirect workgroup.
-        workgroupSize: RASTER_RELAXATION_TILE_SIZE ** 2,
-        ...getRasterIterationCondition(iteration, roundId),
+        workgroupSize: ITERATION_GATE_WORKGROUP_SIZE,
+        ...getIterationCondition(iteration, roundId),
         bindings: [
           settingsBinding,
           getWGSLKernelBinding('physics', physics),
@@ -327,41 +411,16 @@ fn readHeadRate(index: u32) -> f32 {
           getWGSLKernelBinding('next', next, 'read_write'),
           getWGSLKernelBinding('status', iteration.status, 'atomic')
         ],
-        declarations: /* wgsl */ `
-${gridWGSL}
-${FIRE_STEP_WGSL}
-${FIRE_COST_WGSL}
-const STENCIL_SIZE: u32 = ${props.stencil ?? 16}u;`,
+        declarations: relaxDeclarations,
         body: /* wgsl */ `
-  let previousWord = previousOffset + 3u * index;
-  let previousTime = vec2f(previous[previousWord], previous[previousWord + 1u]);
-  var bestTime = previousTime;
-  var bestMove = previous[previousWord + 2u];
-  if (isPassable(index) && previousTime.x != 0.0) {
-    let destination = vec2i(i32(index % GRID_WIDTH), i32(index / GRID_WIDTH));
-    for (var direction = 0u; direction < STENCIL_SIZE; direction++) {
-      let step = getStepOffset(direction);
-      let origin = destination - step;
-      if (any(origin < vec2i(0)) || any(origin >= vec2i(i32(GRID_WIDTH), i32(GRID_HEIGHT)))) { continue; }
-      let originWord = previousOffset + 3u * getCellIndex(origin);
-      let originTime = vec2f(previous[originWord], previous[originWord + 1u]);
-      if (!isFiniteValue(originTime.x) || !isEarlier(originTime, bestTime)) { continue; }
-      let groundStep = getGroundStep(step, destination.y);
-      let edgeTime = getEdgeTime(origin, destination, step, groundStep);
-      if (!isFiniteValue(edgeTime.x) || edgeTime.x <= 0.0) { continue; }
-      let candidate = addEdgeTime(originTime, edgeTime);
-      if (isFiniteValue(candidate.x) && isEarlier(candidate, bestTime)) {
-        bestTime = candidate;
-        bestMove = f32(direction + 1u);
-      }
-    }
-  }
+  let cell = index;
+  ${FIRE_RELAX_LABEL_WGSL}
   next[nextOffset + 3u * index] = bestTime.x;
   next[nextOffset + 3u * index + 1u] = bestTime.y;
   next[nextOffset + 3u * index + 2u] = bestMove;
   if (isEarlier(bestTime, previousTime)) { atomicOr(&status[statusOffset], 1u); }`
       }),
-      createRasterIterationGateNode(graph, {
+      createIterationGateNode(graph, {
         id: `${id}-gate-${round}`,
         operation,
         state: iteration,
@@ -371,24 +430,80 @@ const STENCIL_SIZE: u32 = ${props.stencil ?? 16}u;`,
   }
 
   nodes.push(
-    createWGSLKernelNode(graph, {
-      id: `${id}-publish`,
+    createFireSpreadPublishNode(graph, {
+      id,
       operation,
-      variant: 'publish',
-      invocationCount: cellCount,
-      bindings: [
-        settingsBinding,
+      cellCount,
+      settingsBinding,
+      gridWGSL,
+      output,
+      labelBindings: [
         getWGSLKernelBinding('first', first),
         getWGSLKernelBinding('second', second),
-        getWGSLKernelBinding('status', iteration.status),
-        getWGSLKernelBinding('arrivalTime', output.arrivalTime, 'read_write'),
-        getWGSLKernelBinding('spreadDirection', output.spreadDirection, 'read_write')
+        getWGSLKernelBinding('status', iteration.status)
       ],
-      declarations: `${gridWGSL}\n${FIRE_STEP_WGSL}`,
-      body: /* wgsl */ `
+      readLabel: /* wgsl */ `
   let odd = (status[statusOffset + 2u] & 1u) != 0u;
   let time = select(first[firstOffset + 3u * index], second[secondOffset + 3u * index], odd);
-  let incomingStep = select(first[firstOffset + 3u * index + 2u], second[secondOffset + 3u * index + 2u], odd);
+  let incomingStep = select(first[firstOffset + 3u * index + 2u], second[secondOffset + 3u * index + 2u], odd);`
+    }),
+    createIterationFinalizeNode(graph, {
+      id: `${id}-finalize`,
+      operation,
+      state: iteration,
+      ...output.status
+    })
+  );
+  if (output.status.candidateOverflow) {
+    nodes.push(
+      createFillNode(graph, {
+        id: `${id}-candidate-overflow`,
+        operation,
+        view: output.status.candidateOverflow,
+        type: 'u32',
+        value: '0u'
+      })
+    );
+  }
+  return nodes;
+}
+
+function createFireSpreadPublishNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  {
+    id,
+    operation,
+    cellCount,
+    settingsBinding,
+    gridWGSL,
+    output,
+    labelBindings,
+    readLabel
+  }: {
+    id: string;
+    operation: string;
+    cellCount: number;
+    settingsBinding: WGSLKernelBinding;
+    gridWGSL: string;
+    output: GPURasterFireSpreadOutput;
+    labelBindings: readonly WGSLKernelBinding[];
+    readLabel: string;
+  }
+): GPUCommandNode<Parameters> {
+  return createWGSLKernelNode(graph, {
+    id: `${id}-publish`,
+    operation,
+    variant: 'publish',
+    invocationCount: cellCount,
+    bindings: [
+      settingsBinding,
+      ...labelBindings,
+      getWGSLKernelBinding('arrivalTime', output.arrivalTime, 'read_write'),
+      getWGSLKernelBinding('spreadDirection', output.spreadDirection, 'read_write')
+    ],
+    declarations: `${gridWGSL}\n${FIRE_STEP_WGSL}`,
+    body: /* wgsl */ `
+  ${readLabel}
   var direction = vec2f(0.0);
   if (incomingStep > 0.0) {
     direction = getGroundStep(getStepOffset(u32(incomingStep) - 1u), i32(index / GRID_WIDTH)).xy;
@@ -396,24 +511,5 @@ const STENCIL_SIZE: u32 = ${props.stencil ?? 16}u;`,
   arrivalTime[arrivalTimeOffset + index] = time;
   spreadDirection[spreadDirectionOffset + 2u * index] = direction.x;
   spreadDirection[spreadDirectionOffset + 2u * index + 1u] = direction.y;`
-    }),
-    createRasterIterationFinalizeNode(graph, {
-      id: `${id}-finalize`,
-      operation,
-      state: iteration,
-      ...output.status
-    })
-  );
-  if (output.status.approximation) {
-    nodes.push(
-      createFillNode(graph, {
-        id: `${id}-approximation`,
-        operation,
-        view: output.status.approximation,
-        type: 'u32',
-        value: '1u'
-      })
-    );
-  }
-  return nodes;
+  });
 }

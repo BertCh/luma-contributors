@@ -19,7 +19,7 @@ import {
   getQuantileClasses,
   uploadTractMap
 } from './_lib/tract-map';
-import {createGridPanel} from './_lib/grid-panel';
+import {getGridPanelCells} from './_lib/grid-panel';
 import {parameters} from './category-pair-counts.parameters';
 
 /** The largest ordered count of any pair, for one fixed chart scale. */
@@ -47,7 +47,7 @@ export default defineOperationRun({
         output: {pairCounts: pairCounts.view, categoryRowCounts: rowCounts.view}
       })
     );
-    const grid = createGridPanel(values.categoryCount, CHART_RECTANGLE, tracts.world);
+    const grid = getGridPanelCells(values.categoryCount, CHART_RECTANGLE, tracts.world);
     return {
       outputs: {
         categories,
@@ -55,9 +55,6 @@ export default defineOperationRun({
         rowCounts,
         links: builder.allocate('links', 'float32x4', tracts.contiguity.neighbors.length),
         grid,
-        gridPositions: builder.upload('grid-positions', 'float32x2', grid.positions),
-        gridIndices: builder.upload('grid-indices', 'uint32', grid.indices),
-        gridOwners: builder.upload('grid-owners', 'uint32', grid.owners),
         map: uploadTractMap(builder, tracts)
       },
       update: current => {
@@ -139,12 +136,11 @@ export default defineOperationRun({
       radius: 2
     },
     {
-      layer: 'polygons',
-      positions: outputs.gridPositions,
-      indices: outputs.gridIndices,
-      owners: outputs.gridOwners,
+      layer: 'raster',
       values: outputs.pairCounts,
-      triangleCount: outputs.grid.size * outputs.grid.size * 2,
+      columns: outputs.grid.size,
+      rows: outputs.grid.size,
+      panel: outputs.grid.panel,
       ramp: 'sequential',
       logarithmic: true,
       range: [2, Math.log2(CHART_MAXIMUM)]

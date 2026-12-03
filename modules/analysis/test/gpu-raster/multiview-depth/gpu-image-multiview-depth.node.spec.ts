@@ -19,6 +19,11 @@ import {
   type GPUImageMultiviewDepthProps
 } from '../../../src/raster-analysis/multiview-depth/index';
 import {resolveMultiviewDepthProps} from '../../../src/raster-analysis/multiview-depth/gpu-image-multiview-depth';
+import {
+  packMultiviewDepthCameraPoses,
+  resolveMultiviewDepthCameraConditioning,
+  type MultiviewDepthCameraConditioning
+} from '../../../src/raster-analysis/multiview-depth/multiview-depth-camera-conditioning';
 import {createMultiviewDepthNodes} from '../../../src/raster-analysis/multiview-depth/multiview-depth-nodes';
 import {
   packMultiviewDepthWeightLayout,
@@ -30,16 +35,21 @@ import {
   getAuditResourceCounts
 } from '../../analysis-core/kernel-audit/kernel-audit-context';
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {makeDepthCameraFixture} from './multiview-depth-camera-fixture';
 import {
   addDepthUvReference,
   attendDepthHead,
+  CAMERA_FIXTURE_MAXIMUM_SHARD_BYTES,
+  CAMERA_FIXTURE_MODEL,
   computeMultiviewDepthReference,
   depthCameraReference,
+  encodeKnownDepthCamerasReference,
   FIXTURE_HEIGHT,
   FIXTURE_MAXIMUM_SHARD_BYTES,
   FIXTURE_MODEL,
   FIXTURE_VIEW_COUNT,
   FIXTURE_WIDTH,
+  makeConditionedDepthFixture,
   makeDepthFixture,
   perturbDepthFixtureView,
   positionalDepthReference,
@@ -133,9 +143,15 @@ it('refuses invalid construction ports before declaring resources', () => {
   refusal({output: undefined}, 'output must supply depth');
   refusal(
     {output: {...props.output, validity: undefined, status: undefined!}},
-    'output.status must supply only complete'
+    'output.status must supply complete'
   );
   refusal({output: {...props.output, status: {complete: undefined!}}}, 'output.status.complete');
+  for (const status of [
+    Object.defineProperty({...props.output.status}, 'overflow', {value: view('uint32', 1)}),
+    Object.assign(Object.create({overflow: view('uint32', 1)}), props.output.status)
+  ]) {
+    refusal({output: {...props.output, status}}, 'output.status.overflow has no writer');
+  }
   refusal(
     {output: {...props.output, status: {complete: view('uint32', 2)}}},
     'output.status.complete must have 1 rows'
@@ -547,6 +563,272 @@ it('lowers named DA3 ports with exact formats and lengths, including caller-owne
   expect(() => lower({complete: view('uint32', 2)})).toThrow(
     /^scene-test.*output.status.complete must have 1 rows/
   );
+});
+
+it('refuses malformed camera conditioning at construction with a named limit', () => {
+  const {cameraConditioning} = makeDepthCameraFixture();
+  const layout = getMultiviewDepthWeightLayout(undefined, true);
+  const context = fixture(FIXTURE_WIDTH, FIXTURE_HEIGHT, FIXTURE_VIEW_COUNT, layout);
+  const {props} = context;
+  function refusal(override: Partial<MultiviewDepthCameraConditioning>, message: RegExp) {
+    const before = getAuditResourceCounts(context);
+    expect(() => new GPUImageMultiviewDepth({
+      ...props,
+      cameraConditioning: {...cameraConditioning, ...override}
+    })).toThrow(message);
+    expect(getAuditResourceCounts(context)).toEqual(before);
+  }
+  function replace(values: number[], index: number, value: number) {
+    return values.map((current, offset) => offset === index ? value : current);
+  }
+  refusal({extrinsicDirection: 'transpose' as 'world-to-camera'},
+    /^scene-test cameraConditioning\.extrinsicDirection must be world-to-camera or camera-to-world/);
+  for (const malformed of [null, true]) {
+    expect(() => new GPUImageMultiviewDepth({
+      ...props,
+      cameraConditioning: malformed as unknown as MultiviewDepthCameraConditioning
+    })).toThrow(/^scene-test cameraConditioning must supply intrinsics and extrinsics/);
+  }
+  refusal({intrinsics: Float64Array.from(cameraConditioning.intrinsics) as unknown as Float32Array},
+    /^scene-test cameraConditioning\.intrinsics must be a number array or Float32Array/);
+  refusal({extrinsics: {} as Float32Array},
+    /^scene-test cameraConditioning\.extrinsics must be a number array or Float32Array/);
+  refusal({mask: Float32Array.of(1, 0, 1) as unknown as Uint32Array},
+    /^scene-test cameraConditioning\.mask must be a number array or Uint32Array/);
+  refusal({intrinsics: []}, /^scene-test cameraConditioning\.intrinsics must have 27 rows/);
+  refusal({extrinsics: []}, /^scene-test cameraConditioning\.extrinsics must have 36 rows/);
+  refusal({mask: [1, 0]}, /^scene-test cameraConditioning\.mask must have 3 rows/);
+  for (const value of [NaN, -1, 0.5, 2 ** 32]) {
+    refusal({mask: [1, value, 1]}, /^scene-test cameraConditioning\.mask\[1\] must be an integer in \[0, 4294967295\]/);
+  }
+  refusal({intrinsics: replace(cameraConditioning.intrinsics, 2, Infinity)},
+    /^scene-test cameraConditioning\.intrinsics\[0\] must contain finite float32 values/);
+  refusal({intrinsics: replace(cameraConditioning.intrinsics, 4, 1e-60)},
+    /^scene-test cameraConditioning\.intrinsics\[0\] focal lengths must be positive in float32/);
+  for (const index of [1, 8]) {
+    refusal({intrinsics: replace(cameraConditioning.intrinsics, index, 0.01)},
+      /^scene-test cameraConditioning\.intrinsics\[0\] must be zero-skew with homogeneous row \[0, 0, 1\]/);
+  }
+  refusal({extrinsics: replace(cameraConditioning.extrinsics, 3, 1e40)},
+    /^scene-test cameraConditioning\.extrinsics\[0\] must contain finite float32 values/);
+  for (const [index, value] of [[0, 0.5], [4, 1]]) {
+    refusal({extrinsics: replace(cameraConditioning.extrinsics, index, value)},
+      /^scene-test cameraConditioning\.extrinsics\[0\] rotation must be orthonormal with determinant \+1 within 0\.0001/);
+  }
+  const cosine = Math.SQRT1_2;
+  const overflow = [
+    cosine, -cosine, 0, 3e38, cosine, cosine, 0, 3e38, 0, 0, 1, 0,
+    ...cameraConditioning.extrinsics.slice(12)
+  ];
+  refusal({extrinsics: overflow},
+    /^scene-test cameraConditioning\.extrinsics\[0\] camera center must be finite in float32/);
+
+  const absent = fixture(FIXTURE_WIDTH, FIXTURE_HEIGHT, FIXTURE_VIEW_COUNT);
+  expect(() => new GPUImageMultiviewDepth({...absent.props, cameraConditioning})).toThrow(
+    /^scene-test weights\.buffers must have/
+  );
+  const poseView = context.view('float32', 18);
+  expect(() => new GPUImageMultiviewDepth({...props, cameraPoseParameters: poseView})).toThrow(
+    /^scene-test cameraPoseParameters requires cameraConditioning with at least one enabled view/
+  );
+  expect(() => new GPUImageMultiviewDepth({
+    ...props, cameraPoseParameters: poseView, cameraConditioning: {...cameraConditioning, mask: [0, 0, 0]}
+  })).toThrow(/^scene-test cameraPoseParameters requires cameraConditioning with at least one enabled view/);
+  expect(() => new GPUImageMultiviewDepth({
+    ...props, cameraConditioning, cameraPoseParameters: context.view('float32', 17)
+  })).toThrow(/^scene-test cameraPoseParameters must have 18 rows/);
+  expect(() => new GPUImageMultiviewDepth({
+    ...props, cameraConditioning, cameraPoseParameters: context.view('uint32', 18) as unknown as GraphDataView<'float32'>
+  })).toThrow(/^scene-test cameraPoseParameters.*float32/);
+});
+
+it('packs known camera centers, XYZW rotations and vertical then horizontal field of view', () => {
+  const {cameraConditioning, cameraToWorld, expectedPoses} = makeDepthCameraFixture();
+  for (const configuration of [
+    cameraConditioning,
+    {...cameraConditioning, extrinsicDirection: undefined},
+    {...cameraConditioning, extrinsicDirection: 'camera-to-world', extrinsics: cameraToWorld}
+  ] satisfies MultiviewDepthCameraConditioning[]) {
+    const packed = resolveMultiviewDepthCameraConditioning(
+      'scene-test', configuration, FIXTURE_VIEW_COUNT, FIXTURE_WIDTH, FIXTURE_HEIGHT
+    );
+    expect(packed.slots).toEqual([0, 0xffffffff, 1]);
+    expect([...packed.poses]).toEqual([...Float32Array.from(expectedPoses.flat())]);
+  }
+  const single = resolveMultiviewDepthCameraConditioning(
+    'scene-test',
+    {
+      intrinsics: cameraConditioning.intrinsics.slice(0, 9),
+      extrinsics: cameraConditioning.extrinsics.slice(0, 12),
+      extrinsicDirection: 'world-to-camera'
+    },
+    1, FIXTURE_WIDTH, FIXTURE_HEIGHT
+  );
+  expect(single.slots).toEqual([0]);
+  expect([...single.poses]).toEqual([...Float32Array.from(expectedPoses[0])]);
+
+  // A -120° Z rotation picks the Z component and then flips the quaternion to make w positive.
+  const sine = Math.sqrt(3) / 2;
+  const negativeRotation = resolveMultiviewDepthCameraConditioning(
+    'scene-test',
+    {
+      intrinsics: Float32Array.from(cameraConditioning.intrinsics.slice(0, 9)),
+      extrinsics: [-0.5, sine, 0, 1, -sine, -0.5, 0, 2, 0, 0, 1, 3],
+      extrinsicDirection: 'camera-to-world',
+      mask: Uint32Array.of(0xffffffff)
+    },
+    1, FIXTURE_WIDTH, FIXTURE_HEIGHT
+  );
+  expect(negativeRotation.poses[5]).toBeCloseTo(-sine, 7);
+  expect(negativeRotation.poses[6]).toBe(0.5);
+
+  // Float32 candidates tie after rounding. The first maximum is X, even though
+  // the Y candidate is greater in double precision. W=0 cannot correct the sign.
+  const diagonal = 1e-9;
+  const packedHalfTurn = packMultiviewDepthCameraPoses(
+    {
+      intrinsics: cameraConditioning.intrinsics.slice(0, 9),
+      extrinsics: [-diagonal, -1, 0, 0, -1, diagonal, 0, 0, 0, 0, -1, 0],
+      extrinsicDirection: 'camera-to-world'
+    },
+    {width: FIXTURE_WIDTH, height: FIXTURE_HEIGHT},
+    1
+  );
+  expect(packedHalfTurn[3]).toBeCloseTo(Math.SQRT1_2, 7);
+  expect(packedHalfTurn[4]).toBeCloseTo(-Math.SQRT1_2, 7);
+  expect(packedHalfTurn[5]).toBe(0);
+  expect(packedHalfTurn[6]).toBe(0);
+});
+
+it('appends camera encoder weights and declares four bounded attention blocks before injection', () => {
+  const makeLayout = (includeCameraEncoder: boolean) => planMultiviewDepthWeights(
+    'scene-test', CAMERA_FIXTURE_MODEL, CAMERA_FIXTURE_MAXIMUM_SHARD_BYTES, includeCameraEncoder
+  );
+  const ordinary = makeLayout(false);
+  const conditioned = makeLayout(true);
+  expect(conditioned.tensors.slice(0, ordinary.tensors.length)).toEqual(ordinary.tensors);
+  expect(conditioned.shardLengths.slice(0, ordinary.shardLengths.length)).toEqual(ordinary.shardLengths);
+  const official = getMultiviewDepthWeightLayout(undefined, true);
+  const encoder = official.tensors.filter(tensor => tensor.name.startsWith('model.cam_enc.'));
+  expect(encoder).toHaveLength(64);
+  expect(encoder.find(tensor => tensor.name.endsWith('pose_branch.fc1.weight'))?.shape).toEqual([192, 9]);
+  expect(encoder.find(tensor => tensor.name.endsWith('trunk.3.attn.qkv.weight'))?.shape).toEqual([1152, 384]);
+  expect(encoder.find(tensor => tensor.name.endsWith('trunk.3.mlp.fc2.weight'))?.shape).toEqual([384, 1536]);
+
+  const {cameraConditioning, expectedPoses} = makeDepthCameraFixture();
+  const {props, graph} = fixture(FIXTURE_WIDTH, FIXTURE_HEIGHT, FIXTURE_VIEW_COUNT, conditioned);
+  const weights = {...props.weights, maximumShardBytes: CAMERA_FIXTURE_MAXIMUM_SHARD_BYTES};
+  const resolved = resolveMultiviewDepthProps({...props, weights, cameraConditioning}, CAMERA_FIXTURE_MODEL);
+  const baseline = resolveMultiviewDepthProps(
+    {...props, weights: {...weights, buffers: weights.buffers.slice(0, ordinary.shardLengths.length)}},
+    CAMERA_FIXTURE_MODEL
+  );
+  const allMasked = resolveMultiviewDepthProps(
+    {...props, weights, cameraConditioning: {...cameraConditioning, mask: [0, 0, 0]}},
+    CAMERA_FIXTURE_MODEL
+  );
+  expect(allMasked.cameraPoses).toBeUndefined();
+  expect(allMasked.plan).toEqual(baseline.plan);
+  expect(resolved.plan.steps.find(step => step.name === 'reference-index')).toBeUndefined();
+  const steps = resolved.plan.steps.map(step => step.name);
+  expect(steps.indexOf('camera-encoder-tokens')).toBeLessThan(steps.indexOf('camera-token-injection'));
+  expect(steps.indexOf('camera-token-injection')).toBeLessThan(steps.indexOf('block-4-norm1'));
+  const attention = resolved.plan.steps.flatMap(step =>
+    step.kind === 'attention' && step.name.startsWith('camera-encoder-') ? [step.shape] : []
+  );
+  expect(attention).toEqual(Array.from({length: 4}, () => ({
+    batchSize: 1, headCount: 16, keyCount: 2, queryCount: 2, queryWidth: 2, valueWidth: 2
+  })));
+  const nodes = createMultiviewDepthNodes(graph, resolved);
+  expect(nodes.length).toBeLessThanOrEqual(resolved.estimatedCommandNodeCount);
+  expect(nodes.filter(node => node.type === 'copy' && node.id.endsWith('camera-pose-encoding-upload'))).toHaveLength(1);
+  const injection = getGPUCommandNodeKernelSources(nodes).find(node => node.id.endsWith('camera-token-injection'))!;
+  expect(injection.source).toContain('array<u32, 3>(0u, 4294967295u, 1u)');
+  expect(() => new WgslReflect(injection.source)).not.toThrow();
+
+  const {tensors} = makeConditionedDepthFixture(conditioned);
+  const pair = encodeKnownDepthCamerasReference(tensors, expectedPoses, CAMERA_FIXTURE_MODEL);
+  const firstOnly = encodeKnownDepthCamerasReference(tensors, expectedPoses.slice(0, 1), CAMERA_FIXTURE_MODEL);
+  expect(pair.normalizedTokens[0]).toEqual(firstOnly.normalizedTokens[0]);
+  expect(pair.encodedTokens[0].some((value, index) =>
+    Math.abs(value - firstOnly.encodedTokens[0][index]) > 1e-4
+  )).toBe(true);
+  // Q=(1,1), K=(0,+/-a), V=(+/-a,2). A zero second key channel would give a
+  // uniform mixture near zero, and omitting the scale would give a*tanh(a).
+  const amplitude = Math.sqrt(31) / 4;
+  const expectedHeadValue = amplitude * Math.tanh(amplitude / Math.SQRT2);
+  for (const row of pair.joinedAttention) {
+    expect(row[0]).toBeCloseTo(expectedHeadValue, 4);
+    expect(row[1]).toBeCloseTo(2, 12);
+  }
+  expect(Math.abs(expectedHeadValue - amplitude * Math.tanh(amplitude))).toBeGreaterThan(0.1);
+});
+
+it.each([false, true])('lowers named camera conditioning and snapshots metadata (named poses: %s)', namedPoses => {
+  const {cameraConditioning} = makeDepthCameraFixture();
+  const {props, graph, view} = fixture(14, 14, 3, getMultiviewDepthWeightLayout(undefined, true));
+  const operationProps = {
+    id: props.id,
+    device: props.device,
+    grid: props.grid,
+    viewCount: props.viewCount,
+    cameraConditioning,
+    cameraPoseParameters: namedPoses ? 'scenePoses' : undefined,
+    image: [{values: 'imageRed'}, {values: 'imageGreen'}, {values: 'imageBlue'}] as const,
+    weights: {buffers: props.weights.buffers.map((_, index) => `shard-${index}`)},
+    output: {
+      depth: 'depthMap',
+      confidence: 'depthConfidence',
+      extrinsics: 'cameraExtrinsics',
+      intrinsics: 'cameraIntrinsics',
+      status: {complete: 'sceneComplete'}
+    }
+  };
+  expect(() => new GPUImageMultiviewDepthOperation({
+    ...operationProps,
+    cameraConditioning: {...cameraConditioning, mask: [1, 0]}
+  })).toThrow(/^scene-test cameraConditioning\.mask must have 3 rows/);
+  const operation = new GPUImageMultiviewDepthOperation(operationProps);
+  expect(operation.inputs.cameraPoseParameters).toBe(namedPoses ? 'scenePoses' : undefined);
+  expect(() => new GPUImageMultiviewDepthOperation({
+    ...operationProps,
+    output: {
+      ...operationProps.output,
+      status: Object.defineProperty({...operationProps.output.status}, 'overflow', {value: 'oldOverflow'})
+    }
+  })).toThrow(/^scene-test output.status.overflow has no writer/);
+  cameraConditioning.extrinsics.fill(NaN);
+  cameraConditioning.mask.fill(0);
+  const {depth, confidence, extrinsics, intrinsics, status} = props.output;
+  const ports: Record<string, GraphDataView> = {
+    red: props.image[0].storage.values,
+    green: props.image[1].storage.values,
+    blue: props.image[2].storage.values,
+    depth, confidence, extrinsics, intrinsics, complete: status.complete,
+    cameraPoseParameters: view('float32', 18),
+    ...Object.fromEntries(props.weights.buffers.map((shard, index) => [`weights${index}`, shard]))
+  };
+  const unused = () => { throw new Error('DA3 uses packed vector ports'); };
+  const contributor = operation.createNodes({
+    graph,
+    resolveScalar: unused,
+    resolveTexture: unused,
+    resolveTextureView: unused,
+    resolveVector<Format extends GPUGraphVectorFormat>(port: string) {
+      const data = ports[port] as GraphDataView<Format>;
+      return new GraphVectorView({
+        id: port, name: port, format: data.format, length: data.length, valueLength: data.length,
+        stride: 1, byteStride: data.byteStride, rowByteLength: data.rowByteLength, data: [data]
+      });
+    }
+  });
+  expect(contributor).toBeInstanceOf(GPUImageMultiviewDepth);
+  if (contributor instanceof GPUImageMultiviewDepth) {
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes.some(node => node.id.endsWith('camera-pose-encoding-upload'))).toBe(!namedPoses);
+    expect(nodes.some(node => node.id.startsWith('scene-test-camera-pose-embed'))).toBe(true);
+    expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+  }
 });
 
 function checkpoint(name: string, shape: number[], dtype: 'F32' | 'I32', values: number[]) {

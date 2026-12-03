@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateCapacity, validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateOption} from '../../analysis-core/kernels/analysis-validation-error';
+import {
+  isCoregionalizationTotalSillValid,
+  type CoregionalizationFitOptions
+} from '../../dataframe-analysis/pair-statistics/coregionalization-parameters';
 
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -212,11 +217,19 @@ export function getPredictionCovarianceWGSL(model: GPUPredictionCovariance): str
 /** Number of float32 elements in a {@link GPULocalKriging} parameter view for one structure. */
 export const GPU_LOCAL_KRIGING_PARAMETER_LENGTH = 8;
 
+/** @internal Eight variables fit the existing limit of eight ordinary drift columns. */
+export const GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_VARIABLE_COUNT = 8;
+/** @internal Eight structures bound the per-query covariance sum and coefficient array. */
+export const GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_STRUCTURE_COUNT = 8;
+/** @internal Prediction uses the same opt-in layout names as the fit. */
+export const LOCAL_KRIGING_LAYOUTS = ['standard', 'extended'] as const;
+
 /**
  * Number of float32 elements in a {@link GPULocalKriging} parameter view.
  *
- * @param structureCount Covariance structures, 1..4.
- * @param variableCount Co-kriging variables, 2..4, or 1 for the univariate modes.
+ * @param structureCount Covariance structures, 1..4 by default or 1..8 in the extended layout.
+ * @param variableCount Co-kriging variables, 2..4 by default or 2..8 in the extended layout.
+ *   Use 1 for the univariate modes.
  */
 export function getGPULocalKrigingParameterLength(
   structureCount: number = 1,
@@ -227,16 +240,18 @@ export function getGPULocalKrigingParameterLength(
 
 /** Per-frame settings of {@link GPULocalKriging}. */
 type LocalKrigingSettingsOptions = {
+  /** Opt into up to eight co-kriging variables and structures. */
+  layout?: CoregionalizationFitOptions['layout'];
   /** Covariance of the univariate modes and of the two-by-two `coregionalization` shortcut. */
   covariance?: GPUPredictionCovariance;
   /** Two-by-two row-major loading matrix `L`, with `B = L L^T`, as in the contributor props. */
   coregionalization?: readonly [number, number, number, number];
-  /** One to four covariance structures with row-major square loading factors. */
+  /** Covariance structures with row-major square loading factors. */
   coregionalizationModels?: readonly {
     covariance: GPUPredictionCovariance;
     loadings: readonly number[];
   }[];
-  /** Co-kriging variables, 2..4. Defaults to 2 when loadings are supplied. */
+  /** Co-kriging variables. Defaults to 2 when loadings are supplied. */
   variableCount?: number;
 };
 
@@ -259,6 +274,8 @@ export type GPULocalKrigingSettings = LocalKrigingSettingsOptions &
  * drift rows. An initialized model whose float32 scale is zero uses scale 1, preserving valid
  * zero-loading process covariances. A zero `covarianceScale` in an unwritten buffer still gives
  * status 1 for every query.
+ * Keep each structure's nugget plus sill finite in float32 for coincident covariance evaluation.
+ * The extended layout enforces a positive, finite float32 total sill.
  *
  * @param settings The covariance model, one per structure when co-kriging.
  * @param target Optional destination of at least the parameter length.
@@ -268,6 +285,9 @@ export function getGPULocalKrigingParameterValues(
   settings: GPULocalKrigingSettings,
   target?: Float32Array
 ): Float32Array {
+  const id = 'getGPULocalKrigingParameterValues';
+  const layout = settings.layout ?? 'standard';
+  validateOption(id, 'layout', layout, LOCAL_KRIGING_LAYOUTS);
   const structures =
     settings.coregionalizationModels ??
     (settings.coregionalization && settings.covariance
@@ -282,18 +302,40 @@ export function getGPULocalKrigingParameterValues(
   );
   const hasLoadings = Boolean(settings.coregionalizationModels || settings.coregionalization);
   const variableCount = settings.variableCount ?? (hasLoadings ? 2 : 1);
+  if (layout === 'extended') {
+    validateRequirement(
+      id,
+      hasLoadings,
+      "layout 'extended' requires coregionalization or coregionalizationModels"
+    );
+    validateCapacity(
+      id,
+      'coregionalizationModels.length',
+      structures.length,
+      1,
+      GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_STRUCTURE_COUNT
+    );
+    validateCapacity(
+      id,
+      'variableCount',
+      variableCount,
+      2,
+      GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_VARIABLE_COUNT
+    );
+  } else {
+    validateRequirement(
+      id,
+      !(
+        structures.length < 1 ||
+        structures.length > 4 ||
+        !Number.isInteger(variableCount) ||
+        variableCount < (hasLoadings ? 2 : 1) ||
+        variableCount > (hasLoadings ? 4 : 1)
+      ),
+      'coregionalizationModels must contain 1..4 structures; variableCount must be an integer in [2,4] with loadings, or 1 without'
+    );
+  }
   const length = getGPULocalKrigingParameterLength(structures.length, variableCount);
-  validateRequirement(
-    'getGPULocalKrigingParameterValues',
-    !(
-      structures.length < 1 ||
-      structures.length > 4 ||
-      !Number.isInteger(variableCount) ||
-      variableCount < (hasLoadings ? 2 : 1) ||
-      variableCount > (hasLoadings ? 4 : 1)
-    ),
-    'coregionalizationModels must contain 1..4 structures; variableCount must be an integer in [2,4] with loadings, or 1 without'
-  );
   const destination = new Float32Array(length);
   const output = target ?? destination;
   validateRequirement(
@@ -321,6 +363,16 @@ export function getGPULocalKrigingParameterValues(
     destination[structureOffset + 1] = covariance.nugget ?? 0;
     destination[structureOffset + 2] = covariance.sill;
     destination[structureOffset + 3] = covariance.range;
+    if (layout === 'extended') {
+      validateRequirement(
+        id,
+        isCoregionalizationTotalSillValid(
+          destination[structureOffset + 1],
+          destination[structureOffset + 2]
+        ),
+        `coregionalizationModels[${structureIndex}] nugget plus sill must be positive and finite in float32`
+      );
+    }
     let loadingScale = variableCount > 1 ? 0 : 1;
     if (variableCount > 1) {
       const coefficientOffset = 4 + 4 * structures.length + structureIndex * variableCount ** 2;
@@ -399,12 +451,19 @@ ${correlationCases}
  */
 export function getPerFramePredictionCovarianceWGSL(
   structureCount: number,
-  variableCount: number
+  variableCount: number,
+  options: {extended?: boolean; readCoefficientsFromStorage?: boolean} = {}
 ): string {
   const coefficientCount = structureCount * variableCount * variableCount;
   const usesCoefficients = variableCount > 1;
+  const cacheCoefficients = usesCoefficients && !options.readCoefficientsFromStorage;
+  const coefficientOffset = 4 + 4 * structureCount;
+  const coefficientIndex = `structure * ${variableCount * variableCount}u + firstVariable * ${variableCount}u + secondVariable`;
+  const coefficientValue = cacheCoefficients
+    ? `crossCoefficients[${coefficientIndex}]`
+    : `params[paramsOffset + ${coefficientOffset}u + ${coefficientIndex}]`;
   return `var<private> covarianceStructures: array<vec4<f32>, ${structureCount}>;
-${usesCoefficients ? `var<private> crossCoefficients: array<f32, ${coefficientCount}>;` : ''}
+${cacheCoefficients ? `var<private> crossCoefficients: array<f32, ${coefficientCount}>;` : ''}
 ${getCovarianceCorrelationWGSL()}
 fn structureCovariance(structure: u32, first: vec2<f32>, second: vec2<f32>) -> f32 {
   let values = covarianceStructures[structure];
@@ -417,13 +476,16 @@ fn loadCovarianceParameters() -> bool {
     let base = paramsOffset + 4u + structure * 4u;
     let values = vec4<f32>(params[base], params[base + 1u], params[base + 2u], params[base + 3u]);
     if (!(values.x >= 0.0 && values.x <= ${MAXIMUM_PREDICTION_COVARIANCE_MODEL_CODE}.0) || !(values.y >= 0.0) || !(values.z >= 0.0) || !(values.w > 0.0)) { return false; }
-    covarianceStructures[structure] = values;
+${options.extended ? `    let totalSill = values.y + values.z;
+    if (floor(values.x) != values.x || !(totalSill > 0.0) || !isFiniteValue(totalSill) ||
+        !isFiniteValue(values.w)) { return false; }
+` : ''}    covarianceStructures[structure] = values;
   }
-${usesCoefficients ? `  for (var coefficient = 0u; coefficient < ${coefficientCount}u; coefficient++) { crossCoefficients[coefficient] = params[paramsOffset + ${4 + 4 * structureCount}u + coefficient]; }` : ''}
+${cacheCoefficients ? `  for (var coefficient = 0u; coefficient < ${coefficientCount}u; coefficient++) { crossCoefficients[coefficient] = params[paramsOffset + ${coefficientOffset}u + coefficient]; }` : ''}
   return true;
 }
 fn crossCovariance(first: vec2<f32>, second: vec2<f32>, firstVariable: u32, secondVariable: u32) -> f32 {
-  ${usesCoefficients ? `var total = 0.0;\n  for (var structure = 0u; structure < ${structureCount}u; structure++) { total += structureCovariance(structure, first, second) * crossCoefficients[structure * ${variableCount * variableCount}u + firstVariable * ${variableCount}u + secondVariable]; }\n  return total;` : 'return structureCovariance(0u, first, second);'}
+  ${usesCoefficients ? `var total = 0.0;\n  for (var structure = 0u; structure < ${structureCount}u; structure++) { total += structureCovariance(structure, first, second) * ${coefficientValue}; }\n  return total;` : 'return structureCovariance(0u, first, second);'}
 }`;
 }
 

@@ -11,9 +11,12 @@ import {
   GPUAdaptiveS2PredicateFilter,
   MAXIMUM_S2_PREDICATE_ROWS,
   GPUA5CellAggregation,
+  GPUA5PointToCell,
   GPUDatumGridTransform,
   GPUGeoParquetTable,
   GPUPointBuffer,
+  GPUS2CoveringMinimization,
+  MAXIMUM_GPU_S2_COVERING_MINIMIZATION_INPUT_CAPACITY,
   GPU_POINT_BUFFER_PARAMETER_LENGTH
 } from '../../../src/geospatial-analysis/index';
 import {
@@ -23,6 +26,9 @@ import {
   GPU_LIDAR_NOISE_MAXIMUM_SUB_RAYS,
   GPU_LIDAR_NOISE_PARAMETER_LENGTH,
   GPUPointCloudChange,
+  GPUPointCloudClothGround,
+  GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS,
+  GPU_POINT_CLOUD_CLOTH_GROUND_PARAMETER_LENGTH,
   GPUPointCloudCoverageValidity,
   GPUPointCloudNormalScale,
   GPUPointCloudFeatures,
@@ -62,6 +68,38 @@ import {
   polygonFixture
 } from '../../geospatial/geoparquet-table/geoparquet-table-reference';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+
+function buildClothGround(
+  {graph, view, construct}: KernelAuditContext,
+  maximumIterations: number,
+  parameterRows = GPU_POINT_CLOUD_CLOTH_GROUND_PARAMETER_LENGTH
+) {
+  const grid = {width: 257, height: 2, rowDirection: 'south'} as const;
+  const pointCount = grid.width * grid.height;
+  const statusWord = () => view('uint32', 1);
+  graph.add(
+    construct(GPUPointCloudClothGround, {
+      grid,
+      maximumIterations,
+      gridParameters: view('float32', GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH),
+      parameters: view('float32', parameterRows),
+      positions: view('float32x3', pointCount),
+      mask: view('uint32', pointCount),
+      output: {
+        groundSurface: view('float32', grid.width * grid.height),
+        groundMask: view('uint32', pointCount),
+        validity: view('uint32', pointCount),
+        status: {
+          complete: statusWord(),
+          converged: statusWord(),
+          iterationCount: statusWord(),
+          iterationLimitReached: statusWord(),
+          approximation: statusWord()
+        }
+      }
+    })
+  );
+}
 
 function buildPointCloudRasterize(
   context: KernelAuditContext,
@@ -778,6 +816,34 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
   },
   {
     exportName: 'GPUPointCloudICP',
+    name: 'generalized Huber with packed covariances and an exact target grid',
+    build: ({graph, view, construct}) => {
+      const sourceCount = 4096;
+      const targetCount = 8192;
+      const maximumIterations = 100;
+      graph.add(
+        construct(GPUPointCloudICP, {
+          source: view('float32x3', sourceCount),
+          target: view('float32x3', targetCount),
+          sourceCovariance: view('float32', 6 * sourceCount),
+          targetCovariance: view('float32', 6 * targetCount),
+          metric: 'generalized',
+          maximumDistance: 5,
+          targetGrid: {origin: [-100, -100, -100], dimensions: [64, 64, 64], cellSize: 0.5},
+          robust: {method: 'huber', scale: 1},
+          maximumIterations,
+          output: {
+            transform: view('float32', 16),
+            history: view('float32x3', maximumIterations),
+            inlierMask: view('uint32', sourceCount),
+            status: view('uint32', 1)
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUPointCloudICP',
     name: 'trimmed point-to-point with full coarse search, target grid and live parameters',
     build: context => {
       const {graph, view} = context;
@@ -911,6 +977,27 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
         })
       );
     }
+  },
+  {
+    exportName: 'GPUPointCloudClothGround',
+    name: 'maximum sweep budget and hierarchical reduction with mask and packed parameters',
+    build: context => buildClothGround(context, GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS)
+  },
+  {
+    exportName: 'GPUPointCloudClothGround',
+    name: 'sweep budget one above the maximum',
+    build: context =>
+      buildClothGround(context, GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS + 1)
+  },
+  {
+    exportName: 'GPUPointCloudClothGround',
+    name: 'cloth settings view one row short',
+    build: context =>
+      buildClothGround(
+        context,
+        GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS,
+        GPU_POINT_CLOUD_CLOTH_GROUND_PARAMETER_LENGTH - 1
+      )
   },
   {
     exportName: 'GPUPointCloudStatisticalFilter',
@@ -1302,6 +1389,40 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
       }
     })
   ),
+  {
+    exportName: 'GPUS2CoveringMinimization',
+    name: 'maximum packed input and output with all status bindings',
+    build: context => {
+      const {graph, view} = context;
+      const inputCapacity = MAXIMUM_GPU_S2_COVERING_MINIMIZATION_INPUT_CAPACITY;
+      const maximumCellCount = 65536;
+      graph.add(
+        new GPUS2CoveringMinimization({
+          inputCapacity,
+          maximumCellCount,
+          minimumLevel: 0,
+          mode: 'exterior',
+          input: {
+            cells: view('uint32x2', inputCapacity, 'input-cells'),
+            counts: view('uint32x2', 1, 'input-counts'),
+            status: view('uint32', 1, 'producer-status')
+          },
+          output: {
+            cells: view('uint32x2', maximumCellCount, 'output-cells'),
+            status: {
+              count: view('uint32', 1, 'count'),
+              requiredCount: view('uint32', 1, 'required-count'),
+              overflow: view('uint32', 1, 'overflow'),
+              complete: view('uint32', 1, 'complete'),
+              approximation: view('uint32', 1, 'approximation'),
+              inputIncomplete: view('uint32', 1, 'input-incomplete'),
+              invalidCount: view('uint32', 1, 'invalid-count')
+            }
+          }
+        })
+      );
+    }
+  },
   ...(
     [
       ['nullable WKB', polygonFixture],
@@ -1536,6 +1657,30 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
               requiredCount: view('uint32', 1),
               overflow: view('uint32', 1),
               invalidCount: view('uint32', 1),
+              complete: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUA5PointToCell',
+    name: 'masked packed positions and all outputs at A5 resolution 29',
+    build: ({graph, view, maximumRows}) => {
+      const rows = Math.min(1_048_576, maximumRows(8));
+      graph.add(
+        new GPUA5PointToCell({
+          resolution: 29,
+          positions: view('float32x2', rows),
+          mask: view('uint32', rows),
+          output: {
+            cells: view('uint32x2', rows),
+            validity: view('uint32', rows),
+            flags: view('uint32', rows),
+            status: {
+              invalidCount: view('uint32', 1),
+              unresolvedCount: view('uint32', 1),
               complete: view('uint32', 1)
             }
           }

@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-FileCopyrightText: Copyright (c) vis.gl contributors -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Image registration | Spatial analysis showcase</title>
+    <link rel="stylesheet" href="./registration.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Image registration</h1>
+        <p>Match features between two synthetic images, fit an affine transform on WebGPU, and check it against held-out control points.</p>
+        <button id="run" type="button">Run registration</button>
+        <p id="run-status" role="status" aria-live="polite"></p>
+      </header>
+      <section class="images" aria-label="Image pair">
+        <figure>
+          <figcaption>First image</figcaption>
+          <canvas id="first-image" role="img" aria-label="First image with source features and control points"></canvas>
+        </figure>
+        <figure>
+          <figcaption>Second image</figcaption>
+          <canvas id="second-image" role="img" aria-label="Second image with matched features, residuals, and control points"></canvas>
+        </figure>
+      </section>
+      <ul class="legend" aria-label="Image overlay legend">
+        <li><span class="inlier">●</span> Host inlier</li>
+        <li><span class="outlier">●</span> Host outlier and residual line</li>
+        <li><span class="excluded">×</span> Invalid or unmatched feature</li>
+        <li><span class="control">□</span> Known control point</li>
+        <li><span class="control">+</span> Recovered control point</li>
+      </ul>
+      <section id="results" hidden aria-label="Registration results">
+        <div class="diagnostics">
+          <div>
+            <h2>Control-point residuals</h2>
+            <div class="table-scroll" tabindex="0" aria-label="Control-point residual table">
+              <table>
+                <thead>
+                  <tr><th scope="col">First image</th><th scope="col">Known second</th><th scope="col">Recovered second</th><th scope="col">Residual (px)</th></tr>
+                </thead>
+                <tbody id="control-rows"></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <h2>Feature matches</h2>
+            <div class="table-scroll" tabindex="0" aria-label="Feature match table">
+              <table>
+                <thead>
+                  <tr><th scope="col">First row</th><th scope="col">Second row</th><th scope="col">Cosine</th><th scope="col">Host residual (px)</th><th scope="col">Host classification</th></tr>
+                </thead>
+                <tbody id="match-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <details>
+          <summary>Graph status</summary>
+          <pre id="operator-status"></pre>
+        </details>
+      </section>
+    </main>
+    <script type="module" src="./browser.ts"></script>
+  </body>
+</html>

@@ -14,3 +14,15 @@ export {
   getGPUSplatTransportMorphParameterValues
 } from './splat-transport-morph-parameters';
 export type {GPUSplatTransportMorphSettings} from './splat-transport-morph-parameters';
+
+export {
+  GPUSplatBlockedTransportMorph,
+  GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCK_ROWS,
+  GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCKS
+} from './blocked/index';
+export type {
+  GPUSplatBlockedTransportMorphOutput,
+  GPUSplatBlockedTransportMorphProps,
+  GPUSplatTransportBlock,
+  GPUSplatTransportBlockDiagnostics
+} from './blocked/index';

@@ -27,7 +27,10 @@ import {
   IS_NAN_BITS_WGSL
 } from '../../analysis-core/kernels/wgsl-common';
 import type {GPUSpatialCrossValidationProps} from './gpu-spatial-cross-validation';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsSpatialContext} from '../spatial-weights/weights-construction-snapshot';
 import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
@@ -48,6 +51,17 @@ import {
   validateHierarchicalMaximumFoldFraction,
   validateKNNDMBlockCandidateMethod
 } from '../spatial-cross-validation/spatial-block-design-parameters';
+import {createSpatialBlockRangeNodes} from '../spatial-cross-validation/spatial-block-range-nodes';
+import {
+  GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH,
+  MAXIMUM_RANGE_PREDICTION_ROW_COUNT,
+  RANGE_DIAGNOSTIC_LENGTH,
+  RANGE_SEARCH_STATUS_FIELDS,
+  type GPUSpatialBlockRangeSearchOptions,
+  type GPUSpatialBlockRangeSearchStatus,
+  validateGPUSpatialBlockRangeCapacity,
+  validateSpatialBlockRangeSearch
+} from '../spatial-cross-validation/spatial-block-range-parameters';
 
 const CROSS_VALIDATION_FIELDS = [
   'id',
@@ -107,44 +121,83 @@ export function snapshotSpatialCrossValidationProps(
 ): CrossValidationSnapshot<CPUSpatialCrossValidationOptions>;
 export function snapshotSpatialCrossValidationProps(input: CrossValidationInput) {
   const props = captureConstructionFields(input, CROSS_VALIDATION_FIELDS);
+  const output = props.output
+    ? captureConstructionFields(props.output, ['folds', 'training', 'testing', 'counts', 'status'])
+    : undefined;
+  const spatialContext = props.spatialContext
+    ? snapshotWeightsSpatialContext(props.spatialContext)
+    : undefined;
+  const design =
+    props.design &&
+    captureSpatialValidationDesign(props.design, [
+      'mode',
+      'features',
+      'featureCount',
+      'standardize',
+      'maximumIterations',
+      'predictionPositions',
+      'predictionRowCount',
+      'maximumDistance',
+      'minimumTrainingFraction',
+      'candidates',
+      'candidateCount',
+      'candidateMethod',
+      'maximumFoldFraction',
+      'responseKind',
+      'response',
+      'classCount',
+      'quantileCount',
+      'diagnostics',
+      'rangeSearch',
+      'parameters',
+      'status'
+    ]);
+  const id = props.id ?? 'spatial-cross-validation';
+  if (
+    design &&
+    (('rangeSearch' in design && design.rangeSearch !== undefined) ||
+      ('parameters' in design && design.parameters !== undefined) ||
+      ('status' in design && design.status !== undefined))
+  ) {
+    validateRequirement(
+      id,
+      design.mode === 'knndm' && design.candidateMethod === 'continuous-range',
+      'design.rangeSearch, design.parameters and design.status require design.candidateMethod continuous-range with design.mode knndm'
+    );
+  }
   return Object.freeze({
     ...props,
-    ...(props.output
+    ...(output ? {output} : {}),
+    ...(spatialContext ? {spatialContext} : {}),
+    ...(design
       ? {
-          output: captureConstructionFields(props.output, [
-            'folds',
-            'training',
-            'testing',
-            'counts',
-            'status'
-          ])
-        }
-      : {}),
-    ...(props.spatialContext
-      ? {spatialContext: snapshotWeightsSpatialContext(props.spatialContext)}
-      : {}),
-    ...(props.design
-      ? {
-          design: captureSpatialValidationDesign(props.design, [
-            'mode',
-            'features',
-            'featureCount',
-            'standardize',
-            'maximumIterations',
-            'predictionPositions',
-            'predictionRowCount',
-            'maximumDistance',
-            'minimumTrainingFraction',
-            'candidates',
-            'candidateCount',
-            'candidateMethod',
-            'maximumFoldFraction',
-            'responseKind',
-            'response',
-            'classCount',
-            'quantileCount',
-            'diagnostics'
-          ])
+          design:
+            design.mode === 'knndm' && design.candidateMethod === 'continuous-range'
+              ? Object.freeze({
+                  ...design,
+                  ...(design.rangeSearch
+                    ? {
+                        rangeSearch: captureConstructionFields(design.rangeSearch, [
+                          'minimumRange',
+                          'maximumRange',
+                          'rangeTolerance',
+                          'maximumIterations'
+                        ])
+                      }
+                    : {}),
+                  ...('status' in design && design.status
+                    ? {
+                        status: captureWritableStatusFields(
+                          id,
+                          design.status,
+                          RANGE_SEARCH_STATUS_FIELDS,
+                          'design.status',
+                          'resource-names'
+                        )
+                      }
+                    : {})
+                })
+              : design
         }
       : {})
   });
@@ -203,12 +256,20 @@ export type GPUSpatialValidationDesign =
       candidates?: GraphDataView<'uint32'>;
       /** Default 8 Lloyd restarts, or up to 8 logarithmically spaced Ward cuts in hierarchical mode. */
       candidateCount?: number;
-      /** Use Ward cuts and merge overclusters along the first principal axis. Default lloyd. */
-      candidateMethod?: 'lloyd' | 'hierarchical';
+      /** Ward overcluster cuts, square blocks with a continuous side length, or Lloyd (default). */
+      candidateMethod?: 'lloyd' | 'hierarchical' | 'continuous-range';
+      /** Required with continuous-range. Explicit candidates and candidateCount must be omitted. */
+      rangeSearch?: GPUSpatialBlockRangeSearchOptions;
+      /** Five runtime parameter words override the range, spacing, seed and maximum fold size. */
+      parameters?: GraphDataView<'uint32'>;
+      /** Optional per-search status scalars for continuous-range. */
+      status?: GPUSpatialBlockRangeSearchStatus;
       maximumFoldFraction?: number;
       /**
        * [status, candidate count, pre-buffer Wasserstein score, selected candidate].
        * The score uses cross-fold rows before buffer exclusion. Actual training can be empty.
+       * Continuous-range instead writes [status, iterationCount, score, range, KS statistic,
+       * KS p-value]. Range is NaN on the seeded random fallback and on unsuccessful searches.
        */
       diagnostics?: GraphDataView<'float32'>;
     };
@@ -219,7 +280,8 @@ export function getSpatialDesignInputs(design?: GPUSpatialValidationDesign): Gra
   if (design.mode === 'environmental') return [design.features];
   return [
     design.predictionPositions,
-    ...(design.mode === 'knndm' && design.candidates ? [design.candidates] : [])
+    ...(design.mode === 'knndm' && design.candidates ? [design.candidates] : []),
+    ...(design.mode === 'knndm' && design.parameters ? [design.parameters] : [])
   ];
 }
 
@@ -232,6 +294,29 @@ export function validateSpatialValidationDesignMode(id: string, mode: unknown): 
     `design.mode must be groups, environmental, nndm, knndm or balanced-blocks; received ${String(mode)}`
   );
 }
+
+export function getSpatialBlockRangeOutputViews(
+  design?: GPUSpatialValidationDesign
+): Record<string, GraphDataView<'uint32'> | undefined> {
+  if (design?.mode !== 'knndm' || design.candidateMethod !== 'continuous-range') return {};
+  return Object.fromEntries(
+    RANGE_SEARCH_STATUS_FIELDS.map(
+      field => [`design.status.${field}`, design.status?.[field]] as const
+    )
+  );
+}
+
+/** Diagnostics retain their existing lengths for every discrete design. */
+export function getSpatialDesignDiagnosticLength(
+  design: {mode: string; candidateMethod?: string},
+  rowCount: number
+): number {
+  if (design.mode === 'knndm' && design.candidateMethod === 'continuous-range') {
+    return RANGE_DIAGNOSTIC_LENGTH;
+  }
+  return 4 + (design.mode === 'nndm' ? rowCount : 0);
+}
+
 export function validateSpatialValidationDesign(
   id: string,
   props: GPUSpatialCrossValidationProps
@@ -241,6 +326,70 @@ export function validateSpatialValidationDesign(
   validateSpatialValidationDesignMode(id, design.mode);
   const rows = props.positions.length;
   const identity = {id, contributor: 'GPUSpatialCrossValidation'};
+  if (design.mode === 'knndm') {
+    if (design.candidateMethod === 'continuous-range') {
+      validateGPUSpatialBlockRangeCapacity(
+        id,
+        rows,
+        props.foldCount,
+        design.rangeSearch?.maximumIterations
+      );
+      validateSpatialBlockRangeSearch(
+        id,
+        design.rangeSearch,
+        rows,
+        props.foldCount,
+        design.maximumFoldFraction,
+        design.candidates !== undefined,
+        design.candidateCount
+      );
+      validateSinglePackedView(
+        design.predictionPositions,
+        ['float32x2'],
+        identity,
+        'design.predictionPositions'
+      );
+      validateCapacity(
+        id,
+        'design.predictionPositions rows',
+        design.predictionPositions.length,
+        1,
+        MAXIMUM_RANGE_PREDICTION_ROW_COUNT
+      );
+      if (design.parameters !== undefined) {
+        validateSinglePackedView(design.parameters, ['uint32'], identity, 'design.parameters');
+        validateViewLength(
+          id,
+          'design.parameters',
+          design.parameters,
+          GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH
+        );
+      }
+      if (design.diagnostics) {
+        validateSinglePackedView(design.diagnostics, ['float32'], identity, 'design.diagnostics');
+        validateViewLength(id, 'design.diagnostics', design.diagnostics, RANGE_DIAGNOSTIC_LENGTH);
+      }
+      const searchStatusViews = getSpatialBlockRangeOutputViews(design);
+      for (const [field, view] of Object.entries(searchStatusViews)) {
+        if (view === undefined) continue;
+        validateSinglePackedView(view, ['uint32'], identity, field);
+        validateViewLength(id, field, view, 1);
+      }
+      const outputs = {...props.output, 'design.diagnostics': design.diagnostics, ...searchStatusViews};
+      validateRegressionOutputDispatches(id, outputs, [
+        ['design.diagnostics', ...Object.keys(searchStatusViews)]
+      ]);
+      validateGraphOutputsDisjointFromInputs(id, outputs, {
+        positions: props.positions,
+        blocks: props.blocks,
+        mask: props.mask,
+        'design.predictionPositions': design.predictionPositions,
+        'design.parameters': design.parameters
+      });
+      return;
+    }
+    validateKNNDMBlockCandidateMethod(id, design.candidateMethod, design.candidates !== undefined);
+  }
   const hierarchical = design.mode === 'knndm' && design.candidateMethod === 'hierarchical';
   if (!hierarchical && design.mode !== 'balanced-blocks') {
     validateCapacity(id, 'design rows', rows, 2, MAXIMUM_DESIGN_ROW_COUNT);
@@ -301,11 +450,6 @@ export function validateSpatialValidationDesign(
       )
         throw new Error(`${id}: invalid NNDM bounds`);
     } else {
-      validateKNNDMBlockCandidateMethod(
-        id,
-        design.candidateMethod,
-        design.candidates !== undefined
-      );
       if (hierarchical) {
         validateHierarchicalBlockDesign(id, rows, props.foldCount, design.candidateCount);
         validateHierarchicalMaximumFoldFraction(id, props.foldCount, design.maximumFoldFraction);
@@ -387,6 +531,9 @@ export function createSpatialValidationDesignNodes<Parameters>(
 } {
   const design = props.design!;
   const rows = props.positions.length;
+  if (design.mode === 'knndm' && design.candidateMethod === 'continuous-range') {
+    return createSpatialBlockRangeNodes(graph, id, props, design, props.output.folds);
+  }
   if (design.mode === 'knndm' && !design.candidates) {
     const candidateCount =
       design.candidateMethod === 'hierarchical'

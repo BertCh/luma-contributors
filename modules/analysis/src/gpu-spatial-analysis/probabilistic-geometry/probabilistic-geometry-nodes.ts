@@ -39,6 +39,10 @@ import {
   MAXIMUM_PROBABILISTIC_GEOMETRY_RINGS_PER_PAIR,
   MAXIMUM_PROBABILISTIC_GEOMETRY_VERTICES_PER_PAIR
 } from './probabilistic-geometry-parameters';
+import {
+  addPolygonVertexDrawNodes,
+  addVertexUncertaintySummaryNodes
+} from './probabilistic-geometry-vertex-uncertainty-nodes';
 
 const OPERATION = 'GPUProbabilisticGeometry';
 const WORKGROUP_SIZE = 64;
@@ -346,6 +350,61 @@ function createPolygonNodes<Parameters>(
   drawPoints[drawPointsOffset + 2u * index + 1u] = drawPoint.y;`
     })
   ];
+  if (predicate.vertexUncertainty && output.drawCounts) {
+    const {polygon, parameters, vertexUncertainty} = predicate;
+    const vertexStates = createTransientView(
+      graph,
+      `${id}-vertex-draw-states`,
+      'uint32',
+      polygon.positions.length * sampleCount
+    );
+    const vertexErrorBounds =
+      vertexStates.length > 0
+        ? createTransientView(
+            graph,
+            `${id}-vertex-draw-error-bounds`,
+            'float32x2',
+            vertexStates.length
+          )
+        : undefined;
+    const {classification, hierarchyValid, sampledPositions} = addPolygonClassification(
+      graph,
+      nodes,
+      `${id}-polygon`,
+      polygon,
+      samples,
+      pairCount,
+      sampleCount,
+      vertexErrorBounds
+        ? vertices =>
+            addPolygonVertexDrawNodes(
+              graph,
+              nodes,
+              id,
+              polygon.positions,
+              vertices,
+              vertexStates,
+              vertexErrorBounds,
+              parameters,
+              sampleCount,
+              vertexUncertainty
+            )
+        : undefined
+    );
+    addVertexUncertaintySummaryNodes(graph, nodes, id, {
+      polygon,
+      points,
+      standardDeviation,
+      sampleCount,
+      vertexStates,
+      vertexErrorBounds,
+      sampledPositions,
+      classification,
+      hierarchyValid,
+      output: {...output, drawCounts: output.drawCounts}
+    });
+    return nodes;
+  }
   const classify = (name: string, geometry: GPUProbabilisticGeometryPolygon) =>
     addPolygonClassification(
       graph,
@@ -447,8 +506,13 @@ function addPolygonClassification<Parameters>(
   geometry: GPUProbabilisticGeometryPolygon,
   points: GraphDataView<'float32x2'>,
   pairCount: number,
-  sampleCount: number
-): {classification: GraphDataView<'uint32'>; hierarchyValid: GraphDataView<'uint32'>} {
+  sampleCount: number,
+  sampleVertices?: (vertices: GraphDataView<'float32x2'>) => void
+): {
+  classification: GraphDataView<'uint32'>;
+  hierarchyValid: GraphDataView<'uint32'>;
+  sampledPositions: GraphDataView<'float32x2'>;
+} {
   const polygonCount = geometry.polygonOffsets.length - 1;
   const ringCount = geometry.ringOffsets.length - 1;
   const vertexCount = geometry.positions.length;
@@ -597,7 +661,9 @@ function addPolygonClassification<Parameters>(
     'float32x2',
     vertexCount * sampleCount
   );
-  if (vertexCount > 0) {
+  if (vertexCount > 0 && sampleVertices) {
+    sampleVertices(vertices);
+  } else if (vertexCount > 0) {
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-replicate-vertices`,
@@ -634,5 +700,5 @@ function addPolygonClassification<Parameters>(
       }).addToGraph(graph)
     )
   );
-  return {classification, hierarchyValid};
+  return {classification, hierarchyValid, sampledPositions: vertices};
 }

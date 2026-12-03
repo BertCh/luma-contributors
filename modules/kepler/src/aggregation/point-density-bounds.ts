@@ -6,23 +6,24 @@ import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 /** Inclusive threshold of GPUPointDensity's exact rectangular key path. */
 export const POINT_DENSITY_WIDE_BOUND_MAGNITUDE = 2 ** 125;
 
-/** Keeps Kepler's rectangular GPU counts and weighted sums on the published coordinate rule. */
+/** Checks the encoded rectangle accepted by GPUPointDensity's ordinary and exact key routes. */
 export function validateKeplerPointDensityGpuBounds(
   id: string,
   bounds: readonly [number, number, number, number]
 ): void {
-  // At this threshold, the workgroup sum keys switch to exact edges while GPUGridBinning
-  // continues using float32 division. An extent check alone misses asymmetric bounds.
-  const maximumMagnitude = Math.max(...bounds.map(value => Math.abs(Math.fround(value))));
+  const [minimumX, minimumY, maximumX, maximumY] = bounds;
   validateRequirement(
     id,
-    maximumMagnitude < POINT_DENSITY_WIDE_BOUND_MAGNITUDE,
-    `bounds must have all endpoint magnitudes below 2^125 in float32; received maximum magnitude ${maximumMagnitude}. Rebase or rescale positions and bounds together.`,
+    bounds.length === 4 &&
+      bounds.every(value => Number.isFinite(Math.fround(value))) &&
+      minimumX <= maximumX &&
+      minimumY <= maximumY,
+    `bounds must be finite float32 ordered [minX, minY, maxX, maxY]; received ${bounds}`,
     {
       code: 'NUMBER_RANGE',
       path: 'bounds',
       received: bounds,
-      expected: {float32MagnitudeLessThan: POINT_DENSITY_WIDE_BOUND_MAGNITUDE}
+      expected: {finiteFloat32: true, ordered: true}
     }
   );
 }

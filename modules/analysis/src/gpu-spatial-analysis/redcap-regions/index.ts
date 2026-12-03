@@ -27,3 +27,14 @@ export type {
   GPURedcapSSDRegionsProps,
   GPURedcapSSDSettings
 } from './ssd-regions/index';
+export {
+  getGPURedcapSSDForestCutParameterValues,
+  GPURedcapSSDForestCut,
+  GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_ROWS,
+  GPU_REDCAP_SSD_FOREST_CUT_PARAMETER_LENGTH
+} from './ssd-forest-cut/index';
+export type {
+  GPURedcapSSDForestCutOutput,
+  GPURedcapSSDForestCutProps,
+  GPURedcapSSDForestCutSettings
+} from './ssd-forest-cut/index';

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {Buffer} from '@luma.gl/core';
+
 import {
   GPUAnalysisContiguityStatistics,
   GPUAnalysisSpacing,
@@ -18,6 +20,7 @@ import {
   GPUAccessibilityInverse,
   GPU_ACCESSIBILITY_INVERSE_PARAMETER_LENGTH,
   GPUPointDensity,
+  GPUProgressiveDensity,
   GPUPointMinimumSpanningForest,
   GPU_POINT_SPANNING_FOREST_MAXIMUM_EDGE_COUNT,
   GPU_POINT_SPANNING_FOREST_MAXIMUM_VERIFICATION_POINT_COUNT,
@@ -104,6 +107,7 @@ import type {
   GPUKernelDensityKernel
 } from '../../../src/gpu-spatial-analysis/index';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
+import {createVectorView} from '../../utils/gpu-contributor-test-utils';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 import {createForestOutput} from '../../gpu-spatial-analysis/point-spanning-forest/point-spanning-forest-fixtures';
 
@@ -1237,6 +1241,33 @@ export const POINTS_AND_REGIONS_CASES: KernelAuditCase[] = [
     }
   },
   // Point density
+  {
+    exportName: 'GPUPointDensity',
+    name: 'wide rectangular bounds with shared counts and weighted sums',
+    build: ({graph, view}) => {
+      const gridSize = [64, 48] as const;
+      const cellCount = gridSize[0] * gridSize[1];
+      const pointCount = 5000;
+      graph.add(
+        new GPUPointDensity({
+          positions: view('float32x2', pointCount),
+          weights: view('float32', pointCount),
+          mask: view('uint32', pointCount),
+          bounds: [-(2 ** 125), -10, 2 ** 125, 10],
+          gridSize,
+          binning: 'grid',
+          statistic: 'sum',
+          sumAccumulation: 'atomic',
+          output: {
+            values: view('float32', cellCount),
+            counts: view('uint32', cellCount),
+            sums: view('float32', cellCount),
+            status: {overflow: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
   ...(
     [
       ['count', 'auto'],
@@ -1399,7 +1430,109 @@ export const POINTS_AND_REGIONS_CASES: KernelAuditCase[] = [
       }
     })
   ),
+  // Progressive density
+  ...[
+    {name: 'weighted batch at the row and grid limits with exponent bounds', batchRowCount: 2 ** 24},
+    {name: 'empty batch publishes the retained grid', batchRowCount: 0},
+    {name: 'grid cells above the maximum', batchRowCount: 0, columns: 4097},
+    {name: 'parameter view shorter than three words', batchRowCount: 0, parameterLength: 2}
+  ].map<KernelAuditCase>(({name, batchRowCount, columns = 4096, parameterLength = 3}) => ({
+    exportName: 'GPUProgressiveDensity',
+    name,
+    build: ({graph, view, construct}) => {
+      const gridSize = [columns, 4096] as const;
+      const cellCount = gridSize[0] * gridSize[1];
+      const positionRows = view('float32x2', Math.max(1, batchRowCount));
+      const weightRows = view('float32', Math.max(1, batchRowCount));
+      const retained = (id: string, length: number) =>
+        graph.createDataView(
+          graph.importBuffer({
+            id,
+            byteLength: length * Uint32Array.BYTES_PER_ELEMENT,
+            usage: Buffer.STORAGE
+          }),
+          {format: 'uint32', length}
+        );
+      graph.add(
+        construct(GPUProgressiveDensity, {
+          populationRowCount: 2 ** 24,
+          bounds: [0, 0, 1e22, 1],
+          gridSize,
+          positions: batchRowCount
+            ? positionRows
+            : graph.createDataView(positionRows.buffer, {
+                format: 'float32x2',
+                length: 0,
+                byteOffset: positionRows.buffer.byteLength
+              }),
+          weights: batchRowCount
+            ? weightRows
+            : graph.createDataView(weightRows.buffer, {
+                format: 'float32',
+                length: 0,
+                byteOffset: weightRows.buffer.byteLength
+              }),
+          parameters: view('uint32', parameterLength),
+          state: {
+            progress: retained('retained-progress', 3),
+            sum: retained('retained-sum', cellCount)
+          },
+          output: {
+            values: view('float32', cellCount),
+            upperBound: view('float32', cellCount),
+            rowCount: view('uint32', 1),
+            coverage: view('float32', 1),
+            status: {
+              complete: view('uint32', 1),
+              approximation: view('uint32', 1),
+              invalidCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  })),
   // Kernel density
+  {
+    exportName: 'GPUKernelDensity',
+    name: 'exact chunked positions, weights and mask with automatic bandwidth',
+    build: ({graph, view}) => {
+      const chunkLengths = [4096, 2048];
+      const grid = makeGPURasterMetadata({width: 128, height: 96});
+      graph.add(
+        new GPUKernelDensity({
+          method: 'exact',
+          positions: createVectorView(
+            'positions',
+            'float32x2',
+            chunkLengths.map(length => view('float32x2', length))
+          ),
+          weights: createVectorView(
+            'weights',
+            'float32',
+            chunkLengths.map(length => view('float32', length))
+          ),
+          mask: createVectorView(
+            'mask',
+            'uint32',
+            chunkLengths.map(length => view('uint32', length))
+          ),
+          parameters: view('float32', GPU_KERNEL_DENSITY_PARAMETER_LENGTH),
+          grid,
+          indexGridSize: [64, 64],
+          indexBounds: [0, 0, 100, 100],
+          edgeCorrection: 'diggle',
+          bandwidthRule: 'scott',
+          output: {
+            values: view('float32', grid.width * grid.height),
+            weightSum: view('float32', 1),
+            bandwidth: view('float32', 1),
+            status: {invalidCount: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
   ...(['gaussian', 'quartic', 'epanechnikov'] as const).flatMap((kernel, kernelIndex) =>
     (['none', 'uniform', 'diggle'] as const).map((edgeCorrection, edgeIndex): KernelAuditCase => {
       const bandwidthRule: GPUKernelDensityBandwidthRule | undefined = [

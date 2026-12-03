@@ -2,7 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {useEffect, useId, useRef, useState, type ComponentProps, type ReactNode} from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode
+} from 'react';
 import {ThemeProvider} from 'styled-components';
 import {ChartPanelContentFactory} from '@kepler.gl/components/charts';
 import {MapPopoverContentFactory} from '@kepler.gl/components';
@@ -15,7 +25,7 @@ import {
   toChartableDataset
 } from '@kepler.gl/charts';
 import {filterResidentHoverCharts, type NativeChartConfiguration} from './resident-chart-plan';
-import type {ResidentChartProvider, ResidentChartReadResult} from './resident-chart-provider';
+import type {ResidentChartProvider} from './resident-chart-provider';
 import {makeResidentCategoryChartBins} from './resident-chart-bins';
 import {makeResidentNumericChartBins} from './resident-numeric-bins';
 import {makeResidentTimeChartBins} from './resident-time-bins';
@@ -36,11 +46,14 @@ import {ResidentConsumerNotice} from './resident-consumer-notice';
 import {
   ResidentTooltip,
   ResidentHoverIdentity,
+  type ResidentTooltipPin,
   type ResidentTooltipReader
 } from './resident-tooltip';
 import {ResidentLayerCharts} from './resident-layer-chart-view';
+import {ResidentPanelViewContext, useResidentPanelRequest} from './resident-panel-request';
 
 type NativePanelProps = ComponentProps<ReturnType<typeof ChartPanelContentFactory>>;
+type ChartSource = Pick<ResidentChartProvider, 'getRevision' | 'subscribe' | 'read' | 'remove'>;
 export type ResidentChartPanelOptions = {
   isResidentDataset(datasetId: string): boolean;
   resolveProvider(datasetId: string): ResidentChartProvider | undefined;
@@ -51,6 +64,8 @@ export function createResidentChartPopoverFactory(
     readTooltip?: ResidentTooltipReader;
     /** Identifies the displayed dataset/selection revision for tooltip revalidation. */
     getRevisionKey?: (datasetId: string) => string;
+    getPinnedTooltip?: () => ResidentTooltipPin | undefined;
+    subscribe?: (listener: () => void) => () => void;
   }
 ) {
   function ResidentChartPopoverFactory(
@@ -66,7 +81,10 @@ export function createResidentChartPopoverFactory(
         identity instanceof ResidentHoverIdentity &&
         options.readTooltip
       ) {
-        const revisionKey = options.getRevisionKey?.(layer.config.dataId) ?? '';
+        const datasetId = layer.config.dataId;
+        const getRevision = () => options.getRevisionKey?.(datasetId) ?? '';
+        const primaryData = props.layerHoverProp?.primaryData;
+        const pin = options.getPinnedTooltip?.();
         return (
           <>
             <ResidentTooltip
@@ -84,11 +102,13 @@ export function createResidentChartPopoverFactory(
                 name: field.name,
                 format: (field as {format?: string | null}).format
               }))}
-              revisionKey={revisionKey}
+              getRevision={getRevision}
+              subscribe={options.subscribe}
               compare={
-                props.layerHoverProp?.primaryData instanceof ResidentHoverIdentity
+                primaryData instanceof ResidentHoverIdentity && pin &&
+                primaryData.sourceRowIndex === pin.sourceRowIndex
                   ? {
-                      sourceRowIndex: props.layerHoverProp.primaryData.sourceRowIndex,
+                      pin,
                       type:
                         props.layerHoverProp.compareType === 'relative' ? 'relative' : 'absolute'
                     }
@@ -103,7 +123,8 @@ export function createResidentChartPopoverFactory(
               layerId={layer.id}
               hoveredRow={identity.sourceRowIndex}
               readTooltip={options.readTooltip}
-              revisionKey={revisionKey}
+              getRevision={getRevision}
+              subscribe={options.subscribe}
             />
           </>
         );
@@ -165,7 +186,7 @@ export function createResidentChartPanelFactory(options: ResidentChartPanelOptio
   return ResidentChartPanelFactory;
 }
 
-function ResidentChartCard({
+export function ResidentChartCard({
   chart,
   provider,
   datasets,
@@ -173,65 +194,47 @@ function ResidentChartCard({
   readOnly,
   hidePinAction,
   jsonEditor
-}: NativePanelProps & {
+}: Pick<NativePanelProps, 'datasets' | 'visStateActions' | 'readOnly' | 'hidePinAction'> & {
   chart: NativeChartConfiguration;
-  provider?: ResidentChartProvider;
+  provider?: ChartSource;
   jsonEditor: ReactNode;
-}) {
+}): React.JSX.Element {
   const identifier = useId();
-  const [revision, setRevision] = useState(provider?.getRevision());
   const [retry, setRetry] = useState(0);
   const staleRetries = useRef(0);
-  const [response, setResponse] = useState<{
-    key: string;
-    provider: ResidentChartProvider;
-    value: ResidentChartReadResult | null;
-    error?: string;
-  }>();
+  const view = useContext(ResidentPanelViewContext);
   const chartKey = JSON.stringify(chart);
-  const requestKey = `${chartKey}:${provider?.getRevision()}:${revision}:${retry}`;
-  useEffect(() => provider?.subscribe(() => setRevision(provider.getRevision())), [provider]);
-  useEffect(() => {
-    let cancelled = false;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    if (provider)
-      void provider.read(chart).then(
-        value => {
-          if (cancelled) return;
-          setResponse({key: requestKey, provider, value});
-          // A null read means the revision moved or the selection is still computing: retry with
-          // backoff (stale, not an error) instead of waiting for a manual refresh.
-          if (value === null && staleRetries.current < 5) {
-            staleRetries.current += 1;
-            retryTimer = setTimeout(
-              () => setRetry(count => count + 1),
-              250 * 2 ** staleRetries.current
-            );
-          } else if (value !== null) staleRetries.current = 0;
-        },
-        failure => {
-          if (!cancelled)
-            setResponse({
-              key: requestKey,
-              provider,
-              value: null,
-              error: failure instanceof Error ? failure.message : String(failure)
-            });
-        }
-      );
-    return () => {
-      cancelled = true;
-      clearTimeout(retryTimer);
-    };
-  }, [provider, requestKey]);
-  useEffect(
-    () => () => {
-      void provider?.remove(chart.id);
-    },
-    [provider, chart.id]
+  // Cards sharing a native chart ID still own separate readers and selection masks.
+  const readerId = `resident-panel${identifier}`;
+  const subscribe = useCallback(
+    (listener: () => void) => provider?.subscribe(listener) ?? (() => {}),
+    [provider]
   );
-  const current =
-    response?.key === requestKey && response.provider === provider ? response : undefined;
+  const {response: current, viewAvailable, viewRevision} = useResidentPanelRequest({
+    source: provider,
+    subscribe,
+    getRevision: () => provider?.getRevision() ?? '',
+    requestKey: JSON.stringify([chartKey, retry]),
+    read: () => provider!.read(chart, readerId)
+  });
+  useLayoutEffect(() => {
+    if (!provider || !viewAvailable) return;
+    return () => {
+      // The provider observes retirement failures and includes an in-flight retirement in destroy.
+      void provider.remove(readerId);
+    };
+  }, [provider, readerId, view, viewAvailable, viewRevision]);
+  useEffect(() => {
+    staleRetries.current = 0;
+  }, [provider, chartKey, view]);
+  useEffect(() => {
+    if (current && current.value !== null && !current.error) staleRetries.current = 0;
+    if (current?.value !== null || staleRetries.current >= 5) return;
+    // A null read can mean selection is still computing. Retry with bounded backoff.
+    staleRetries.current++;
+    const timer = setTimeout(() => setRetry(count => count + 1), 250 * 2 ** staleRetries.current);
+    return () => clearTimeout(timer);
+  }, [current]);
   const scalar = chart.type === 'bigNumber';
   const grouped =
     chart.type === 'barChart' || chart.type === 'horizontalBar' || chart.type === 'lineChart';
@@ -561,8 +564,14 @@ function ResidentChartCard({
           </details>
         </>
       )}
-      <div aria-busy={!current}>
-        {!provider ? (
+      <div aria-busy={viewAvailable && !current}>
+        {!viewAvailable ? (
+          <ResidentConsumerNotice
+            consumer="chart"
+            status="stale"
+            reason="This map view is unavailable."
+          />
+        ) : !provider ? (
           <ResidentConsumerNotice
             consumer="chart"
             status="pending"
@@ -747,7 +756,7 @@ function ResidentChartCard({
           />
         )}
       </div>
-      {provider && !readOnly && (
+      {provider && viewAvailable && !readOnly && (
         <button type="button" onClick={() => setRetry(value => value + 1)}>
           Refresh chart
         </button>

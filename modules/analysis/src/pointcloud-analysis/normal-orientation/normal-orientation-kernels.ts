@@ -47,28 +47,36 @@ fn getUnitAxis(vector: vec3f, magnitudeBits: u32) -> vec3f {
 
 export function getNormalOrientationInitializeRowsBody(
   hasNeighborhoodStatus: boolean,
-  hasFeatureStatus: boolean
+  hasFeatureStatus: boolean,
+  automatic?: {hasMask: boolean}
 ): string {
+  const rowFilter = automatic ? 'rowIncluded && (' : '';
+  const closeFilter = automatic ? ')' : '';
   return /* wgsl */ `
-let neighborhoodFlags = ${hasNeighborhoodStatus ? 'neighborhoodStatus[neighborhoodStatusOffset + index]' : '0u'};
+${
+  automatic
+    ? `let rowIncluded = ${automatic.hasMask ? 'mask[maskOffset + index] != 0u' : 'true'};
+let positionUsable = rowIncluded && isUsablePosition(readPositionWords(index));
+`
+    : ''
+}let neighborhoodFlags = ${hasNeighborhoodStatus ? 'neighborhoodStatus[neighborhoodStatusOffset + index]' : '0u'};
 let featureFlags = ${hasFeatureStatus ? 'featureStatus[featureStatusOffset + index]' : '0u'};
 let normalStart = normalsOffset + 3u * index;
 let normalVector = vec3f(normals[normalStart], normals[normalStart + 1u], normals[normalStart + 2u]);
 let finite = isFiniteValue(normalVector.x) && isFiniteValue(normalVector.y) && isFiniteValue(normalVector.z);
 let magnitudeBits = bitcast<vec3u>(normalVector) & vec3u(LOW_BITS);
 let largest = max(magnitudeBits.x, max(magnitudeBits.y, magnitudeBits.z));
-if (counts[countsOffset + index] > NEIGHBOR_CAPACITY ||
-    (neighborhoodFlags & ${GPU_NEIGHBORHOOD_STATUS_TRUNCATED}u) != 0u ||
-    (featureFlags & ${GPU_POINT_CLOUD_FEATURES_STATUS_TRUNCATED}u) != 0u) {
+if (${rowFilter}${automatic ? '' : 'counts[countsOffset + index] > NEIGHBOR_CAPACITY ||\n    '}(neighborhoodFlags & ${GPU_NEIGHBORHOOD_STATUS_TRUNCATED}u) != 0u ||
+    (featureFlags & ${GPU_POINT_CLOUD_FEATURES_STATUS_TRUNCATED}u) != 0u${closeFilter}) {
   atomicOr(&state[stateOffset + CANDIDATE_OVERFLOW], 1u);
 }
-if (!finite ||
+if (${rowFilter}${automatic ? '!positionUsable || ' : ''}!finite ||
     (neighborhoodFlags & ${GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT}u) != 0u ||
-    (featureFlags & ${GPU_POINT_CLOUD_FEATURES_STATUS_INCOMPLETE_SUPPORT | GPU_POINT_CLOUD_FEATURES_STATUS_NOT_CONVERGED}u) != 0u) {
+    (featureFlags & ${GPU_POINT_CLOUD_FEATURES_STATUS_INCOMPLETE_SUPPORT | GPU_POINT_CLOUD_FEATURES_STATUS_NOT_CONVERGED}u) != 0u${closeFilter}) {
   atomicOr(&state[stateOffset + INPUT_INCOMPLETE], 1u);
 }
 var axis = vec3f(0.0);
-if (finite && largest >= 0x00800000u &&
+if (${automatic ? 'positionUsable && ' : ''}finite && largest >= 0x00800000u &&
     (neighborhoodFlags & ${GPU_NEIGHBORHOOD_STATUS_INVALID_QUERY}u) == 0u &&
     (featureFlags & ${GPU_POINT_CLOUD_FEATURES_STATUS_DEGENERATE | GPU_POINT_CLOUD_FEATURES_STATUS_NOT_CONVERGED}u) == 0u) {
   axis = getUnitAxis(normalVector, largest);

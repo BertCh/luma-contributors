@@ -11,6 +11,8 @@ import {
 } from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {getInt64TimeWords} from '../../../src/dataframe-analysis/time-window-filter/time-words';
 import {
+  CLOSEST_APPROACH_HIT_VALUE_WORDS,
+  CLOSEST_APPROACH_HIT_WORDS,
   createClosestApproachPairsNode,
   createClosestApproachReduceNodes,
   type ClosestApproachShape
@@ -19,6 +21,11 @@ import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU
 } from '../segment-intersection/wgsl-graph-executor';
+import {
+  adjacentTangencyHeights,
+  rescaledNearMissFixture,
+  scaledOverlapClockFixture
+} from './extreme-interval-fixtures';
 
 const pairShape: ClosestApproachShape = {
   rowCount: 5,
@@ -49,7 +56,7 @@ function executePair(
     const entryRecords = view('uint32', 8);
     const segmentRecords = view('uint32', 40);
     const state = view('uint32', 3);
-    const hits = view('uint32', 6);
+    const hits = view('uint32', CLOSEST_APPROACH_HIT_WORDS);
     createClosestApproachPairsNode(graph, {
       id: 'pair',
       shape,
@@ -102,7 +109,7 @@ function executePair(
     if (count === 0) return {count, words: []};
     const sortedLow = view('uint32', 1);
     const sortedHigh = view('uint32', 1);
-    const sortedValues = view('float32', 4);
+    const sortedValues = view('float32', CLOSEST_APPROACH_HIT_VALUE_WORDS);
     const runStarts = view('uint32', 1);
     const runCount = view('uint32', 1);
     const minimumDistances = view('float32', 1);
@@ -230,6 +237,66 @@ it('rejects a staggered near miss while interpolating between fixes', () => {
   });
 });
 
+it('distinguishes adjacent source ticks and publishes the actual late overlap boundary', () => {
+  const positions = new Array<number>(10).fill(0);
+  const clock = 2 ** 25;
+  for (const wordBase of [undefined, 2n ** 60n]) {
+    expect(executePair(positions, [-clock, -clock, 0, 1, 2], 1, wordBase).count).toBe(0);
+    expect(executePair(positions, [-clock, -clock, 4, 0, 1], 1, wordBase)).toEqual({
+      count: 1,
+      words: floatWords(clock, 1, clock, 0)
+    });
+    expect(executePair(positions, [0, 2, clock + 36, clock + 4, clock + 12], 1, wordBase)).toEqual({
+      count: 1,
+      words: floatWords(clock + 4, 8, clock + 4, 0)
+    });
+  }
+});
+
+it('uses the source overlap boundary even when the clock is scaled below one tick per unit', () => {
+  const [low, high] = scaledOverlapClockFixture.tracks;
+  expect(executePair(new Array<number>(10).fill(0), [...low.times, ...high.times])).toEqual({
+    count: 1,
+    words: floatWords(1 + 2 ** -23, 2 ** -21, 1 + 2 ** -23, 0)
+  });
+});
+
+it('uses the five-tick overlap when the track-relative offsets are six ticks apart', () => {
+  const positions = new Array<number>(10).fill(0);
+  const start = 2 ** 24 + 1;
+  const end = start + 5;
+  const epoch = 2n ** 60n;
+  expect(executePair(positions, [0, 0, end, start, end], 1, epoch)).toEqual({
+    count: 1,
+    words: floatWords(2 ** 24, 5, 2 ** 24, 0)
+  });
+  expect(executePair(positions, [start, start, end, 0, end], 1, epoch)).toEqual({
+    count: 1,
+    words: floatWords(0, 5, 0, 0)
+  });
+});
+
+it('rejects the rescaled near miss even when both interpolated heights would round to 1024', () => {
+  const [low, high] = rescaledNearMissFixture.tracks;
+  expect(executePair(
+    [...low.positions[0], ...low.positions.flat(), ...high.positions.flat()],
+    [0, ...low.times, ...high.times],
+    rescaledNearMissFixture.radius
+  )).toEqual({count: 0, words: []});
+});
+
+it('resolves a rounded discriminant on either side of exact tangency', () => {
+  const [inside, tangent, outside] = adjacentTangencyHeights.map(height =>
+    executePair([0, 0, 0, 0, 0, 0, 16, height, -16, height], [0, 0, 32, 0, 32])
+  );
+  expect(inside.count).toBe(1);
+  const duration = new Float32Array(Uint32Array.of(inside.words[1]).buffer)[0];
+  const height = adjacentTangencyHeights[0];
+  expect(duration / (2 * Math.sqrt((1 - height) * (1 + height)))).toBeCloseTo(1, 5);
+  expect(tangent).toEqual({count: 1, words: floatWords(16, 0, 16, 1)});
+  expect(outside).toEqual({count: 0, words: []});
+});
+
 it('keeps closed-circle tangency on axis-aligned and diagonal segments', () => {
   expect(executePair([0, 0, 0, 0, 0, 0, 8192, 1, -8192, 1], [0, 0, 16384, 0, 16384])).toEqual({
     count: 1,
@@ -262,6 +329,17 @@ it('preserves ordinary encounter output words including the track-relative round
   });
 });
 
+it('preserves ordinary duration words when a translated segment is evaluated at its own fixes', () => {
+  const radius = 1 / 256;
+  for (const origin of [0, 8192]) {
+    expect(executePair(
+      [origin, 0, origin, 0, origin, 0, origin + 3 * radius, 0, origin - 3 * radius, 0],
+      [0, 0, 12, 8, 12],
+      radius
+    )).toEqual({count: 1, words: floatWords(9.333333015441895, 1.333333969116211, 10, 0)});
+  }
+});
+
 it('uses the whole stationary interval at the radius and rejects one outside it', () => {
   for (const wordBase of [undefined, 2n ** 60n]) {
     const times = [0, 8, 12, 8, 12];
@@ -270,6 +348,11 @@ it('uses the whole stationary interval at the radius and rejects one outside it'
       words: floatWords(8, 4, 8, 1)
     });
     expect(executePair([0, 0, 0, 0, 0, 0, 2, 0, 2, 0], times, 1, wordBase).count).toBe(0);
+    const height = 2 ** -13;
+    expect(executePair([0, 0, 0, 0, 0, 0, 1, height, 1, height], times, 1, wordBase)).toEqual({
+      count: 0,
+      words: []
+    });
   }
 });
 

@@ -56,7 +56,7 @@ it('aligns the deck package extension with the workspace graph pin', () => {
   expect(extension![1]).toBe(manifest.resolutions['@luma.gl/graph']);
 });
 
-it('distinguishes panel-error effects and shipped sorted rank-Markov support', () => {
+it('distinguishes panel-error effects and shipped tiled Rank Markov diagnostics', () => {
   const roadmap = readRepositoryFile('dev-docs/roadmap.md');
   const panelRow = roadmap.split('\n').find(line => line.startsWith('| ST03 |'))!;
   expect(panelRow).toContain('takes unit (default), time and two-way fixed effects');
@@ -71,10 +71,11 @@ it('distinguishes panel-error effects and shipped sorted rank-Markov support', (
   );
   expect(panelRow).toContain('Panel lag ML supports fixed and random effects');
   const rankRow = roadmap.split('\n').find(line => line.startsWith('| ST08 |'))!;
-  expect(rankRow).toContain('Sorted ranking supports more than 64 states');
+  expect(rankRow).toContain('Sparse Rank Markov transition storage');
   expect(rankRow).toContain(
-    'Optional steady-state, state-sparsity and convergence diagnostics retain the 64-state cap'
+    'tiles optional steady-state, state-sparsity and convergence diagnostics above 64 states'
   );
+  expect(rankRow).toContain('subject to dense bindings and the steady-state command budget');
 });
 
 it('documents the forest total-row maximum separately from per-batch work', () => {

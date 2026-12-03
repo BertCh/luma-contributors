@@ -26,20 +26,21 @@ import {EXACT_ORIENTATION_WGSL} from '../kernels/exact-orientation-wgsl';
  * re-review of 2026-11-11 the turn was classed left or right and the order reversed for
  * `'right'`, which put the u-turn first for `'left'` and last for `'right'`.)
  *
- * `ringSegmentTurnClass(origin, vertex, start, end)` gives the same classes for the turn from the
+ * `ringSegmentTurnClass` gives the same classes for the turn from the
  * segment `origin -> vertex` to the segment `start -> end`, which need not start at `vertex`. It
  * is used when a candidate starts within the tolerance of the end vertex but not on it, so that
  * there is no common vertex to measure the turn at. The order is that of the directions
  * `vertex - origin` and `end - start` as real vectors, not of their f32 differences:
- * `ringCrossSign(a, b, c, d)` is the exact sign of `cross(b - a, d - c)` for four f32 points
+ * `ringCrossSign` gives the exact sign of `cross(b - a, d - c)` for four f32 points
  * (`-1`, `0`, `1`, or `2` when it cannot be certified). The eight products of raw coordinates of
  *
  *     bx dy - bx cy - ax dy + ax cy - by dx + by cx + ay dx - ay cx
  *
  * are summed exactly with the integer machinery of `orientSign` (`multiply24`,
  * `accumulateShifted`: 48-bit products aligned to the smallest exponent in two 256-bit
- * accumulators), behind a float filter on the rounded differences. With `c == b` it is
- * `orientSign(a, b, d)`. The float filter and the exact sum hold no table: the terms are
+ * accumulators), behind a float filter on the rounded differences. For extreme or subnormal
+ * directions the full-range accumulator computes the same expansion. With `c == b` the
+ * determinant is `orientSign(a, b, d)`. The float filter and both exact sums hold no table: the terms are
  * recomputed instead of stored in a local array (contributor contract, section 11).
  *
  * None of these signs changes when one axis is scaled by a positive factor, so the same order
@@ -144,11 +145,12 @@ fn ringCrossExact(a: vec2f, b: vec2f, c: vec2f, d: vec2f) -> i32 {
 
 // Exact sign of cross(b - a, d - c) for four f32 points: -1, 0, 1, or 2 when it cannot be
 // certified (non-finite coordinates, or terms that span more than 200 binary orders).
-fn ringCrossSign(a: vec2f, b: vec2f, c: vec2f, d: vec2f) -> i32 {
+fn ringCrossSign(a: vec2f, b: vec2f, c: vec2f, d: vec2f, wide: bool) -> i32 {
   if (!(orientIsFinite(a.x) && orientIsFinite(a.y) && orientIsFinite(b.x) && orientIsFinite(b.y) &&
         orientIsFinite(c.x) && orientIsFinite(c.y) && orientIsFinite(d.x) && orientIsFinite(d.y))) {
     return 2;
   }
+  if (wide) { return ringWideCross(a, b, c, d); }
   // Each difference is rounded once and each product once, so the float determinant is within
   // 2.5e-7 of the magnitude sum of the exact one; the bound keeps a factor of two. Products near
   // the smallest f32 values lose more than that and go to the exact sum.
@@ -168,13 +170,16 @@ fn ringCrossSign(a: vec2f, b: vec2f, c: vec2f, d: vec2f) -> i32 {
 
 // The same classes for the turn from segment origin -> vertex to segment start -> end (neither
 // of zero length), by the exact sign of the cross product of their directions.
-fn ringSegmentTurnClass(origin: vec2f, vertex: vec2f, start: vec2f, end: vec2f) -> i32 {
-  let side = ringCrossSign(origin, vertex, start, end);
-  if (side == 2) { return -1; }
+fn ringSegmentTurnClass(origin: vec2f, vertex: vec2f, start: vec2f, end: vec2f, side: i32, wide: bool) -> i32 {
   // Positive toward the interior side.
   let toward = side * SIDE_ORDER;
   if (toward < 0) { return 0; }
   if (toward > 0) { return 2; }
+  if (wide) {
+    let incomingX = ringWideCompare(vertex.x, origin.x);
+    if (incomingX != 0) { return select(1, 2, incomingX != ringWideCompare(end.x, start.x)); }
+    return select(1, 2, ringWideCompare(vertex.y, origin.y) != ringWideCompare(end.y, start.y));
+  }
   // Parallel: opposite signs of a non-zero component are the u-turn. A component of one
   // direction is zero exactly when it is zero in the other.
   var behind = false;

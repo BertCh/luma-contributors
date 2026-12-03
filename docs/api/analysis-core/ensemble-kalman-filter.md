@@ -105,3 +105,125 @@ Parameter-buffer settings packed by `getGPUEnsembleKalmanFilterParameterValues`:
 | `localizationRadius` (optional) | `number` | Inclusive LETKF cut-off in grid cells. Zero uses only collocated observations. Defaults to 0. |
 
 {/* /parameters */}
+
+## `GPUParticleFilterLocalization`
+
+Add `new GPUParticleFilterLocalization(props)` to a GPU command graph for one seeded bootstrap
+filter step. Supply 1–4,096 prior poses in packed `float32x3` rows `[x, y, heading]` and one packed
+`float32` prior mass per pose. Headings are counterclockwise from positive x in radians. Their
+input magnitudes may reach one full turn. Poses, odometry and observations share a planar frame
+with the native metric. Local position and length magnitudes are bounded by
+`MAXIMUM_PARTICLE_LOCALIZATION_LENGTH` (2^24 native units).
+
+`getGPUParticleFilterLocalizationParameterValues` packs seven `float32` words. Forward and
+lateral displacement rotate by the prior heading. The GPU adds independent Gaussian motion
+increments and wraps the updated heading to `[-π, π)`. Motion and noise default to zero.
+`getGPUParticleFilterLocalizationRandomKeyValues` packs `[seed, scenario, step]` into three
+`uint32` words. The counter stream uses draws 0–2 for motion at each row and draw 3 at row zero
+for resampling. Advance `step` between filter steps. Fixed input bytes and key allow replay
+on the same adapter.
+
+### Observation likelihood
+
+- `observation.kind = 'occupancy'` takes one packed `float32` band of raw occupancy probabilities
+  and its grid affine. The likelihood is `1 - P(occupied)`. Off-grid, masked, no-data and fully
+  occupied cells have zero likelihood. Area pixels are half-open in pixel coordinates. Point
+  pixels use the nearest cell, with ties assigned to the higher index. The affine lookup removes
+  the high and low origin words before applying the inverse axes. A finite no-data value is
+  compared in float32. `MAXIMUM_PARTICLE_LOCALIZATION_GRID_CELL_COUNT` allows up to 16,777,216
+  cells with one packed storage binding per raster field.
+- `observation.kind = 'range'` takes one `float32x4` row
+  `[landmarkX, landmarkY, range, standardDeviation]`, packed by
+  `getGPUParticleFilterLocalizationRangeValues`. The GPU validates the row once per step. The
+  Gaussian likelihood uses the residual between the predicted Euclidean range and the observed
+  range. Coordinate subtraction, norm and residual formation use double-single arithmetic. Two
+  passes select the smallest residual magnitude by its high and low limbs. Centering factors the
+  difference of squared residuals before rounding the factors to float32. The standard deviation must be at least
+  `MINIMUM_PARTICLE_LOCALIZATION_RANGE_STANDARD_DEVIATION` (2^-16 native units).
+
+### Posterior and resampling
+
+| Output | Layout and meaning |
+| --- | --- |
+| `poses` and `weights` | Packed `float32x3` rows and `float32` masses for the next step. |
+| `posteriorWeights` | Packed normalized `float32` posterior weights in input row order, before resampling. |
+| `ancestorIds` and `validity` | Packed `uint32` source row IDs and populated-row flags. |
+| `estimate` | One `float32x3` row with posterior weighted x and y and circular mean heading, before resampling. The heading is NaN when the mean direction magnitude is at most `1e-6`. |
+| `effectiveSampleSize` | One `float32` row containing `1 / sum(weight²)` for the posterior, or zero when unsupported. |
+| `resampled` | One `uint32` flag, set when systematic resampling runs. |
+| `status` | Four one-row `uint32` views, overwritten each step. |
+
+Resampling runs when ESS is strictly below `particleCount * resampleThreshold`. The threshold
+is in `[0, 1]` and defaults to 0.5. Next-state weights are uniform after resampling. Otherwise
+next-state weights match the posterior. Unsupported rows carry NaN poses, zero weights, zero
+validity and ancestor `0xffffffff`. Zero and positive subnormal prior masses are inactive.
+Float32 underflow can erase extremely small posterior weights.
+
+Systematic resampling uses one shared uniform offset in `[0, 1)` and selects the first strictly
+greater prefix in a `uint32` CDF. The peak relative mass maps to
+`Q = 2^min(24,floor(log2(2^31 / particleCount)))`, with a total of at most 2^31. Masses below half
+an integer unit can contribute to the posterior and still receive zero CDF mass. For fixed
+float masses, the CDF's normalized distribution differs by at most `particleCount / Q` in L1
+distance. ESS decisions, raster lookups and ancestor IDs can vary near numerical boundaries.
+Equal likelihoods retain prior odds after centering. The independent float64 spec oracle uses
+direct Gaussian log likelihoods, which can round distinct extreme values to the same number.
+[Douc, Cappé and Moulines (2005), §2.4](https://arxiv.org/abs/cs/0507025)
+
+| Status | Meaning |
+| --- | --- |
+| `approximation` | One when resampling used the quantized CDF. |
+| `complete` | One when a usable posterior exists and the step encountered zero malformed inputs. |
+| `invalidCount` | Counts malformed particle rows encountered by executed stages at most once each. A malformed range row adds one rejection. |
+| `unresolvedCount` | `particleCount` when there is no usable posterior. Zero otherwise. |
+
+With no posterior, the estimate and poses are NaN, all weights and ESS are zero and `resampled`
+is zero. A posterior can remain usable after a subset of malformed rows is rejected. Examples of
+malformed rows include negative prior mass, an invalid positive-mass pose and a sampled
+occupancy probability outside `[0, 1]`. Ordinary zero-likelihood exclusions reduce posterior support.
+
+The caller owns storage views. Use disjoint input and output buffers and disjoint aligned
+ranges among writable views. Import a physical buffer once when any of its views is writable.
+Extra particle output capacity stays untouched. The particle count, observation route, raster
+metadata and layouts are fixed at construction. Update buffer contents between submissions.
+Feed `output.poses` and `output.weights` directly into a later step with distinct destinations,
+using views of exactly `particleCount` rows for that step's inputs.
+
+{/* lens:GPUParticleFilterLocalization */}
+
+{/* parameters: GPUParticleFilterLocalization generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUParticleFilterLocalization` parameters
+
+Import from `@luma-contributors/analysis/analysis-core`: `GPUParticleFilterLocalization`.
+
+- Packer: `getGPUParticleFilterLocalizationParameterValues({
+  forward = 0,
+  lateral = 0,
+  headingDelta = 0,
+  forwardStandardDeviation = 0,
+  lateralStandardDeviation = 0,
+  headingStandardDeviation = 0,
+  resampleThreshold = 0.5
+}?)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPUParticleFilterLocalizationParameterValues({
+  forward = 0,
+  lateral = 0,
+  headingDelta = 0,
+  forwardStandardDeviation = 0,
+  lateralStandardDeviation = 0,
+  headingStandardDeviation = 0,
+  resampleThreshold = 0.5
+}?)`:
+
+| Field | Type | Description |
+|---|---|---|
+| `forward` (optional) | `number` | Body-frame odometry in the old heading's coordinate frame. Defaults to zero. |
+| `lateral` (optional) | `number` | - |
+| `headingDelta` (optional) | `number` | Heading increment in radians, counterclockwise. Defaults to zero. |
+| `forwardStandardDeviation` (optional) | `number` | Independent Gaussian standard deviations in body-frame units or heading radians. |
+| `lateralStandardDeviation` (optional) | `number` | - |
+| `headingStandardDeviation` (optional) | `number` | - |
+| `resampleThreshold` (optional) | `number` | Resample when ESS is strictly below this fraction of particleCount. Defaults to 0.5. |
+
+{/* /parameters */}

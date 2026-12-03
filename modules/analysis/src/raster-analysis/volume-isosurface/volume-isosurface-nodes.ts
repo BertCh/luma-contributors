@@ -17,6 +17,11 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUVolumeIsosurfaceOutput} from './gpu-volume-isosurface';
 import {
+  VOLUME_ISOSURFACE_INTERIOR_WGSL,
+  VOLUME_ISOSURFACE_TUNNEL_VERTEX_WGSL,
+  VOLUME_ISOSURFACE_TUNNEL_WGSL
+} from './volume-isosurface-interior-wgsl';
+import {
   VOLUME_ISOSURFACE_FIELD_WGSL,
   VOLUME_ISOSURFACE_GRID_WGSL,
   VOLUME_ISOSURFACE_SETTINGS_WGSL,
@@ -31,6 +36,7 @@ type VolumeNodeProps = {
   dimensions: readonly [number, number, number];
   edgeSlotCount: number;
   cellCount: number;
+  resolveInterior: boolean;
   initialParameters: Float32Array;
   values: GraphDataView<'float32'>;
   validity?: GraphDataView<'uint32'>;
@@ -56,12 +62,43 @@ fn getVolumeSlotStart(slot: u32) -> u32 {
 }
 `;
 
+const VOLUME_TUNNEL_EMIT_WGSL = /* wgsl */ `
+fn appendVolumeTunnelTriangle(row: ptr<function, u32>, cellIndex: u32, vertices: vec3u) -> bool {
+  if (!writeVolumeTriangle(*row, cellIndex, vertices)) { return false; }
+  (*row) = (*row) + 1u;
+  return true;
+}
+
+fn writeVolumeTunnelStep(
+  row: ptr<function, u32>, cellIndex: u32, vertices: vec3u, bridges: vec2u, privateStart: u32
+) -> bool {
+  // The directed triangle is (boundary start, boundary end, opposite vertex).
+  // Insert bridge vertices only on its second and third sides, preserving the boundary edge.
+  if (bridges.x != VOLUME_NO_BRIDGE) {
+    let after = privateStart + bridges.x;
+    if (!appendVolumeTunnelTriangle(row, cellIndex, vec3u(after, vertices.x, vertices.y))) { return false; }
+    if (bridges.y != VOLUME_NO_BRIDGE) {
+      let before = privateStart + bridges.y;
+      return appendVolumeTunnelTriangle(row, cellIndex, vec3u(after, vertices.z, before)) &&
+        appendVolumeTunnelTriangle(row, cellIndex, vec3u(after, before, vertices.x));
+    }
+    return appendVolumeTunnelTriangle(row, cellIndex, vec3u(after, vertices.z, vertices.x));
+  }
+  if (bridges.y != VOLUME_NO_BRIDGE) {
+    let before = privateStart + bridges.y;
+    return appendVolumeTunnelTriangle(row, cellIndex, vec3u(before, vertices.x, vertices.y)) &&
+      appendVolumeTunnelTriangle(row, cellIndex, vec3u(before, vertices.y, vertices.z));
+  }
+  return appendVolumeTunnelTriangle(row, cellIndex, vertices);
+}
+`;
+
 /** Declares classify/count, the published scans, indexed emission and named publication. @internal */
 export function getVolumeIsosurfaceNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: VolumeNodeProps
 ): GPUCommandNode<Parameters>[] {
-  const {id, edgeSlotCount, cellCount, output} = props;
+  const {id, edgeSlotCount, cellCount, resolveInterior, output} = props;
   const {nodes, parameters} = createSpatialStatisticsParameterNodes(
     graph,
     `${id}-parameters`,
@@ -73,7 +110,10 @@ export function getVolumeIsosurfaceNodes<Parameters>(
   const triangleCounts = createTransientView(graph, `${id}-triangle-counts`, 'uint32', cellCount);
   const trianglePrefix = createTransientView(graph, `${id}-triangle-prefix`, 'uint32', cellCount);
   const cellCodes = createTransientView(graph, `${id}-cell-codes`, 'uint32', cellCount);
-  const firstDropped = createTransientView(graph, `${id}-first-dropped`, 'uint32', 1);
+  // Word 0 tracks the first triangle dropped. In MC33, word 1 tracks the first uncertified cube.
+  const firstDropped = createTransientView(
+    graph, `${id}-first-dropped`, 'uint32', resolveInterior ? 2 : 1
+  );
   const passes = {
     ...props,
     parameters,
@@ -84,6 +124,17 @@ export function getVolumeIsosurfaceNodes<Parameters>(
     cellCodes,
     firstDropped
   };
+  const clearFirstDropped = () =>
+    createFillNode(graph, {
+      id: `${id}-clear-first-dropped`,
+      operation: OPERATION,
+      view: firstDropped,
+      type: 'u32',
+      value: '0xffffffffu'
+    });
+  if (resolveInterior) {
+    nodes.push(clearFirstDropped());
+  }
   nodes.push(
     createFillNode(graph, {
       id: `${id}-clear-vertex-counts`,
@@ -111,16 +162,10 @@ export function getVolumeIsosurfaceNodes<Parameters>(
   }
   const emitsTriangles = output.triangles.length > 0 && output.positions.length > 0;
   if (emitsTriangles) {
-    nodes.push(
-      createFillNode(graph, {
-        id: `${id}-clear-first-dropped`,
-        operation: OPERATION,
-        view: firstDropped,
-        type: 'u32',
-        value: '0xffffffffu'
-      }),
-      createVolumeTriangleNode(graph, passes)
-    );
+    if (!resolveInterior) {
+      nodes.push(clearFirstDropped());
+    }
+    nodes.push(createVolumeTriangleNode(graph, passes));
   }
   nodes.push(...getVolumeStatusNodes(graph, passes, emitsTriangles));
   return nodes;
@@ -150,7 +195,17 @@ function createVolumeCountNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: VolumePassProps
 ): GPUCommandNode<Parameters> {
-  const {id, dimensions, edgeSlotCount, cellCount, cellCodes, vertexCounts, triangleCounts} = props;
+  const {
+    id,
+    dimensions,
+    edgeSlotCount,
+    cellCount,
+    cellCodes,
+    vertexCounts,
+    triangleCounts,
+    resolveInterior,
+    firstDropped
+  } = props;
   const [columns, rows, layers] = dimensions;
   return createWGSLKernelNode(graph, {
     id: `${id}-count`,
@@ -160,7 +215,8 @@ function createVolumeCountNode<Parameters>(
       ...getVolumeFieldBindings(props),
       getWGSLKernelBinding('cellCodes', cellCodes, 'read_write'),
       getWGSLKernelBinding('vertexCounts', vertexCounts, 'atomic'),
-      getWGSLKernelBinding('triangleCounts', triangleCounts, 'read_write')
+      getWGSLKernelBinding('triangleCounts', triangleCounts, 'read_write'),
+      ...(resolveInterior ? [getWGSLKernelBinding('firstDropped', firstDropped, 'atomic')] : [])
     ],
     constants: {
       VOLUME_COLUMNS: columns,
@@ -170,6 +226,7 @@ function createVolumeCountNode<Parameters>(
     },
     declarations: /* wgsl */ `
 ${getVolumeFieldDeclarations(props)}
+${resolveInterior ? VOLUME_ISOSURFACE_TUNNEL_WGSL + VOLUME_ISOSURFACE_INTERIOR_WGSL : ''}
 override EDGE_SLOT_COUNT: u32;
 `,
     invocationCount: cellCount,
@@ -183,15 +240,20 @@ let isovalue = getVolumeIsovalue();
 let isovalueKey = getVolumeFieldKey(isovalue);
 var samples: array<f32, 8>;
 var code = 0u;
+${resolveInterior ? 'var topologyResolved = true;' : ''}
 // contract-allow: single-invocation A cube has 8 corners.
 for (var corner = 0u; corner < VOLUME_CORNER_COUNT; corner++) {
   let sampleIndex = getVolumeSampleIndex(cell + getVolumeCornerLocation(corner));
   let value = field[fieldOffset + sampleIndex];
   if (!isVolumeSampleUsable(sampleIndex, value)) { return; }
   samples[corner] = value;
+  ${resolveInterior ? 'topologyResolved = topologyResolved && getVolumeFieldKey(value) != isovalueKey;' : ''}
   code |= select(0u, 1u << corner, getVolumeFieldKey(value) < isovalueKey);
 }
-if (code == 0u || code == 255u) { return; }
+if (code == 0u || code == 255u) {
+  ${resolveInterior ? 'if (!topologyResolved) { atomicMin(&firstDropped[firstDroppedOffset + 1u], index); }' : ''}
+  return;
+}
 
 // contract-allow: single-invocation A cube has 6 faces.
 for (var face = 0u; face < VOLUME_FACE_COUNT; face++) {
@@ -204,6 +266,8 @@ for (var face = 0u; face < VOLUME_FACE_COUNT; face++) {
     );
     if (connectFirstVolumeDiagonal(faceSamples, isovalue)) {
       code |= 1u << (VOLUME_CORNER_COUNT + face);
+      // In MC33, a tie is the only determinant for which both diagonals win.
+      ${resolveInterior ? 'topologyResolved = topologyResolved && !connectFirstVolumeDiagonal(faceSamples.yzwx, isovalue);' : ''}
     }
   }
 }
@@ -211,13 +275,26 @@ let loops = getVolumeLoops(code);
 var cursor = 0u;
 var requiredTriangles = 0u;
 var requiredHubs = 0u;
+${resolveInterior ? /* wgsl */ `
+if (topologyResolved) {
+  let plan = resolveVolumeInterior(samples, isovalue, loops, code);
+  code = plan.code;
+  topologyResolved = plan.resolved;
+}
+if (!topologyResolved) { atomicMin(&firstDropped[firstDroppedOffset + 1u], index); }
+let tunnel = getVolumeTunnel(loops, code);
+requiredTriangles += tunnel.length + 2u * tunnel.bridgeCount;
+requiredHubs += tunnel.bridgeCount;
+` : ''}
 // contract-allow: single-invocation A cube has at most 4 contour loops.
 for (var loopIndex = 0u; loopIndex < MAXIMUM_VOLUME_LOOPS; loopIndex++) {
   if (loopIndex >= loops.count) { break; }
   let length = loops.lengths[loopIndex];
-  let usesHub = getVolumeFanRoot(loops, cursor, length) == NO_VOLUME_EDGE;
-  requiredTriangles += select(length - 2u, length, usesHub);
-  requiredHubs += select(0u, 1u, usesHub);
+  ${resolveInterior ? 'if (!usesVolumeTunnelLoop(tunnel, loopIndex)) {' : ''}
+    let usesHub = getVolumeFanRoot(loops, cursor, length) == NO_VOLUME_EDGE;
+    requiredTriangles += select(length - 2u, length, usesHub);
+    requiredHubs += select(0u, 1u, usesHub);
+  ${resolveInterior ? '}' : ''}
   // contract-allow: single-invocation A cube contour has at most 12 edges.
   for (var step = 0u; step < VOLUME_EDGE_COUNT; step++) {
     if (step >= length) { break; }
@@ -237,7 +314,7 @@ function createVolumeVertexNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: VolumePassProps
 ): GPUCommandNode<Parameters> {
-  const {id, dimensions, edgeSlotCount, cellCount, cellCodes, vertexPrefix, output} = props;
+  const {id, dimensions, edgeSlotCount, cellCount, cellCodes, vertexPrefix, resolveInterior, output} = props;
   const [columns, rows, layers] = dimensions;
   return createWGSLKernelNode(graph, {
     id: `${id}-vertices`,
@@ -260,6 +337,7 @@ function createVolumeVertexNode<Parameters>(
     declarations: /* wgsl */ `
 ${getVolumeFieldDeclarations(props)}
 ${VOLUME_ISOSURFACE_VERTEX_WGSL}
+${resolveInterior ? VOLUME_ISOSURFACE_TUNNEL_WGSL + VOLUME_ISOSURFACE_TUNNEL_VERTEX_WGSL : ''}
 ${VOLUME_VERTEX_LAYOUT_WGSL}
 override VERTEX_CAPACITY: u32;
 
@@ -287,14 +365,34 @@ if (index < EDGE_SLOT_COUNT) {
 }
 let cellIndex = index - EDGE_SLOT_COUNT;
 let cell = getVolumeCell(cellIndex);
-let loops = getVolumeLoops(cellCodes[cellCodesOffset + cellIndex]);
+let code = cellCodes[cellCodesOffset + cellIndex];
+let loops = getVolumeLoops(code);
 var cursor = 0u;
 var outputRow = first;
+${resolveInterior ? /* wgsl */ `
+let tunnel = getVolumeTunnel(loops, code);
+if (tunnel.bridgeCount != 0u) {
+  var samples: array<f32, 8>;
+  // contract-allow: single-invocation A cube has eight corner samples.
+  for (var corner = 0u; corner < VOLUME_CORNER_COUNT; corner++) {
+    samples[corner] = field[fieldOffset + getVolumeSampleIndex(cell + getVolumeCornerLocation(corner))];
+  }
+  // contract-allow: single-invocation A cube has at most 12 tunnel bridges.
+  for (var step = 0u; step < VOLUME_EDGE_COUNT; step++) {
+    if (step >= tunnel.length || outputRow >= VERTEX_CAPACITY) { break; }
+    if (tunnel.bridgeRows[step] != VOLUME_NO_BRIDGE) {
+      let vertex = getVolumeTunnelVertex(cell, samples, tunnel.edges[step]);
+      writeVolumeVertex(outputRow, vertex.position, vertex.normal);
+      outputRow++;
+    }
+  }
+}
+` : ''}
 // contract-allow: single-invocation A cube has at most 4 contour loops.
 for (var loopIndex = 0u; loopIndex < MAXIMUM_VOLUME_LOOPS; loopIndex++) {
   if (loopIndex >= loops.count || outputRow >= VERTEX_CAPACITY) { break; }
   let length = loops.lengths[loopIndex];
-  if (getVolumeFanRoot(loops, cursor, length) == NO_VOLUME_EDGE) {
+  if (${resolveInterior ? '!usesVolumeTunnelLoop(tunnel, loopIndex) && ' : ''}getVolumeFanRoot(loops, cursor, length) == NO_VOLUME_EDGE) {
     let vertex = getVolumeHubVertex(cell, loops, cursor, length);
     writeVolumeVertex(outputRow, vertex.position, vertex.normal);
     outputRow++;
@@ -316,6 +414,7 @@ function createVolumeTriangleNode<Parameters>(
     vertexPrefix,
     trianglePrefix,
     firstDropped,
+    resolveInterior,
     output
   }: VolumePassProps
 ): GPUCommandNode<Parameters> {
@@ -342,6 +441,7 @@ function createVolumeTriangleNode<Parameters>(
     declarations: /* wgsl */ `
 ${VOLUME_ISOSURFACE_GRID_WGSL}
 ${VOLUME_ISOSURFACE_TOPOLOGY_WGSL}
+${resolveInterior ? VOLUME_ISOSURFACE_TUNNEL_WGSL : ''}
 ${VOLUME_VERTEX_LAYOUT_WGSL}
 override TRIANGLE_CAPACITY: u32;
 override VERTEX_CAPACITY: u32;
@@ -362,6 +462,7 @@ fn writeVolumeTriangle(row: u32, cellIndex: u32, indices: vec3u) -> bool {
 fn getVolumeCubeVertex(cell: vec3u, edge: u32) -> u32 {
   return getVolumeSlotStart(getVolumeEdgeSlot(cell, edge));
 }
+${resolveInterior ? VOLUME_TUNNEL_EMIT_WGSL : ''}
 `,
     invocationCount: cellCount,
     body: /* wgsl */ `
@@ -375,10 +476,35 @@ let cell = getVolumeCell(index);
 let loops = getVolumeLoops(code);
 var hubRow = getVolumeSlotStart(EDGE_SLOT_COUNT + index);
 var cursor = 0u;
+${resolveInterior ? /* wgsl */ `
+let tunnel = getVolumeTunnel(loops, code);
+// contract-allow: single-invocation A cube tunnel has at most 12 strip steps.
+for (var step = 0u; step < VOLUME_EDGE_COUNT; step++) {
+  if (step >= tunnel.length) { break; }
+  let following = (step + 1u) % tunnel.length;
+  let before = tunnel.edges[step];
+  let after = tunnel.edges[following];
+  let advancesFirst = (tunnel.moves & (1u << step)) != 0u;
+  let boundaryStart = getVolumeCubeVertex(cell, select(after.y, before.x, advancesFirst));
+  let boundaryEnd = getVolumeCubeVertex(cell, select(before.y, after.x, advancesFirst));
+  let opposite = getVolumeCubeVertex(cell, select(before.x, before.y, advancesFirst));
+  let afterBoundary = select(tunnel.bridgeRows[step], tunnel.bridgeRows[following], advancesFirst);
+  let beforeBoundary = select(tunnel.bridgeRows[following], tunnel.bridgeRows[step], advancesFirst);
+  if (!writeVolumeTunnelStep(&outputRow, index, vec3u(boundaryStart, boundaryEnd, opposite),
+    vec2u(afterBoundary, beforeBoundary), hubRow)) { return; }
+}
+hubRow += tunnel.bridgeCount;
+` : ''}
 // contract-allow: single-invocation A cube has at most 4 contour loops.
 for (var loopIndex = 0u; loopIndex < MAXIMUM_VOLUME_LOOPS; loopIndex++) {
   if (loopIndex >= loops.count) { break; }
   let length = loops.lengths[loopIndex];
+  ${resolveInterior ? /* wgsl */ `
+  if (usesVolumeTunnelLoop(tunnel, loopIndex)) {
+    cursor += length;
+    continue;
+  }
+  ` : ''}
   let root = getVolumeFanRoot(loops, cursor, length);
   let usesHub = root == NO_VOLUME_EDGE;
   let first = select(root, 0u, usesHub);
@@ -411,6 +537,7 @@ function getVolumeStatusNodes<Parameters>(
     parameters,
     vertexPrefix,
     trianglePrefix,
+    resolveInterior,
     output
   }: VolumePassProps,
   emitsTriangles: boolean
@@ -447,7 +574,7 @@ written[writtenOffset] = min(total, VERTEX_CAPACITY);
         getWGSLKernelBinding('settings', parameters),
         getWGSLKernelBinding('vertexPrefix', vertexPrefix),
         getWGSLKernelBinding('trianglePrefix', trianglePrefix),
-        ...(emitsTriangles ? [getWGSLKernelBinding('firstDropped', firstDropped)] : []),
+        ...(emitsTriangles || resolveInterior ? [getWGSLKernelBinding('firstDropped', firstDropped)] : []),
         getWGSLKernelBinding('written', status.count, 'read_write'),
         getWGSLKernelBinding('required', status.requiredCount, 'read_write'),
         getWGSLKernelBinding('overflow', status.overflow, 'read_write'),
@@ -479,7 +606,7 @@ let drops = kept < total || vertexPrefix[vertexPrefixOffset + LAST_VERTEX_SLOT] 
 required[requiredOffset] = total;
 written[writtenOffset] = kept;
 overflow[overflowOffset] = select(0u, 1u, drops);
-complete[completeOffset] = select(0u, 1u, !drops && hasValidVolumeSettings());
+complete[completeOffset] = select(0u, 1u, !drops && hasValidVolumeSettings()${resolveInterior ? ' && firstDropped[firstDroppedOffset + 1u] == 0xffffffffu' : ''});
 `
     })
   ];

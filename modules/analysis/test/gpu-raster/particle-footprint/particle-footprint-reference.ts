@@ -285,7 +285,10 @@ function makePixelVelocity(scene: FootprintScene) {
   };
 }
 
-export function computeFootprintReference(scene: FootprintScene) {
+export function computeFootprintReference(
+  scene: FootprintScene,
+  recordEndpoint?: (particle: number, seed: number, endpoint: number | 'outside' | 'unknown') => void
+) {
   const {width, height, release, maximumSteps} = scene;
   const timeStep = Math.fround(scene.timeStep);
   const releaseTime = Math.fround(scene.releaseTime ?? 0);
@@ -383,7 +386,7 @@ export function computeFootprintReference(scene: FootprintScene) {
     if (result === 'unresolved') status.unresolvedCount++;
   };
 
-  for (const seed of seeds) {
+  for (const [particle, seed] of seeds.entries()) {
     if (seed >= cellCount) {
       status.invalidCount++;
       continue;
@@ -393,9 +396,11 @@ export function computeFootprintReference(scene: FootprintScene) {
     let speed = sampleVelocity(point, releaseTime);
     if (!speed.every(Number.isFinite)) {
       status.invalidCount++;
+      recordEndpoint?.(particle, seed, 'unknown');
       continue;
     }
     visit(seed, 0);
+    let endpoint: number | 'outside' | 'unknown' = maximumSteps === 0 ? seed : 'unknown';
     for (let step = 0; step < maximumSteps; step++) {
       status.stepCount = Math.max(status.stepCount, step + 1);
       const midpoint: Point = [
@@ -403,7 +408,9 @@ export function computeFootprintReference(scene: FootprintScene) {
         point[1] - (timeStep * speed[1]) / 2
       ];
       if (cellAt(midpoint) < 0) {
-        recordChordResult(accumulate(point, midpoint, step, 0.5), true);
+        const chord = accumulate(point, midpoint, step, 0.5);
+        recordChordResult(chord, true);
+        if (chord === 'resolved') endpoint = 'outside';
         break;
       }
       const middleSpeed = sampleVelocity(midpoint, releaseTime - (step + 0.5) * timeStep);
@@ -418,6 +425,7 @@ export function computeFootprintReference(scene: FootprintScene) {
       const landingCell = cellAt(landing);
       const chord = accumulate(point, landing, step, 1);
       recordChordResult(chord, landingCell < 0);
+      if (landingCell < 0 && chord === 'resolved') endpoint = 'outside';
       if (landingCell < 0 || chord !== 'resolved') break;
       speed = sampleVelocity(landing, releaseTime - (step + 1) * timeStep);
       if (!speed.every(Number.isFinite)) {
@@ -426,7 +434,9 @@ export function computeFootprintReference(scene: FootprintScene) {
       }
       visit(landingCell, step + 1);
       point = landing;
+      if (step + 1 === maximumSteps) endpoint = landingCell;
     }
+    recordEndpoint?.(particle, seed, endpoint);
   }
   status.complete = Number(
     status.particleCount > 0 && status.invalidCount === 0 && status.unresolvedCount === 0

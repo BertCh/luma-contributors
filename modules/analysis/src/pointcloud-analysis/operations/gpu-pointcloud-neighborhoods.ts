@@ -147,8 +147,9 @@ export type GPUPointCloudNeighborhoodsProps = {
   /** Cooperative workgroups target dense candidate sets. `cooperative-wide` opts into larger lists. Serial remains the default. */
   strategy?: 'serial' | 'cooperative' | 'cooperative-wide';
   /**
-   * Exact 3D grid acceleration, rebuilt each encoding. Points outside the half-open grid do not
-   * participate. Required above `GPU_POINT_CLOUD_MAXIMUM_UNINDEXED_WORK` query-candidate pairs: without a grid
+   * 3D grid acceleration, rebuilt each encoding. Only points mapped inside the half-open grid
+   * participate. Integer cell placement handles displacements that can overflow. Required above
+   * `GPU_POINT_CLOUD_MAXIMUM_UNINDEXED_WORK` query-candidate pairs: without a grid
    * every query scans every point and the constructor refuses larger inputs.
    */
   grid?: {
@@ -508,6 +509,7 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
     // At most 8 KiB for sorted pairs plus one count per lane, independent of input length.
     const workgroupSize = Math.min(128, 2 ** Math.floor(Math.log2(1024 / capacity)));
     let gridInputs: Record<string, GraphDataView<'uint32'>> = {};
+    let gridDeclarations = '';
     let querySetup = '';
     let validQuery = POINT_CLOUD_FINITE_POSITION_TEST;
     let startCandidates = cooperative
@@ -525,11 +527,12 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
         false,
         'north',
         gridParameters,
-        this.props.strategy === 'cooperative-wide'
+        true
       );
       nodes.push(...built.nodes);
       gridInputs = {sortedIndices: built.sortedIndices, cellOffsets: built.offsets};
-      querySetup = `let coordinate=${built.coordinate};`;
+      gridDeclarations = built.declarations;
+      querySetup = `let coordinate=${built.getCoordinate()};`;
       validQuery += ` && (${built.inside})`;
       // An extra cell protects inclusive radius boundaries from float32 bin division rounding.
       const reach =
@@ -582,7 +585,7 @@ var<workgroup> supportCounts: array<u32, ${workgroupSize}>;`
           ? {packedNeighbors}
           : {indices, squaredDistances, counts, ...(!deferredStatus && status ? {status} : {})},
         modules: [POINT_CLOUD_NORM_FP64_MODULE],
-        declarations: `${getPointCloudNeighborComparisonWGSL()}
+        declarations: `${gridDeclarations}${getPointCloudNeighborComparisonWGSL()}
 ${!deferredStatus && this.props.supportBounds ? getPointCloudSupportWGSL() : ''}
 ${
   packedNeighbors
@@ -719,7 +722,7 @@ for (var slot = 0u; slot < ${capacity}u; slot++) {
           },
           outputs: {status},
           modules: [POINT_CLOUD_NORM_FP64_MODULE],
-          declarations: getPointCloudSupportWGSL(),
+          declarations: gridDeclarations + getPointCloudSupportWGSL(),
           body: `let queryRow = ${this.props.queryRows ? 'readQueryRows(index)' : 'index'};
 let position = readPositions(min(queryRow,${Math.max(positions.length - 1, 0)}u));
 ${querySetup}

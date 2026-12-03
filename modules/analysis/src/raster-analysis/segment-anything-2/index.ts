@@ -17,3 +17,15 @@ export {getSAM2WeightLayout, prepareSAM2Weights} from './sam2-weights';
 export type {SAM2CheckpointTensors} from './sam2-weights';
 export {GPUImageSegmentAnything2Operation} from './gpu-image-segment-anything-2-operation';
 export type {GPUImageSegmentAnything2OperationProps} from './gpu-image-segment-anything-2-operation';
+
+export {
+  getSAM2VideoFrameParameterValues,
+  getSAM2VideoMemorySizes,
+  getSAM2VideoWeightLayout,
+  GPUVideoSegmentAnything2,
+  prepareSAM2VideoWeights
+} from './video/index';
+export type {
+  GPUVideoSegmentAnything2Output,
+  GPUVideoSegmentAnything2Props
+} from './video/index';

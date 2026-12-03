@@ -177,6 +177,81 @@ export const entries: CatalogEntry[] = [
     reference: 'api/analysis-core/fitting-kernels',
     maturity: 'experimental'
   },
+  {
+    id: 'pose-least-squares',
+    symbol: 'GPUPoseLeastSquares',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Pose least-squares step',
+    summary: 'Computes one robust, damped reprojection update for each independent camera pose.',
+    explanation:
+      'Supply camera-frame points and normalized pinhole observations. One six-component trial per pose trades progress against damping, and Huber weights reduce the influence of outliers. Use the accepted increment and next damping to relinearize externally.',
+    interpretation: {
+      summary:
+        'Apply the increment only when the accepted-step flag is set. Use the retained objective and next damping to track the current fit.',
+      cautions: [
+        {text: 'GPU batches have at most 4,096 poses and 64 observation slots per pose.'},
+        {
+          text: 'Every retained depth must exceed the configured minimum in both poses. Damping is bounded by [0, 1,000,000].'
+        },
+        {
+          text: 'Each loss is capped at 2^120. The GPU also bounds residual components to 2^126.'
+        },
+        {
+          text: 'The CPU forms accept safe larger packed shapes. Rank and acceptance can differ near float32 thresholds.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['spatial-statistics'],
+    params: [
+      param('batchCount', 'number', 'Independent camera poses, 1 to 4096.', {required: true}),
+      param('observationCount', 'number', 'Packed slots per pose, 1 to 64.', {required: true}),
+      param('cameraPositions', "GraphDataView<'float32x3'>", 'Camera-space points with positive depth.', {
+        required: true
+      }),
+      param('observations', "GraphDataView<'float32x2'>", 'Normalized pinhole image positions.', {
+        required: true
+      }),
+      param('mask', U32, 'A nonzero word retains the observation slot.', {required: true}),
+      param('damping', F32, 'One nonnegative damping value per pose.', {required: true}),
+      param('parameters', F32, 'Four words from getGPUPoseLeastSquaresParameterValues.', {
+        required: true
+      }),
+      param('output', 'GPUPoseLeastSquaresOutput', 'Distinct writable step, diagnostics and flags views.', {
+        required: true
+      })
+    ],
+    outputs: [
+      output('step', F32, 'Rotation vector in radians and translation, or six zero words.'),
+      output('diagnostics', "GraphDataView<'float32x4'>", 'Current, trial and retained objectives, then next damping.'),
+      output('flags', U32, 'One bitset per pose for validity, rank, acceptance and failure.')
+    ],
+    example: [
+      "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUPoseLeastSquares, getGPUPoseLeastSquaresParameterValues} from '@luma-contributors/analysis/analysis-core';",
+      '',
+      '// Provide packed input views and distinct writable step, diagnostics and flags views.',
+      '// parameterBuffer backs the parameters view.',
+      'parameterBuffer.write(getGPUPoseLeastSquaresParameterValues({huberScale: 0.06}));',
+      'const graph = new GPUCommandGraph(device, {id: "pose-update"});',
+      'graph.add(new GPUPoseLeastSquares({',
+      '  batchCount: 1, observationCount: 8,',
+      '  cameraPositions, observations, mask, damping, parameters,',
+      '  output: {step, diagnostics, flags}',
+      '}));',
+      'const encoder = device.createCommandEncoder();',
+      '(await graph.compileAsync()).encode(encoder, {parameters: undefined});',
+      'device.submit(encoder.finish());'
+    ].join('\n'),
+    preview: {
+      kind: 'points',
+      caption: 'Initial, observed and retained projections for one synthetic camera pose.'
+    },
+    reference: 'api/analysis-core/fitting-kernels',
+    maturity: 'experimental'
+  },
   // ---------------------------------------------------------------- Gaussian-process likelihood
   {
     id: 'vecchia-log-likelihood',

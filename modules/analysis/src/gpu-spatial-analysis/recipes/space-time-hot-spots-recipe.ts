@@ -403,7 +403,7 @@ type GPUSpaceTimeHotSpotsRecipeViews = {
  * event-derived occupancy mask still describes all eligible events.
  *
  * The roadmap chain names `GPUCellAggregation` for the per-slice counts. Its keys must be valid
- * Quadbin or H3 cells and cannot carry a slice index, so the recipe counts with
+ * Quadbin, H3 or S2 cells and cannot carry a slice index, so the recipe counts with
  * `GPUGroupStatistics` over a lattice or caller-supplied cell index instead; the
  * `GPUPointToCell` + `GPUCellAggregation` route to a cube would need a cell-key to row lookup.
  */

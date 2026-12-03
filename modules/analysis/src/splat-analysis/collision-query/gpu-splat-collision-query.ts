@@ -28,9 +28,11 @@ import {
   validateGPUStorageBindingByteLength,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
+  validateMaximumCount,
   validateRequirement,
   validateSinglePackedView,
-  validateViewLength
+  validateViewLength,
+  validateWritableBuffersDisjointFromReadOnly
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   snapshotSplatScene,
@@ -38,12 +40,16 @@ import {
   validateSplatWritableStatus,
   type GPUSplatScene
 } from '../operations/splat-scene';
+import {SPLAT_COLLISION_INDEX_RESULT_WORDS} from './splat-collision-index-kernels';
 import {SPLAT_COLLISION_SHAPE_BYTE_LENGTH} from './splat-collision-query-kernels';
 import {getSplatCollisionQueryNodes} from './splat-collision-query-nodes';
 import {
   getGPUSplatCollisionQueryParameterValues,
+  getSplatCollisionIndexLayout,
+  GPU_SPLAT_COLLISION_QUERY_MAXIMUM_INDEX_TASKS,
   GPU_SPLAT_COLLISION_QUERY_MAXIMUM_ROWS,
   GPU_SPLAT_COLLISION_QUERY_PARAMETER_LENGTH,
+  SPLAT_COLLISION_INDEX_STORAGE_BINDINGS,
   SPLAT_COLLISION_QUERY_ID,
   type GPUSplatCollisionQuerySettings
 } from './splat-collision-query-parameters';
@@ -57,6 +63,7 @@ const OUTPUT_FIELDS = [
   'collides',
   'collisionCount',
   'nearestMargin',
+  'nearestSourceIds',
   'validity',
   'status'
 ] as const;
@@ -90,20 +97,28 @@ export type GPUSplatCollisionQueryOutput = {
   collisionCount: GraphDataView<'uint32'>;
   /** Minimum signed contact margin; +Infinity for no eligible splats, NaN for an unusable row. */
   nearestMargin: GraphDataView<'float32'>;
+  /**
+   * Optional ID of the splat with the smallest computed contact score. Scores below the normal
+   * float32 range compare as zero. Equal scores choose the lowest scene row.
+   * Writes 0xffffffff for invalid poses or if no eligible splat exists.
+   */
+  nearestSourceIds?: GraphDataView<'uint32'>;
   /** One for a usable pose, valid parameters and no unresolved pair. Zero otherwise. */
   validity: GraphDataView<'uint32'>;
   /** Invalid input rows, unresolved eligible pairs, and whether any resolved count was capped. */
   status: GPUSplatCollisionQueryStatus;
 };
 
-/** Scene, poses and destinations for one bounded exhaustive query batch. */
+/** Scene, poses and destinations for one collision query batch. */
 export type GPUSplatCollisionQueryProps = GPUSplatCollisionQuerySettings & {
   /** Graph node ID and validation prefix. */
   id?: string;
-  /** Required opt-in to testing every eligible pair. */
-  search: 'exhaustive';
+  /** Test every eligible pair or prune certified irrelevant branches of a scene BVH. */
+  search: 'exhaustive' | 'indexed';
   scene: GPUSplatScene;
   queries: GPUSplatCollisionPoses;
+  /** Packed scene IDs for nearestSourceIds, or omitted to publish scene rows. 0xffffffff is missing. */
+  sourceIds?: GraphDataView<'uint32'>;
   /** Local Cartesian frame with native linear units. */
   spatialContext?: GPUSpatialContext;
   /** Optional two-word float32 view overriding sigmaLevel and maximumCollisionCount on replay. */
@@ -122,10 +137,18 @@ export type GPUSplatCollisionQueryProps = GPUSplatCollisionQuerySettings & {
  * Per-frame values are the input contents, sigmaLevel and maximumCollisionCount. The numeric
  * props initialize graph-owned parameters when no caller-owned view is supplied. Compile-time
  * fields are id, search, spatialContext, and view identities and layouts. Each input and output
- * is one packed view. Status scalars can share a buffer at disjoint offsets.
+ * is one packed view. Status scalars can share a buffer at disjoint offsets. For a nonempty batch,
+ * nearestSourceIds and validity use separate buffers.
  *
  * The exhaustive search declares one invocation per pair and publishes results using segmented
- * reductions. It has no intermediate candidate capacity. Opacity is checked as part of scene
+ * reductions. Indexed search refits a scene BVH on replay and walks bounded subtrees in
+ * parallel. It skips branches only when every pair is a resolved miss and its score exceeds
+ * a score already found for the pose. Other pairs use the same contact test as exhaustive
+ * search. Pruning is certified for centre magnitudes through 2^30 and effective radii between
+ * 2^-20 and 2^30 with a largest-to-smallest radius ratio of at most four (including a radius
+ * rounding allowance). Other inputs use the same narrow-phase precision rules at affected leaves.
+ * Spatially ordered scene rows improve pruning.
+ * Neither search has an intermediate candidate capacity. Opacity is checked as part of scene
  * validity, but it does not weight or filter collision. The mask excludes rows before validation.
  * Invalid scene rows are excluded and counted once. Invalid queries are counted once and write
  * zero collision outputs, zero validity and NaN margin. An invalid runtime sigma or cap makes
@@ -146,12 +169,14 @@ export type GPUSplatCollisionQueryProps = GPUSplatCollisionQuerySettings & {
  */
 export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly estimatedCommandNodeCount = MAXIMUM_COMMAND_NODES;
+  readonly estimatedCommandNodeCount: number;
   readonly spatialContext: GPUSpatialContext;
   private readonly shape: {sceneCount: number; queryCount: number};
   private readonly scene: GPUSplatScene;
   private readonly queries: GPUSplatCollisionPoses;
   private readonly output: GPUSplatCollisionQueryOutput;
+  private readonly search: GPUSplatCollisionQueryProps['search'];
+  private readonly sourceIds: GraphDataView<'uint32'> | undefined;
   private readonly parameterValues: GraphDataView<'float32'> | Float32Array;
   private readonly bindingViews: Record<string, GraphDataView | undefined>;
   private readonly inactiveViews: readonly (GraphDataView | undefined)[];
@@ -162,6 +187,7 @@ export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
       'search',
       'scene',
       'queries',
+      'sourceIds',
       'spatialContext',
       'sigmaLevel',
       'parameters',
@@ -170,7 +196,12 @@ export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
     ]);
     const id = fields.id ?? SPLAT_COLLISION_QUERY_ID;
     this.id = id;
-    validateRequirement(id, fields.search === 'exhaustive', "search must be 'exhaustive'");
+    const {search, sourceIds} = fields;
+    validateRequirement(
+      id,
+      search === 'exhaustive' || search === 'indexed',
+      "search must be 'exhaustive' or 'indexed'"
+    );
     this.spatialContext = resolveGPUSpatialContext(id, fields.spatialContext, {
       coordinateSpaces: ['planar'],
       metrics: ['native'],
@@ -205,14 +236,30 @@ export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
         'GPU_SPLAT_COLLISION_QUERY_MAXIMUM_ROWS'
       );
     }
-    validateCapacity(
-      id,
-      'queries.positions.length * scene.positions.length',
-      queryCount * sceneCount,
-      0,
-      GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS,
-      'GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS'
-    );
+    const indexLayout = getSplatCollisionIndexLayout(sceneCount);
+    if (search === 'exhaustive') {
+      validateCapacity(
+        id,
+        'queries.positions.length * scene.positions.length',
+        queryCount * sceneCount,
+        0,
+        GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS,
+        'GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS'
+      );
+    } else {
+      validateCapacity(
+        id,
+        'queries.positions.length * scene subtree count',
+        sceneCount > 0 ? queryCount * indexLayout.subtreeCount : 0,
+        0,
+        GPU_SPLAT_COLLISION_QUERY_MAXIMUM_INDEX_TASKS,
+        'GPU_SPLAT_COLLISION_QUERY_MAXIMUM_INDEX_TASKS'
+      );
+    }
+    if (sourceIds !== undefined) {
+      validateSinglePackedView(sourceIds, ['uint32'], `${id} sourceIds`, id);
+      validateViewLength(id, 'sourceIds', sourceIds, sceneCount);
+    }
     const {parameters} = fields;
     const defaults = getGPUSplatCollisionQueryParameterValues(fields, id);
     if (parameters !== undefined) {
@@ -230,6 +277,9 @@ export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
       ['output.collides', output.collides, 'uint32', queryCount],
       ['output.collisionCount', output.collisionCount, 'uint32', queryCount],
       ['output.nearestMargin', output.nearestMargin, 'float32', queryCount],
+      ...(output.nearestSourceIds !== undefined
+        ? [['output.nearestSourceIds', output.nearestSourceIds, 'uint32', queryCount] as const]
+        : []),
       ['output.validity', output.validity, 'uint32', queryCount],
       ...STATUS_FIELDS.map(name => [`output.status.${name}`, status[name], 'uint32', 1] as const)
     ] as const;
@@ -238,17 +288,20 @@ export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
       validateViewLength(id, name, view, length);
     }
     const outputs = Object.fromEntries(layouts.map(([name, view]) => [name, view]));
-    const inputs = {
+    const sceneInputs = {
       'scene.positions': scene.positions,
       'scene.scales': scene.scales,
       'scene.rotations': scene.rotations,
       'scene.opacities': scene.opacities,
-      'scene.mask': scene.mask,
+      'scene.mask': scene.mask
+    };
+    const queryInputs = {
       'queries.positions': queries.positions,
       'queries.radii': queries.radii,
       'queries.rotations': queries.rotations,
       parameters
     };
+    const inputs = {...sceneInputs, ...queryInputs, sourceIds};
     validateGraphOutputsDisjointFromInputs(id, outputs, {
       ...inputs,
       'scene.colors': scene.colors,
@@ -263,12 +316,41 @@ export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
       'output.collides': output.collides,
       'output.collisionCount': output.collisionCount
     });
-    this.bindingViews = {...inputs, ...outputs};
-    this.inactiveViews = [scene.colors, scene.semanticIds];
+    if (sceneCount > 0 && queryCount > 0) {
+      validateWritableBuffersDisjointFromReadOnly(
+        id,
+        {'output.nearestSourceIds': output.nearestSourceIds},
+        {'output.validity': output.validity}
+      );
+    }
+    // Status is always written. Empty pose batches skip pose outputs and empty scene
+    // batches fill nearestSourceIds without reading any scene IDs.
+    this.bindingViews = {
+      ...(sceneCount > 0 ? sceneInputs : {}),
+      ...(queryCount > 0 ? queryInputs : {}),
+      ...(sceneCount > 0 && queryCount > 0 && output.nearestSourceIds ? {sourceIds} : {}),
+      ...(queryCount > 0
+        ? outputs
+        : Object.fromEntries(STATUS_FIELDS.map(name => [`output.status.${name}`, status[name]])))
+    };
+    this.inactiveViews = [
+      scene.colors,
+      scene.semanticIds,
+      ...Object.entries({...inputs, ...outputs})
+        .filter(([name]) => !Object.hasOwn(this.bindingViews, name))
+        .map(([, view]) => view)
+    ];
     this.scene = scene;
     this.queries = queries;
     this.output = output;
+    this.search = search;
+    this.sourceIds = sourceIds;
     this.shape = Object.freeze({sceneCount, queryCount});
+    // Two public BVH refits (at most one pass per level each), bounds, seed, walk and unpack.
+    const indexNodes =
+      search === 'indexed' && sceneCount > 0 && queryCount > 0 ? 2 * (indexLayout.depth + 1) + 4 : 0;
+    this.estimatedCommandNodeCount =
+      MAXIMUM_COMMAND_NODES + indexNodes + (output.nearestSourceIds ? 3 : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -279,12 +361,34 @@ export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
     const id = this.id;
     validateGraphChunkBindingRanges(graph, id, this.bindingViews);
     validateGraphViewsBelongToGraph(id, graph, this.inactiveViews);
+    const indexed = this.search === 'indexed';
+    if (indexed && sceneCount > 0 && queryCount > 0) {
+      validateMaximumCount(
+        id,
+        'indexed search storage bindings',
+        SPLAT_COLLISION_INDEX_STORAGE_BINDINGS,
+        graph.device.limits.maxStorageBuffersPerShaderStage,
+        'maxStorageBuffersPerShaderStage'
+      );
+    }
+    const {leafCapacity, subtreeCount} = getSplatCollisionIndexLayout(sceneCount);
+    const partCount = sceneCount > 0 ? queryCount * (indexed ? subtreeCount : sceneCount) : 0;
     const scratchBindings = [
       ['prepared scene', sceneCount * SPLAT_COLLISION_SHAPE_BYTE_LENGTH],
       ['prepared queries', queryCount * SPLAT_COLLISION_SHAPE_BYTE_LENGTH],
       ['invalid row flags', (sceneCount + queryCount) * 4],
-      ['pair reduction columns', sceneCount * queryCount * 4],
-      ['segment offsets', sceneCount > 0 && queryCount > 0 ? (queryCount + 1) * 4 : 0]
+      [indexed ? 'subtree reduction columns' : 'pair reduction columns', partCount * 4],
+      ['segment offsets', partCount > 0 ? (queryCount + 1) * 4 : 0],
+      ...(indexed && partCount > 0
+        ? [
+            ['BVH source bounds', sceneCount * 12],
+            ['BVH node bounds', (2 * leafCapacity - 1) * 12],
+            [
+              'indexed walk results and seed',
+              (SPLAT_COLLISION_INDEX_RESULT_WORDS * partCount + queryCount) * 4
+            ]
+          ] as const
+        : [])
     ] as const;
     for (const [name, byteLength] of scratchBindings) {
       if (byteLength > 0) {
@@ -304,7 +408,9 @@ export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
       this.scene,
       this.queries,
       this.output,
-      this.parameterValues
+      this.parameterValues,
+      this.search,
+      this.sourceIds
     );
   }
 }

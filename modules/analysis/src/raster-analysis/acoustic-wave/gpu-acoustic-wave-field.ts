@@ -39,7 +39,9 @@ import {
 } from './acoustic-wave-nodes';
 import {
   ACOUSTIC_WAVE_ID,
+  ACOUSTIC_WAVE_VOLUME_ID,
   captureAcousticWaveGrid,
+  captureAcousticWaveVolume,
   getAcousticWavePlan,
   GPU_ACOUSTIC_WAVE_MAXIMUM_CELL_COUNT,
   GPU_ACOUSTIC_WAVE_MAXIMUM_ELAPSED_STEPS,
@@ -47,7 +49,9 @@ import {
   GPU_ACOUSTIC_WAVE_MAXIMUM_STEP_COUNT,
   GPU_ACOUSTIC_WAVE_MAXIMUM_WAVEFORM_VALUE_COUNT,
   GPU_ACOUSTIC_WAVE_PARAMETER_LENGTH,
-  type GPUAcousticWaveFieldSettings
+  GPU_ACOUSTIC_WAVE_VOLUME_PARAMETER_LENGTH,
+  type GPUAcousticWaveFieldSettings,
+  type GPUAcousticWaveVolume
 } from './acoustic-wave-parameters';
 
 const STATUS_FIELDS = [
@@ -66,6 +70,7 @@ const INVALID_COUNT_NODE_ALLOWANCE = 4;
 const CALIBRATION_WORKGROUP_SIDE = 8;
 
 export type GPUAcousticWaveCell = {column: number; row: number};
+export type GPUAcousticWaveVoxel = GPUAcousticWaveCell & {layer: number};
 
 export type GPUAcousticWaveFieldState = {
   /**
@@ -83,11 +88,11 @@ export type GPUAcousticWaveFieldStatus = Required<
 > & {
   /** Steps committed this submission. */
   stepCount: GPUStatusScalar;
-  /** One if the cumulative wavelength budget prevented further requested steps. */
+  /** One if the cumulative propagation budget prevented further requested steps. */
   propagationLimitReached: GPUStatusScalar;
   /** One if the absolute elapsed-step capacity prevented further requested steps. */
   cursorLimitReached: GPUStatusScalar;
-  /** One if a trial step or its source increment exceeded the finite amplitude range. */
+  /** One if a trial step or its source increment exceeded the mode's finite amplitude range. */
   numericalFailure: GPUStatusScalar;
 };
 
@@ -114,6 +119,8 @@ export type GPUAcousticWaveFieldOutput = {
 
 export type GPUAcousticWaveFieldProps = GPUAcousticWaveFieldSettings & {
   id?: string;
+  /** Omit for a 2D field. Use GPUAcousticWaveVolumeProps for a volume. */
+  volume?: never;
   /** Planar orthogonal reference grid. Its affine bounds the minimum active axis spacings. */
   grid: GPURasterMetadata;
   spatialContext?: GPUSpatialContext;
@@ -139,13 +146,55 @@ export type GPUAcousticWaveFieldProps = GPUAcousticWaveFieldSettings & {
 };
 
 /**
- * Advances constant-density linear acoustics on a 2D staggered grid with rigid faces and a
- * centered-drag boundary sponge. The caller supplies initial pressure, half-step particle
- * velocity and a persistent elapsed-step cursor. For a new source-driven run initialize all
- * three to zero. Keep the active grid and medium consistent to continue the same simulation.
+ * Three-dimensional form of GPUAcousticWaveField on equally spaced, orthogonal layers.
+ * Pressure, scaled velocity and source increments use GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_AMPLITUDE.
+ * Cancellation can still lose small signals within this float32 range.
+ */
+export type GPUAcousticWaveVolumeProps = Omit<
+  GPUAcousticWaveFieldProps,
+  'volume' | 'state' | 'sources' | 'output'
+> & {
+  volume: GPUAcousticWaveVolume;
+  /** Layer-major views with column fastest. The parameter view takes the four-word volume packet. */
+  state: Omit<GPUAcousticWaveFieldState, 'particleVelocity'> & {
+    /** Packed positive column, row and layer face velocities in reference-impedance units. */
+    particleVelocity: GraphDataView<'float32x3'>;
+  };
+  sources?: Omit<NonNullable<GPUAcousticWaveFieldProps['sources']>, 'locations'> & {
+    locations: readonly GPUAcousticWaveVoxel[];
+  };
+  output: Omit<GPUAcousticWaveFieldOutput, 'receivers'> & {
+    receivers?: Omit<NonNullable<GPUAcousticWaveFieldOutput['receivers']>, 'locations'> & {
+      locations: readonly GPUAcousticWaveVoxel[];
+    };
+  };
+};
+
+/** Graph bindings after locations have been snapshotted into flat cell indices. @internal */
+export type AcousticWaveNodeProps = Pick<
+  GPUAcousticWaveFieldProps,
+  'grid' | 'soundSpeed' | 'rigidWall' | 'parameters' | 'stepCount'
+> & {
+  volume?: GPUAcousticWaveVolume;
+  state: {
+    particleVelocity: GraphDataView<'float32x2'> | GraphDataView<'float32x3'>;
+    elapsedStepCount: GPUStatusScalar;
+  };
+  sources?: Pick<NonNullable<GPUAcousticWaveFieldProps['sources']>, 'sampleCount' | 'samples'>;
+  output: Omit<GPUAcousticWaveFieldOutput, 'receivers'> & {
+    receivers?: Pick<NonNullable<GPUAcousticWaveFieldOutput['receivers']>, 'samples'>;
+  };
+};
+
+/**
+ * Advances constant-density linear acoustics on a 2D grid or a layered 3D volume, with staggered
+ * particle velocity, rigid faces and a centered-drag boundary sponge. The caller supplies
+ * initial pressure, half-step particle velocity and a persistent elapsed-step cursor. For a new
+ * source-driven run initialize all three to zero. Keep the active grid and medium consistent to
+ * continue the same simulation.
  *
- * Compile-time: reference grid, spatial context, spacing mode, CFL and dispersion envelope,
- * step count, point locations, band metadata, view shapes and optional ports.
+ * Compile-time: reference grid and optional volume, spatial context, spacing mode, CFL and
+ * dispersion envelope, step count, point locations, band metadata, view shapes and optional ports.
  * Per-frame: active axis spacings, sponge width, input and state buffer contents. The fixed
  * time step is in seconds on an implicit relative axis.
  *
@@ -159,18 +208,19 @@ export type GPUAcousticWaveFieldProps = GPUAcousticWaveFieldSettings & {
 export class GPUAcousticWaveField implements GPUCommandNodeProducer {
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
-  /** Cumulative number of time steps allowed by both the wavelength budget and cursor capacity. */
+  /** Cumulative number of time steps allowed by the propagation budget and cursor capacity. */
   readonly maximumElapsedSteps: number;
   private readonly plan: ReturnType<typeof getAcousticWavePlan>;
-  private readonly props: Readonly<GPUAcousticWaveFieldProps>;
+  private readonly props: Readonly<AcousticWaveNodeProps>;
   private readonly sourceCells: readonly number[];
   private readonly receiverCells: readonly number[];
   private readonly views: readonly GraphDataView[];
 
-  constructor(props: GPUAcousticWaveFieldProps) {
+  constructor(props: GPUAcousticWaveFieldProps | GPUAcousticWaveVolumeProps) {
     const captured = captureConstructionFields(props, [
       'id',
       'grid',
+      'volume',
       'spatialContext',
       'cellSizeMode',
       'soundSpeed',
@@ -186,11 +236,19 @@ export class GPUAcousticWaveField implements GPUCommandNodeProducer {
       'maximumPropagationWavelengths',
       'output'
     ]);
-    const id = captured.id ?? ACOUSTIC_WAVE_ID;
+    const id =
+      captured.id ?? (captured.volume === undefined ? ACOUSTIC_WAVE_ID : ACOUSTIC_WAVE_VOLUME_ID);
     this.id = id;
     const grid = captureAcousticWaveGrid(id, captured.grid);
-    const cellCount = validateRasterGrid(id, grid);
-    validateCapacity(id, 'grid cell count', cellCount, 1, GPU_ACOUSTIC_WAVE_MAXIMUM_CELL_COUNT);
+    const layerCellCount = validateRasterGrid(id, grid);
+    const volume =
+      captured.volume === undefined
+        ? undefined
+        : captureAcousticWaveVolume(id, captured.volume, layerCellCount);
+    const cellCount = layerCellCount * (volume?.depth ?? 1);
+    if (!volume) {
+      validateCapacity(id, 'grid cell count', cellCount, 1, GPU_ACOUSTIC_WAVE_MAXIMUM_CELL_COUNT);
+    }
     validateRequirement(
       id,
       grid.pixelInterpretation === 'area' || grid.pixelInterpretation === 'point',
@@ -202,14 +260,14 @@ export class GPUAcousticWaveField implements GPUCommandNodeProducer {
       "cellSizeMode must be 'uniform' for planar ground spacing"
     );
     validateReactionDiffusionGridUnits(id, grid.coordinateReferenceSystem, captured.spatialContext);
-    this.plan = getAcousticWavePlan(id, grid, captured);
+    this.plan = getAcousticWavePlan(id, grid, captured, volume);
     this.maximumElapsedSteps = this.plan.maximumElapsedSteps;
     validateAcousticView(
       id,
       'parameters',
       captured.parameters,
       'float32',
-      GPU_ACOUSTIC_WAVE_PARAMETER_LENGTH
+      volume ? GPU_ACOUSTIC_WAVE_VOLUME_PARAMETER_LENGTH : GPU_ACOUSTIC_WAVE_PARAMETER_LENGTH
     );
     validateCapacity(id, 'stepCount', captured.stepCount, 0, GPU_ACOUSTIC_WAVE_MAXIMUM_STEP_COUNT);
 
@@ -230,7 +288,7 @@ export class GPUAcousticWaveField implements GPUCommandNodeProducer {
       id,
       'state.particleVelocity',
       state.particleVelocity,
-      'float32x2',
+      volume ? 'float32x3' : 'float32x2',
       cellCount
     );
     validateAcousticView(id, 'state.elapsedStepCount', state.elapsedStepCount, 'uint32', 1);
@@ -278,23 +336,21 @@ export class GPUAcousticWaveField implements GPUCommandNodeProducer {
     const receivers =
       capturedOutput.receivers &&
       captureConstructionFields(capturedOutput.receivers, ['locations', 'samples']);
-    const sourceLocations = captureLocations(
+    this.sourceCells = captureLocationCells(
       id,
       'sources',
       sources?.locations,
       grid,
+      volume,
       Boolean(sources)
     );
-    const receiverLocations = captureLocations(
+    this.receiverCells = captureLocationCells(
       id,
       'output.receivers',
       receivers?.locations,
       grid,
+      volume,
       Boolean(receivers)
-    );
-    this.sourceCells = sourceLocations.map(location => location.row * grid.width + location.column);
-    this.receiverCells = receiverLocations.map(
-      location => location.row * grid.width + location.column
     );
     validateRequirement(
       id,
@@ -388,12 +444,13 @@ export class GPUAcousticWaveField implements GPUCommandNodeProducer {
     this.props = {
       ...captured,
       grid,
+      volume,
       soundSpeed,
       state,
-      sources: sources && {...sources, locations: sourceLocations},
+      sources,
       output: {
         ...capturedOutput,
-        receivers: receivers && {...receivers, locations: receiverLocations},
+        receivers,
         status
       }
     };
@@ -404,7 +461,8 @@ export class GPUAcousticWaveField implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props, plan, sourceCells, receiverCells, views} = this;
     validateGraphViewsBelongToGraph(id, graph, views);
-    const {grid, soundSpeed} = props;
+    const {grid, soundSpeed, volume} = props;
+    const packedHeight = grid.height * (volume?.depth ?? 1);
     const needsCalibration =
       soundSpeed.validity === undefined ||
       soundSpeed.noDataValue !== undefined ||
@@ -414,14 +472,21 @@ export class GPUAcousticWaveField implements GPUCommandNodeProducer {
       const maximumAxis =
         CALIBRATION_WORKGROUP_SIDE * graph.device.limits.maxComputeWorkgroupsPerDimension;
       validateMaximumCount(id, 'grid.width for soundSpeed calibration', grid.width, maximumAxis);
-      validateMaximumCount(id, 'grid.height for soundSpeed calibration', grid.height, maximumAxis);
+      validateMaximumCount(
+        id,
+        volume
+          ? 'grid.height × volume.depth for soundSpeed calibration'
+          : 'grid.height for soundSpeed calibration',
+        packedHeight,
+        maximumAxis
+      );
     }
-    const cellCount = grid.width * grid.height;
+    const cellCount = grid.width * packedHeight;
     validateRasterStorageBindings(graph, id, views, {
       'calibrated soundSpeed and validity': needsCalibration ? cellCount * 4 : 0,
       'cell speed coefficients and invalid-count flags': cellCount * 4,
       'trial pressure': props.stepCount ? cellCount * 4 : 0,
-      'trial particle velocity': props.stepCount ? cellCount * 8 : 0,
+      'trial particle velocity': props.stepCount ? cellCount * (volume ? 12 : 8) : 0,
       'submission control': 16,
       'indirect dispatch template': props.stepCount
         ? ACOUSTIC_WAVE_DISPATCH_TEMPLATE_BYTE_LENGTH
@@ -436,7 +501,7 @@ function validateAcousticView(
   id: string,
   name: string,
   view: GraphDataView,
-  format: 'float32' | 'float32x2' | 'uint32',
+  format: 'float32' | 'float32x2' | 'float32x3' | 'uint32',
   length: number
 ): void {
   validateSinglePackedView(view, [format], `${id} ${name}`, id);
@@ -483,13 +548,14 @@ function captureSoundSpeedBand(
   return band as GPURasterBufferBand<'float32'>;
 }
 
-function captureLocations(
+function captureLocationCells(
   id: string,
   name: string,
-  locations: readonly GPUAcousticWaveCell[] | undefined,
+  locations: readonly (GPUAcousticWaveCell & {layer?: number})[] | undefined,
   grid: GPURasterMetadata,
+  volume: GPUAcousticWaveVolume | undefined,
   present: boolean
-): readonly GPUAcousticWaveCell[] {
+): readonly number[] {
   if (!present) return [];
   validateRequirement(id, Array.isArray(locations), `${name}.locations must be an array`);
   validateCapacity(
@@ -499,12 +565,20 @@ function captureLocations(
     1,
     GPU_ACOUSTIC_WAVE_MAXIMUM_POINT_COUNT
   );
-  return Array.from(locations, (location: GPUAcousticWaveCell, index) => {
+  return Array.from(locations, (location: GPUAcousticWaveCell & {layer?: number}, index) => {
     const path = `${name}.locations[${index}]`;
-    validateRequirement(id, location != null, `${path} must supply column and row`);
+    validateRequirement(
+      id,
+      location != null,
+      `${path} must supply ${volume ? 'column, row and layer' : 'column and row'}`
+    );
     const captured = captureConstructionFields(location, ['column', 'row']);
     validateCapacity(id, `${path}.column`, captured.column, 0, grid.width - 1);
     validateCapacity(id, `${path}.row`, captured.row, 0, grid.height - 1);
-    return captured;
+    const cell = captured.row * grid.width + captured.column;
+    if (!volume) return cell;
+    const {layer = NaN} = captureConstructionFields(location, ['layer']);
+    validateCapacity(id, `${path}.layer`, layer, 0, volume.depth - 1);
+    return layer * grid.width * grid.height + cell;
   });
 }

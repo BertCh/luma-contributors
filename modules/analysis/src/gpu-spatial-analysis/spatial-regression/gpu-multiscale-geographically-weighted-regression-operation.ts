@@ -6,6 +6,7 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {validateMGWRBandwidthConfidenceIntervalSelection} from './mgwr-bandwidth-confidence-intervals/mgwr-bandwidth-confidence-interval-parameters';
+import {captureMGWRCoefficientConfidenceInterval} from './mgwr-coefficient-confidence-intervals/mgwr-coefficient-confidence-interval-parameters';
 import {
   GPUMultiscaleGeographicallyWeightedRegression,
   type GPUMultiscaleGeographicallyWeightedRegressionProps
@@ -37,6 +38,16 @@ export type MultiscaleGeographicallyWeightedRegressionOperationProps = Pick<
   bandwidthConfidenceInterval?: {
     parameters?: string;
     output: {bounds: string; validity: string};
+  };
+  coefficientConfidenceInterval?: {
+    responses: readonly string[];
+    parameters?: string;
+    output: {
+      bounds: string;
+      validity: string;
+      validCount: string;
+      status: {iterationLimitReached: string};
+    };
   };
   noiseVariance?: string;
   inference?: {
@@ -94,15 +105,20 @@ export function captureMGWRBandwidthConfidenceIntervalOperation(
   });
 }
 
+/** @internal Logical binding name shared by the GPU and CPU operations. */
+export function getMGWRCoefficientResamplePort(index: number) {
+  return `coefficientResampleResponse${index}`;
+}
+
 /**
  * MGWR graph operation. All props are compile-time; packed
- * tolerance/bandwidth parameters, candidates, confidence level, noise variance and data change
+ * tolerance/bandwidth parameters, candidates, confidence levels, resamples, noise variance and data change
  * per frame.
  */
 export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUContributorOperation {
   constructor(props: MultiscaleGeographicallyWeightedRegressionOperationProps) {
     const id = props.id ?? 'multiscale-geographically-weighted-regression';
-    const {bandwidthConfidenceInterval, ...fitProps} = props;
+    const {bandwidthConfidenceInterval, coefficientConfidenceInterval, ...fitProps} = props;
     props = {
       ...fitProps,
       maximumIterations: props.maximumIterations ?? 32,
@@ -110,6 +126,9 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
       bandwidthConfidenceInterval: captureMGWRBandwidthConfidenceIntervalOperation(
         id,
         bandwidthConfidenceInterval
+      ),
+      coefficientConfidenceInterval: captureMGWRCoefficientConfidenceInterval(
+        id, coefficientConfidenceInterval, Boolean(fitProps.bandwidthCandidates), 'resource-names'
       ),
       output: captureMGWRFitOperationOutput(props.output),
       inference: props.inference
@@ -119,6 +138,7 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
     const columnCount = props.predictorCount + 1;
     const coefficientCount = props.rowCount * columnCount;
     const interval = props.bandwidthConfidenceInterval;
+    const refits = props.coefficientConfidenceInterval;
     if (interval)
       validateMGWRBandwidthConfidenceIntervalSelection(
         id,
@@ -137,6 +157,10 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
         ...(interval?.parameters !== undefined
           ? {bandwidthConfidenceParameters: interval.parameters}
           : {}),
+        ...(refits
+          ? Object.fromEntries(refits.responses.map((value, index) => [getMGWRCoefficientResamplePort(index), value]))
+          : {}),
+        ...(refits?.parameters !== undefined ? {coefficientConfidenceParameters: refits.parameters} : {}),
         ...(props.noiseVariance ? {noiseVariance: props.noiseVariance} : {})
       },
       outputs: {
@@ -198,6 +222,30 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
               }
             }
           : {}),
+        ...(refits
+          ? {
+              coefficientConfidenceBounds: {
+                value: refits.output.bounds,
+                format: 'float32x2' as const,
+                length: coefficientCount
+              },
+              coefficientConfidenceValidity: {
+                value: refits.output.validity,
+                format: 'uint32' as const,
+                length: coefficientCount
+              },
+              coefficientConfidenceValidCount: {
+                value: refits.output.validCount,
+                format: 'uint32' as const,
+                length: coefficientCount
+              },
+              coefficientConfidenceIterationLimitReached: {
+                value: refits.output.status.iterationLimitReached,
+                format: 'uint32' as const,
+                length: 1
+              }
+            }
+          : {}),
         ...(props.inference
           ? {
               inferenceStandardErrors: {
@@ -244,6 +292,24 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
                 output: {
                   bounds: getView<'float32x2'>('bandwidthConfidenceBounds'),
                   validity: getView<'uint32'>('bandwidthConfidenceValidity')
+                }
+              }
+            : undefined,
+          coefficientConfidenceInterval: refits
+            ? {
+                responses: refits.responses.map((_, index) =>
+                  getView(getMGWRCoefficientResamplePort(index), 'float32')
+                ),
+                parameters: refits.parameters !== undefined
+                  ? getView('coefficientConfidenceParameters', 'float32')
+                  : undefined,
+                output: {
+                  bounds: getView<'float32x2'>('coefficientConfidenceBounds'),
+                  validity: getView<'uint32'>('coefficientConfidenceValidity'),
+                  validCount: getView<'uint32'>('coefficientConfidenceValidCount'),
+                  status: {
+                    iterationLimitReached: getView<'uint32'>('coefficientConfidenceIterationLimitReached')
+                  }
                 }
               }
             : undefined,

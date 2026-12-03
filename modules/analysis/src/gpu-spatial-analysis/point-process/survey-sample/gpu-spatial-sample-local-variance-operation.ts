@@ -27,6 +27,8 @@ export type SpatialSampleLocalVarianceOperationProps = Pick<
   positions: string;
   values: string;
   inclusionProbabilities: string;
+  /** Graph value containing one uint32 target population count. */
+  parameters?: string;
   output: {variance: string; validity: string; status: {invalidCount: string}};
 };
 
@@ -39,6 +41,7 @@ export function snapshotLocalVarianceOperation(input: SpatialSampleLocalVariance
     'positions',
     'values',
     'inclusionProbabilities',
+    'parameters',
     'output'
   ]);
   const output = captureConstructionFields(props.output, ['variance', 'validity', 'status']);
@@ -64,7 +67,8 @@ export function getLocalVarianceOperationPorts(props: SpatialSampleLocalVariance
     inputs: {
       positions: props.positions,
       values: props.values,
-      inclusionProbabilities: props.inclusionProbabilities
+      inclusionProbabilities: props.inclusionProbabilities,
+      ...(props.parameters === undefined ? {} : {parameters: props.parameters})
     },
     outputs: {
       variance: {value: props.output.variance, format: 'float32', length: 1},
@@ -93,6 +97,7 @@ export class GPUSpatialSampleLocalVarianceOperation extends GPUContributorOperat
           positions,
           values: getView('values', 'float32'),
           inclusionProbabilities: getView('inclusionProbabilities', 'float32'),
+          parameters: props.parameters === undefined ? undefined : getView('parameters', 'uint32'),
           output: {
             variance: getView<'float32'>('variance'),
             validity: getView<'uint32'>('validity'),

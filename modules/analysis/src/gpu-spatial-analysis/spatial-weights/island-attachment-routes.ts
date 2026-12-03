@@ -16,7 +16,7 @@ export const GPU_ISLAND_ATTACHMENT_ROUTES: readonly GPUAnalysisRoute[] = [
     scope: 'domain',
     alternative: "nearestSearch: 'grid'",
     accuracyImplications:
-      'Both routes use the same nearest comparison; grid falls back when candidates cannot prove the answer.',
+      'Both routes use the nearest comparison for the selected metric. Unproven grid queries use a bounded fallback.',
     source: 'modules/analysis/src/gpu-spatial-analysis/spatial-weights/gpu-island-attachment.ts',
     planner: {
       package: '@luma-contributors/analysis/gpu-spatial-analysis',
@@ -31,7 +31,8 @@ export const GPU_ISLAND_ATTACHMENT_ROUTES: readonly GPUAnalysisRoute[] = [
     appliesWhen: 'nearestSearch scan',
     maximum: GPU_ISLAND_ATTACHMENT_SCAN_MAXIMUM_ROWS,
     scope: 'domain',
-    accuracyImplications: 'Exact scan; grid uses bounded exact fallback.',
+    accuracyImplications:
+      'Exhaustive scan in the selected metric. Grid uses bounded exact fallback.',
     source: 'modules/analysis/src/gpu-spatial-analysis/spatial-weights/gpu-island-attachment.ts'
   }
 ];

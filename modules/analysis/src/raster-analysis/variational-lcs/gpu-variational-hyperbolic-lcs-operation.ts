@@ -19,6 +19,12 @@ import {
   type GPUVariationalHyperbolicLCSStatus
 } from './gpu-variational-hyperbolic-lcs';
 import {
+  captureVariationalLCSRanking,
+  RANKING_STATUS_FIELDS,
+  validateVariationalLCSRankingCapacity,
+  type GPUVariationalLCSRankingStatus
+} from './ranking/variational-lcs-ranking-parameters';
+import {
   MAXIMUM_SEED_COUNT,
   MAXIMUM_TRACE_WORD_COUNT,
   resolveVariationalLCSSpatialContext,
@@ -45,6 +51,18 @@ export type GPUVariationalHyperbolicLCSOperationProps = Pick<
     lines: {positions: string; offsets: string; sourceFeatureRows: string};
     status: {[Name in keyof GPUVariationalHyperbolicLCSStatus]: string};
   };
+  ranking?: {
+    parameters: string;
+    lineCapacity: number;
+    vertexCapacity: number;
+    output: {
+      positions: string;
+      offsets: string;
+      sourceFeatureRows: string;
+      scores: string;
+      status: {[Name in keyof GPUVariationalLCSRankingStatus]: string};
+    };
+  };
 };
 
 /** Lowers named packed graph values to the same variational LCS contributor. */
@@ -62,7 +80,8 @@ export class GPUVariationalHyperbolicLCSOperation extends GPUContributorOperatio
       'parameters',
       'lineCapacity',
       'vertexCapacity',
-      'output'
+      'output',
+      'ranking'
     ]);
     const id = captured.id ?? VARIATIONAL_LCS_ID;
     const spatialContext = resolveVariationalLCSSpatialContext(id, captured.spatialContext);
@@ -114,13 +133,28 @@ export class GPUVariationalHyperbolicLCSOperation extends GPUContributorOperatio
         return value === undefined ? [] : [[name, `status.${name}`, value] as const];
       })
     ];
+    const rankingOptions = captured.ranking && captureConstructionFields(captured.ranking, [
+      'parameters',
+      'lineCapacity',
+      'vertexCapacity',
+      'output'
+    ]);
+    const ranking = rankingOptions && captureVariationalLCSRanking(id, rankingOptions);
+    if (rankingOptions) {
+      validateVariationalLCSRankingCapacity(
+        id,
+        rankingOptions.lineCapacity,
+        rankingOptions.vertexCapacity
+      );
+    }
     super({
       id,
       inputs: {
         positions: captured.positions,
         seeds: captured.seeds,
         parameters: captured.parameters,
-        ...(captured.validity === undefined ? {} : {inputValidity: captured.validity})
+        ...(captured.validity === undefined ? {} : {inputValidity: captured.validity}),
+        ...(ranking ? {rankingParameters: ranking.parameters} : {})
       },
       outputs: {
         eigenvalues: {value: output.eigenvalues, format: 'float32x2', length: cellCount},
@@ -135,9 +169,41 @@ export class GPUVariationalHyperbolicLCSOperation extends GPUContributorOperatio
             port,
             {value, format: 'uint32' as const, length: 1}
           ])
-        )
+        ),
+        ...(ranking && rankingOptions
+          ? {
+              rankedPositions: {
+                value: ranking.output.positions,
+                format: 'float32x2' as const,
+                length: rankingOptions.vertexCapacity
+              },
+              rankedOffsets: {
+                value: ranking.output.offsets,
+                format: 'uint32' as const,
+                length: rankingOptions.lineCapacity + 1
+              },
+              rankedSourceFeatureRows: {
+                value: ranking.output.sourceFeatureRows,
+                format: 'uint32' as const,
+                length: rankingOptions.lineCapacity
+              },
+              rankedScores: {
+                value: ranking.output.scores,
+                format: 'float32' as const,
+                length: rankingOptions.lineCapacity
+              },
+              ...Object.fromEntries(RANKING_STATUS_FIELDS.map(name => [
+                `ranking.status.${name}`,
+                {value: ranking.output.status[name], format: 'uint32' as const, length: 1}
+              ]))
+            }
+          : {})
       },
-      emptyOutputPorts: ['linePositions', 'sourceFeatureRows'],
+      emptyOutputPorts: [
+        'linePositions',
+        'sourceFeatureRows',
+        ...(ranking ? ['rankedPositions', 'rankedSourceFeatureRows', 'rankedScores'] : [])
+      ],
       createContributor: getView =>
         new GPUVariationalHyperbolicLCS({
           id,
@@ -150,6 +216,23 @@ export class GPUVariationalHyperbolicLCSOperation extends GPUContributorOperatio
             captured.validity === undefined ? undefined : getView('inputValidity', 'uint32'),
           seeds: getView('seeds', 'float32x2'),
           parameters: getView('parameters', 'float32'),
+          ...(ranking
+            ? {
+                ranking: {
+                  parameters: getView('rankingParameters', 'float32'),
+                  output: {
+                    positions: getView('rankedPositions', 'float32x2'),
+                    offsets: getView('rankedOffsets', 'uint32'),
+                    sourceFeatureRows: getView('rankedSourceFeatureRows', 'uint32'),
+                    scores: getView('rankedScores', 'float32'),
+                    status: Object.fromEntries(RANKING_STATUS_FIELDS.map(name => [
+                      name,
+                      getView(`ranking.status.${name}`, 'uint32')
+                    ])) as GPUVariationalLCSRankingStatus
+                  }
+                }
+              }
+            : {}),
           output: {
             eigenvalues: getView('eigenvalues', 'float32x2'),
             eigenvectors: getView('eigenvectors', 'float32x4'),

@@ -90,7 +90,7 @@ export function snapshotRestrictedRegimeRegressionOperationProps(
           offsets,
           neighbors,
           weights,
-          status: status && snapshotRestrictedRegimeKernelStatus(id, status),
+          status: status && snapshotRestrictedRegimeKernelStatus(id, status, 'resource-names'),
           information: snapshotRestrictedRegimeKernelInformation(information)
         }
       };

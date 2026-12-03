@@ -5,12 +5,17 @@
 
 .gpu-canvas[data-interactive='true'] {
   cursor: crosshair;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   transition: box-shadow 160ms ease;
 }
 
 .gpu-canvas[data-interactive='true']:hover {
   box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.gpu-canvas:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
 }
 
 .gpu-canvas-input-status {
@@ -55,6 +60,18 @@
 .gpu-canvas-frame {
   display: block;
   width: 100%;
+}
+
+.gpu-canvas-hint-row {
+  min-height: 1.5rem;
+  padding-inline: 4px;
+}
+
+.gpu-canvas-hint-row .gpu-canvas-hint {
+  position: static;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
 }
 
 .gpu-controls {

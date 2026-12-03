@@ -9,11 +9,21 @@ export type NativeJenksWorkerRequest = {
   /** Finite selected Float32 values, transferred to the worker. */
   values: Float32Array;
   classCount: number;
+  method?: 'native';
 };
 
+/** Fisher-Jenks with the tiled GPU solver's double-single objective. */
+export type TiledJenksWorkerRequest = Omit<NativeJenksWorkerRequest, 'method'> & {
+  method: 'tiled-exact';
+};
+
+export type JenksWorkerRequest = NativeJenksWorkerRequest | TiledJenksWorkerRequest;
+export type TiledJenksWorkerMessage = TiledJenksWorkerRequest | {cancel: true};
+
+/** Both implementations return only the inclusive lower thresholds of the upper classes. */
 export type NativeJenksWorkerResponse = {breaks: number[]} | {error: string};
 
-/** Computes the exact native breaks for a request; shared by the worker, the fallback and tests. */
+/** Reproduces the pinned native breaks, including any repeated thresholds. */
 export function computeNativeJenksBreaks(
   request: NativeJenksWorkerRequest,
   naturalBreaks: NativeNaturalBreaks

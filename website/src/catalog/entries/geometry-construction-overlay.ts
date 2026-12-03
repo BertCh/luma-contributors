@@ -120,6 +120,114 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     maturity: 'stable'
   },
   {
+    id: 'buffer-surface-with-membership',
+    symbol: 'GPUBufferSurfaceWithMembership',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Buffer surface with source membership',
+    summary:
+      'Buffers planar lines or polygons by shared or per-feature distances and links results to intersecting source features.',
+    explanation:
+      'Keep overlaps or dissolve buffers, then use the pairs to find original features that share interior area or length. Snap rounding can change membership near a touch, and candidate and pair limits keep whole output-polygon groups. Independent buffers use the output ring and vertex limits for each source, with a 32,768-command estimate cap and device binding limits on the grouped dissolve workspace.',
+    dataTypes: {input: ['lines', 'polygons'], output: ['polygons', 'table']},
+    useCases: ['transform', 'relate'],
+    domains: ['cartography', 'urban'],
+    params: [
+      {
+        name: 'geometry',
+        type: "GPUBufferSurfaceWithMembershipProps['geometry']",
+        required: true,
+        description: 'Valid packed planar lines or polygons.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Four words holding the shared distance and mitre limit.'
+      },
+      {
+        name: 'distances',
+        type: "GraphDataView<'float32'>",
+        description: 'One signed distance per logical feature, in planar position units.'
+      },
+      {
+        name: 'dissolve',
+        type: 'boolean',
+        default: 'true',
+        description: 'Merge the buffers. Set false to retain overlaps in input order.'
+      },
+      {
+        name: 'vertexTolerance',
+        type: 'number',
+        required: true,
+        description: 'Snap-rounding tolerance in position units.'
+      },
+      {
+        name: 'capacity',
+        type: 'GPUPolygonOverlayCapacity',
+        required: true,
+        description: 'Upper bounds for intersections and noded segments.'
+      },
+      {
+        name: 'candidateCapacity',
+        type: 'number',
+        description: 'Optional upper bound on bounding-box candidates for source membership.'
+      },
+      {
+        name: 'output',
+        type: 'GPUBufferSurfaceWithMembershipOutput',
+        required: true,
+        description: 'Caller-owned geometry, boundary, membership and status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'geometry',
+        type: "GPUBufferSurfaceWithMembershipOutput['geometry']",
+        description: 'Packed polygon buffers.'
+      },
+      {
+        name: 'boundary',
+        type: "GPUBufferSurfaceWithMembershipOutput['boundary']",
+        description: 'Selected boundary edges with source identities.'
+      },
+      {
+        name: 'featureSources',
+        type: "GPUBufferSurfaceWithMembershipOutput['featureSources']",
+        description: 'Optional representative source rows and mixed flags for retained edges.'
+      },
+      {
+        name: 'status',
+        type: "GPUBufferSurfaceWithMembershipOutput['status']",
+        description: 'Polygon count and geometry loss diagnostics.'
+      },
+      {
+        name: 'membership',
+        type: "GPUBufferSurfaceWithMembershipOutput['membership']",
+        description: 'Sorted output polygon and original feature row pairs with completeness.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUBufferSurfaceWithMembership} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'buffer-with-membership'});
+// geometry, parameters, distances and output are caller-owned views on graph.
+graph.add(new GPUBufferSurfaceWithMembership({
+  geometry, parameters, distances, dissolve: false, joinStyle: 'mitre',
+  vertexTolerance: 1 / 64, capacity: {intersections: 256, nodedSegments: 512},
+  output
+}));
+// Check output.membership.status.complete before using the full source relation.`,
+    preview: {
+      kind: 'buffers',
+      seed: 4262,
+      caption: 'Vary the first rectangle’s distance and follow the source links.'
+    },
+    related: ['buffer-surface', 'polygon-overlay-with-membership', 'spatial-predicate-join'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
     id: 'offset-curve',
     symbol: 'GPUOffsetCurve',
     kind: 'class',
@@ -2104,6 +2212,117 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       caption: 'Estimated distance along a folded mesh from the selected vertex.'
     },
     related: ['constrained-delaunay-triangulation', 'terrain-adaptive-mesh', 'splat-to-mesh'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'mesh-helmholtz-hodge',
+    symbol: 'GPUMeshHelmholtzHodge',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Surface Helmholtz–Hodge projection',
+    summary: 'Splits a triangle-mesh flow into a potential gradient and a residual field.',
+    explanation:
+      'Use 3–65,535 Cartesian XYZ vertices and 1–131,072 triangles, with at most 128 faces per vertex and packed views that fit the device. The solve matches weak boundary flux and pins the lowest vertex in each component, with 32 rounds for labeling and 1–128 PCG rounds. A finite PCG budget exit leaves a provisional split, while incomplete mesh assembly, uncertified components and solver failure publish NaNs and a status code.',
+    interpretation: {
+      summary:
+        'A complete result meets the absolute squared weak residual tolerance across all vertices. The residual retains any ambient-normal flow.',
+      cautions: [
+        {text: 'The mesh must pass all face scale, degeneracy and stiffness checks.'},
+        {text: 'Each free-vertex load is bounded by `2 ** 63 / sqrt(vertexCount)` in float32.'},
+        {text: 'The device must support eight storage bindings per shader stage.'}
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['measure', 'transform'],
+    domains: ['three-d', 'cartography'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed Cartesian XYZ vertices in one linear unit.'
+      },
+      {
+        name: 'triangles',
+        type: "GraphDataView<'uint32x3'>",
+        required: true,
+        description: 'Three vertex indices per triangle, in either winding.'
+      },
+      {
+        name: 'faceVectors',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'One ambient Cartesian flow vector per triangle.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '64',
+        description: 'Graph-fixed PCG round budget from 1 to 128.'
+      },
+      {
+        name: 'toleranceSquared',
+        type: 'number',
+        default: '1e-12',
+        description: 'Graph-fixed absolute tolerance from float32 1e-20 to max finite float32.'
+      },
+      {
+        name: 'output',
+        type: 'GPUMeshHelmholtzHodgeOutput',
+        required: true,
+        description: 'Caller-owned potential, projected fields and solve diagnostics.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'potential',
+        type: "GraphDataView<'float32'>",
+        description: 'Potential at each vertex with one zero gauge per component.'
+      },
+      {
+        name: 'gradient',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Tangential potential gradient per triangle.'
+      },
+      {
+        name: 'residual',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Input minus gradient per triangle, retaining any normal component.'
+      },
+      {
+        name: 'residualSquared',
+        type: "GraphDataView<'float32'>",
+        description: 'Squared norm of the integrated weak residual over all vertices.'
+      },
+      {
+        name: 'status',
+        type: 'GPUMeshHelmholtzHodgeStatus',
+        description: 'One-row code, complete, converged and iterationLimitReached views.'
+      }
+    ],
+    example: `import {GPUMeshHelmholtzHodge} from '${IMPORT_PATH}';
+
+// These are packed input and caller-owned output views already imported on graph.
+graph.add(new GPUMeshHelmholtzHodge({
+  positions,
+  triangles,
+  faceVectors,
+  maximumIterations: 64,
+  toleranceSquared: 1e-12,
+  output: {potential, gradient, residual, residualSquared, status}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'tessellation',
+      caption: 'The gradient and residual of a synthetic flow on an unequal-area triangle fan.'
+    },
+    related: [
+      'mesh-differential-operators',
+      'constrained-delaunay-triangulation',
+      'terrain-adaptive-mesh'
+    ],
     reference: 'api/gpu-spatial-analysis/operators-geometry',
     maturity: 'experimental'
   },

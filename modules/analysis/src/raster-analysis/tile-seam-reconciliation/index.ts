@@ -16,3 +16,11 @@ export {
   GPU_TILE_SEAM_PARAMETER_LENGTH
 } from './tile-seam-parameters';
 export type {GPUTileSeamReconciliationParameters} from './tile-seam-parameters';
+export {GPU_TILE_SEAM_NEIGHBOR_BITS} from './tile-seam-evidence';
+export type {GPUTileSeamEvidence} from './tile-seam-evidence';
+export {GPUTiledSegmentationTopologyCleanup} from './gpu-tiled-segmentation-topology-cleanup';
+export type {
+  GPUTiledSegmentationTopologyCleanupOutput,
+  GPUTiledSegmentationTopologyCleanupProps,
+  GPUTiledSegmentationTopologyCleanupTile
+} from './gpu-tiled-segmentation-topology-cleanup';

@@ -25,3 +25,22 @@ export {
   GPUPoissonDiskSampleOperation,
   type PoissonDiskSampleOperationProps
 } from './gpu-poisson-disk-sample-operation';
+
+export {
+  computePoissonDiskSampleEliminationOnCPU,
+  CPUPoissonDiskSampleEliminationOperation,
+  getGPUPoissonDiskSampleEliminationParameterValues,
+  GPUPoissonDiskSampleElimination,
+  GPUPoissonDiskSampleEliminationOperation,
+  POISSON_DISK_SAMPLE_ELIMINATION_CPU_MAXIMUM_CANDIDATE_COUNT,
+  POISSON_DISK_SAMPLE_ELIMINATION_MAXIMUM_CANDIDATE_COUNT,
+  POISSON_DISK_SAMPLE_ELIMINATION_PARAMETER_LENGTH
+} from './sample-elimination/index';
+export type {
+  CPUPoissonDiskSampleEliminationOptions,
+  CPUPoissonDiskSampleEliminationResult,
+  GPUPoissonDiskSampleEliminationOutput,
+  GPUPoissonDiskSampleEliminationProps,
+  GPUPoissonDiskSampleEliminationStatus,
+  PoissonDiskSampleEliminationOperationProps
+} from './sample-elimination/index';

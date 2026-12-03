@@ -89,7 +89,8 @@ box, or both. Pass the image recipe's cache directly in the encoder graph,
 or import its embedding and completeness buffers into a separate decoder graph and
 replace both cache views with the new graph's views. Order the encode submission
 before any decode that consumes its cache. Use decoder weights from the same
-checkpoint. Text prompts await an image-text grounding model.
+checkpoint. For text-grounded extraction, use
+[`addTinyCLIPPromptExtractionRecipe`](#addtinyclippromptextractionrecipe).
 
 Pack the prompt with `getGPUPromptExtractionParameterValues(cache.grid, {points, box, threshold}, spatialContext)`.
 Click coordinates are planar world XY in the raster CRS. Label 1 includes a point
@@ -223,6 +224,63 @@ parity and complete default-frame resource measurements remain open.
 
 {/* lens:GPUVideoSegmentAnything */}
 
+## `GPUVideoSegmentAnythingOperation`
+
+Use `GPUVideoSegmentAnythingOperation` from `@luma-contributors/analysis/raster-analysis`
+to initialize, track or reset one EfficientTAM stream in a GPU-only `GPUGraph`.
+Compile a graph for each needed stage. Stage, names, grid dimensions, model
+configuration, prompt kind and point count are fixed at construction. To replay
+a stage, update or rebind the input GPU vectors.
+
+For `'initialize'` and `'track'`, declare the stage's inputs with `graph.addInput`.
+Give `image` three `{values, validity?}` name maps in RGB order. The values are packed
+float32 in [0, 1] and validity is optional uint32. Map the required groups from
+`prepareEfficientTAMWeights` to graph value names in `weights`. Initialize with
+`points: {count, coordinates, labels}` and/or `box`, or with a binary `maskPrompt`
+on the model canvas. Track is prompt-free. All named values resolve to one packed chunk.
+The model, prompt, grid and device limits above apply.
+
+Use `getGPUVideoSegmentAnythingOutputSizes(grid, configuration)` to size the state and
+outputs. Declare `memory` as a float32 vector and `memoryState` as a three-row uint32
+vector with `graph.addState`. Bind both caller-owned STORAGE vectors by name in
+`compiled.run({inputs, state, outputTargets})`. Start with `memoryState` set to
+`[0, 0, 0]`, share the vectors across stages and submit frames in order. A
+`GPUGraphState` object belongs to the compiled graph that created it. One compiled
+tracker can serve independent streams by rebinding each stream's state and any
+output targets. Each writable binding needs a physical buffer separate from every
+other named binding, including when two views occupy disjoint ranges.
+
+Name `maskLogits`, `lowResolutionLogits`, `iou`, `objectScoreLogit` and
+`status.complete` under `output`. A successful initialization replaces the anchor
+and logically discards prior history. `complete = 1` certifies both the result and the
+state update. A completed prediction of occlusion still advances history. A rejected
+frame publishes NaN in all four floating outputs, sets `complete = 0` and preserves
+the bank and state. Callers own the returned frame vectors.
+
+The `'reset'` stage binds only `memoryState`. It clears readiness, count and cursor
+and returns no frame outputs. The bank retains its bytes. Tracking requires a
+new successful initialization before reading history again.
+
+```ts
+import type {Device} from '@luma.gl/core';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUVideoSegmentAnythingOperation} from '@luma-contributors/analysis/raster-analysis';
+
+async function resetEfficientTAM(device: Device, stateVector: GPUVector<'uint32'>) {
+  const memoryState = 'efficienttam-memory-state';
+  const graph = new GPUGraph();
+  graph.addState(memoryState, gpuGraph.vector('uint32', {length: 3}));
+  graph.add(new GPUVideoSegmentAnythingOperation({stage: 'reset', memoryState}));
+  const compiled = graph.compile(device);
+  try {
+    await compiled.run({state: {[memoryState]: stateVector}});
+  } finally {
+    compiled.destroy();
+  }
+}
+```
+
 ## `addInstanceSegmentationRecipe`
 
 Use `addInstanceSegmentationRecipe(graph, props)` from
@@ -296,3 +354,148 @@ or capacity changes. Destroy the compiled graph before destroying its imported
 buffers. Graph-owned scratch views follow the compiled graph's lifetime.
 
 {/* lens:addInstanceSegmentationRecipe */}
+
+## `GPUTinyCLIPEncoder`
+
+Use `GPUTinyCLIPEncoder` from `@luma-contributors/analysis/raster-analysis` to
+encode a query or one RGB crop into a common vector space. Supply float32
+weights, embeddings and normalization vectors from the same model. The
+ViT-8M/16 Text-3M shape fits within these bounds. Weight loading, checkpoint
+parity, crop preparation, training and performance qualification remain open.
+
+For text, construct `TinyCLIPTokenizer` with explicit byte-alphabet pieces,
+ranked merge pairs and distinct beginning, end and padding IDs. Word-final
+pieces carry `</w>`. The tokenizer lowercases NFC Unicode text and splits
+words, individual numeric characters, contractions and punctuation. It accepts
+up to 1,024 UTF-16 code units. Perform checkpoint-specific text repair or HTML
+decoding before tokenization. Missing pieces in the retained prefix throw.
+Truncation retains the end token and sets `truncated` on the host. Bind the
+returned `tokenIds` and `endTokenPosition` as packed uint32 views. The text
+tower masks future keys and pools the supplied end position. Tokens after
+that position are padding.
+
+For imagery, supply one normalized planar `[3, imageSize, imageSize]` RGB
+crop. The image tower projects nonoverlapping patches without bias, prepends
+a class token, adds position embeddings and applies input LayerNorm. It
+pools the class row. Both towers run pre-norm residual transformer blocks
+with GELU feed-forward layers. The pooled row passes through terminal
+LayerNorm and a bias-free projection. Use token-major position rows,
+`[out, in]` block matrices and a `[modelWidth, embeddingWidth]` final projection.
+
+| Shape | Supported range |
+| --- | --- |
+| Text context, including beginning and end tokens | 2–77 positions |
+| Vocabulary | 2–49,408 rows for the encoder and 3–49,408 for the tokenizer |
+| Square image size, patch size and patch count | 1–224 pixels, 1–32 pixels and 1–196 patches, plus a class row |
+| `modelWidth`, `headCount` and `hiddenWidth` | 1–512, 1–16 and 1–2,048 |
+| `embeddingWidth` and transformer block count | 1–512 and 1–12 |
+
+`patchSize` divides `imageSize` and `headCount` divides `modelWidth`. The
+ViT-8M/16 Text-3M shape uses a 224-pixel crop, 16-pixel patches, model width 256,
+four heads, hidden width 1,024, ten image and three text blocks, text context
+77, vocabulary 49,408 and embedding width 512. Its LayerNorm epsilon is
+1e-5. For finite anchor subtraction, keep LayerNorm inputs including residual
+sums within `TINYCLIP_LIMITS.maximumLayerNormOperandMagnitude`, approximately
+1.70e38. The GELU negative tail is subject to device subnormal handling.
+
+Read `pooledEmbedding` for the projected row and `embedding` for the unit
+vector. Both are packed float32 views of `embeddingWidth` rows. Invalid
+live tokens, nonfinite execution results or a zero projected norm clear
+`status.complete` and leave a zero unit-vector output. Treat the projected
+row as diagnostic when completeness is zero. Update tokens or crop
+values, weights and epsilon on replay within the declared shape.
+
+{/* lens:GPUTinyCLIPEncoder */}
+
+{/* parameters: GPUTinyCLIPEncoder generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTinyCLIPEncoder` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUTinyCLIPEncoder`.
+
+- Packer: `getGPUNeuralLayerNormParameterValues(epsilon?)`, writes the `float32` parameter view.
+  - Import `getGPUNeuralLayerNormParameterValues` from `@luma-contributors/analysis/analysis-core`.
+  - Input port: `parameters`.
+  - `epsilon` (`unknown`)
+
+{/* /parameters */}
+
+## `GPUTinyCLIPDetectionSelection`
+
+Supply a normalized text embedding and its `status.complete`, a packed
+`[capacity, embeddingWidth]` matrix of normalized crop vectors, one uint32
+`imageComplete` certificate and one caller `objectIds` value per detector
+slot. `0xffffffff` marks an invalid identity. Use an embedding width of
+1–512 and reserve capacity for 1–8 detector rows. If supplied, `detections.status.count`
+sets the live prefix, which may be empty. Supply original tile-pixel boxes
+in left, top, right, bottom order. With detector `queryIds`, provide the
+original boxes as a separate row-aligned `pixelBoxes` view beside the
+world envelopes in `boxes`. Hand-supplied records without `queryIds` may
+put their tile-pixel boxes directly in `boxes`.
+
+The cutoff lies in [-1, 1] and inclusively compares the published float32
+dot product, clamped to that interval. It is applied before temperature
+or softmax. At a cutoff of 1, a dot product rounded to 0.99999994 is excluded
+even when both input vectors have the same components. Inactive or invalid
+rows have NaN scores. An invalid cutoff prevents matches and clears
+completeness. Invalid live crop or query records, missing identities and any supplied
+detector loss, including a nonzero `invalidCount`, clear selection completeness. Available matches
+remain in the compact prefix when other rows are incomplete.
+
+Read `boxes`, `objectRows` and `objectIds` over `[0, status.count)`.
+The compact order is ascending source detector row. `requiredCount` equals
+`count` and `overflow` is zero because output capacity covers all detector
+slots. A valid empty result has `complete = 1`. Read dense `scores` by
+source row even if a candidate has no selected mask.
+
+{/* lens:GPUTinyCLIPDetectionSelection */}
+
+{/* parameters: GPUTinyCLIPDetectionSelection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTinyCLIPDetectionSelection` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUTinyCLIPDetectionSelection`.
+
+- Packer: `getGPUTinyCLIPSelectionParameterValues(minimumSimilarity)`, writes the `float32` parameter view.
+  - Input port: `parameters`.
+  - `minimumSimilarity` (`number`)
+
+{/* /parameters */}
+
+## `addTinyCLIPPromptExtractionRecipe`
+
+Use `addTinyCLIPPromptExtractionRecipe(graph, {...instanceProps, grounding})`
+from `@luma-contributors/analysis/raster-analysis` to filter caller-supplied
+detector boxes before MobileSAM decodes them. Pass one grounding entry or
+`undefined` per tile. Each entry supplies a text vector, row-aligned crop
+vectors and certificates, identities, a cutoff and selection destinations.
+For crop row `i`, bind the encoder's unit vector and `complete` word to
+subviews at that row in the packed crop and certificate arrays. Allocate the
+projected rows separately. Declare encoders before the recipe in the command
+graph or import their persisted results from an earlier submission.
+
+Use the original area-edge pixel box before the detector's world-envelope
+transform or any point-grid shift. A rotated or sheared world envelope loses
+corner correspondence. The RF-DETR and D-FINE integration needs a producer
+path to publish `pixelBoxes` in the same retained query order; callers can
+supply the view themselves. For a grounded tile, pass the detector status
+views through, including `invalidCount`. Ungrounded tiles and explicit
+prompts follow the instance recipe's existing contract.
+
+The recipe preserves the source area-pixel grid and its affine. It inherits
+the one-to-four tile limit, eight total explicit prompt and detector capacity
+slots, 262,144 common-grid cells, 1–64 deduplication rounds and MobileSAM
+model and device limits. Allocate selection and segmentation destinations
+disjointly from each other and from their inputs. Keep selection views on
+buffers distinct from `polygonParameters`. One grounded tile can reserve
+at most eight detector rows, and inactive rows count toward its capacity.
+
+Read the original object ID in `result.outputs.selections[tile].objectIds`.
+Selected compact row `j` on tile `t` maps to lineage slot
+`promptTileOffsets[t] + callerPromptCounts[t] + j`. Check lineage validity
+and `instanceIds` for the resulting merged root, and read the selection
+and segmentation stages for loss. The recipe uses supplied detections
+and weights. Released-model accuracy and open-vocabulary candidate
+generation remain open.
+
+{/* lens:addTinyCLIPPromptExtractionRecipe */}

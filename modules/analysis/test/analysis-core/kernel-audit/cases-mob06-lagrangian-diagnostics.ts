@@ -331,18 +331,36 @@ export const MOB06_LAGRANGIAN_DIAGNOSTICS_AUDIT_CASES: readonly KernelAuditCase[
     {
       name: 'maximum iteration budget with masked inputs and complete status',
       seedCount: 2,
-      extraIterations: 0
+      extraIterations: 0,
+      rankCurves: false
     },
-    {name: 'diagnostics with no seeds or line capacity', seedCount: 0, extraIterations: 0},
-    {name: 'iteration budget above the maximum', seedCount: 2, extraIterations: 1}
+    {
+      name: 'maximum ranked seed and vertex capacities with masked inputs',
+      seedCount: 128,
+      extraIterations: 0,
+      rankCurves: true
+    },
+    {
+      name: 'diagnostics with no seeds or line capacity',
+      seedCount: 0,
+      extraIterations: 0,
+      rankCurves: false
+    },
+    {
+      name: 'iteration budget above the maximum',
+      seedCount: 2,
+      extraIterations: 1,
+      rankCurves: false
+    }
   ].map(
-    ({name, seedCount, extraIterations}): KernelAuditCase => ({
+    ({name, seedCount, extraIterations, rankCurves}): KernelAuditCase => ({
       exportName: 'GPUVariationalHyperbolicLCS',
       name,
       build: ({graph, view, construct}) => {
         const statusWord = () => view('uint32', 1);
         const maximumIterations =
           GPU_VARIATIONAL_HYPERBOLIC_LCS_MAXIMUM_ITERATIONS + extraIterations;
+        const vertexCapacity = seedCount * (2 * maximumIterations + 1);
         graph.add(
           construct(GPUVariationalHyperbolicLCS, {
             grid: {
@@ -356,13 +374,38 @@ export const MOB06_LAGRANGIAN_DIAGNOSTICS_AUDIT_CASES: readonly KernelAuditCase[
             seeds: view('float32x2', seedCount),
             parameters: view('float32', GPU_VARIATIONAL_HYPERBOLIC_LCS_PARAMETER_LENGTH),
             maximumIterations,
+            ...(rankCurves
+              ? {
+                  ranking: {
+                    parameters: view('float32', 1),
+                    output: {
+                      positions: view('float32x2', vertexCapacity),
+                      offsets: view('uint32', seedCount + 1),
+                      sourceFeatureRows: view('uint32', seedCount),
+                      scores: view('float32', seedCount),
+                      status: {
+                        count: statusWord(),
+                        requiredCount: statusWord(),
+                        vertexCount: statusWord(),
+                        requiredVertexCount: statusWord(),
+                        overflow: statusWord(),
+                        complete: statusWord(),
+                        validity: statusWord(),
+                        approximation: statusWord(),
+                        iterationLimitReached: statusWord(),
+                        unresolvedCount: statusWord()
+                      }
+                    }
+                  }
+                }
+              : {}),
             output: {
               eigenvalues: view('float32x2', 81),
               eigenvectors: view('float32x4', 81),
               conditionMask: view('uint32', 81),
               validity: view('uint32', 81),
               lines: {
-                positions: view('float32x2', seedCount * (2 * maximumIterations + 1)),
+                positions: view('float32x2', vertexCapacity),
                 offsets: view('uint32', seedCount + 1),
                 sourceFeatureRows: view('uint32', seedCount)
               },

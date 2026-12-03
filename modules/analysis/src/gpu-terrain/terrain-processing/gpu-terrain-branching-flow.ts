@@ -3,20 +3,21 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {clamp} from '@math.gl/core/matrix';
-import {
-  createTransientView,
-  type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
+import type {
+  GPUCommandGraph,
+  GPUCommandNode,
+  GPUCommandNodeProducer,
+  GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {snapshotRasterGrid} from '../../analysis-core/graph-support/raster-grid-metadata';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
-  createRasterIterationState,
-  createRasterIterationResetNode,
-  createRasterGatedLoopNodes,
-  validateRasterIterations
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+  createIterationState,
+  createIterationResetNode,
+  createGatedLoopNodes,
+  validateIterationBudget
+} from '../../analysis-core/kernels/iteration-gate/index';
 import {
   validateOption,
   validateGraphPorts,
@@ -36,7 +37,11 @@ import {
   validateRasterGrid,
   validateRasterGridAxisAligned
 } from '../../raster-analysis/raster-band-utils';
-import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
+import {
+  createWGSLKernelNode,
+  isRecordingWGSLKernelNodes
+} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   getTerrainBranchingFlowCommandNodeCount,
   validateTerrainBranchingFlowScratch
@@ -54,6 +59,13 @@ import {
 
 /** Largest successor walk per invocation and sweep: bounds one thread's serial work so a sweep stays inside the GPU watchdog. */
 export const TERRAIN_BRANCHING_MAXIMUM_WALK_LENGTH = 1024;
+
+/** Private page initialization words. Other words are finalized, nonnegative float32 values. @internal */
+export const TERRAIN_BRANCHING_PAGE_STATE = {
+  outside: 0xfffffffc,
+  owned: 0xfffffffd,
+  unavailable: 0xfffffffe
+} as const;
 
 export type GPUTerrainBranchingFlowProps = {
   id?: string;
@@ -98,12 +110,42 @@ export type GPUTerrainBranchingFlowProps = {
 // Construction-time shader facts remain private to this module and internal composition.
 const distanceDeclarationsByContributor = new WeakMap<GPUTerrainBranchingFlow, string>();
 
+type TerrainBranchingFlowPage = {
+  state: GraphDataView<'uint32'>;
+  token: GraphDataView<'uint32'>;
+  completion: GraphDataView<'uint32'>;
+};
+
 /** Deterministic DAG pulls with atomic value/readiness publication and GPU-gated successor walks. */
 export class GPUTerrainBranchingFlow implements GPUCommandNodeProducer {
   readonly id: string;
+  readonly props: GPUTerrainBranchingFlowProps;
   readonly estimatedCommandNodeCount: number;
-  constructor(readonly props: GPUTerrainBranchingFlowProps) {
-    validateGraphPorts(props.id ?? 'terrain-branching-flow', props, {
+  constructor(input: GPUTerrainBranchingFlowProps) {
+    const captured = captureConstructionFields(input, [
+      'id',
+      'grid',
+      'fractions',
+      'values',
+      'mode',
+      'edgeLengths',
+      'cellSizeMode',
+      'validity',
+      'maximumIterations',
+      'maximumWalkLength',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      output:
+        captured.output && typeof captured.output === 'object'
+          ? captureConstructionFields(captured.output, ['values', 'status', 'unresolvedCount'])
+          : captured.output
+    });
+    this.props = props;
+    this.id = props.id ?? 'terrain-branching-flow';
+    validateGraphPorts(this.id, props, {
       fractions: {required: true, viewType: 'data', formats: ['float32']},
       values: {required: true, viewType: 'data', formats: ['float32']},
       edgeLengths: {required: false, viewType: 'data', formats: ['float32']},
@@ -112,7 +154,6 @@ export class GPUTerrainBranchingFlow implements GPUCommandNodeProducer {
       'output.status': {required: true, viewType: 'data', formats: ['uint32']},
       'output.unresolvedCount': {required: true, viewType: 'data', formats: ['uint32']}
     });
-    this.id = props.id ?? 'terrain-branching-flow';
     validateOption(this.id, 'mode', props.mode, [
       'transport',
       'expected-distance',
@@ -147,7 +188,7 @@ export class GPUTerrainBranchingFlow implements GPUCommandNodeProducer {
     validateViewLength(this.id, 'output.values', props.output.values, count);
     validateViewLength(this.id, 'output.status', props.output.status, count);
     validateViewLength(this.id, 'output.unresolvedCount', props.output.unresolvedCount, 1);
-    validateRasterIterations(
+    validateIterationBudget(
       this.id,
       'maximumIterations',
       props.maximumIterations ?? clamp(props.grid.width + props.grid.height, 128, 1024)
@@ -186,20 +227,44 @@ export class GPUTerrainBranchingFlow implements GPUCommandNodeProducer {
   }
 }
 
-/** Builds the validated contributor with private gate status for resident terrain composition. @internal */
+/** Builds resident terrain nodes with optional fixed halo states and a publication token. @internal */
 export function createTerrainBranchingFlowNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  props: GPUTerrainBranchingFlowProps
+  props: GPUTerrainBranchingFlowProps,
+  page?: TerrainBranchingFlowPage
 ): {nodes: readonly GPUCommandNode<Parameters>[]; iterationStatus: GraphDataView<'uint32'>} {
-  return getTerrainBranchingFlowNodes(graph, new GPUTerrainBranchingFlow(props));
+  return getTerrainBranchingFlowNodes(graph, new GPUTerrainBranchingFlow(props), page);
 }
 
 function getTerrainBranchingFlowNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  contributor: GPUTerrainBranchingFlow
+  contributor: GPUTerrainBranchingFlow,
+  page?: TerrainBranchingFlowPage
 ): {nodes: readonly GPUCommandNode<Parameters>[]; iterationStatus: GraphDataView<'uint32'>} {
   const {props, id} = contributor;
   const count = props.values.length;
+  if (page) {
+    validateRequirement(id, props.mode === 'transport', 'page requires transport mode');
+    for (const [name, view, length] of [
+      ['page.state', page.state, count],
+      ['page.token', page.token, 1],
+      ['page.completion', page.completion, 1]
+    ] as const) {
+      validateSinglePackedView(view, ['uint32'], id);
+      validateViewLength(id, name, view, length);
+    }
+    checkTerrainViews(
+      id,
+      [
+        props.fractions,
+        props.values,
+        ...(props.validity ? [props.validity] : []),
+        page.state,
+        page.token
+      ],
+      [...Object.values(props.output), page.completion]
+    );
+  }
   validateGraphViewsBelongToGraph(id, graph, [props.edgeLengths]);
   checkTerrainGraph(id, graph, [
     props.fractions,
@@ -208,6 +273,7 @@ function getTerrainBranchingFlowNodes<Parameters>(
       ? [props.edgeLengths]
       : []),
     ...(props.validity ? [props.validity] : []),
+    ...(page ? [page.state, page.token, page.completion] : []),
     ...Object.values(props.output)
   ]);
   validateTerrainBranchingFlowScratch(
@@ -222,8 +288,29 @@ function getTerrainBranchingFlowNodes<Parameters>(
     values: props.values,
     validity: props.validity
   });
-  const state = createTransientView(graph, `${id}-state`, 'uint32', count);
-  const iterationState = createRasterIterationState(graph, id, 'GPUTerrainBranchingFlow', count);
+  const state = createContributorTransientView(
+    graph,
+    'GPUTerrainBranchingFlow',
+    id,
+    `${id}-state`,
+    'uint32',
+    count
+  );
+  const useRecordedStatusId =
+    id === 'terrain-branching-flow' &&
+    graph.id === 'gpu-terrain-terrain-branching-flow' &&
+    isRecordingWGSLKernelNodes(graph);
+  const iterationState = createIterationState(graph, id, 'GPUTerrainBranchingFlow', count, id, {
+    status: createContributorTransientView(
+      graph,
+      'GPUTerrainBranchingFlow',
+      id,
+      `${id}-internal-status`,
+      'uint32',
+      4,
+      {recordedId: useRecordedStatusId ? `${id}-status` : undefined}
+    )
+  });
   const declarations = `${getTerrainFlowTracingWGSL(props.grid.width, props.grid.height)}\n${TERRAIN_FINITE_WGSL}`;
   const nodes: GPUCommandNode<Parameters>[] = [
     ...masked.nodes,
@@ -232,20 +319,38 @@ function getTerrainBranchingFlowNodes<Parameters>(
       operation: 'GPUTerrainBranchingFlow',
       invocationCount: count,
       bindings: [
-        terrainBinding('fractions', props.fractions),
+        // Read the packed words directly so a nonzero fraction cannot look like an empty row
+        // when the device flushes subnormals during float32 evaluation.
+        page
+          ? {name: 'fractions', view: props.fractions, type: 'u32', access: 'read'}
+          : terrainBinding('fractions', props.fractions),
         terrainBinding('source', masked.values),
-        terrainBinding('state', state, 'read_write')
+        terrainBinding('state', state, 'read_write'),
+        ...(page ? [terrainBinding('fixedPageState', page.state)] : [])
       ],
       declarations,
-      body: `var valid = isFiniteValue(source[sourceOffset + index]) && source[sourceOffset + index] >= 0.0;
+      body: `${page ? `let pageWord = fixedPageState[fixedPageStateOffset + index];
+if (pageWord != ${TERRAIN_BRANCHING_PAGE_STATE.owned}u) {
+ state[stateOffset + index] = select(pageWord, ${TERRAIN_BRANCHING_PAGE_STATE.unavailable}u, pageWord == ${TERRAIN_BRANCHING_PAGE_STATE.outside}u);
+ return;
+}
+` : ''}var valid = isFiniteValue(source[sourceOffset + index]) && source[sourceOffset + index] >= 0.0;
 var total = 0.0;
-for (var direction = 0u; direction < 8u; direction++) {
- let fraction = fractions[fractionsOffset + index * 8u + direction];
+${page ? 'var routingMagnitude = 0u;\n' : ''}for (var direction = 0u; direction < 8u; direction++) {
+ ${page ? `let fractionWord = fractions[fractionsOffset + index * 8u + direction];
+ let magnitude = fractionWord & 0x7fffffffu;
+ routingMagnitude |= magnitude;
+ valid = valid && magnitude < 0x7f800000u && (fractionWord == magnitude || magnitude == 0u);
+ if (magnitude != 0u && fractionWord == magnitude) {
+  let receiver = getFlowReceiver(index, 1u << direction);
+  if (receiver == NO_CELL || fixedPageState[fixedPageStateOffset + receiver] == ${TERRAIN_BRANCHING_PAGE_STATE.outside}u) { valid = false; }
+ }
+ let fraction = bitcast<f32>(fractionWord);` : `let fraction = fractions[fractionsOffset + index * 8u + direction];
  valid = valid && isFiniteValue(fraction) && fraction >= 0.0;
- if (fraction > 0.0 && getFlowReceiver(index, 1u << direction) == NO_CELL) { valid = false; }
+ if (fraction > 0.0 && getFlowReceiver(index, 1u << direction) == NO_CELL) { valid = false; }`}
  total += fraction;
 }
-valid = valid && (total == 0.0 || abs(total - 1.0) <= 0.00001);
+valid = valid && (${page ? 'routingMagnitude == 0u' : 'total == 0.0'} || abs(total - 1.0) <= 0.00001);
 ${props.mode === 'fractional-catchment' ? 'valid = valid && source[sourceOffset + index] <= 1.0;' : ''}
 state[stateOffset + index] = select(0xfffffffeu, 0xffffffffu, valid);`
     })
@@ -300,14 +405,14 @@ if (!ready) { return false; }
  return false;
 }`;
   nodes.push(
-    createRasterIterationResetNode(graph, {
+    createIterationResetNode(graph, {
       id: `${id}-reset`,
       operation: 'GPUTerrainBranchingFlow',
       state: iterationState
     })
   );
   nodes.push(
-    ...createRasterGatedLoopNodes<Parameters>(graph, {
+    ...createGatedLoopNodes<Parameters>(graph, {
       id: `${id}-solve`,
       operation: 'GPUTerrainBranchingFlow',
       state: iterationState,
@@ -360,13 +465,20 @@ if (published) { ${markChangedWGSL} }`
       bindings: [
         terrainBinding('state', state),
         terrainBinding('values', props.output.values, 'read_write'),
-        terrainBinding('status', props.output.status, 'read_write')
+        terrainBinding('status', props.output.status, 'read_write'),
+        ...(page
+          ? [
+              terrainBinding('pageToken', page.token),
+              terrainBinding('completion', page.completion, 'read_write')
+            ]
+          : [])
       ],
       declarations: TERRAIN_FINITE_WGSL,
       body: `let bits = state[stateOffset + index];
 let statusValue = select(select(1u, 0u, bits == 0xfffffffeu), 2u, bits == 0xffffffffu);
 status[statusOffset + index] = statusValue;
-values[valuesOffset + index] = select(getNaN(), bitcast<f32>(bits), statusValue == 1u);`
+values[valuesOffset + index] = select(getNaN(), bitcast<f32>(bits), statusValue == 1u);${page ? `
+if (index == 0u) { completion[completionOffset] = pageToken[pageTokenOffset]; }` : ''}`
     }),
     ...createRasterCountNodes(graph, {
       id: `${id}-status`,
