@@ -112,9 +112,9 @@ populations[populationsOffset + index] = f32(population);`
       layer: 'dots',
       positions: outputs.projected,
       values: outputs.populations,
-      range: [0, 5],
+      range: [-1, 5],
       logarithmic: true,
-      radius: 6,
+      radius: 12,
       sizeByValue: true
     }
   ]

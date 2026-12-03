@@ -393,6 +393,10 @@
   "ignore": [],
   "fsSelfContained": [
     {
+      "glob": ["modules/analysis/test/gpu-raster/image-feature-match-lightglue/gpu-image-feature-match-lightglue.node.spec.ts"],
+      "reason": "Optional real-weights read from a caller-provided RIGI_LIGHTGLUE_MODELS_DIR. Repository fixtures are built in memory."
+    },
+    {
       "glob": ["modules/analysis/test/analysis-core/neural-kernels/safetensors.node.spec.ts"],
       "reason": "Optional real-weights read uses a caller-provided LUMA_NEURAL_SAFETENSORS file. Repository fixtures are built in memory."
     },

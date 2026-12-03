@@ -11,7 +11,10 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCompletenessStatusPort} from '../contracts/status';
-import {captureConstructionFields} from '../kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../kernels/construction-snapshot';
 import {
   validateCapacity,
   validateGPUStorageBindingByteLength,
@@ -39,9 +42,10 @@ fn shrinkNeuralValue(value: f32, exponent: i32) -> f32 {
   if (exponent == 0) { return value; }
   // Adjust normal exponent bits to keep the scaling separate from later reassociation.
   let bits = bitcast<u32>(value);
-  let biasedExponent = (bits >> 23u) & 255u;
-  if (biasedExponent > u32(exponent)) {
-    return bitcast<f32>(bits - (u32(exponent) << 23u));
+  let biasedExponent = i32((bits >> 23u) & 255u);
+  let scaledExponent = biasedExponent - exponent;
+  if (biasedExponent > 0 && biasedExponent < 255 && scaledExponent > 0 && scaledExponent < 255) {
+    return bitcast<f32>((bits & 0x807fffffu) | (u32(scaledExponent) << 23u));
   }
   return ldexp(value, -exponent);
 }
@@ -176,10 +180,10 @@ export class NeuralKernel implements GPUCommandNodeProducer {
     const {values, status} = captureConstructionFields(output, ['values', 'status']);
     validateRequirement(
       id,
-      Boolean(status) && Object.keys(status).every(name => name === 'complete'),
-      'output.status must supply only complete'
+      Boolean(status) && (typeof status === 'object' || typeof status === 'function'),
+      'output.status must supply complete'
     );
-    const {complete} = captureConstructionFields(status, ['complete']);
+    const {complete} = captureWritableStatusFields(id, status, ['complete']);
     const result = neuralBinding(
       id,
       'output.values',

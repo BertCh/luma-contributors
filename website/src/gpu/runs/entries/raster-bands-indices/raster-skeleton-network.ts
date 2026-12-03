@@ -194,7 +194,7 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({inputs, outputs, extra}) => [
+  draw: ({inputs, outputs, extra, theme}) => [
     drawRaster(inputs, outputs.source, {
       context: true,
       ramp: 'sequential',
@@ -208,9 +208,10 @@ export default defineOperationRun({
             layer: 'lines' as const,
             segments: extra.segments,
             count: extra.segmentCount,
-            radius: 1.8
+            radius: 5.5,
+            color: [...theme.categories[0], 1] as const
           },
-          {layer: 'dots' as const, positions: extra.nodes, count: extra.nodeCount, radius: 4}
+          {layer: 'dots' as const, positions: extra.nodes, count: extra.nodeCount, radius: 7}
         ]
       : [])
   ]

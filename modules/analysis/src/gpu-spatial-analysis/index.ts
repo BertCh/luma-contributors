@@ -17,6 +17,20 @@ export type {
   GPUAccessibilityInverseSettings,
   GPUAccessibilityInverseStatus
 } from './accessibility-inverse/index';
+export {
+  ABSOLUTE_POSE_PARAMETER_LENGTH,
+  ABSOLUTE_POSE_TRANSFORM_LENGTH,
+  GPUAbsolutePoseConsensus,
+  getGPUAbsolutePoseConsensusMaximumInlierThreshold,
+  getGPUAbsolutePoseConsensusParameterValues
+} from './absolute-pose-consensus/index';
+export type {
+  GPUAbsolutePoseConsensusMode,
+  GPUAbsolutePoseConsensusOutput,
+  GPUAbsolutePoseConsensusParameters,
+  GPUAbsolutePoseConsensusProps,
+  GPUAbsolutePoseHypothesisOutput
+} from './absolute-pose-consensus/index';
 export * from './analysis-spacing/index';
 export * from './areal-interpolation/index';
 export * from './bounds-filter/index';

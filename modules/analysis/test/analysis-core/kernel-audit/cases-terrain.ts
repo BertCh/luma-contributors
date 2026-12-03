@@ -15,10 +15,15 @@ import {
   GPU_TERRAIN_TRAVERSABILITY_COST_PARAMETER_LENGTH,
   GPU_TERRAIN_TRAVERSABILITY_DIRECTIONS,
   GPUTerrainTraversabilityCost,
+  GPU_PHOTO_TERRAIN_DRAPE_PARAMETER_LENGTH,
   GPU_TERRAIN_VIEWSHED_PARAMETER_LENGTH,
+  GPU_TERRAIN_CAMERA_RANGE_IMAGE_PARAMETER_LENGTH,
+  GPU_SKYLINE_CAMERA_POSE_PARAMETER_LENGTH,
   GPUGeomorphons,
+  GPUPhotoTerrainDrape,
   GPUPointHorizonProfile,
   GPUPointHorizonVisibility,
+  GPUSkylineCameraPose,
   GPUTerrainFlow,
   GPUTerrainHeightAboveDrainage,
   GPUTerrainPourPointSnap,
@@ -37,6 +42,7 @@ import {
   GPUTerrainViewshed,
   GPUTerrainLineOfSight,
   GPUTerrainCumulativeViewshed,
+  GPUTerrainCameraRangeImage,
   GPUTerrainCurvature,
   GPUTerrainRGBDecode,
   GPUTerrainSpikeRepair,
@@ -1012,6 +1018,123 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
       })
     )
   ),
+
+  {
+    exportName: 'GPUTerrainCameraRangeImage',
+    name: 'large DEM and camera bands at the core storage binding limit',
+    build: context => {
+      const {graph, view, maximumRows} = context;
+      const imageWidth = 8192;
+      const imageHeight = maximumRows(4) / imageWidth;
+      const pixelCount = imageWidth * imageHeight;
+      graph.add(
+        new GPUTerrainCameraRangeImage(graph, {
+          grid: LARGE,
+          elevation: makeGPURasterBand(view('float32', cellCount(LARGE)), LARGE, {
+            validity: view('uint32', cellCount(LARGE))
+          }),
+          imageWidth,
+          imageHeight,
+          parameters: view('float32', GPU_TERRAIN_CAMERA_RANGE_IMAGE_PARAMETER_LENGTH),
+          output: {
+            range: view('float32', pixelCount),
+            zDepth: view('float32', pixelCount),
+            hitEast: view('float32', pixelCount),
+            hitNorth: view('float32', pixelCount),
+            hitUp: view('float32', pixelCount),
+            sky: view('uint32', pixelCount),
+            status: {
+              complete: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationCount: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1),
+              unresolvedCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+
+  ...(['nearest', 'percentage-closer'] as const).map(
+    (visibility): KernelAuditCase => ({
+      exportName: 'GPUPhotoTerrainDrape',
+      name: `${visibility} visibility at the projection scratch limit with three overlap pairs`,
+      build: ({graph, view}) => {
+        const count = cellCount(MIDDLE);
+        const imageWidth = 2048;
+        const imageHeight = 2048;
+        const photos = Array.from({length: 3}, (_, photoIndex) => {
+          const rangeStride = photoIndex === 0 ? 2 : 1;
+          return {
+            imageWidth,
+            imageHeight,
+            rangeStride,
+            pixels: view('float32x4', imageWidth * imageHeight),
+            range: view('float32', (imageWidth * imageHeight) / rangeStride ** 2),
+            cameraParameters: view('float32', GPU_TERRAIN_CAMERA_RANGE_IMAGE_PARAMETER_LENGTH),
+            rangeComplete: view('uint32', 1)
+          };
+        });
+        graph.add(
+          new GPUPhotoTerrainDrape(graph, {
+            grid: MIDDLE,
+            elevation: makeGPURasterBand(view('float32', count), MIDDLE, {
+              validity: view('uint32', count)
+            }),
+            photos,
+            overlapPairs: 'all',
+            visibility,
+            parameters: view('float32', GPU_PHOTO_TERRAIN_DRAPE_PARAMETER_LENGTH),
+            output: {
+              color: view('float32x4', count),
+              photoIndex: view('uint32', count),
+              viewAngle: view('float32', count),
+              groundSamplingDistance: view('float32', count),
+              validity: view('uint32', count),
+              exposureGain: view('float32', photos.length),
+              whiteBalanceGain: view('float32x3', photos.length),
+              status: {complete: view('uint32', 1), approximation: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
+
+  {
+    exportName: 'GPUSkylineCameraPose',
+    name: 'multi-tile score scratch at the core storage binding limit',
+    build: ({device, graph, view, maximumRows}) => {
+      const columnCount = 129;
+      const tileCount = Math.ceil(columnCount / 64);
+      const yawCount = maximumRows(12 * tileCount);
+      const maximumCandidates = 4;
+      graph.add(
+        new GPUSkylineCameraPose({
+          device,
+          grid: {yawCount, pitchCount: 1, rollCount: 1, fieldOfViewCount: 1},
+          azimuthCount: 720,
+          maximumCandidates,
+          skylineRows: view('float32', columnCount),
+          horizonAngles: view('float32', 201),
+          parameters: view('float32', GPU_SKYLINE_CAMERA_POSE_PARAMETER_LENGTH),
+          output: {
+            yawCosts: view('float32', yawCount),
+            scores: view('float32', yawCount),
+            candidates: {
+              ids: view('uint32', maximumCandidates),
+              status: {
+                count: view('uint32', 1),
+                requiredCount: view('uint32', 1),
+                overflow: view('uint32', 1)
+              }
+            }
+          }
+        })
+      );
+    }
+  },
 
   // ---- terrain analysis: cumulative viewshed
   ...SIGHT_MODES.flatMap(([traversal, shared]) =>

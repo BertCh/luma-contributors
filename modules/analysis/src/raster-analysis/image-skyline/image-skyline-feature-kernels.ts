@@ -64,7 +64,7 @@ export const SKYLINE_EDGE = /* wgsl */ `
   let row = index / WIDTH;
   var signedStep = 0.0;
   var magnitude = 0.0;
-  if (row >= 3u && row + 3u < HEIGHT) {
+  if (row >= 3u && row + 2u < HEIGHT) {
     let above = imageColour(index - WIDTH) + imageColour(index - 2u * WIDTH) +
       imageColour(index - 3u * WIDTH);
     let below = imageColour(index) + imageColour(index + WIDTH) + imageColour(index + 2u * WIDTH);

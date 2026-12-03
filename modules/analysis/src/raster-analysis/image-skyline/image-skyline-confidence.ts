@@ -13,6 +13,9 @@ import {
 import {SKYLINE_FIT_STATE, SKYLINE_PARAMETER_WORDS} from './image-skyline-fit-kernels';
 import type {ImageSkylineNodeBuilder} from './image-skyline-nodes';
 
+/** Bound both local upper medians to at most 129 columns, including the center. */
+const MAXIMUM_MEDIAN_RADIUS = 64;
+
 const RUN_DECLARATIONS = /* wgsl */ `
 override WIDTH: u32;
 override JUMP_TOLERANCE: f32;
@@ -70,7 +73,7 @@ const WEIGH_RUNS = /* wgsl */ `
     weight = rawColumns[rawColumnsOffset + 2u * index + 1u] * factor;
   }
   continuity[continuityOffset + index] = weight;
-  let eligible = row >= 0.0 && weight >= parameters[parametersOffset + MINIMUM_CONFIDENCE];
+  let eligible = row >= 0.0 && weight > 0.0 && weight >= parameters[parametersOffset + MINIMUM_CONFIDENCE];
   medianKeys[medianKeysOffset + index] = select(0xffffffffu, bitcast<u32>(row), eligible);
 `;
 
@@ -228,19 +231,30 @@ export function addImageSkylineColumnNodes<Parameters>(
       bindFloat('filtered', filtered, true)
     ],
     declarations: SKYLINE_PARAMETER_WORDS + TREND_DECLARATIONS,
-    constants: {WIDTH: width, HEIGHT: height, TREND_RADIUS: Math.round(0.1 * width)},
+    constants: {
+      WIDTH: width,
+      HEIGHT: height,
+      TREND_RADIUS: Math.min(MAXIMUM_MEDIAN_RADIUS, Math.round(0.1 * width))
+    },
     body: WEIGH_TREND
   });
 
   const spikes = createTransientView(graph, `${id}-spikes`, 'uint32', width);
-  const maximumSpikeWidth = Math.max(2, Math.round(0.02 * width));
+  // The spike median searches at least twice the maximum rejected run length on each side.
+  const maximumSpikeWidth = Math.min(
+    MAXIMUM_MEDIAN_RADIUS / 2,
+    Math.max(2, Math.round(0.02 * width))
+  );
   kernel('flag-spikes', {
     invocationCount: width,
     bindings: [bindFloat('rawColumns', filtered), bindUint('spikes', spikes, true)],
     declarations: SKYLINE_SPIKE_DECLARATIONS,
     constants: {
       WIDTH: width,
-      MEDIAN_RADIUS: Math.max(2 * maximumSpikeWidth, Math.round(0.04 * width)),
+      MEDIAN_RADIUS: Math.min(
+        MAXIMUM_MEDIAN_RADIUS,
+        Math.max(2 * maximumSpikeWidth, Math.round(0.04 * width))
+      ),
       MINIMUM_RISE: Math.max(3, 0.01 * height)
     },
     body: SKYLINE_FLAG_SPIKES

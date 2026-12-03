@@ -200,7 +200,7 @@ export default defineOperationRun({
       layer: 'dots',
       positions: outputs.positions,
       count: extra?.positions === outputs.positions ? extra.count : 0,
-      radius: 5
+      radius: 9.5
     }
   ]
 });

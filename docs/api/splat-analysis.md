@@ -168,6 +168,7 @@ by centre depth. The ray walk clips by peak distance and tests support per respo
 | How does elevation vary along a transect? | [`GPUSplatElevationProfile`](#gpusplatelevationprofile) |
 | What intersects a section plane? | [`GPUSplatCrossSection`](#gpusplatcrosssection) |
 | Where are the points observed in a depth raster? | [`GPUSplatDepthToPointCloud`](#gpusplatdepthtopointcloud) |
+| How do I calibrate monocular depth against terrain and lift foreground into splats? | [`GPUDepthTerrainAnchor`](#gpudepthterrainanchor) |
 | How can I sample points from the Gaussians? | [`GPUSplatToPointCloud`](#gpusplattopointcloud) |
 | What is the sampled density or occupancy in 3D cells? | [`GPUSplatToVoxelGrid`](#gpusplattovoxelgrid) |
 | Which Gaussian splats approximate a scalar voxel field? | [`GPUVolumeSplatFit`](#gpuvolumesplatfit) |
@@ -1738,6 +1739,96 @@ Pass `GPUSplatNormals` and `GPUSplatOrthomosaic` attribute views with their corr
 and producer status. Consumers such as `GPUPointCloudNeighborhoods` can read the full position view
 directly because they skip NaN positions. Use the fixed validity mask or compact count in consumers
 that accept them. Use `GPUSplatToDSM` for a terrain raster.
+
+### `GPUDepthTerrainAnchor`
+
+Calibrate a monocular depth image against a digital elevation model (DEM) and lift retained
+foreground into a Gaussian splat scene in local east, north, up (ENU) coordinates. Supply
+camera z-depth with `modelValidity` and straight-line `terrainRange` in meters from the same
+camera and image grid. For example, pair `GPUImageGeometryEstimate.output.depth` with
+`GPUTerrainCameraRangeImage.output.range`. Forward the producers' completeness views when
+available. Pixel centers are `(column + 0.5, row + 0.5)` with the top row first.
+
+Pack row-major pinhole intrinsics, the proper camera-to-ENU rotation, the ENU eye in meters,
+and numeric settings with `getGPUDepthTerrainAnchorParameterValues`. Use a local origin near
+the camera for float32 positions. Write the 34 words to a caller-owned `GPUParameterBuffer`
+and bind its view as `parameters`. Declare the contributor with
+`graph.add(new GPUDepthTerrainAnchor(props))`. Image size, view layout, `binCount`,
+`correctionRadius` and `stride` are fixed at construction. The input contents and packed
+settings can change each submission.
+
+The fit converts camera z-depth to ray length and takes empirical quantiles of valid model
+log rays within the fit ranges. The optional `skyMask` and `objectMask` exclude their pixels
+from the fit. Each bin uses a model median and a DEM median estimated with 256 histogram
+counters. A prefix maximum keeps the fitted curve nondecreasing. Duplicate cuts can leave
+empty bins. The far tail holds the endpoint scale constant. If the first knot is beyond
+15 m and its scale exceeds one, the near branch tapers the scale to one at 15 m.
+
+Gaussian smoothing of terrain log residuals supplies a local multiplicative correction
+where enough weighted support exists. Set `maximumCorrectionLogResidual` to exclude large
+residuals from smoothing. Foreground that dominates an unmasked bin can bias the calibration,
+and the local correction can change the ordering of individual pixels.
+
+| Output view | Rows and format | Contents |
+| --- | --- | --- |
+| `curve` | `binCount` × `float32x2` | Log model ray and log DEM range. Empty bins contain NaN pairs. |
+| `range`, `correction` | `width * height` × `float32` each | Metric ray length and multiplicative correction. Missing range is NaN. Insufficient correction support gives one. |
+| `validity`, `pixelClasses` | `width * height` × `uint32` each | Range validity and the exported Sky, Terrain, Object, Far and Unknown codes. |
+| `splats` | `floor(width / stride) * floor(height / stride)` rows | Packed `GPUSplatScene` columns with float32 RGBA and semantic IDs. The mask identifies retained rows. |
+| `status.complete`, `status.approximation` | One `uint32` row each | A usable fit and derived image, and histogram quantization evidence. |
+
+An explicit sky mask takes precedence. With a usable fit, the explicit foreground mask
+forces Object. Other near samples qualify as Object when the DEM ray misses or the corrected
+range clears both the relative and absolute foreground gaps. Far samples and valid DEM hits
+with missing model depth are Far. A zero-distance DEM hit is valid and stays outside the
+logarithmic fit. When no sky mask is supplied, missing model depth together with a DEM miss
+defaults to Sky. With insufficient fit support, the output uses the DEM-only split and masks
+every splat. An incomplete upstream input or invalid packed settings produce Unknown pixels,
+NaN ranges and a fully masked scene. Each submission rewrites all destinations.
+
+The lift uses the center of each full stride block and writes splats only for Object samples.
+It writes ENU positions, one-sigma scales, normalized wxyz rotations and linear opacity.
+Optional camera normals orient flattened splats. Optional packed RGBA bytes, with red first,
+supply block-averaged RGB. The lift uses white in their absence. `edgeRatio` can reject flying
+pixels in a 3 × 3 window of lift centers. Image axes are limited to 8,388,608 pixels each so
+half-pixel centers remain representable. Packed image data, bin counts and Gaussian taps
+also have integer addressing and device storage and dispatch limits.
+
+Computation lens coverage is pending.
+
+{/* parameters: GPUDepthTerrainAnchor generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUDepthTerrainAnchor` parameters
+
+Import from `@luma-contributors/analysis/splat-analysis`: `GPUDepthTerrainAnchor`.
+
+- Packer: `getGPUDepthTerrainAnchorParameterValues(settings)`, writes `GPU_DEPTH_TERRAIN_ANCHOR_PARAMETER_LENGTH` (34) `float32` values.
+
+Parameter-buffer settings packed by `getGPUDepthTerrainAnchorParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `intrinsics` | `readonly [number, number, number, number, number, number, number, number, number]` | Row-major pinhole K in pixels on the anchor input grid. For terrain producer stride s, divide focal lengths and skew by s and transform each principal point p to (p - floor(s / 2) - 0.5) / s + 0.5. At stride one, use the original intrinsics. |
+| `cameraToEnu` | `readonly [number, number, number, number, number, number, number, number, number]` | Proper row-major rotation from camera right/down/forward to east/north/up. |
+| `eye` | `readonly [number, number, number]` | Camera eye in the output ENU frame. |
+| `minimumPredictedRange` (optional) | `number` | Inclusive lower model-ray bound used in the fit. Defaults to 0.25. |
+| `maximumPredictedRange` (optional) | `number` | Inclusive upper model-ray bound used in the fit. Defaults to 3000. |
+| `minimumTerrainRange` (optional) | `number` | Inclusive lower DEM range used in the fit. Defaults to 15. |
+| `maximumTerrainRange` (optional) | `number` | Inclusive upper DEM range used in the fit. Defaults to 3000. |
+| `nearRadius` (optional) | `number` | Near/far split in meters. Defaults to 150. |
+| `objectMargin` (optional) | `number` | Required fractional foreground margin relative to DEM range. Defaults to 0.5. |
+| `minimumObjectGap` (optional) | `number` | Required absolute foreground gap in meters. Defaults to 3. |
+| `correctionSigma` (optional) | `number` | Gaussian standard deviation in image pixels, at least 0.25. Defaults to 4. |
+| `maximumCorrectionLogResidual` (optional) | `number` | Optional maximum absolute log residual admitted to the correction field. |
+| `minimumCorrectionWeight` (optional) | `number` | Minimum supported Gaussian mass in [0, 1]. One requires a seed at every tap. Defaults to 0.001. |
+| `edgeRatio` (optional) | `number` | Reject flying pixels above this ratio of maximum to minimum anchored model z in a 3 by 3 lift window. Zero disables the check. Defaults to 1.5. |
+| `sigmaFraction` (optional) | `number` | Splat sigma as a multiple of the projected strided pixel size. Defaults to 0.6. |
+| `flatFraction` (optional) | `number` | Normal-axis sigma fraction in (0, 1]. Defaults to 0.15. |
+| `maximumStretch` (optional) | `number` | Maximum view-dependent tangential stretch, at least one. Defaults to 4. |
+| `minimumBinSamples` (optional) | `number` | Minimum population of an occupied quantile bin. Defaults to 4. |
+| `opacity` (optional) | `number` | Linear splat opacity in [0, 1]. Defaults to 1. |
+
+{/* /parameters */}
 
 ### `GPUSplatToPointCloud`
 

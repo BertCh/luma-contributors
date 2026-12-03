@@ -26,7 +26,7 @@ const LINKS = [
 
 export default defineOperationRun({
   parameters,
-  caption: 'Color shows membership in the last published level of a synthetic weighted graph.',
+  caption: 'Color shows the final GPU groups. Thick links join nodes within the same group.',
   createInputs({world}) {
     const rows: [neighbor: number, weight: number][][] = Array.from({length: NODE_COUNT}, () => []);
     for (const [source, destination, weight] of [...LINKS, [1, 2, 1], [0, 0, 99]]) {
@@ -121,14 +121,36 @@ export default defineOperationRun({
   membership[membershipOffset + index] = groupId;`
       })
     );
+    const edges = builder.upload(
+      'edges',
+      'uint32x2',
+      Uint32Array.from(LINKS.flatMap(([source, destination]) => [source, destination]))
+    );
+    const groupEdges = builder.allocate('group-edges', 'uint32x2', edges.length);
+    builder.graph.add(
+      createWGSLKernelNode(builder.graph, {
+        id: 'highlight-within-group-edges',
+        operation: 'display-graph-coarsening',
+        invocationCount: edges.length,
+        bindings: [
+          {name: 'edges', view: edges.view, type: 'u32', access: 'read'},
+          {name: 'membership', view: membership.view, type: 'u32', access: 'read'},
+          {name: 'groupEdges', view: groupEdges.view, type: 'u32', access: 'read_write'}
+        ],
+        body: `
+  let source = edges[edgesOffset + 2u * index];
+  let destination = edges[edgesOffset + 2u * index + 1u];
+  let sameGroup = membership[membershipOffset + source] == membership[membershipOffset + destination];
+  groupEdges[groupEdgesOffset + 2u * index] = source;
+  // A zero-length segment leaves the original between-group edge visible underneath.
+  groupEdges[groupEdgesOffset + 2u * index + 1u] = select(source, destination, sameGroup);`
+      })
+    );
     return {
       outputs: {
         positions: builder.upload('positions', 'float32x2', inputs.positions),
-        edges: builder.upload(
-          'edges',
-          'uint32x2',
-          Uint32Array.from(LINKS.flatMap(([source, destination]) => [source, destination]))
-        ),
+        edges,
+        groupEdges,
         membership
       },
       update: current => targetNodeCount.write(Uint32Array.of(current.targetNodeCount))
@@ -144,6 +166,13 @@ export default defineOperationRun({
   draw: ({outputs}) => [
     {layer: 'segments', context: true, nodes: outputs.positions, edges: outputs.edges, radius: 2},
     {layer: 'dots', context: true, positions: outputs.positions, radius: 8},
-    {layer: 'dots', positions: outputs.positions, values: outputs.membership, radius: 8}
+    {
+      layer: 'segments',
+      nodes: outputs.positions,
+      edges: outputs.groupEdges,
+      values: outputs.membership,
+      radius: 6
+    },
+    {layer: 'dots', positions: outputs.positions, values: outputs.membership, radius: 14}
   ]
 });

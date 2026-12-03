@@ -17,7 +17,7 @@ const POI_IDS = Uint32Array.of(40, 700, 700, 81, 95);
 
 export default defineOperationRun({
   parameters,
-  caption: 'Colored dots show ranked entrances on a synthetic directed network.',
+  caption: 'Straight connectors pair the query with its ranked entrances on the directed network.',
   createInputs({world}) {
     const nodes = Float32Array.of(
       0.14 * world.width,
@@ -78,9 +78,11 @@ export default defineOperationRun({
         }
       })
     );
+    const nodes = builder.upload('nodes', 'float32x2', inputs.nodes);
     const entrances = builder.upload('entrances', 'float32x2', inputs.entrancePositions);
-    const rankedPositions = builder.allocate('ranked-positions', 'float32x2', neighborCount);
-    // Gather the winning entrance at each rank. Unfilled ranks are outside the drawing world.
+    const rankedPositions = builder.allocate('ranked-positions', 'float32x2', 2 * neighborCount);
+    // The first half holds ranked entrances and the second holds their paired query positions.
+    // Both endpoints stay offscreen for unfilled ranks.
     builder.graph.add({
       getCommandNodes: graph => [
         createWGSLKernelNode(graph, {
@@ -90,30 +92,46 @@ export default defineOperationRun({
           bindings: [
             {name: 'rows', view: rows.view, type: 'u32', access: 'read'},
             {name: 'validity', view: validity.view, type: 'u32', access: 'read'},
+            {name: 'query', view: query.view, type: 'u32', access: 'read'},
+            {name: 'nodes', view: nodes.view, type: 'f32', access: 'read'},
             {name: 'entrances', view: entrances.view, type: 'f32', access: 'read'},
             {name: 'positions', view: rankedPositions.view, type: 'f32', access: 'read_write'}
           ],
-          body: `var position = vec2f(-10.0);
+          body: `var entrance = vec2f(-10.0);
+var origin = vec2f(-10.0);
 if (validity[validityOffset + index] != 0u) {
   let row = entrancesOffset + 2u * rows[rowsOffset + index];
-  position = vec2f(entrances[row], entrances[row + 1u]);
+  entrance = vec2f(entrances[row], entrances[row + 1u]);
+  let queryRow = nodesOffset + 2u * query[queryOffset];
+  origin = vec2f(nodes[queryRow], nodes[queryRow + 1u]);
 }
 let destination = positionsOffset + 2u * index;
-positions[destination] = position.x;
-positions[destination + 1u] = position.y;`
+let source = destination + ${2 * neighborCount}u;
+positions[destination] = entrance.x;
+positions[destination + 1u] = entrance.y;
+positions[source] = origin.x;
+positions[source + 1u] = origin.y;`
         })
       ]
     });
     return {
       outputs: {
-        nodes: builder.upload('nodes', 'float32x2', inputs.nodes),
+        nodes,
         edges: builder.upload('edges', 'uint32x2', EDGE_PAIRS),
         entrances,
         rankedPositions,
+        connectors: builder.upload(
+          'rank-connectors',
+          'uint32x2',
+          Uint32Array.from(
+            {length: 2 * neighborCount},
+            (_, index) => Math.floor(index / 2) + (index % 2) * neighborCount
+          )
+        ),
         ranks: builder.upload(
           'ranks',
           'uint32',
-          Uint32Array.of(0, 1, 2, 3).slice(0, neighborCount)
+          Uint32Array.from({length: 2 * neighborCount}, (_, index) => index % neighborCount)
         ),
         costs,
         ids,
@@ -158,6 +176,20 @@ positions[destination + 1u] = position.y;`
     {layer: 'segments', context: true, nodes: outputs.nodes, edges: outputs.edges, radius: 1.6},
     {layer: 'dots', context: true, positions: outputs.nodes, radius: 2.5},
     {layer: 'dots', context: true, positions: outputs.entrances, radius: 5},
-    {layer: 'dots', positions: outputs.rankedPositions, values: outputs.ranks, radius: 8}
+    {
+      layer: 'segments',
+      nodes: outputs.rankedPositions,
+      edges: outputs.connectors,
+      values: outputs.ranks,
+      radius: 6,
+      alpha: 0.85
+    },
+    {
+      layer: 'dots',
+      positions: outputs.rankedPositions,
+      values: outputs.ranks,
+      count: outputs.rankedPositions.length / 2,
+      radius: 14
+    }
   ]
 });

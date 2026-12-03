@@ -76,10 +76,18 @@ export default defineOperationRun({
         pointer.y
       );
       const center = getRasterCellCenter(CATEGORY_COUNT, CATEGORY_COUNT, bounds, column, row);
+      const halfWidth = (0.46 * world.width) / CATEGORY_COUNT;
+      const halfHeight = (0.46 * world.height) / CATEGORY_COUNT;
       const probability = peek(outputs.globalPValues)?.[index];
       const draws = peek(outputs.validDraws)?.[index];
       return {
-        glyphs: [{shape: 'crosshair', at: center}],
+        glyphs: [
+          {
+            shape: 'box',
+            minimum: [center[0] - halfWidth, center[1] - halfHeight],
+            maximum: [center[0] + halfWidth, center[1] + halfHeight]
+          }
+        ],
         spotlight: null,
         readout: `${LABELS[row]} → ${LABELS[column]} · p ${probability?.toPrecision(2) ?? '…'} · ${draws ?? '…'} valid draws`
       };

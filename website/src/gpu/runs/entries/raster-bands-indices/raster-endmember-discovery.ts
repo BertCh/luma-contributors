@@ -18,7 +18,7 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['endmemberCount', 'maximumIterations'],
   caption:
-    'Synthetic spectra on the first two bands. Lines join the cells selected using all three bands.',
+    'Synthetic spectra plotted on the first two bands. The highlighted endmembers were selected using all three.',
   createInputs({world}) {
     const points = new Float32Array(8);
     for (let cell = 0; cell < 4; cell++) {
@@ -66,14 +66,22 @@ export default defineOperationRun({
   async afterRun({inputs, outputs, upload}) {
     const sourceRows = await readUint32(outputs.sourceCellRows);
     if (sourceRows.some(row => row >= inputs.points.length / 2)) return;
-    const vertices = Array.from(sourceRows, row => inputs.points.slice(2 * row, 2 * row + 2));
-    const edges = vertices.length === 2 ? 1 : vertices.length;
-    const segments = new Float32Array(edges * 4);
-    for (let edge = 0; edge < edges; edge++) {
-      segments.set(vertices[edge], 4 * edge);
-      segments.set(vertices[(edge + 1) % vertices.length], 4 * edge + 2);
+    // Gather the plotted vertices identified by the GPU for both display layers.
+    const selected = new Float32Array(sourceRows.length * 2);
+    sourceRows.forEach((row, index) =>
+      selected.set(inputs.points.subarray(2 * row, 2 * row + 2), 2 * index)
+    );
+    const edgeCount = sourceRows.length === 2 ? 1 : sourceRows.length;
+    const segments = new Float32Array(edgeCount * 4);
+    for (let edge = 0; edge < edgeCount; edge++) {
+      const next = (edge + 1) % sourceRows.length;
+      segments.set(selected.subarray(2 * edge, 2 * edge + 2), 4 * edge);
+      segments.set(selected.subarray(2 * next, 2 * next + 2), 4 * edge + 2);
     }
-    return {segments: upload('selected-simplex', 'float32x4', segments)};
+    return {
+      segments: upload('selected-simplex', 'float32x4', segments),
+      selected: upload('selected-endmembers', 'float32x2', selected)
+    };
   },
   interaction: {
     kind: 'probe',
@@ -89,7 +97,7 @@ export default defineOperationRun({
         glyphs: [
           {shape: 'ring', at: [inputs.points[2 * cell], inputs.points[2 * cell + 1]], radius: 0.035}
         ],
-        readout: `${spectrum} · ${selected ? 'selected' : 'candidate'}${rounds === undefined ? '' : ` · ${rounds} rounds`}`
+        readout: `${spectrum} · ${selected ? 'selected' : 'candidate'}${rounds === undefined ? '' : ` · ${rounds} ${rounds === 1 ? 'round' : 'rounds'}`}`
       };
     }
   },
@@ -98,14 +106,20 @@ export default defineOperationRun({
       layer: 'dots',
       context: true,
       positions: outputs.points,
-      color: [...theme.ink, 0.8],
-      radius: 4.2
+      radius: 6
     },
     ...(extra
       ? [
           {
             layer: 'lines' as const,
             segments: extra.segments,
+            radius: 3.5,
+            color: [...theme.categories[0], 1] as const
+          },
+          {
+            layer: 'dots' as const,
+            positions: extra.selected,
+            radius: 9,
             color: [...theme.categories[0], 1] as const
           }
         ]

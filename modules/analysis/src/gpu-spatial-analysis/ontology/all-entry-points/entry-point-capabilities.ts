@@ -821,6 +821,48 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUVirtualDepthCamera']
   },
   {
+    id: 'terrain-camera-range-image',
+    title: 'Terrain camera range images',
+    status: 'available',
+    domain: 'terrain-analysis',
+    stage: 'relate',
+    summary:
+      'Casts posed pinhole camera rays into a bilinear elevation raster. The strided image dimensions fix the output length, with scalar traversal status for the image.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUTerrainCameraRangeImage']
+  },
+  {
+    id: 'photo-terrain-drape',
+    title: 'Photo terrain draping',
+    status: 'available',
+    domain: 'terrain-analysis',
+    stage: 'transform',
+    summary:
+      'Projects posed photos onto a DEM using camera range images and balances linear RGB over mutually visible terrain. The grid and photo count fix the output sizes.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUPhotoTerrainDrape']
+  },
+  {
+    id: 'skyline-camera-pose',
+    title: 'Skyline camera pose',
+    status: 'available',
+    domain: 'terrain-analysis',
+    stage: 'relate',
+    summary:
+      'Ranks candidate camera orientations and fields of view by matching a photo skyline to a DEM horizon at a known observer. Publishes a capacity-bounded shortlist and fixed-size yaw costs and optional cell scores.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'mixed',
+    operators: ['GPUSkylineCameraPose']
+  },
+  {
     id: 'terrain-noise-propagation',
     title: 'Terrain noise propagation',
     status: 'available',
@@ -1982,6 +2024,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUKeyframeSelection']
   },
   {
+    id: 'image-feature-match-lightglue',
+    title: 'LightGlue image feature matching',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Finds sparse correspondences between two images using ALIKED-n16 features and adaptive LightGlue.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['points', 'attributes', 'pairs', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUImageFeatureMatchLightGlue']
+  },
+  {
     id: 'image-geometry-estimate',
     title: 'Monocular metric image geometry',
     status: 'available',
@@ -2168,6 +2224,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['grid'],
     outputBound: 'fixed-sized',
     operators: ['GPURasterGuidedFilter']
+  },
+  {
+    id: 'image-haze-fit',
+    title: 'Depth-guided image dehazing',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary:
+      'Fits RGB airlight and extinction from aligned color and range bands and recovers one RGB row per pixel.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUImageHazeFit']
   },
   {
     id: 'raster-flow-visualization',
@@ -2861,6 +2931,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUPointCloudRasterize']
   },
   {
+    id: 'absolute-pose-consensus',
+    title: 'Absolute pose consensus',
+    status: 'available',
+    domain: 'geometry',
+    stage: 'relate',
+    summary:
+      'Fits a world-to-camera pose or rigid source-to-target transform from paired observations with outliers.',
+    inputs: ['points', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'mixed',
+    operators: ['GPUAbsolutePoseConsensus']
+  },
+  {
     id: 'pointcloud-registration',
     title: 'Point cloud registration and change',
     status: 'available',
@@ -3043,13 +3127,14 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     domain: 'splat-analysis',
     stage: 'transform',
     summary:
-      'Extracts point clouds, plane sections, voxel fields and isosurface meshes from splats or camera-depth rasters.',
+      'Extracts point clouds, plane sections, voxel fields and meshes. Calibrates camera depth against terrain and lifts foreground into splats.',
     inputs: ['surface', 'parameters', 'splat-scene', 'voxel-grid', 'splat-frame', 'attributes'],
-    outputs: ['points', 'attributes', 'voxel-grid', 'triangle-mesh', 'surface'],
+    outputs: ['points', 'attributes', 'voxel-grid', 'triangle-mesh', 'surface', 'splat-scene'],
     coordinateModels: ['local-cartesian'],
     outputBound: 'mixed',
     operators: [
       'GPUSplatDepthToPointCloud',
+      'GPUDepthTerrainAnchor',
       'GPUSplatToPointCloud',
       'GPUSplatToVoxelGrid',
       'GPUSplatTSDFFusion',

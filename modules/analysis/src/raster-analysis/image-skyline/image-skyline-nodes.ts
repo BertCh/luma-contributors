@@ -29,9 +29,11 @@ import {
   SKYLINE_BACKTRACK_COLUMNS_BODY,
   SKYLINE_CAPPED_EDGES,
   SKYLINE_COLUMN_OBSERVATION,
+  SKYLINE_COMPARE_COST,
   SKYLINE_PREFIX_DECLARATIONS,
   SKYLINE_PREFIX_INPUT,
   SKYLINE_RANGE_MINIMUM_DECLARATIONS,
+  SKYLINE_STORE_COST,
   SKYLINE_UNARY_COST
 } from './image-skyline-boundary-kernels';
 import {addImageSkylineColumnNodes} from './image-skyline-confidence';
@@ -137,11 +139,6 @@ export function createImageSkylineNodes<Parameters>(
   const fitState = uintView('fit-state', 6);
   const readState = bindUint('state', fitState);
   const writeState = bindUint('state', fitState, true);
-  const model = floatView('model', 25);
-  const fitLevels = fitLevelLengths.map((length, level) =>
-    floatView(`fit-level-${level}`, length * SKYLINE_FIT_STATISTIC_COUNT)
-  );
-
   const validity = image.validity;
   const invalidCount = validity && uintView('invalid-pixel-count', 1);
   if (validity && invalidCount) {
@@ -166,57 +163,22 @@ export function createImageSkylineNodes<Parameters>(
     declarations: SKYLINE_FIT_STATE,
     body: /* wgsl */ `
       state[stateOffset + ITERATION_COUNT] = 0u;
-      state[stateOffset + FAILED_TO_CONVERGE] = 0u;
-      state[stateOffset + LIMIT_REACHED] = 0u;
-      state[stateOffset + INVALID_COUNT] = ${invalidCount ? 'invalidCount[invalidCountOffset]' : '0u'};
+      let invalid = ${invalidCount ? 'invalidCount[invalidCountOffset]' : '0u'};
+      let exhausted = u32(${maximumIterations === 0} && invalid == 0u);
+      state[stateOffset + FAILED_TO_CONVERGE] = exhausted;
+      state[stateOffset + LIMIT_REACHED] = exhausted;
+      state[stateOffset + INVALID_COUNT] = invalid;
     `
   });
-
-  const dispatchTemplate = createWGSLDispatchGate(graph, {
-    id: `${id}-fit-dispatch-template`,
-    operation: OPERATION,
-    shapes: [
-      [fitLevelLengths[0] * SKYLINE_FIT_WORKGROUP_SIZE, SKYLINE_FIT_WORKGROUP_SIZE],
-      ...fitLevelLengths
-        .slice(1)
-        .map(length => [length * SKYLINE_FIT_STATISTIC_COUNT, WORKGROUP_SIZE] as const),
-      [1, WORKGROUP_SIZE]
-    ]
-  });
-  const dispatchWords = dispatchTemplate.view.length;
-  kernel('fit-dispatch-template', {
-    invocationCount: 1,
-    bindings: [dispatchTemplate.binding],
-    body: dispatchTemplate.armWGSL
-  });
-  // Each round gets its own slot. Alternation keeps the current indirect buffer
-  // distinct from the storage buffer that a successful solve uses to arm its successor.
-  const dispatchTables = ['even', 'odd'].map(parity =>
-    createTransientView(
-      graph,
-      `${id}-${parity}-fit-dispatch`,
-      'uint32',
-      dispatchTableLength,
-      Buffer.STORAGE | Buffer.INDIRECT
-    )
-  );
-  const dispatchTemplateBinding = bindUint('dispatchTemplate', dispatchTemplate.view);
-  function getFitRoundDispatch(iteration: number) {
-    const table = dispatchTables[iteration % 2];
-    const byteOffset =
-      Math.floor(iteration / 2) * SKYLINE_FIT_DISPATCH_STRIDE_WORDS * Uint32Array.BYTES_PER_ELEMENT;
-    return graph.createDataView(table.buffer, {
-      format: 'uint32',
-      length: dispatchWords,
-      byteOffset
-    });
-  }
 
   const probabilityWords = uintView('column-probabilities', stateCount);
   const segmentFlags = uintView('column-starts', stateCount);
   const prefix = uintView('column-prefix', stateCount);
-  const unary = floatView('unary', stateCount);
-  const costs = [floatView('even-costs', statesPerColumn), floatView('odd-costs', statesPerColumn)];
+  const unary = floatView('unary', 2 * stateCount);
+  const costs = [
+    floatView('even-costs', 2 * statesPerColumn),
+    floatView('odd-costs', 2 * statesPerColumn)
+  ];
   const rangeMinima = rangeMinimumLevels
     ? [
         uintView('even-range-minima', 4 * statesPerColumn),
@@ -224,7 +186,9 @@ export function createImageSkylineNodes<Parameters>(
       ]
     : undefined;
   const backpointers = uintView('backpointers', stateCount);
-  const minimum = floatView('minimum-cost', 1);
+  const terminalWords = floatView('terminal-words', statesPerColumn);
+  const minimumHead = floatView('minimum-cost-head', 1);
+  const minimumCorrection = floatView('minimum-cost-correction', 1);
   const terminalCandidates = uintView('terminal-candidates', statesPerColumn);
   const finalRow = uintView('final-row', 1);
   const cappedEdges = floatView('capped-edges', stateCount);
@@ -250,129 +214,6 @@ export function createImageSkylineNodes<Parameters>(
       operation: 'max'
     }).getCommandNodes(graph)
   );
-
-  function fitModel(stage: string, previousBoundary?: GraphDataView<'uint32'>) {
-    kernel(`${stage}-begin-fit`, {
-      invocationCount: dispatchTableLength,
-      bindings: [
-        writeState,
-        bindFloat('model', model, true),
-        dispatchTemplateBinding,
-        bindUint('evenDispatch', dispatchTables[0], true),
-        bindUint('oddDispatch', dispatchTables[1], true)
-      ],
-      declarations: SKYLINE_FIT_STATE + 'override DISPATCH_WORDS: u32;',
-      constants: {DISPATCH_WORDS: dispatchWords},
-      body: /* wgsl */ `
-        let shouldFit = state[stateOffset + INVALID_COUNT] == 0u && ${maximumIterations > 0};
-        var argument = 0u;
-        if (shouldFit && index < DISPATCH_WORDS) {
-          argument = dispatchTemplate[dispatchTemplateOffset + index];
-        }
-        evenDispatch[evenDispatchOffset + index] = argument;
-        oddDispatch[oddDispatchOffset + index] = 0u;
-        if (index == 0u) {
-          state[stateOffset + ACTIVE_FIT] = u32(shouldFit);
-          state[stateOffset + VALID_MODEL] = 0u;
-          for (var term = 0u; term < 25u; term++) { model[modelOffset + term] = 0.0; }
-          if (${maximumIterations === 0} && state[stateOffset + INVALID_COUNT] == 0u) {
-            state[stateOffset + FAILED_TO_CONVERGE] = 1u;
-            state[stateOffset + LIMIT_REACHED] = 1u;
-          }
-        }
-      `
-    });
-    for (let iteration = 0; iteration < maximumIterations; iteration++) {
-      const round = `${stage}-fit-${iteration}`;
-      const currentDispatch = getFitRoundDispatch(iteration);
-      const lastIteration = iteration === maximumIterations - 1;
-      const nextDispatch = lastIteration ? undefined : getFitRoundDispatch(iteration + 1);
-      const gate = (slot: number) => ({
-        condition: {
-          id: `${id}-${round}-dispatch-${slot}`,
-          source: 'gpu' as const,
-          mode: 'indirect' as const,
-          buffer: currentDispatch.buffer,
-          byteOffset: currentDispatch.byteOffset + 3 * slot * Uint32Array.BYTES_PER_ELEMENT
-        },
-        extraResources: [{buffer: currentDispatch, usage: 'indirect' as const}]
-      });
-      kernel(`${round}-accumulate`, {
-        ...gate(0),
-        invocationCount: fitLevelLengths[0] * SKYLINE_FIT_WORKGROUP_SIZE,
-        workgroupSize: SKYLINE_FIT_WORKGROUP_SIZE,
-        guardIndex: false,
-        bindings: [
-          bindFloat('colours', colours),
-          bindFloat('prior', prior),
-          bindUint('previousBoundary', previousBoundary ?? fitState),
-          parameterBinding,
-          bindFloat('model', model),
-          bindFloat('partials', fitLevels[0], true)
-        ],
-        declarations:
-          colourDeclarations + SKYLINE_PARAMETER_WORDS + SKYLINE_ACCUMULATE_DECLARATIONS,
-        constants: {
-          ...dimensions,
-          SAMPLE_COUNT: sampleCount,
-          SAMPLE_COLUMNS: sampleColumns,
-          GROUP_COUNT: fitLevelLengths[0],
-          SAMPLE_STEP: SKYLINE_FIT_SAMPLE_STEP,
-          IS_REFIT: Number(Boolean(previousBoundary)),
-          IS_REWEIGHT: Number(iteration > 0)
-        },
-        body: SKYLINE_ACCUMULATE_FIT
-      });
-      for (let level = 1; level < fitLevels.length; level++) {
-        kernel(`${round}-reduce-${level}`, {
-          ...gate(level),
-          invocationCount: fitLevels[level].length,
-          bindings: [
-            bindFloat('partials', fitLevels[level - 1]),
-            bindFloat('merged', fitLevels[level], true)
-          ],
-          declarations: 'override SOURCE_LENGTH: u32;',
-          constants: {SOURCE_LENGTH: fitLevelLengths[level - 1]},
-          body: SKYLINE_MERGE_FIT
-        });
-      }
-      kernel(`${round}-solve`, {
-        ...gate(fitLevelLengths.length),
-        invocationCount: 1,
-        bindings: [
-          bindFloat('totals', fitLevels[fitLevels.length - 1]),
-          bindFloat('model', model, true),
-          writeState,
-          parameterBinding,
-          ...(nextDispatch
-            ? [dispatchTemplateBinding, bindUint('nextDispatch', nextDispatch, true)]
-            : [])
-        ],
-        declarations:
-          SKYLINE_SOLVE_DECLARATIONS +
-          `fn solveSkyModel() { ${SKYLINE_SOLVE_FIT} }` +
-          (nextDispatch ? 'override DISPATCH_WORDS: u32;' : ''),
-        constants: {
-          LAST_ITERATION: Number(lastIteration),
-          ...(nextDispatch ? {DISPATCH_WORDS: dispatchWords} : {})
-        },
-        body: /* wgsl */ `
-          solveSkyModel();
-          ${
-            nextDispatch
-              ? /* wgsl */ `
-          if (state[stateOffset + ACTIVE_FIT] != 0u) {
-            for (var word = 0u; word < DISPATCH_WORDS; word++) {
-              nextDispatch[nextDispatchOffset + word] = dispatchTemplate[dispatchTemplateOffset + word];
-            }
-          }
-          `
-              : ''
-          }
-        `
-      });
-    }
-  }
 
   function traceBoundary(stage: string, sky: GraphDataView<'float32'>) {
     kernel(`${stage}-prefix-input`, {
@@ -432,6 +273,7 @@ export function createImageSkylineNodes<Parameters>(
             ],
             declarations:
               SKYLINE_PARAMETER_WORDS +
+              SKYLINE_COMPARE_COST +
               SKYLINE_RANGE_MINIMUM_DECLARATIONS +
               'override STATES_PER_COLUMN: u32; override SHIFT: u32;',
             constants: {STATES_PER_COLUMN: statesPerColumn, SHIFT: 2 ** level},
@@ -456,6 +298,8 @@ export function createImageSkylineNodes<Parameters>(
         ],
         declarations:
           SKYLINE_PARAMETER_WORDS +
+          SKYLINE_COMPARE_COST +
+          SKYLINE_STORE_COST +
           (useRangeMinima
             ? SKYLINE_RANGE_MINIMUM_DECLARATIONS +
               'override COLUMN: u32; override STATES_PER_COLUMN: u32; override FINAL_SHIFT: u32;'
@@ -472,24 +316,50 @@ export function createImageSkylineNodes<Parameters>(
     }
 
     const finalCosts = costs[(width - 1) % 2];
-    nodes.push(
-      ...new GPUReduction({
-        id: `${id}-${stage}-terminal-minimum`,
-        input: finalCosts,
-        output: minimum,
-        operation: 'min'
-      }).getCommandNodes(graph)
-    );
+    // Minimize the leading word, then the correction among rows with that lead.
+    kernel(`${stage}-terminal-heads`, {
+      invocationCount: statesPerColumn,
+      bindings: [bindFloat('costs', finalCosts), bindFloat('words', terminalWords, true)],
+      body: 'words[wordsOffset + index] = costs[costsOffset + 2u * index];'
+    });
+    function reduceTerminalWords(suffix: string, minimum: GraphDataView<'float32'>) {
+      nodes.push(
+        ...new GPUReduction({
+          id: `${id}-${stage}-terminal-${suffix}`,
+          input: terminalWords,
+          output: minimum,
+          operation: 'min'
+        }).getCommandNodes(graph)
+      );
+    }
+    reduceTerminalWords('minimum-head', minimumHead);
+    kernel(`${stage}-terminal-corrections`, {
+      invocationCount: statesPerColumn,
+      bindings: [
+        bindFloat('costs', finalCosts),
+        bindFloat('minimumHead', minimumHead),
+        bindFloat('words', terminalWords, true)
+      ],
+      body: /* wgsl */ `
+        let offset = costsOffset + 2u * index;
+        words[wordsOffset + index] = select(bitcast<f32>(0x7f7fffffu), costs[offset + 1u],
+          costs[offset] == minimumHead[minimumHeadOffset]);
+      `
+    });
+    reduceTerminalWords('minimum-correction', minimumCorrection);
     kernel(`${stage}-terminal-candidates`, {
       invocationCount: statesPerColumn,
       bindings: [
         bindFloat('costs', finalCosts),
-        bindFloat('minimum', minimum),
+        bindFloat('minimumHead', minimumHead),
+        bindFloat('minimumCorrection', minimumCorrection),
         bindUint('candidates', terminalCandidates, true)
       ],
       body: /* wgsl */ `
-        candidates[candidatesOffset + index] =
-          select(0xffffffffu, index, costs[costsOffset + index] == minimum[minimumOffset]);
+        let offset = costsOffset + 2u * index;
+        let cheapest = costs[offset] == minimumHead[minimumHeadOffset] &&
+          costs[offset + 1u] == minimumCorrection[minimumCorrectionOffset];
+        candidates[candidatesOffset + index] = select(0xffffffffu, index, cheapest);
       `
     });
     nodes.push(
@@ -527,32 +397,203 @@ export function createImageSkylineNodes<Parameters>(
     return boundary;
   }
 
-  function detectBoundary(
-    stage: string,
-    fallback: GraphDataView<'float32'>,
-    previousBoundary?: GraphDataView<'uint32'>
-  ) {
-    fitModel(stage, previousBoundary);
-    const sky = floatView(`${stage}-sky`, pixelCount);
-    kernel(`${stage}-probability`, {
-      invocationCount: pixelCount,
-      bindings: [
-        bindFloat('colours', colours),
-        bindFloat('textureValues', textureValues),
-        bindFloat('model', model),
-        readState,
-        bindFloat('fallback', fallback),
-        bindFloat('sky', sky, true)
-      ],
-      declarations: colourDeclarations + SKYLINE_FIT_STATE,
-      constants: dimensions,
-      body: SKYLINE_MODEL_PROBABILITY
+  function fitAndTrace() {
+    const model = floatView('model', 25);
+    const fitLevels = fitLevelLengths.map((length, level) =>
+      floatView(`fit-level-${level}`, length * SKYLINE_FIT_STATISTIC_COUNT)
+    );
+
+    const dispatchTemplate = createWGSLDispatchGate(graph, {
+      id: `${id}-fit-dispatch-template`,
+      operation: OPERATION,
+      shapes: [
+        [fitLevelLengths[0] * SKYLINE_FIT_WORKGROUP_SIZE, SKYLINE_FIT_WORKGROUP_SIZE],
+        ...fitLevelLengths
+          .slice(1)
+          .map(length => [length * SKYLINE_FIT_STATISTIC_COUNT, WORKGROUP_SIZE] as const),
+        [1, WORKGROUP_SIZE]
+      ]
     });
-    return {sky, boundary: traceBoundary(stage, sky)};
+    const dispatchWords = dispatchTemplate.view.length;
+    kernel('fit-dispatch-template', {
+      invocationCount: 1,
+      bindings: [dispatchTemplate.binding],
+      body: dispatchTemplate.armWGSL
+    });
+    // Each round gets its own slot. Alternation keeps the current indirect buffer
+    // distinct from the storage buffer that a successful solve uses to arm its successor.
+    const dispatchTables = ['even', 'odd'].map(parity =>
+      createTransientView(
+        graph,
+        `${id}-${parity}-fit-dispatch`,
+        'uint32',
+        dispatchTableLength,
+        Buffer.STORAGE | Buffer.INDIRECT
+      )
+    );
+    const dispatchTemplateBinding = bindUint('dispatchTemplate', dispatchTemplate.view);
+    function getFitRoundDispatch(iteration: number) {
+      const table = dispatchTables[iteration % 2];
+      const byteOffset =
+        Math.floor(iteration / 2) *
+        SKYLINE_FIT_DISPATCH_STRIDE_WORDS *
+        Uint32Array.BYTES_PER_ELEMENT;
+      return graph.createDataView(table.buffer, {
+        format: 'uint32',
+        length: dispatchWords,
+        byteOffset
+      });
+    }
+
+    function fitModel(stage: string, previousBoundary?: GraphDataView<'uint32'>) {
+      kernel(`${stage}-begin-fit`, {
+        invocationCount: dispatchTableLength,
+        bindings: [
+          writeState,
+          bindFloat('model', model, true),
+          dispatchTemplateBinding,
+          bindUint('evenDispatch', dispatchTables[0], true),
+          bindUint('oddDispatch', dispatchTables[1], true)
+        ],
+        declarations: SKYLINE_FIT_STATE + 'override DISPATCH_WORDS: u32;',
+        constants: {DISPATCH_WORDS: dispatchWords},
+        body: /* wgsl */ `
+          let shouldFit = state[stateOffset + INVALID_COUNT] == 0u;
+          var argument = 0u;
+          if (shouldFit && index < DISPATCH_WORDS) {
+            argument = dispatchTemplate[dispatchTemplateOffset + index];
+          }
+          evenDispatch[evenDispatchOffset + index] = argument;
+          oddDispatch[oddDispatchOffset + index] = 0u;
+          if (index == 0u) {
+            state[stateOffset + ACTIVE_FIT] = u32(shouldFit);
+            state[stateOffset + VALID_MODEL] = 0u;
+            for (var term = 0u; term < 25u; term++) { model[modelOffset + term] = 0.0; }
+          }
+        `
+      });
+      for (let iteration = 0; iteration < maximumIterations; iteration++) {
+        const round = `${stage}-fit-${iteration}`;
+        const currentDispatch = getFitRoundDispatch(iteration);
+        const lastIteration = iteration === maximumIterations - 1;
+        const nextDispatch = lastIteration ? undefined : getFitRoundDispatch(iteration + 1);
+        const gate = (slot: number) => ({
+          condition: {
+            id: `${id}-${round}-dispatch-${slot}`,
+            source: 'gpu' as const,
+            mode: 'indirect' as const,
+            buffer: currentDispatch.buffer,
+            byteOffset: currentDispatch.byteOffset + 3 * slot * Uint32Array.BYTES_PER_ELEMENT
+          },
+          extraResources: [{buffer: currentDispatch, usage: 'indirect' as const}]
+        });
+        kernel(`${round}-accumulate`, {
+          ...gate(0),
+          invocationCount: fitLevelLengths[0] * SKYLINE_FIT_WORKGROUP_SIZE,
+          workgroupSize: SKYLINE_FIT_WORKGROUP_SIZE,
+          guardIndex: false,
+          bindings: [
+            bindFloat('colours', colours),
+            bindFloat('prior', prior),
+            bindUint('previousBoundary', previousBoundary ?? fitState),
+            parameterBinding,
+            bindFloat('model', model),
+            bindFloat('partials', fitLevels[0], true)
+          ],
+          declarations:
+            colourDeclarations + SKYLINE_PARAMETER_WORDS + SKYLINE_ACCUMULATE_DECLARATIONS,
+          constants: {
+            ...dimensions,
+            SAMPLE_COUNT: sampleCount,
+            SAMPLE_COLUMNS: sampleColumns,
+            GROUP_COUNT: fitLevelLengths[0],
+            SAMPLE_STEP: SKYLINE_FIT_SAMPLE_STEP,
+            IS_REFIT: Number(Boolean(previousBoundary)),
+            IS_REWEIGHT: Number(iteration > 0)
+          },
+          body: SKYLINE_ACCUMULATE_FIT
+        });
+        for (let level = 1; level < fitLevels.length; level++) {
+          kernel(`${round}-reduce-${level}`, {
+            ...gate(level),
+            invocationCount: fitLevels[level].length,
+            bindings: [
+              bindFloat('partials', fitLevels[level - 1]),
+              bindFloat('merged', fitLevels[level], true)
+            ],
+            declarations: 'override SOURCE_LENGTH: u32;',
+            constants: {SOURCE_LENGTH: fitLevelLengths[level - 1]},
+            body: SKYLINE_MERGE_FIT
+          });
+        }
+        kernel(`${round}-solve`, {
+          ...gate(fitLevelLengths.length),
+          invocationCount: 1,
+          bindings: [
+            bindFloat('totals', fitLevels[fitLevels.length - 1]),
+            bindFloat('model', model, true),
+            writeState,
+            parameterBinding,
+            ...(nextDispatch
+              ? [dispatchTemplateBinding, bindUint('nextDispatch', nextDispatch, true)]
+              : [])
+          ],
+          declarations:
+            SKYLINE_SOLVE_DECLARATIONS +
+            `fn solveSkyModel() { ${SKYLINE_SOLVE_FIT} }` +
+            (nextDispatch ? 'override DISPATCH_WORDS: u32;' : ''),
+          constants: {
+            LAST_ITERATION: Number(lastIteration),
+            ...(nextDispatch ? {DISPATCH_WORDS: dispatchWords} : {})
+          },
+          body: /* wgsl */ `
+            solveSkyModel();
+            ${
+              nextDispatch
+                ? /* wgsl */ `
+            if (state[stateOffset + ACTIVE_FIT] != 0u) {
+              for (var word = 0u; word < DISPATCH_WORDS; word++) {
+                nextDispatch[nextDispatchOffset + word] = dispatchTemplate[dispatchTemplateOffset + word];
+              }
+            }
+            `
+                : ''
+            }
+          `
+        });
+      }
+    }
+
+    function detectBoundary(
+      stage: string,
+      fallback: GraphDataView<'float32'>,
+      previousBoundary?: GraphDataView<'uint32'>
+    ) {
+      fitModel(stage, previousBoundary);
+      const sky = floatView(`${stage}-sky`, pixelCount);
+      kernel(`${stage}-probability`, {
+        invocationCount: pixelCount,
+        bindings: [
+          bindFloat('colours', colours),
+          bindFloat('textureValues', textureValues),
+          bindFloat('model', model),
+          readState,
+          bindFloat('fallback', fallback),
+          bindFloat('sky', sky, true)
+        ],
+        declarations: colourDeclarations + SKYLINE_FIT_STATE,
+        constants: dimensions,
+        body: SKYLINE_MODEL_PROBABILITY
+      });
+      return {sky, boundary: traceBoundary(stage, sky)};
+    }
+
+    const seed = detectBoundary('seed', prior);
+    return detectBoundary('refit', seed.sky, seed.boundary);
   }
 
-  const seed = detectBoundary('seed', prior);
-  const {sky, boundary} = detectBoundary('refit', seed.sky, seed.boundary);
+  const {sky, boundary} =
+    maximumIterations === 0 ? {sky: prior, boundary: traceBoundary('prior', prior)} : fitAndTrace();
   const rawColumns = floatView('raw-columns', 2 * width);
   kernel('subpixel-columns', {
     invocationCount: width,

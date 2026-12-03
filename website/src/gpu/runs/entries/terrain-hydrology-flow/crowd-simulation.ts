@@ -26,8 +26,8 @@ const FLOW_PAD = bindAxes(parameters, {
 
 export default defineOperationRun({
   parameters,
-  caption: 'Synthetic doorway. Halos show final density, and dot color marks arrivals.',
-  createInputs({world, random}) {
+  caption: 'Synthetic doorway. Halos show final en-route density, and dot color marks arrivals.',
+  createInputs({world, random, pixelRows}) {
     // Expand the GPU fixtures' north-up cost gradient, blocked cells, and crowded starts.
     const columns = Math.max(11, Math.floor(world.width / CELL_SIZE));
     const originX = (world.width - columns * CELL_SIZE) / 2;
@@ -83,6 +83,7 @@ export default defineOperationRun({
       navigation,
       passability,
       centers,
+      densityRadius: pixelRows === undefined ? 8 : (0.45 * pixelRows) / ROWS,
       starts: Float32Array.from(starts),
       goals: Float32Array.from(goals),
       exit: centers.slice(2 * goalCell, 2 * goalCell + 2),
@@ -178,7 +179,7 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({outputs}) => [
+  draw: ({inputs, outputs}) => [
     {layer: 'lines', segments: outputs.walls, context: true, radius: 2.2},
     {layer: 'dots', positions: outputs.starts, context: true, radius: 1.5},
     {layer: 'dots', positions: outputs.exit, context: true, radius: 4.5},
@@ -189,8 +190,7 @@ export default defineOperationRun({
       ramp: 'sequential',
       range: [0, 3 / CELL_SIZE ** 2],
       fade: true,
-      sizeByValue: true,
-      radius: 8
+      radius: inputs.densityRadius
     },
     {
       layer: 'dots',
@@ -199,7 +199,7 @@ export default defineOperationRun({
       ramp: 'categorical',
       categories: AGENT_COLORS,
       range: [0, 1],
-      radius: 2.6
+      radius: 3.4
     }
   ]
 });

@@ -122,6 +122,7 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 - [Monocular metric image geometry](./image-geometry.md)
 - [Dense image features](./image-dense-features.md)
 - [Image skyline detection](./image-skyline.md)
+- [Depth-guided image dehazing](./image-haze-fit.md)
 - [Sky segmentation and guided filtering](./sky-segmentation.md)
 
 ### Raster analysis: Compress surfaces

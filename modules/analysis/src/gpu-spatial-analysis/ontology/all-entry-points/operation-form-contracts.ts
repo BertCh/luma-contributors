@@ -9228,6 +9228,26 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     source:
       'modules/analysis/src/raster-analysis/image-feature-match/gpu-image-feature-match-operation.ts'
   },
+  '@luma-contributors/analysis/raster-analysis:GPUImageFeatureMatchLightGlueOperation': {
+    signature:
+      'new GPUImageFeatureMatchLightGlueOperation(props: ImageFeatureMatchLightGlueOperationProps)',
+    supportedInputs: [
+      'Two image grids with named packed grayscale or RGB bands, optional validity, packed float32 ALIKED and LightGlue weights, and a packed parameter record.'
+    ],
+    defaults: [
+      'The ID defaults to image-feature-match-lightglue. keypointCount defaults to 1024 and maximumIterations defaults to 9.'
+    ],
+    limits: [
+      'Each image axis is at least five pixels. matchCapacity ranges from 1 to keypointCount and maximumIterations ranges from 1 to 9.',
+      'The supplied weights and planned scratch must fit the device buffer, binding and dispatch limits.'
+    ],
+    optionHandling: [
+      'Binds both images, masks, checkpoint views and the parameter record by graph value name.',
+      'Declares packed coordinates, scores, descriptors and validity for each image, plus bounded match rows, confidences and status.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/image-feature-match-lightglue/gpu-image-feature-match-lightglue-operation.ts'
+  },
   '@luma-contributors/analysis/raster-analysis:GPUImageGeometryEstimateOperation': {
     signature: 'new GPUImageGeometryEstimateOperation(props: ImageGeometryEstimateOperationProps)',
     supportedInputs: [

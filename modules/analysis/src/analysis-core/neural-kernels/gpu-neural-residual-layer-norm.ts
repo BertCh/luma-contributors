@@ -47,8 +47,9 @@ export type GPUNeuralResidualLayerNormProps = Omit<GPUNeuralKernelProps, 'output
  * Normalizes rows of the residual stream with population variance and a fixed lane-tree order.
  * Compile-time: dimensions, view layouts and optional port presence. Per-frame: all view
  * contents, including epsilon. Invalid epsilon produces nonfinite normalized values.
- * The output values hold the anchor-relative inputs until the final GPU pass. With a residual
- * and no residualSum output, one graph-owned float32 tensor holds the rounded residual sums.
+ * The output values hold the scaled anchor-relative inputs until the final GPU pass.
+ * Scratch holds one scale exponent per row. With a residual and no residualSum output, a
+ * graph-owned float32 tensor also holds the rounded residual sums.
  */
 export class GPUNeuralResidualLayerNorm extends NeuralKernel implements GPUCommandNodeProducer {
   constructor(props: GPUNeuralResidualLayerNormProps) {
@@ -100,7 +101,7 @@ export class GPUNeuralResidualLayerNorm extends NeuralKernel implements GPUComma
       workgroupSize: [NEURAL_WORKGROUP_SIZE, 1],
       workgroupStorageBytes: NEURAL_LAYER_NORM_WORKGROUP_BYTES,
       computeNodeCount: residual || residualSum ? 3 : 2,
-      bindingCount: Math.max(residual ? 3 : 2, 2 + Number(Boolean(scale)) + Number(Boolean(shift))),
+      bindingCount: 3 + Number(Boolean(scale)) + Number(Boolean(shift)),
       createProducer: values => {
         if (residual && !residualSum) {
           const scratchBytes = outputLength * Float32Array.BYTES_PER_ELEMENT;

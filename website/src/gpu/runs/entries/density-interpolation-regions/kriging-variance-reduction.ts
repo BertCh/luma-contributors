@@ -11,11 +11,16 @@ import {bindAxes} from '../../interaction';
 import {parameters} from './kriging-variance-reduction.parameters';
 import {addPositionGather} from './support/gather';
 
+const CANDIDATE_COLUMNS = 9;
+const CANDIDATE_ROWS = 6;
+// A fixed color scale keeps changes in the magnitude of the gains visible across runs.
+const GAIN_RANGE = [0, 15] as const;
+
 export default defineOperationRun({
   parameters,
   caption:
-    'Synthetic targets in gray, existing sites in ink. Color shows initial gain and rings mark picks.',
-  createInputs({random, world}) {
+    'Cell color shows the initial gain for each candidate. Rings mark greedy picks. Small dots are targets and large dots are existing sites.',
+  createInputs({random, world, pixelRows = 540}) {
     // Like the GPU fixture, nearby candidates compete for the same targets in two separated areas.
     const observationPositions = Float32Array.of(
       0.15 * world.width,
@@ -23,12 +28,13 @@ export default defineOperationRun({
       0.52 * world.width,
       0.64
     );
-    const candidatePositions = new Float32Array(9 * 6 * 2);
-    for (let row = 0; row < 6; row++) {
-      for (let column = 0; column < 9; column++) {
-        const offset = (row * 9 + column) * 2;
-        candidatePositions[offset] = (0.08 + (column + 0.3 * random()) * 0.1) * world.width;
-        candidatePositions[offset + 1] = 0.12 + (row + 0.3 * random()) * 0.146;
+    // One evaluated candidate per cell, ordered north to south for the raster layer.
+    const candidatePositions = new Float32Array(CANDIDATE_COLUMNS * CANDIDATE_ROWS * 2);
+    for (let row = 0; row < CANDIDATE_ROWS; row++) {
+      for (let column = 0; column < CANDIDATE_COLUMNS; column++) {
+        const offset = (row * CANDIDATE_COLUMNS + column) * 2;
+        candidatePositions[offset] = ((column + 0.5) / CANDIDATE_COLUMNS) * world.width;
+        candidatePositions[offset + 1] = 1 - (row + 0.5) / CANDIDATE_ROWS;
       }
     }
     const targetPositions = new Float32Array(45 * 2);
@@ -37,7 +43,12 @@ export default defineOperationRun({
       targetPositions[2 * row] = (center[0] + (random() - 0.5) * 0.27) * world.width;
       targetPositions[2 * row + 1] = center[1] + (random() - 0.5) * 0.24;
     }
-    return {observationPositions, candidatePositions, targetPositions};
+    return {
+      observationPositions,
+      candidatePositions,
+      targetPositions,
+      symbolScale: Math.max(0.4, pixelRows / 540)
+    };
   },
   build(builder, inputs, {maximumIterations}) {
     const observations = builder.upload('observations', 'float32x2', inputs.observationPositions);
@@ -78,7 +89,7 @@ export default defineOperationRun({
     );
     const selected = addPositionGather(builder, selectedRows, candidates, 'selected-positions');
     return {
-      outputs: {observations, candidates, targets, scores, selected, validity, iterationCount},
+      outputs: {observations, targets, scores, selected, validity, iterationCount},
       update: values =>
         parameterBuffer.write(
           getGPUKrigingVarianceReductionParameterValues(
@@ -109,32 +120,32 @@ export default defineOperationRun({
       };
     }
   }),
-  draw: ({outputs, theme}) => [
-    {layer: 'dots', context: true, positions: outputs.targets, radius: 2},
+  draw: ({inputs: {symbolScale}, outputs, theme}) => [
+    {
+      layer: 'raster',
+      values: outputs.scores,
+      columns: CANDIDATE_COLUMNS,
+      rows: CANDIDATE_ROWS,
+      range: GAIN_RANGE
+    },
+    {layer: 'dots', context: true, positions: outputs.targets, radius: 3 * symbolScale},
     {
       layer: 'dots',
       context: true,
       positions: outputs.observations,
-      radius: 4,
-      color: [...theme.ink, 1]
-    },
-    {
-      layer: 'dots',
-      positions: outputs.candidates,
-      values: outputs.scores,
-      radius: 4.5,
-      sizeByValue: true
-    },
-    {
-      layer: 'dots',
-      positions: outputs.selected,
-      radius: 7,
+      radius: 6 * symbolScale,
       color: [...theme.ink, 1]
     },
     {
       layer: 'dots',
       positions: outputs.selected,
-      radius: 4,
+      radius: 23 * symbolScale,
+      color: [...theme.ink, 1]
+    },
+    {
+      layer: 'dots',
+      positions: outputs.selected,
+      radius: 16 * symbolScale,
       color: theme.background
     }
   ]

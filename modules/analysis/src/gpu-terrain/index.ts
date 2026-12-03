@@ -41,6 +41,19 @@ export type {
   GPUVirtualDepthCameraStatus
 } from './virtual-depth-camera/index';
 
+export {
+  getGPUTerrainCameraRangeImageParameterValues,
+  GPU_TERRAIN_CAMERA_RANGE_IMAGE_DEFAULT_MAXIMUM_ITERATIONS,
+  GPU_TERRAIN_CAMERA_RANGE_IMAGE_MAXIMUM_DISTANCE,
+  GPU_TERRAIN_CAMERA_RANGE_IMAGE_PARAMETER_LENGTH,
+  GPUTerrainCameraRangeImage
+} from './camera-range-image/index';
+export type {
+  GPUTerrainCameraRangeImageOutput,
+  GPUTerrainCameraRangeImageProps,
+  GPUTerrainCameraRangeImageSettings,
+  GPUTerrainCameraRangeImageStatus
+} from './camera-range-image/index';
 export * from './geomorphons/index';
 export {
   getGPUTerrainHydraulicErosionParameterValues,
@@ -145,7 +158,36 @@ export type {
   TerrainPagedD8AccumulationProps,
   TerrainPagedD8AccumulationStatus
 } from './paged-depression-fill/index';
+export {
+  getGPUPhotoTerrainDrapeParameterValues,
+  GPU_PHOTO_TERRAIN_DRAPE_PARAMETER_LENGTH,
+  GPUPhotoTerrainDrape
+} from './photo-terrain-drape/index';
+export type {
+  GPUPhotoTerrainDrapeOutput,
+  GPUPhotoTerrainDrapePhoto,
+  GPUPhotoTerrainDrapeProps,
+  GPUPhotoTerrainDrapeSettings,
+  GPUPhotoTerrainDrapeStatus
+} from './photo-terrain-drape/index';
 export * from './point-horizon/index';
+export {
+  getGPUSkylineCameraPoseParameterValues,
+  GPU_SKYLINE_CAMERA_POSE_PARAMETER_LENGTH,
+  GPUSkylineCameraPose,
+  polishSkylineCameraPose
+} from './skyline-camera-pose/index';
+export type {
+  GPUSkylineCameraPoseGrid,
+  GPUSkylineCameraPoseOutput,
+  GPUSkylineCameraPoseProps,
+  GPUSkylineCameraPoseSettings,
+  SkylineCameraPose,
+  SkylineCameraPoseAxis,
+  SkylineCameraPoseConfidence,
+  SkylineCameraPosePolishInput,
+  SkylineCameraPosePolishResult
+} from './skyline-camera-pose/index';
 export {
   getGPUTerrainRadioCoverageParameterValues,
   GPU_TERRAIN_RADIO_MAXIMUM_DISTANCE_METERS,

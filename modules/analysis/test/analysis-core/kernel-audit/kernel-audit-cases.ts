@@ -97,6 +97,7 @@ import {SPLAT_SIMPLIFY_CASES} from './cases-splat-simplify';
 import {SPLAT_SKYVIEW_CASES} from './cases-splat-skyview';
 import {SPLAT_SOLAR_CASES} from './cases-splat-solar';
 import {SPLAT_TRANSFORM_CASES} from './cases-splat-transform';
+import {SPLAT_DEPTH_ANCHOR_CASES} from './cases-splat-depth-anchor';
 import {SPLAT_VIEW_COLOR_CASES} from './cases-splat-view-color';
 import {SPLAT_TSDF_CASES} from './cases-splat-tsdf';
 import {SPLAT_UNPROJECT_CASES} from './cases-splat-unproject';
@@ -201,6 +202,7 @@ export const KERNEL_AUDIT_CASES: Readonly<Record<string, readonly KernelAuditCas
   'splat-tsdf': SPLAT_TSDF_CASES,
   'splat-unproject': SPLAT_UNPROJECT_CASES,
   'splat-variance': SPLAT_VARIANCE_CASES,
+  'splat-depth-anchor': SPLAT_DEPTH_ANCHOR_CASES,
   'splat-view-color': SPLAT_VIEW_COLOR_CASES,
   'splat-viewshed': SPLAT_VIEWSHED_CASES,
   'splat-voxel': SPLAT_VOXEL_CASES

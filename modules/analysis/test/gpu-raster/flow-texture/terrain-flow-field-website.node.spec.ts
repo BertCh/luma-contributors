@@ -11,7 +11,9 @@ import type {
   RunFormat
 } from '../../../../../website/src/gpu/runs/define-run';
 import scene from '../../../../../website/src/gpu/runs/entries/terrain-hydrology-flow/terrain-flow-field';
-import type {TerrainInputs} from '../../../../../website/src/gpu/runs/entries/terrain-hydrology-flow/shared/terrain';
+import type {createTerrainInputsWithDetail} from '../../../../../website/src/gpu/runs/entries/terrain-hydrology-flow/shared/terrain';
+
+type TerrainInputs = Awaited<ReturnType<typeof createTerrainInputsWithDetail>>;
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {createCPUGraphMemory} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {computeTerrainFlowField} from '../../gpu-terrain/terrain-flow-field/terrain-flow-field-oracle';

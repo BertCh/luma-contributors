@@ -117,7 +117,7 @@ export default defineOperationRun({
               facilityY
             )
           ),
-          radius: quantity * 1.8
+          radius: 1.5 + quantity * 2.5
         });
       }
       const position = upload(
@@ -167,7 +167,7 @@ export default defineOperationRun({
     ...(extra ?? []).map(site => ({
       layer: 'dots' as const,
       positions: site.position,
-      radius: 10,
+      radius: 15,
       color: site.color
     }))
   ]

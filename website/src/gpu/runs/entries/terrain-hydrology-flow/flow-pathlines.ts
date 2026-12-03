@@ -15,7 +15,7 @@ const MODES = ['pathline', 'streakline', 'ribbon'] as const;
 const SNAPSHOT_TIMES = [0, 1, 3];
 const ANGULAR_SPEEDS = [0.45, 1.55, 0.85];
 const DRIFT_SPEEDS = [0.07, 0, -0.06];
-const SEED_OFFSETS = [-0.07, 0, 0.07];
+const SEED_OFFSETS = [-1, -0.5, 0, 0.5, 1];
 const MAXIMUM_ITERATIONS = 32;
 const RELEASE_COUNT = 24;
 
@@ -57,6 +57,7 @@ export default defineOperationRun({
       velocityX,
       velocityY,
       speed,
+      releaseHalfWidth: 0.14 * Math.min(world.width, 1),
       release: getDefaultRelease(world.width)
     };
   },
@@ -157,9 +158,12 @@ export default defineOperationRun({
       outputs: {speed, seeds, segments},
       update: current => {
         const [x, y] = inputs.release;
-        seeds.write(Float32Array.from(SEED_OFFSETS.flatMap(offset => [x, y + offset])));
+        const {releaseHalfWidth} = inputs;
+        // Horizontal spacing gives the default releases distinct distances from the vortex center.
+        const releasePositions = SEED_OFFSETS.map(offset => x + offset * releaseHalfWidth);
+        seeds.write(Float32Array.from(releasePositions.flatMap(seedX => [seedX, y])));
         ribbonSeeds?.write(
-          Float32Array.from(SEED_OFFSETS.flatMap(offset => [x + 0.035, y + offset]))
+          Float32Array.from(releasePositions.flatMap(seedX => [seedX + releaseHalfWidth / 4, y]))
         );
         timing.write(
           getGPUFlowPathlinesParameterValues({
@@ -177,7 +181,12 @@ export default defineOperationRun({
     hint: 'move the release',
     rest: ({world, toUnit}) => toUnit(getDefaultRelease(world.width)),
     resolve(pointer, {inputs, world, values}) {
-      const x = clamp(pointer.x, 0.08 * world.width, 0.88 * world.width);
+      const seedMargin = inputs.releaseHalfWidth + inputs.grid.affine[0] / 2;
+      const x = clamp(
+        pointer.x,
+        seedMargin,
+        world.width - seedMargin - inputs.releaseHalfWidth / 4
+      );
       const y = clamp(pointer.y, 0.12, 0.88);
       const moved = Math.abs(inputs.release[0] - x) + Math.abs(inputs.release[1] - y) > 1e-6;
       if (moved) inputs.release = [x, y];
@@ -200,6 +209,6 @@ export default defineOperationRun({
       alpha: 0.6
     },
     {layer: 'dots', context: true, positions: outputs.seeds, radius: 3},
-    {layer: 'lines', segments: outputs.segments, radius: 1.4, color: [0.05, 0.68, 0.71, 0.95]}
+    {layer: 'lines', segments: outputs.segments, radius: 2.2, color: [0.05, 0.68, 0.71, 0.95]}
   ]
 });

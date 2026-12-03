@@ -474,6 +474,15 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUTerrainLineOfSight: {inputs: ['surface', 'points', 'parameters'], outputs: ['attributes']},
   // gpu-terrain/terrain-analysis/gpu-terrain-cumulative-viewshed.ts
   GPUTerrainCumulativeViewshed: {inputs: ['surface', 'points', 'parameters'], outputs: ['surface']},
+  // gpu-terrain/camera-range-image/gpu-terrain-camera-range-image.ts
+  GPUTerrainCameraRangeImage: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // gpu-terrain/photo-terrain-drape/gpu-photo-terrain-drape.ts
+  GPUPhotoTerrainDrape: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary']
+  },
+  // gpu-terrain/skyline-camera-pose/gpu-skyline-camera-pose.ts
+  GPUSkylineCameraPose: {inputs: ['attributes', 'parameters'], outputs: ['attributes', 'summary']},
   // gpu-terrain/point-horizon/gpu-point-horizon-profile.ts
   GPUPointHorizonProfile: {inputs: ['surface', 'points', 'parameters'], outputs: ['attributes']},
   // gpu-terrain/point-horizon/gpu-point-horizon-visibility.ts
@@ -1080,6 +1089,11 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
     inputs: ['trajectories', 'attributes', 'parameters'],
     outputs: ['trajectories', 'attributes', 'summary']
   },
+  // raster-analysis/image-feature-match-lightglue/gpu-image-feature-match-lightglue.ts
+  GPUImageFeatureMatchLightGlue: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['points', 'attributes', 'pairs', 'summary']
+  },
   // raster-analysis/image-geometry/gpu-image-geometry-estimate.ts
   GPUImageGeometryEstimate: {
     inputs: ['surface', 'parameters'],
@@ -1135,6 +1149,8 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   },
   // raster-analysis/sky-segmentation/gpu-raster-guided-filter.ts
   GPURasterGuidedFilter: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // raster-analysis/image-haze-fit/gpu-image-haze-fit.ts
+  GPUImageHazeFit: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
   // raster-analysis/raster-pyramid/gpu-raster-extrema-pyramid.ts
   GPURasterExtremaPyramid: {inputs: ['surface'], outputs: ['surface']},
   // raster-analysis/raster-sampling/gpu-raster-sampling.ts
@@ -1581,6 +1597,11 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   },
   // splat-analysis/operations/gpu-splat-depth-to-point-cloud.ts: depth and optional attribute rasters.
   GPUSplatDepthToPointCloud: {inputs: ['surface', 'parameters'], outputs: ['points', 'attributes']},
+  // splat-analysis/depth-terrain-anchor/gpu-depth-terrain-anchor.ts
+  GPUDepthTerrainAnchor: {
+    inputs: ['surface', 'parameters', 'attributes'],
+    outputs: ['surface', 'attributes', 'splat-scene']
+  },
   // splat-analysis/operations/gpu-splat-depth-variance.ts
   GPUSplatDepthVariance: {
     inputs: ['splat-frame', 'splat-scene', 'parameters'],
@@ -1768,6 +1789,8 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
     outputs: ['cells', 'summary']
   },
 
+  // gpu-spatial-analysis/absolute-pose-consensus/gpu-absolute-pose-consensus.ts
+  GPUAbsolutePoseConsensus: {inputs: ['points', 'parameters'], outputs: ['attributes', 'summary']},
   // gpu-spatial-analysis/spatial-autocorrelation/gpu-quantile-lisa.ts: values, weights, quantileParameters; membership, classes, pValues
   GPUQuantileLISA: {
     inputs: ['attributes', 'spatial-weights', 'parameters'],

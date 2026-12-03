@@ -518,6 +518,30 @@ it('registers XFeat matching and its named graph operation', () => {
   });
 });
 
+it('registers LightGlue match pairs, iteration status and its named graph operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const exportName = 'GPUImageFeatureMatchLightGlue';
+  const primaryCapability = 'image-feature-match-lightglue';
+  const inputs = ['surface', 'parameters'];
+  const outputs = ['points', 'attributes', 'pairs', 'summary'];
+  expect(getGPUAnalysisOperator({package: packageName, exportName})).toMatchObject({
+    primaryCapability,
+    inputs,
+    outputs,
+    coordinateModels: ['grid'],
+    tier: 'scale',
+    cardinality: 'capacity-bounded',
+    status: expect.arrayContaining(['complete', 'iterationCount', 'iterationLimitReached']),
+    forms: {gpu: {package: packageName, exportName: 'GPUImageFeatureMatchLightGlueOperation'}}
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    inputs,
+    outputs,
+    outputBound: 'capacity-bounded',
+    operators: [exportName]
+  });
+});
+
 it('registers MoGe image geometry and its named graph operation', () => {
   const packageName = '@luma-contributors/analysis/raster-analysis';
   const primaryCapability = 'image-geometry-estimate';
@@ -1791,6 +1815,91 @@ it('discovers bounded planar street parcels and their source diagnostics', () =>
   expect(queryGPUAnalysisOperators({input: 'network', output: 'polygons'})).toContain(operator);
 });
 
+it('discovers fixed-size camera range images with traversal status', () => {
+  const operator = getGPUAnalysisOperator('GPUTerrainCameraRangeImage');
+  expect(operator).toMatchObject({
+    package: '@luma-contributors/analysis/gpu-terrain',
+    primaryCapability: 'terrain-camera-range-image',
+    dimensionality: '3d',
+    cardinality: 'fixed-sized',
+    readback: 'none',
+    status: ['complete', 'converged', 'iterationCount', 'iterationLimitReached', 'unresolvedCount']
+  });
+  expect(queryGPUAnalysisOperators({input: 'surface', output: 'summary'})).toContain(operator);
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'terrain-camera-range-image')
+  ).toMatchObject({
+    operators: ['GPUTerrainCameraRangeImage'],
+    outputs: ['surface', 'summary'],
+    outputBound: 'fixed-sized'
+  });
+});
+
+it('discovers photo terrain draping with grid and per-photo outputs', () => {
+  const operator = getGPUAnalysisOperator('GPUPhotoTerrainDrape');
+  expect(operator).toMatchObject({
+    package: '@luma-contributors/analysis/gpu-terrain',
+    primaryCapability: 'photo-terrain-drape',
+    dimensionality: '3d',
+    cardinality: 'fixed-sized',
+    readback: 'none',
+    status: ['complete', 'approximation']
+  });
+  expect(queryGPUAnalysisOperators({input: 'surface', output: 'summary'})).toContain(operator);
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'photo-terrain-drape')
+  ).toMatchObject({
+    operators: ['GPUPhotoTerrainDrape'],
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary'],
+    outputBound: 'fixed-sized'
+  });
+});
+
+it('discovers skyline camera pose searches with mixed output sizes and compact status', () => {
+  const operator = getGPUAnalysisOperator('GPUSkylineCameraPose');
+  expect(operator).toMatchObject({
+    package: '@luma-contributors/analysis/gpu-terrain',
+    primaryCapability: 'skyline-camera-pose',
+    dimensionality: '3d',
+    cardinality: 'mixed',
+    tier: 'scale',
+    readback: 'none',
+    status: ['count', 'requiredCount', 'overflow']
+  });
+  expect(queryGPUAnalysisOperators({input: 'attributes', output: 'summary'})).toContain(operator);
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'skyline-camera-pose')
+  ).toMatchObject({
+    operators: ['GPUSkylineCameraPose'],
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    outputBound: 'mixed'
+  });
+});
+
+it('discovers bounded absolute pose consensus for paired points', () => {
+  const operator = getGPUAnalysisOperator('GPUAbsolutePoseConsensus');
+  expect(operator).toMatchObject({
+    package: '@luma-contributors/analysis/gpu-spatial-analysis',
+    primaryCapability: 'absolute-pose-consensus',
+    dimensionality: '3d',
+    cardinality: 'mixed',
+    tier: 'scale',
+    readback: 'none',
+    status: ['converged', 'iterationCount', 'iterationLimitReached', 'validity']
+  });
+  expect(queryGPUAnalysisOperators({input: 'points', output: 'summary'})).toContain(operator);
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'absolute-pose-consensus')
+  ).toMatchObject({
+    operators: ['GPUAbsolutePoseConsensus'],
+    inputs: ['points', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    outputBound: 'mixed'
+  });
+});
+
 it('keeps the original exports unchanged and adds the other entry points beside them', () => {
   // Consumers (the website inventory generator, the kepler catalog bindings) enumerate these.
   expect(GPU_SPATIAL_ANALYSIS_OPERATORS).toHaveLength(265);
@@ -1805,7 +1914,7 @@ it('keeps the original exports unchanged and adds the other entry points beside 
   ]);
 
   const all = getGPUAnalysisOperatorCatalog();
-  // 451 operators in the additive entry-point families, plus the other qualified registrations.
+  // The additive entry-point families contribute 549 operators to the full catalog.
   expect(all.length).toBe(
     265 +
       1 + // Network traversal adapter.
@@ -1816,7 +1925,7 @@ it('keeps the original exports unchanged and adds the other entry points beside 
       1 + // Georeferenced model mask decoding.
       3 + // Inverse-problem testing helpers.
       3 + // Raster spectral factorization.
-      451 +
+      457 +
       1 + // Bounded progressive density.
       2 + // Differentiable flow-field sampling and scalar lag fitting.
       1 + // Street parcel extraction.
@@ -1842,7 +1951,7 @@ it('keeps the original exports unchanged and adds the other entry points beside 
       2 + // Runoff rainfall calibration and multilevel Monte Carlo.
       1 + // D-FINE object detection head.
       1 + // Host-paged D8 accumulation.
-      53 // Splat analysis.
+      54 // Other splat analysis.
   );
   expect(
     all
@@ -2499,5 +2608,25 @@ it('registers image skyline detection with fixed pixel and column outputs', () =
   });
   expect(queryGPUAnalysisOperators({input: 'surface', output: 'attributes'})).toEqual(
     expect.arrayContaining([expect.objectContaining({exportName: 'GPUImageSkyline'})])
+  );
+});
+
+it('registers depth-guided image dehazing as a GPU raster transform with fixed outputs', () => {
+  const exportName = 'GPUImageHazeFit';
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'image-haze-fit')).toMatchObject({
+    operators: [exportName],
+    stage: 'transform',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    outputBound: 'fixed-sized'
+  });
+  expect(getGPUAnalysisOperator(exportName)).toMatchObject({
+    package: '@luma-contributors/analysis/raster-analysis',
+    cardinality: 'fixed-sized',
+    status: expect.arrayContaining(['approximation', 'iterationLimitReached', 'invalidCount']),
+    readback: 'none'
+  });
+  expect(queryGPUAnalysisOperators({input: 'surface', output: 'summary'})).toEqual(
+    expect.arrayContaining([expect.objectContaining({exportName})])
   );
 });

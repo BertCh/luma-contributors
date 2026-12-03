@@ -22,7 +22,7 @@ import {
   type GPUNeuralActivationKind,
   type GPUNeuralKernelSetProps,
   type GPUNeuralWeights
-} from '../../../src/analysis-core/neural-kernels';
+} from '../../../src/analysis-core/neural-kernels/index';
 import {selectNeuralGemmTile} from '../../../src/analysis-core/neural-kernels/neural-gemm-wgsl';
 import {getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {
@@ -220,7 +220,7 @@ it('rejects invalid matrix, epilogue, layout, status, graph ownership and aliasi
     const status = {...props.output.status, overflow: view('uint32', 1)};
     reject(
       {output: {...props.output, status}},
-      /^neural-mat-mul output.status must supply only complete/
+      /^neural-mat-mul output.status.overflow has no writer/
     );
     reject(
       {residual: props.output.values},
@@ -267,6 +267,34 @@ it('rejects invalid matrix, epilogue, layout, status, graph ownership and aliasi
       ).toThrow(/^neural-mat-mul views must belong to the target graph/);
     } finally {
       foreign.device.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('refuses non-enumerable and inherited status destinations on activation', () => {
+  const context = makeContext();
+  const {device, view} = context;
+  try {
+    const output = makeOutput(context, 1);
+    const overflow = view('uint32', 1);
+    const hidden = Object.defineProperty({...output.status}, 'overflow', {value: overflow});
+    const inherited = Object.setPrototypeOf({...output.status}, {overflow});
+    for (const status of [hidden, inherited]) {
+      expect(
+        () =>
+          new GPUNeuralActivation({
+            device,
+            rowCount: 1,
+            width: 1,
+            input: view('float32', 1),
+            activation: 'identity',
+            output: {...output, status}
+          })
+      ).toThrow(
+        /^neural-activation output.status\.overflow has no writer; supported fields: complete/
+      );
     }
   } finally {
     device.destroy();
@@ -594,10 +622,13 @@ it('snapshots nested views and checks each published WGSL route, including devic
       'input[inputOffset + index] + residual[residualOffset + index]'
     );
     expect(kernels.get('neural-residual-layer-norm-relative-values')).toContain(
-      'sum[sumOffset + index] - sum[sumOffset + rowBase]'
+      'shrinkNeuralValue(sum[sumOffset + word], exponent) - anchor'
     );
-    expect(kernels.get('neural-residual-layer-norm-compute')).toContain('sumLanes(squared, lane)');
-    expect(kernels.get('neural-residual-layer-norm-compute')).not.toContain('residualOffset');
+    const normalization = kernels.get('neural-residual-layer-norm-compute');
+    expect(normalization).toContain('sumLanes(squared, lane)');
+    expect(normalization).toContain('exponent = frexp(epsilonRoot).exp - inputExponent');
+    expect(normalization).toContain('shrinkNeuralValue(epsilonRoot, totalExponent)');
+    expect(normalization).not.toContain('residualOffset');
     for (const kernel of kernels.configurations) {
       expect(auditWGSLModule(kernel.source, kernel.constants), kernel.id).toEqual([]);
     }
@@ -606,6 +637,41 @@ it('snapshots nested views and checks each published WGSL route, including devic
     expect(selectNeuralGemmTile(37, 129, 768)).toMatchObject({tileInner: 2});
   } finally {
     feature.mockRestore();
+    device.destroy();
+  }
+});
+
+it('uses bounded dot products and a workgroup tree for a 25-million-tap depthwise filter', () => {
+  const context = makeContext();
+  const {device, graph, view} = context;
+  try {
+    const width = 5000;
+    const input = view('float32', width * width);
+    const convolution = new GPUNeuralDepthwiseConvolution({
+      device,
+      shape: {
+        batchSize: 1,
+        inputChannels: 1,
+        outputChannels: 1,
+        inputHeight: width,
+        inputWidth: width,
+        kernelHeight: width,
+        kernelWidth: width
+      },
+      input,
+      weights: {format: 'float32', values: input},
+      output: makeOutput(context, 1)
+    });
+    const nodes = convolution.getCommandNodes(graph);
+    expect(nodes[1].workload).toMatchObject({
+      maximumWorkgroupCount: 1,
+      variant: 'tree-reduced-depthwise'
+    });
+    const kernels = getParsedKernelSources(nodes);
+    for (const kernel of kernels.configurations) {
+      expect(auditWGSLModule(kernel.source, kernel.constants), kernel.id).toEqual([]);
+    }
+  } finally {
     device.destroy();
   }
 });

@@ -24,8 +24,8 @@ const DEFAULT_QUERY = 19;
 export default defineOperationRun({
   parameters,
   caption:
-    'Synthetic places. weights[0] controls embedding distance. The ring excludes nearby places.',
-  createInputs({random, world}) {
+    'Synthetic places. The strongest colors mark the closest matches in feature space. The ring excludes nearby places.',
+  createInputs({random, world, pixelRows = 540}) {
     const positions = new Float32Array(2 * ROW_COUNT);
     const values = new Float32Array(COLUMN_COUNT * ROW_COUNT);
     const blockMask = new Uint32Array(BLOCKS.length * ROW_COUNT).fill(1);
@@ -50,6 +50,7 @@ export default defineOperationRun({
       positions,
       values,
       blockMask,
+      matchRadius: pixelRows * 0.035,
       index: createPointIndex(positions),
       queryIds: Uint32Array.of(DEFAULT_QUERY)
     };
@@ -140,15 +141,15 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({outputs}) => [
+  draw: ({inputs, outputs}) => [
     {layer: 'dots', context: true, positions: outputs.positions, radius: 3.5},
     {
       layer: 'dots',
       positions: outputs.matches,
       values: outputs.distances,
-      radius: 7,
+      radius: inputs.matchRadius,
       ramp: 'sequential',
-      range: [0, 1.5]
+      range: [2, 0]
     }
   ]
 });

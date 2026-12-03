@@ -59,6 +59,7 @@
     "api/gpu-raster/image-dense-features",
     "api/gpu-raster/image-feature-match",
     "api/gpu-raster/image-geometry",
+    "api/gpu-raster/image-haze-fit",
     "api/gpu-raster/image-skyline",
     "api/gpu-raster/isolines-tiles",
     "api/gpu-raster/label-surface-nets",
@@ -236,6 +237,7 @@
     "gpu-network.network-structure",
     "gpu-network.network-subgraph-filter",
     "gpu-network.network-time-routing",
+    "gpu-network.network-time-routing.timetable",
     "gpu-network.track-quality-recipe",
     "gpu-network.visibility-graph-recipe",
     "gpu-raster.change-detection",
@@ -572,6 +574,7 @@
     "gpu-terrain.terrain-cumulative-viewshed",
     "gpu-terrain.terrain-curvature",
     "gpu-terrain.terrain-dem-coregistration",
+    "gpu-terrain.terrain-dem-coregistration.horizontal",
     "gpu-terrain.terrain-depression-hierarchy",
     "gpu-terrain.terrain-derivatives",
     "gpu-terrain.terrain-flow",
@@ -14110,6 +14113,157 @@
     },
     {
       "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "points",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUAbsolutePoseConsensus",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
+      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/absolute-pose-consensus/gpu-absolute-pose-consensus.ts",
+      "directory": "gpu-spatial-analysis/absolute-pose-consensus",
+      "propsType": "GPUAbsolutePoseConsensusProps",
+      "props": [
+        {
+          "name": "mode",
+          "type": "GPUAbsolutePoseConsensusMode",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "target",
+          "type": "GraphDataView<\"float32x2\"> | GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Pixel XY for cameras or Cartesian XYZ in the same linear units for ri…"
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "source",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Cartesian XYZ in a local, right-handed frame."
+        },
+        {
+          "name": "mask",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional packed, one word per correspondence."
+        },
+        {
+          "name": "hypothesisCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Number of distinct-within-sample draws; rows may recur across draws."
+        },
+        {
+          "name": "hypothesisBatchSize",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Number of draws generated and scored in one batch."
+        },
+        {
+          "name": "maximumIterations",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Total LO and final-refinement attempts."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Packed by getGPUAbsolutePoseConsensusParameterValues."
+        },
+        {
+          "name": "output",
+          "type": "GPUAbsolutePoseConsensusOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "transform",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "13 scalars: three consecutive [rotation row, translation component] t…"
+        },
+        {
+          "name": "inliers",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One word per correspondence, one iff it is an eligible inlier of the …"
+        },
+        {
+          "name": "inlierCount",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "truncatedCost",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when a usable model has at least as many inliers as the solver's …"
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUIterationStatusPort>",
+          "optional": false,
+          "jsdoc": "Refinement attempts and stopping flags."
+        },
+        {
+          "name": "hypotheses",
+          "type": "GPUAbsolutePoseHypothesisOutput | undefined",
+          "optional": true,
+          "jsdoc": ""
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Fits world-to-camera pose (OpenCV axes) or source-to-target proper rigid motion.",
+      "docsSlug": "api/gpu-spatial-analysis/operators-geometry",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "absolute-pose-consensus",
+        "domain": "geometry",
+        "stage": "relate",
+        "inputs": [
+          "points",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
         "how-related"
       ],
       "dataKinds": {
@@ -25043,6 +25197,215 @@
       "dataKinds": {
         "input": [
           "surface",
+          "parameters",
+          "attributes"
+        ],
+        "output": [
+          "surface",
+          "attributes",
+          "splat-scene"
+        ]
+      },
+      "symbol": "GPUDepthTerrainAnchor",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/depth-terrain-anchor/gpu-depth-terrain-anchor.ts",
+      "directory": "splat-analysis/depth-terrain-anchor",
+      "propsType": "GPUDepthTerrainAnchorProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": "The graph's WebGPU device, used to preflight storage and dispatch lim…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian ENU coordinates in meters with the native metric."
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "binCount",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Number of empirical log-ray quantile bins."
+        },
+        {
+          "name": "correctionRadius",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Gaussian half-width in pixels, default 12."
+        },
+        {
+          "name": "stride",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Center pixel of each full stride block."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed per-frame view from getGPUDepthTerrainAnchorParameterValues."
+        },
+        {
+          "name": "predictedDepth",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Monocular forward camera z-depth, not Euclidean distance."
+        },
+        {
+          "name": "modelValidity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Nonzero means a model sample is available."
+        },
+        {
+          "name": "terrainRange",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Same-camera DEM ray length in meters."
+        },
+        {
+          "name": "terrainValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional DEM hit validity."
+        },
+        {
+          "name": "skyMask",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional explicit sky mask."
+        },
+        {
+          "name": "objectMask",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional foreground mask."
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional camera-space normals for anisotropic splats."
+        },
+        {
+          "name": "colors",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional little-endian RGBA bytes, one uint32 word per pixel with red…"
+        },
+        {
+          "name": "modelComplete",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional input certificates from the relevant producing stage."
+        },
+        {
+          "name": "terrainComplete",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "output",
+          "type": "GPUDepthTerrainAnchorOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "curve",
+          "type": "GraphDataView<\"float32x2\">",
+          "optional": false,
+          "jsdoc": "One (log predicted ray, log DEM range) pair per quantile bin."
+        },
+        {
+          "name": "range",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Corrected range in meters."
+        },
+        {
+          "name": "correction",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Multiplicative correction."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for a finite nonnegative published range, including a zero-distan…"
+        },
+        {
+          "name": "pixelClasses",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per-pixel value from GPU_DEPTH_TERRAIN_PIXEL_CLASS."
+        },
+        {
+          "name": "splats",
+          "type": "SplatOutput",
+          "optional": false,
+          "jsdoc": "Fixed strided scene rows."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUBoundedResultStatusPort, \"approximation\" |…",
+          "optional": false,
+          "jsdoc": "complete certifies that a usable fit and its derived image were produ…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Calibrates camera z-depth against a same-pose DEM range image, segments near-field foreground, and lifts the retained foreground to Gaussia…",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geometry-extraction",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "parameters",
+          "attributes"
+        ],
+        "outputs": [
+          "surface",
+          "attributes",
+          "splat-scene"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
           "parameters"
         ],
         "output": [
@@ -34529,6 +34892,123 @@
           "parameters"
         ],
         "output": [
+          "points",
+          "attributes",
+          "pairs",
+          "summary"
+        ]
+      },
+      "symbol": "GPUImageFeatureMatchLightGlue",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/image-feature-match-lightglue/gpu-image-feature-match-lightglue.ts",
+      "directory": "raster-analysis/image-feature-match-lightglue",
+      "propsType": "GPUImageFeatureMatchLightGlueProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "first",
+          "type": "GPUImageFeatureMatchImage",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "second",
+          "type": "GPUImageFeatureMatchImage",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "weights",
+          "type": "GPUImageFeatureMatchLightGlueWeights",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "keypointCount",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Top detections retained per image."
+        },
+        {
+          "name": "maximumIterations",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum number of trained transformer blocks to execute, from 1 to 9."
+        },
+        {
+          "name": "parameters",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "Packed [0, 1] thresholds."
+        },
+        {
+          "name": "output",
+          "type": "GPUImageFeatureMatchLightGlueOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "first",
+          "type": "GPUImageFeatureMatchLightGlueKeypoints",
+          "optional": false,
+          "jsdoc": "Same field layout as XFeat, with 128 descriptor components per row."
+        },
+        {
+          "name": "second",
+          "type": "GPUImageFeatureMatchLightGlueKeypoints",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "matches",
+          "type": "GPUImageFeatureMatchPairs & { status: GPUImageFeatureMatchC…",
+          "optional": false,
+          "jsdoc": "Matches from the last executed assignment head."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "ALIKED-n16 extraction and adaptive LightGlue matching on native pixel grids.",
+      "docsSlug": "api/gpu-raster/image-feature-match",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "image-feature-match-lightglue",
+        "domain": "raster-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "attributes",
+          "pairs",
+          "summary"
+        ]
+      },
+      "graphOperation": {
+        "package": "@luma-contributors/analysis/raster-analysis",
+        "exportName": "GPUImageFeatureMatchLightGlueOperation"
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "parameters"
+        ],
+        "output": [
           "surface",
           "points",
           "attributes",
@@ -34663,6 +35143,169 @@
       "graphOperation": {
         "package": "@luma-contributors/analysis/raster-analysis",
         "exportName": "GPUImageGeometryEstimateOperation"
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "parameters"
+        ],
+        "output": [
+          "surface",
+          "summary"
+        ]
+      },
+      "symbol": "GPUImageHazeFit",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/image-haze-fit/gpu-image-haze-fit.ts",
+      "directory": "raster-analysis/image-haze-fit",
+      "propsType": "GPUImageHazeFitProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "GPURasterMetadata",
+          "optional": false,
+          "jsdoc": "The single, already-aligned pixel grid for all bands."
+        },
+        {
+          "name": "image",
+          "type": "{ red: GPURasterBandMetadata<\"float32\"> & { storage: { kind…",
+          "optional": false,
+          "jsdoc": "Calibrated, finite linear intensities in [0, 1]."
+        },
+        {
+          "name": "range",
+          "type": "GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buff…",
+          "optional": false,
+          "jsdoc": "Calibrated distance in one consistent unit."
+        },
+        {
+          "name": "mask",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional fit selection."
+        },
+        {
+          "name": "skyMask",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional sky preference."
+        },
+        {
+          "name": "cameraRangeComplete",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional camera range producer status.complete word, requiring skyMas…"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed values from getGPUImageHazeFitParameterValues."
+        },
+        {
+          "name": "depthEdgeRadius",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Square dilation radius in pixels, 0–8."
+        },
+        {
+          "name": "maximumIterations",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Budget for Cauchy reweighting rounds, 1–32."
+        },
+        {
+          "name": "output",
+          "type": "GPUImageHazeFitOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "airlight",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Three float32 rows in RGB order, in linear intensity units."
+        },
+        {
+          "name": "extinction",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Three float32 rows in RGB order, in inverse range units."
+        },
+        {
+          "name": "dehazed",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Unclipped linear RGB, in the source grid's order."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One word per pixel."
+        },
+        {
+          "name": "darkRadiance",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Fitted dark radiance, three RGB rows."
+        },
+        {
+          "name": "skySampleCount",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Number of sky pixels in the bright subset used to measure airlight."
+        },
+        {
+          "name": "bandCount",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Number of distance bands with usable dark tails in all three channels."
+        },
+        {
+          "name": "status",
+          "type": "GPUImageHazeFitStatus | undefined",
+          "optional": true,
+          "jsdoc": "Optional scalar words."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Fits the Koschmieder model on aligned RGB and range rasters.",
+      "docsSlug": "api/gpu-raster/image-haze-fit",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "image-haze-fit",
+        "domain": "raster-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "surface",
+          "summary"
+        ]
       },
       "cpuTwin": "none"
     },
@@ -53149,7 +53792,8 @@
       "summary": "Earliest-arrival routing on caller-prepared restriction states.",
       "docsSlug": "api/gpu-network/network-movement-coverage",
       "lensScenarios": [
-        "gpu-network.network-time-routing"
+        "gpu-network.network-time-routing",
+        "gpu-network.network-time-routing.timetable"
       ],
       "ontology": {
         "capability": "network-routing",
@@ -56689,6 +57333,159 @@
           "exportName": "computePettittTestOnCPU"
         }
       }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "parameters"
+        ],
+        "output": [
+          "surface",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUPhotoTerrainDrape",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/gpu-terrain",
+      "sourceFile": "modules/analysis/src/gpu-terrain/photo-terrain-drape/gpu-photo-terrain-drape.ts",
+      "directory": "gpu-terrain/photo-terrain-drape",
+      "propsType": "GPUPhotoTerrainDrapeProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "GPURasterMetadata",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Only planar native local ENU meters are supported."
+        },
+        {
+          "name": "cellSizeMode",
+          "type": "\"uniform\" | undefined",
+          "optional": true,
+          "jsdoc": "Only uniform ground meters are supported."
+        },
+        {
+          "name": "elevation",
+          "type": "GPURasterBand",
+          "optional": false,
+          "jsdoc": "Elevation in meters, with the same vertical datum as the camera eyes."
+        },
+        {
+          "name": "photos",
+          "type": "readonly GPUPhotoTerrainDrapePhoto[]",
+          "optional": false,
+          "jsdoc": "At least one photo."
+        },
+        {
+          "name": "overlapPairs",
+          "type": "\"all\" | readonly (readonly [number, number])[]",
+          "optional": false,
+          "jsdoc": "Explicit candidate pairs (ascending unique photo indices per pair), o…"
+        },
+        {
+          "name": "visibility",
+          "type": "\"nearest\" | \"percentage-closer\" | undefined",
+          "optional": true,
+          "jsdoc": "Default 'nearest'."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "output",
+          "type": "GPUPhotoTerrainDrapeOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "color",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "Gain-corrected linear RGBA."
+        },
+        {
+          "name": "photoIndex",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Index into photos, or 0xffffffff for an uncovered cell."
+        },
+        {
+          "name": "viewAngle",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Radians from the local upward surface normal toward the camera ray."
+        },
+        {
+          "name": "groundSamplingDistance",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Area-equivalent meters per photo pixel on the local DEM tangent plane."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when there is a contributing photo, zero otherwise."
+        },
+        {
+          "name": "exposureGain",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Per-photo scalar exposure correction, the geometric mean of its combi…"
+        },
+        {
+          "name": "whiteBalanceGain",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Per-photo RGB chromatic correction with geometric mean one."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUBoundedResultStatusPort, \"approximation\" |…",
+          "optional": false,
+          "jsdoc": "complete is 1 when drape and fit were evaluated over the accepted inp…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Projects posed photos onto DEM cell centers, chooses the visible photo with the greatest visibility × alpha / ground sampling distance, and…",
+      "docsSlug": "api/gpu-terrain/operators",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "photo-terrain-drape",
+        "domain": "terrain-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "surface",
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
     },
     {
       "questions": [
@@ -83304,6 +84101,127 @@
       ],
       "dataKinds": {
         "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUSkylineCameraPose",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/gpu-terrain",
+      "sourceFile": "modules/analysis/src/gpu-terrain/skyline-camera-pose/gpu-skyline-camera-pose.ts",
+      "directory": "gpu-terrain/skyline-camera-pose",
+      "propsType": "GPUSkylineCameraPoseProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": "Device used for construction-time preflight and for the graph."
+        },
+        {
+          "name": "grid",
+          "type": "GPUSkylineCameraPoseGrid",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "skylineRows",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Photo row at each column center (column + 0.5), measured down from th…"
+        },
+        {
+          "name": "horizonAngles",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "One observer's packed GPUPointHorizonProfile skylineAngle slice, in d…"
+        },
+        {
+          "name": "azimuthCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Full turn azimuth division, even when horizonAngles holds a smaller w…"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed by getGPUSkylineCameraPoseParameterValues."
+        },
+        {
+          "name": "maximumCandidates",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Requested shortlist size before applying output.candidates.ids capaci…"
+        },
+        {
+          "name": "output",
+          "type": "GPUSkylineCameraPoseOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "yawCosts",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Lowest grid cost at each yaw across pitch, roll and FOV, or NaN if th…"
+        },
+        {
+          "name": "yawBestIds",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional lowest-ID cell attaining each yaw cost, or 0xffffffff for an…"
+        },
+        {
+          "name": "scores",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional audit output: mean truncated L1 row error in pixels per grid…"
+        },
+        {
+          "name": "candidates",
+          "type": "{ ids: GraphDataView<\"uint32\">; status: Required<Pick<GPUCa…",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Exhaustively scores a pinhole-camera pose grid against a fixed observer's DEM horizon.",
+      "docsSlug": "api/gpu-terrain/operators",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "skyline-camera-pose",
+        "domain": "terrain-analysis",
+        "stage": "relate",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
           "surface",
           "attributes",
           "parameters"
@@ -99729,6 +100647,157 @@
           "parameters"
         ],
         "output": [
+          "surface",
+          "summary"
+        ]
+      },
+      "symbol": "GPUTerrainCameraRangeImage",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/gpu-terrain",
+      "sourceFile": "modules/analysis/src/gpu-terrain/camera-range-image/gpu-terrain-camera-range-image.ts",
+      "directory": "gpu-terrain/camera-range-image",
+      "propsType": "GPUTerrainCameraRangeImageProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Graph resource ID prefix."
+        },
+        {
+          "name": "grid",
+          "type": "GPURasterMetadata",
+          "optional": false,
+          "jsdoc": "Local ENU grid, including its authoritative pixel-to-meter affine."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Only planar local ENU meters with the native metric are supported."
+        },
+        {
+          "name": "cellSizeMode",
+          "type": "\"uniform\" | undefined",
+          "optional": true,
+          "jsdoc": "Only uniform ground meters are supported."
+        },
+        {
+          "name": "elevation",
+          "type": "GPURasterBand",
+          "optional": false,
+          "jsdoc": "Elevations in meters in the eye's vertical datum."
+        },
+        {
+          "name": "imageWidth",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Camera width before striding."
+        },
+        {
+          "name": "imageHeight",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Camera height before striding."
+        },
+        {
+          "name": "stride",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Defaults to 1."
+        },
+        {
+          "name": "maximumIterations",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Per-ray budget for block visits and parent returns."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed per-frame camera and affine parameters from getGPUTerrainCamer…"
+        },
+        {
+          "name": "output",
+          "type": "GPUTerrainCameraRangeImageOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "range",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Straight-line range from the eye, in meters."
+        },
+        {
+          "name": "zDepth",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Projection of the eye-relative hit on the camera optical axis, in met…"
+        },
+        {
+          "name": "hitEast",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Hit east of the eye in meters."
+        },
+        {
+          "name": "hitNorth",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Hit north of the eye in meters."
+        },
+        {
+          "name": "hitUp",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Hit above the eye in meters."
+        },
+        {
+          "name": "sky",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "0 for a published hit, 1 when there is no hit to publish."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUBoundedResultStatusPort, \"unresolvedCount\"…",
+          "optional": false,
+          "jsdoc": "complete and converged are both 1 when every ray resolved a first hit…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Continuous first contact with the solid at or below a bilinear DEM.",
+      "docsSlug": "api/gpu-terrain/operators",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "terrain-camera-range-image",
+        "domain": "terrain-analysis",
+        "stage": "relate",
+        "inputs": [
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "surface",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "parameters"
+        ],
+        "output": [
           "surface"
         ]
       },
@@ -100570,7 +101639,8 @@
       "summary": "Coregister congruent DEMs on a shared raster grid.",
       "docsSlug": "api/gpu-terrain/terrain-processing",
       "lensScenarios": [
-        "gpu-terrain.terrain-dem-coregistration"
+        "gpu-terrain.terrain-dem-coregistration",
+        "gpu-terrain.terrain-dem-coregistration.horizontal"
       ],
       "ontology": {
         "capability": "terrain-conditioning",

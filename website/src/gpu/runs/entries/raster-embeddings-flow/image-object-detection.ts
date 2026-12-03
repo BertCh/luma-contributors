@@ -248,7 +248,7 @@ export default defineOperationRun({
               layer: 'lines' as const,
               segments,
               color: [...theme.categories[index], 1] as const,
-              radius: 0.006
+              radius: 4
             }
           ]
         : []

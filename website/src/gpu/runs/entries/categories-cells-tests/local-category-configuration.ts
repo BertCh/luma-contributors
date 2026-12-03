@@ -28,7 +28,7 @@ const EDGES = Uint32Array.from(
 export default defineOperationRun({
   parameters,
   caption: 'Synthetic marks. Dot colors show local permutation p-values.',
-  createInputs: ({world}) => {
+  createInputs: ({world, pixelRows = 540}) => {
     const points: Point[] = [
       [0.51, 0.52],
       [0.3, 0.78],
@@ -40,7 +40,7 @@ export default defineOperationRun({
       [0.86, 0.19]
     ].map(([x, y]) => [x * world.width, y]);
     const positions = Float32Array.from(points.flat());
-    return {points, positions, index: createPointIndex(positions)};
+    return {points, positions, index: createPointIndex(positions), dotRadius: 0.06 * pixelRows};
   },
   build(builder, inputs, values) {
     const rowCount = CATEGORIES.length;
@@ -102,13 +102,13 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({outputs}) => [
+  draw: ({inputs, outputs}) => [
     {layer: 'segments', context: true, nodes: outputs.positions, edges: outputs.edges},
     {
       layer: 'dots',
       positions: outputs.positions,
       values: outputs.pValues,
-      radius: 15,
+      radius: inputs.dotRadius,
       range: [0, 1]
     }
   ]

@@ -138,6 +138,7 @@ const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
     'DFineObjectDetectionHead',
     'ImageDenseFeatures',
     'ImageFeatureMatch',
+    'ImageFeatureMatchLightGlue',
     'ImageGeometryEstimate',
     'ImageObjectDetection',
     'ImageMultiviewDepth',

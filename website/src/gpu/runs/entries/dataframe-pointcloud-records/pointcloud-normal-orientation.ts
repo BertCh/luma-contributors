@@ -127,8 +127,8 @@ tips[tip + 1u] = end.y;`
     }
   },
   draw: ({outputs}) => [
-    {layer: 'dots', context: true, positions: outputs.centers, radius: 3},
-    {layer: 'lines', segments: outputs.segments},
-    {layer: 'dots', positions: outputs.tips, values: outputs.componentRows, radius: 4}
+    {layer: 'dots', context: true, positions: outputs.centers, radius: 4},
+    {layer: 'lines', segments: outputs.segments, radius: 3.25},
+    {layer: 'dots', positions: outputs.tips, values: outputs.componentRows, radius: 7.5}
   ]
 });

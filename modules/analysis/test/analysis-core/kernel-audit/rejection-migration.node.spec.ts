@@ -116,6 +116,8 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPUImagePlaneSweepDepth plane count above the maximum',
     'GPUImagePlaneSweepDepth hypothesis count above the maximum',
     'GPUImagePlaneSweepDepth grid width above the maximum',
+    'GPUImageHazeFit sample scratch above the core binding limit',
+    'GPUImageHazeFit robust rounds above the iteration limit',
     'GPURepresentationErrorReport tile side above the maximum',
     'GPURepresentationErrorReport tile count above the maximum',
     'GPUScalarFieldPersistence grid cell count above the maximum',

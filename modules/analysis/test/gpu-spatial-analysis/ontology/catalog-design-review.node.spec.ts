@@ -314,7 +314,7 @@ it('counts tier evidence across the two registration paths and keeps audited tie
   expect(
     GPU_SPATIAL_ANALYSIS_OPERATORS.filter(operator => operator.tier === 'unknown')
   ).toHaveLength(244);
-  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(291);
+  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(298);
   expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(91);
   expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(500);
   expect(getGPUAnalysisOperator('GPUTrajectoryHampel')?.tier).toBe('unknown');

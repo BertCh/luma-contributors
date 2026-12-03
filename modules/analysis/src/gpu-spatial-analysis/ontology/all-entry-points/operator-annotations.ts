@@ -883,6 +883,76 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUTerrainCameraRangeImage: {
+    tier: 'scale',
+    limitation:
+      'Presumes a local metric east/north/up frame and a shared vertical datum. Cells with an invalid corner are holes. Float32 contact geometry and the per-ray traversal budget can leave unresolved rays, reported in status.',
+    limits: [
+      {
+        name: 'GPU_TERRAIN_CAMERA_RANGE_IMAGE_MAXIMUM_DISTANCE',
+        maximum: 150000,
+        reason: 'Bounds ground distance in meters under the local curvature model.',
+        source:
+          'modules/analysis/src/gpu-terrain/camera-range-image/camera-range-image-parameters.ts'
+      },
+      {
+        name: 'maximumIterations',
+        maximum: 4294967295,
+        reason: 'Per-ray visits and returns fit in uint32. Defaults to 16,384.',
+        source:
+          'modules/analysis/src/gpu-terrain/camera-range-image/gpu-terrain-camera-range-image.ts'
+      },
+      {
+        name: 'imageWidth and imageHeight',
+        maximum: 8388608,
+        reason: 'Preserves half-pixel coordinates in float32.',
+        source:
+          'modules/analysis/src/gpu-terrain/camera-range-image/camera-range-image-parameters.ts'
+      },
+      {
+        name: 'grid.width and grid.height',
+        maximum: 16777216,
+        reason:
+          'Preserves integer cell bounds in float32. Device limits may further restrict dimensions.',
+        source:
+          'modules/analysis/src/gpu-terrain/camera-range-image/camera-range-image-parameters.ts'
+      }
+    ]
+  },
+  GPUPhotoTerrainDrape: {
+    tier: 'scale',
+    limitation:
+      'Assumes posed linear-light photos and camera ranges matched to the DEM projection. Sampled visibility is sensitive to depth discontinuities and striding. Gain fitting requires at least 24 mutually visible, fit-eligible cells per pair and uses one sort row per declared pair per DEM cell.',
+    limits: [
+      {
+        name: 'GPU_MAXIMUM_COMMAND_NODE_COUNT',
+        maximum: 32768,
+        reason: 'Bounds per-photo projection and the overlap sort and gain solve.',
+        source: 'modules/analysis/src/analysis-core/kernels/gpu-contributor-utils.ts'
+      }
+    ]
+  },
+  GPUSkylineCameraPose: {
+    tier: 'scale',
+    limitation:
+      'Assumes a centered pinhole camera and a fixed observer. The GPU ranks grid cells; optional host refinement needs caller-managed readback of results from the same submission.',
+    limits: [
+      {
+        name: 'MAXIMUM_EXACT_SKYLINE_COUNT',
+        maximum: 16777216,
+        reason: 'Bounds image dimensions, azimuth bins and each axis count for float32 indexing.',
+        source:
+          'modules/analysis/src/gpu-terrain/skyline-camera-pose/skyline-camera-pose-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_SKYLINE_INVOCATIONS',
+        maximum: 4294967295,
+        reason: 'Bounds the grid cell count times the padded column count for uint32 indexing.',
+        source:
+          'modules/analysis/src/gpu-terrain/skyline-camera-pose/skyline-camera-pose-parameters.ts'
+      }
+    ]
+  },
   GPUViewshedCoveragePlacement: {
     tier: 'scale',
     limitation:
@@ -4612,6 +4682,20 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUImageFeatureMatchLightGlue: {
+    tier: 'scale',
+    limitation:
+      'Requires caller-supplied weights. Any invalid pixel suppresses that image’s detections. Attention and assignment scale quadratically with retained keypoints, subject to device binding and dispatch limits.',
+    limits: [
+      {
+        name: 'LIGHTGLUE_LAYER_COUNT',
+        maximum: 9,
+        reason: 'The checkpoint supplies nine transformer blocks and assignment heads.',
+        source:
+          'modules/analysis/src/raster-analysis/image-feature-match-lightglue/image-feature-match-lightglue-parameters.ts'
+      }
+    ]
+  },
   GPUImageGeometryEstimate: {
     tier: 'scale',
     limitation:
@@ -4955,6 +5039,25 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 1e6,
         reason: 'Bounds covariance regularization for normalized guide data. The minimum is 1e-6.',
         source: 'modules/analysis/src/raster-analysis/sky-segmentation/guided-filter-parameters.ts'
+      }
+    ]
+  },
+  GPUImageHazeFit: {
+    tier: 'scale',
+    limitation:
+      'Requires aligned linear RGB and range rasters and dark-tail support across at least three of 24 logarithmic distance bands. Sparse sky uses default airlight. Scratch bindings and dispatches must fit device limits.',
+    limits: [
+      {
+        name: 'maximumIterations',
+        maximum: 32,
+        reason: 'Bounds the number of robust fit rounds.',
+        source: 'modules/analysis/src/raster-analysis/image-haze-fit/gpu-image-haze-fit.ts'
+      },
+      {
+        name: 'depthEdgeRadius',
+        maximum: 8,
+        reason: 'Fits the supported radius of binary raster dilation.',
+        source: 'modules/analysis/src/raster-analysis/image-haze-fit/gpu-image-haze-fit.ts'
       }
     ]
   },
@@ -7614,6 +7717,20 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       'Camera coordinates and the inverse calculation must fit finite float32. Large camera translations can erase small offsets before rotation. Use a local origin near the camera. Typed depthRaster.status requires candidateOverflow and precisionCullCount and accepts optional overflow and complete. Nonzero capacity or precision loss, or zero complete, sets output.status.candidateOverflow.',
     limits: [splatImageAxisLimit, splatCommandNodeLimit]
   },
+  GPUDepthTerrainAnchor: {
+    tier: 'scale',
+    limitation:
+      'Requires co-registered depth and DEM range on one pinhole camera grid. DEM medians are histogram-quantized. Unmasked foreground can bias bins when it dominates their samples. Image dimensions, fit bins and smoothing radius must fit the device storage and dispatch limits.',
+    limits: [
+      {
+        name: 'HISTOGRAM_SUBBINS',
+        maximum: 256,
+        reason: 'Each quantile bin reserves this many uint32 counters for its DEM median.',
+        source:
+          'modules/analysis/src/splat-analysis/depth-terrain-anchor/depth-terrain-anchor-parameters.ts'
+      }
+    ]
+  },
   GPUSplatDepthVariance: {
     tier: 'scale',
     limitation:
@@ -8602,6 +8719,27 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 134217728,
         reason: 'Without a grid every core scans both clouds.',
         source: 'modules/analysis/src/pointcloud-analysis/operations/pointcloud-limits.ts'
+      }
+    ]
+  },
+  GPUAbsolutePoseConsensus: {
+    tier: 'scale',
+    limitation:
+      'Scores every hypothesis slot against every correspondence. Near-degenerate samples can yield empty slots, and large origins or very small positive camera depths can be ill-conditioned in float32.',
+    limits: [
+      {
+        name: 'MAXIMUM_ABSOLUTE_POSE_INVOCATION_COUNT',
+        maximum: 4294967295,
+        reason: 'Bounds linear indexing across hypothesis slots and correspondence tiles.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/absolute-pose-consensus/absolute-pose-consensus-parameters.ts'
+      },
+      {
+        name: 'GPU_MAXIMUM_COMMAND_NODE_COUNT',
+        maximum: 32768,
+        reason: 'Bounds the graph plan for hypothesis batches and refinement attempts.',
+        source:
+          'modules/analysis/src/gpu-spatial-analysis/absolute-pose-consensus/gpu-absolute-pose-consensus.ts'
       }
     ]
   },

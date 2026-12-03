@@ -904,6 +904,7 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `raster-analysis` | `addPromptExtractionImageRecipe` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#addpromptextractionimagerecipe) |
 | `raster-analysis` | `addPromptExtractionRecipe` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#addpromptextractionrecipe) |
 | `raster-analysis` | `GPUImageFeatureMatch` | [Inputs, outputs and limits](./gpu-raster/image-feature-match.md#gpuimagefeaturematch) |
+| `raster-analysis` | `GPUImageFeatureMatchLightGlue` | [Inputs, outputs and limits](./gpu-raster/image-feature-match.md#gpuimagefeaturematchlightglue) |
 | `raster-analysis` | `GPUDepthOdometry` | [Inputs, outputs and limits](./gpu-raster/depth-odometry.md#gpudepthodometry) |
 | `raster-analysis` | `GPUKeyframeSelection` | [Inputs, outputs and limits](./gpu-raster/image-feature-match.md#gpukeyframeselection) |
 | `raster-analysis` | `GPUImageGeometryEstimate` | [Inputs, outputs and limits](./gpu-raster/image-geometry.md#gpuimagegeometryestimate) |
@@ -921,6 +922,7 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `raster-analysis` | `GPUImageSkyline` | [Inputs, outputs and limits](./gpu-raster/image-skyline.md#gpuimageskyline) |
 | `raster-analysis` | `GPUImageSkySegmentation` | [Inputs, outputs and limits](./gpu-raster/sky-segmentation.md#gpuimageskysegmentation) |
 | `raster-analysis` | `GPURasterGuidedFilter` | [Inputs, outputs and limits](./gpu-raster/sky-segmentation.md#gpurasterguidedfilter) |
+| `raster-analysis` | `GPUImageHazeFit` | [Inputs, outputs and limits](./gpu-raster/image-haze-fit.md#gpuimagehazefit) |
 | `raster-analysis` | `GPURasterRegistration` | [Inputs, outputs and limits](./gpu-raster/remote-sensing.md#translation-registration-rs07) |
 | `raster-analysis` | `GPURasterDenseDisplacement` | [Inputs, outputs and limits](./gpu-raster/remote-sensing.md#gpurasterdensedisplacement) |
 | `raster-analysis` | `GPURasterSimilarityRegistration` | [Inputs, outputs and limits](./gpu-raster/remote-sensing.md#gpurastersimilarityregistration) |
@@ -992,6 +994,9 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `gpu-terrain` | `GPUVegetationStandModel` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#gpuvegetationstandmodel) |
 | `gpu-terrain` | `GPUTerrainTraversabilityCost` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gputerraintraversabilitycost) |
 | `gpu-terrain` | `GPUTerrainAdaptiveMesh` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#gputerrainadaptivemesh) |
+| `gpu-terrain` | `GPUTerrainCameraRangeImage` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gputerraincamerarangeimage) |
+| `gpu-terrain` | `GPUPhotoTerrainDrape` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gpuphototerraindrape) |
+| `gpu-terrain` | `GPUSkylineCameraPose` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gpuskylinecamerapose) |
 | `gpu-terrain` | `GPUTerrainNoisePropagation` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gputerrainnoisepropagation) |
 | `gpu-terrain` | `GPUTerrainRadioCoverage` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gputerrainradiocoverage) |
 | `gpu-terrain` | `GPUSkyVisibilityDilution` | [Inputs, outputs and limits](./gpu-terrain/operators.md#gpuskyvisibilitydilution) |
@@ -1652,6 +1657,7 @@ the operation forms reference above.
 
 | Entry | Exports | Reference | Input or calculation |
 | --- | --- | --- | --- |
+| `gpu-spatial-analysis` | `GPUAbsolutePoseConsensus` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpuabsoluteposeconsensus) | Fits a world-to-camera pose or a rigid transform from paired observations with outliers. |
 | `gpu-spatial-analysis` | `GPUAffineTransform` | [Contract](./gpu-spatial-analysis/operators-geometry.md#gpuaffinetransform-gpugeometryorientation-and-gpugeometrycleanup) | Applies 2D affine transforms to many features at once on the GPU (`shapely.affinity.affine_transform`, `translate`, `scale`, `rotate`, `skew`; PostGIS `ST_Affine`, `ST_Translate`, `ST_Scale`, `ST_Rotate`). |
 | `gpu-spatial-analysis` | `GPUAntimeridianLineCut` | [Contract](./gpu-spatial-analysis/operators-lines.md#gpuantimeridianlinecut) | Cuts packed longitude/latitude lines at the antimeridian and preserves input line rows. |
 | `gpu-spatial-analysis` | `GPUCanonicalGeometryEquality` | [Contract](./gpu-geometry-refinement.md#gpu-geometry-refinement) | Structural equality of normalized geometry trees, including nested empty collections. |
@@ -2215,6 +2221,7 @@ with their related task groups.
 - [Raster model tensor I/O](./gpu-raster/model-tensor.md)
 - [Image skyline detection](./gpu-raster/image-skyline.md)
 - [Sky segmentation and guided filtering](./gpu-raster/sky-segmentation.md)
+- [Depth-guided image dehazing](./gpu-raster/image-haze-fit.md)
 
 - [Calibrated spectral indices](./gpu-raster/spectral-indices.md)
 - [Embedding raster codecs](./gpu-raster/raster-embedding-codecs.md)
@@ -2270,6 +2277,7 @@ with their related task groups.
 - [Gaussian splat transport morphing](./splat-analysis.md#gpusplattransportmorph)
 - [Gaussian splat transport within compatibility blocks](./splat-analysis.md#gpusplatblockedtransportmorph)
 - [Splat surface area, geometric distances and signed distance fields](./splat-analysis.md#gpusplatmeasurement)
+- [Calibrate monocular depth against terrain and lift foreground splats](./splat-analysis.md#gpudepthterrainanchor)
 
 ### Computation records and views chooser
 

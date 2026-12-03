@@ -70,10 +70,13 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-raster/image-feature-match.md': [
     'GPUImageFeatureMatch',
     'GPUImageFeatureMatchOperation',
+    'GPUImageFeatureMatchLightGlue',
+    'GPUImageFeatureMatchLightGlueOperation',
     'GPUKeyframeSelection'
   ],
   'gpu-raster/image-skyline.md': ['GPUImageSkyline'],
   'gpu-raster/sky-segmentation.md': ['GPUImageSkySegmentation', 'GPURasterGuidedFilter'],
+  'gpu-raster/image-haze-fit.md': ['GPUImageHazeFit'],
   'gpu-raster/image-geometry.md': [
     'GPUImageGeometryEstimate',
     'GPUImageGeometryEstimateOperation',
@@ -618,6 +621,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUTransitionMatrix'
   ],
   'gpu-spatial-analysis/operators-geometry.md': [
+    'GPUAbsolutePoseConsensus',
     'GPUAffineTransform',
     'GPUBufferSurface',
     'GPUBufferSurfaceWithMembership',
@@ -866,6 +870,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPULocalDominance',
     'GPUMeanRadiantTemperature',
     'GPUMultiScaleRelief',
+    'GPUPhotoTerrainDrape',
     'GPUPointHorizonProfile',
     'GPUPointHorizonVisibility',
     'GPUProfilePeaks',
@@ -873,9 +878,11 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUReliefBlend',
     'GPUReliefShading',
     'GPUSimpleLocalRelief',
+    'GPUSkylineCameraPose',
     'GPUSolarIrradiance',
     'GPUSolarPosition',
     'GPUSolarShadowMask',
+    'GPUTerrainCameraRangeImage',
     'GPUTerrainCastShadow',
     'GPUTerrainContours',
     'GPUTerrainCriticalPoints',
@@ -954,6 +961,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUSplatDepth',
     'GPUSplatDepthCamera',
     'GPUSplatDepthToPointCloud',
+    'GPUDepthTerrainAnchor',
     'GPUSplatDepthVariance',
     'GPUSplatElevationProfile',
     'GPUSplatFeatureLifting',

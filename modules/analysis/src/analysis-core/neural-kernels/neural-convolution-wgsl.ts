@@ -10,7 +10,13 @@ import type {
   NeuralConvolutionPlan
 } from './neural-convolution-parameters';
 import {getNeuralGemmShader, selectNeuralGemmTile} from './neural-gemm-wgsl';
-import {neuralBinding, neuralElementCount, type NeuralFloatView} from './neural-kernel';
+import {
+  neuralBinding,
+  neuralElementCount,
+  NEURAL_MAXIMUM_WORD_COUNT,
+  NEURAL_WORKGROUP_SIZE,
+  type NeuralFloatView
+} from './neural-kernel';
 import {getNeuralWeightShader} from './neural-quantized-weights';
 
 type DeformableViews = {
@@ -18,6 +24,8 @@ type DeformableViews = {
   offsets: NeuralFloatView;
   modulation?: NeuralFloatView;
 };
+
+const DEPTHWISE_TAPS_PER_PARTIAL = 256;
 
 export function getNeuralConvolutionShader(
   id: string,
@@ -128,21 +136,87 @@ fn sampleInput(batch: u32, inputChannel: u32, kernelTap: u32, pixel: u32) -> ${d
 `;
   const common = {bindings, modules: weight.modules};
   if (method === 'depthwise') {
+    const reduce = kernelArea > DEPTHWISE_TAPS_PER_PARTIAL;
+    const tapsPerRound = DEPTHWISE_TAPS_PER_PARTIAL * NEURAL_WORKGROUP_SIZE;
+    const roundCount = Math.ceil(kernelArea / tapsPerRound);
+    const dispatchedOutputs = Math.min(
+      outputLength,
+      Math.floor(NEURAL_MAXIMUM_WORD_COUNT / NEURAL_WORKGROUP_SIZE)
+    );
+    const levels = 1 + Math.floor(Math.log2(roundCount));
+    const epilogue = getNeuralEpilogueWGSL(
+      Boolean(bias),
+      Boolean(residual),
+      'accumulator',
+      'outputChannel',
+      'outputIndex'
+    );
     return {
       ...common,
-      declarations,
-      invocationCount: outputLength,
-      variant: 'direct-depthwise',
+      declarations: reduce
+        ? `${declarations}
+var<workgroup> laneSums: array<f32, ${NEURAL_WORKGROUP_SIZE}>;
+`
+        : declarations,
+      invocationCount: reduce ? dispatchedOutputs * NEURAL_WORKGROUP_SIZE : outputLength,
+      workgroupStorageBytes: reduce ? NEURAL_WORKGROUP_SIZE * 4 : 0,
+      guardIndex: !reduce,
+      variant: reduce ? 'tree-reduced-depthwise' : 'direct-depthwise',
       body: `
-  let pixel = index % ${outputArea}u;
-  let outputChannel = (index / ${outputArea}u) % ${outputChannels}u;
-  let batch = index / ${outputArea * outputChannels}u;
+  ${
+    reduce
+      ? `let lane = localInvocationIndex;
+  for (var outputIndex = workgroupIndex; outputIndex < ${outputLength}u; outputIndex += ${dispatchedOutputs}u) {`
+      : 'let outputIndex = index;'
+  }
+  let pixel = outputIndex % ${outputArea}u;
+  let outputChannel = (outputIndex / ${outputArea}u) % ${outputChannels}u;
+  let batch = outputIndex / ${outputArea * outputChannels}u;
   let inputChannel = outputChannel / ${outputChannelsPerGroup}u;
+  ${
+    reduce
+      ? `
+  // Each lane streams bounded dot products into a binary tree. The bits in the
+  // number of completed rounds mark the occupied subtree levels.
+  var subtrees: array<f32, ${levels}>;
+  for (var roundIndex = 0u; roundIndex < ${roundCount}u; roundIndex++) {
+    let first = roundIndex * ${tapsPerRound}u;
+    let end = first + min(${tapsPerRound}u, ${kernelArea}u - first);
+    var partial = 0.0;
+    for (var kernelTap = first + lane; kernelTap < end; kernelTap += ${NEURAL_WORKGROUP_SIZE}u) {
+      partial += loadWeight(outputChannel, kernelTap) * sampleInput(batch, inputChannel, kernelTap, pixel);
+    }
+    var level = 0u;
+    for (var pending = roundIndex; (pending & 1u) != 0u; pending >>= 1u) {
+      partial = subtrees[level] + partial;
+      level++;
+    }
+    subtrees[level] = partial;
+  }
+  var laneSum = 0.0;
+  for (var level = 0u; level < ${levels}u; level++) {
+    if ((${roundCount}u & (1u << level)) != 0u) { laneSum = subtrees[level] + laneSum; }
+  }
+  laneSums[lane] = laneSum;
+  workgroupBarrier();
+  for (var distance = ${NEURAL_WORKGROUP_SIZE / 2}u; distance > 0u; distance >>= 1u) {
+    if (lane < distance) { laneSums[lane] += laneSums[lane + distance]; }
+    workgroupBarrier();
+  }
+  if (lane == 0u) {
+    let accumulator = laneSums[0];
+    ${epilogue}
+  }
+  if (${outputLength}u - outputIndex <= ${dispatchedOutputs}u) { break; }
+  workgroupBarrier();
+  }`
+      : `
   var accumulator = 0.0;
   for (var kernelTap = 0u; kernelTap < ${kernelArea}u; kernelTap++) {
     accumulator += loadWeight(outputChannel, kernelTap) * sampleInput(batch, inputChannel, kernelTap, pixel);
   }
-  ${getNeuralEpilogueWGSL(Boolean(bias), Boolean(residual), 'accumulator', 'outputChannel', 'index')}
+  ${epilogue}`
+  }
 `
     };
   }

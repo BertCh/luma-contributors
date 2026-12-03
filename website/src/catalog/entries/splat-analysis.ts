@@ -1845,6 +1845,133 @@ export function addDepthPoints(
     maturity: 'experimental'
   },
   {
+    id: 'depth-terrain-anchor',
+    symbol: 'GPUDepthTerrainAnchor',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Depth Terrain Anchor',
+    summary:
+      'Calibrates monocular depth to terrain range and lifts foreground pixels into Gaussian splats.',
+    explanation:
+      'Use co-registered camera z-depth and DEM ray lengths to fit a metric calibration. ' +
+      'The output includes corrected ranges, pixel classes and masked splats in local east, north and up coordinates. ' +
+      'Supply sky and foreground masks to keep those pixels out of the fit.',
+    dataTypes: {input: ['raster'], output: ['raster', 'splats']},
+    useCases: ['transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {name: 'width', type: 'number', required: true, description: 'Camera image width.'},
+      {name: 'height', type: 'number', required: true, description: 'Camera image height.'},
+      {
+        name: 'predictedDepth',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Monocular z-depth in camera coordinates, top row first.'
+      },
+      {
+        name: 'modelValidity',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Nonzero for available model samples.'
+      },
+      {
+        name: 'terrainRange',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Same-camera DEM ray length in meters. Nonfinite or negative for a miss.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: '34 packed camera and fit values, including nearRadius and objectMargin.'
+      },
+      {
+        name: 'stride',
+        type: 'number',
+        default: '1',
+        description: 'Sample at the center of each full stride block.'
+      },
+      {
+        name: 'output',
+        type: 'GPUDepthTerrainAnchorOutput',
+        required: true,
+        description: 'Caller-owned fit, raster, scene and status views.'
+      }
+    ],
+    moreRequired: ['device'],
+    outputs: [
+      {
+        name: 'curve',
+        type: 'GraphDataView<"float32x2">',
+        description: 'One log-ray and log-DEM knot per bin.'
+      },
+      {
+        name: 'range',
+        type: 'GraphDataView<"float32">',
+        description: 'Corrected range in meters. Missing values are NaN.'
+      },
+      {
+        name: 'correction',
+        type: 'GraphDataView<"float32">',
+        description: 'Local multiplicative range correction.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a valid output range.'
+      },
+      {
+        name: 'pixelClasses',
+        type: 'GraphDataView<"uint32">',
+        description: 'Sky, Terrain, Object, Far or Unknown.'
+      },
+      {
+        name: 'splats',
+        type: "GPUDepthTerrainAnchorOutput['splats']",
+        description: 'Packed Gaussian columns with a mask for retained foreground rows.'
+      },
+      {
+        name: 'status',
+        type: "GPUDepthTerrainAnchorOutput['status']",
+        description: 'Usable fit and histogram approximation flags.'
+      }
+    ],
+    example: `import {
+  GPUDepthTerrainAnchor, getGPUDepthTerrainAnchorParameterValues,
+  type GPUDepthTerrainAnchorProps, type GPUDepthTerrainAnchorSettings
+} from '@luma-contributors/analysis/splat-analysis';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+export function addDepthTerrainAnchor(
+  graph: GPUCommandGraph,
+  props: Omit<GPUDepthTerrainAnchorProps, 'device' | 'parameters'>,
+  settings: GPUDepthTerrainAnchorSettings
+) {
+  const values = getGPUDepthTerrainAnchorParameterValues(settings);
+  const buffer = new GPUParameterBuffer(graph.device, {
+    id: 'depth-terrain-anchor-settings', format: 'float32', length: values.length
+  });
+  buffer.write(values);
+  const parameters = buffer.importToGraph(graph);
+  graph.add(new GPUDepthTerrainAnchor({...props, device: graph.device, parameters}));
+  return buffer;
+}`,
+    preview: {
+      kind: 'terrain',
+      seed: 9542,
+      caption: 'Corrected camera range and pixel classes for a synthetic ridge.'
+    },
+    related: [
+      'terrain-camera-range-image',
+      'image-geometry-estimate',
+      'splat-depth-to-point-cloud'
+    ],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'splat-to-point-cloud',
     symbol: 'GPUSplatToPointCloud',
     kind: 'class',

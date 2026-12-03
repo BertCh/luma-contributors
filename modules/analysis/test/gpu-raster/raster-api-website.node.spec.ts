@@ -101,6 +101,7 @@ it('typechecks selected generated catalog examples against public raster exports
     'GPUVideoSegmentAnything2',
     'GPUVideoSegmentAnything',
     'GPUImageFeatureMatch',
+    'GPUImageFeatureMatchLightGlue',
     'GPUDepthOdometry',
     'GPUImageGeometryEstimate',
     'GPUImageDenseFeatures',

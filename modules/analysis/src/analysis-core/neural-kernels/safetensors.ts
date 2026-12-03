@@ -274,8 +274,8 @@ export function getNeuralSafetensorsQuantizedWeight(file: NeuralSafetensors, nam
   const {shape, length} = parseShape(dimensions, label);
   validateRequirement(
     id,
-    shape.length >= 2 && length > 0,
-    `${label}.shape must have at least two nonempty dimensions`
+    shape.length >= 1 && length > 0,
+    `${label}.shape must have at least one dimension and a positive element count`
   );
   const rows = shape[0];
   const columns = length / rows;

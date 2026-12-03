@@ -43,6 +43,16 @@ import {getParcelNetwork, getParcelOutputs} from '../../gpu-network/street-parce
 import {createParallelWorldsExample} from '../../gpu-raster/fire-spread/parallel-worlds-example';
 import {makeModel} from '../../gpu-raster/model-tensor/model-tensor-fixtures';
 import {makeRoadStitchingOutput} from '../../gpu-raster/road-extraction/road-endpoint-stitching-test-ports';
+import {
+  band as lightGlueBand,
+  outputViews as lightGlueOutputs
+} from '../../gpu-raster/image-feature-match-lightglue/lightglue-test-data';
+import {
+  ALIKED_WEIGHTS,
+  LIGHTGLUE_ASSIGNMENT_LAYER_LENGTH,
+  LIGHTGLUE_LAYER_WEIGHTS,
+  LIGHTGLUE_PROJECTION_WEIGHTS
+} from '../../../src/raster-analysis/image-feature-match-lightglue/image-feature-match-lightglue-parameters';
 
 /** Maximal bounded shapes are transient declarations, never CPU allocations or GPU execution. */
 const GRID: GPURasterMetadata = {
@@ -202,6 +212,56 @@ add(
     );
   }
 );
+
+for (const configuration of [
+  {name: 'core sample scratch limit with dilation and all outputs', extraRows: 0, iterations: 32},
+  {name: 'sample scratch above the core binding limit', extraRows: 1, iterations: 32},
+  {name: 'robust rounds above the iteration limit', extraRows: 0, iterations: 33}
+]) {
+  add('GPUImageHazeFit', configuration.name, context => {
+    const {device, graph, view} = context;
+    const width = 512;
+    const height =
+      device.limits.maxStorageBufferBindingSize / (16 * width) + configuration.extraRows;
+    const pixelCount = width * height;
+    const sourceBand = (id: string): GPURasterBufferBand<'float32'> => ({
+      id,
+      format: 'float32',
+      storage: {kind: 'buffer', values: view('float32', pixelCount)},
+      validity: view('uint32', pixelCount)
+    });
+    graph.add(
+      context.construct(raster.GPUImageHazeFit, {
+        device,
+        grid: {...GRID, width, height},
+        image: {red: sourceBand('red'), green: sourceBand('green'), blue: sourceBand('blue')},
+        range: sourceBand('range'),
+        mask: view('uint32', pixelCount),
+        skyMask: view('uint32', pixelCount),
+        parameters: view('float32', raster.GPU_IMAGE_HAZE_FIT_PARAMETER_LENGTH),
+        depthEdgeRadius: 8,
+        maximumIterations: configuration.iterations,
+        output: {
+          airlight: view('float32', 3),
+          extinction: view('float32', 3),
+          darkRadiance: view('float32', 3),
+          dehazed: view('float32x3', pixelCount),
+          validity: view('uint32', pixelCount),
+          skySampleCount: view('uint32', 1),
+          bandCount: view('uint32', 1),
+          status: {
+            approximation: view('uint32', 1),
+            complete: view('uint32', 1),
+            converged: view('uint32', 1),
+            invalidCount: view('uint32', 1),
+            iterationCount: view('uint32', 1),
+            iterationLimitReached: view('uint32', 1)
+          }
+        }
+      })
+    );
+  });
+}
 
 add('GPURadiositySolve', 'maximum element, CSR and iteration capacities', ({graph, view}) => {
   const elementCount = raster.GPU_VIEW_FACTOR_MAXIMUM_ELEMENT_COUNT;
@@ -719,6 +779,35 @@ for (const [name, imageAxisIncrease, hypothesisIncrease] of [
     );
   });
 }
+add('GPUImageFeatureMatchLightGlue', 'nine layers with masked RGB and tiled attention', context => {
+  const {graph, view} = context;
+  const grid = {width: 1024, height: 1024};
+  const pixelCount = grid.width * grid.height;
+  const makeBand = () => lightGlueBand(view('float32', pixelCount), view('uint32', pixelCount));
+  const image = () => ({
+    grid,
+    bands: [makeBand(), makeBand(), makeBand()] as const
+  });
+  const keypointCount = 1024;
+  const maximumIterations = raster.LIGHTGLUE_LAYER_COUNT;
+  graph.add(
+    new raster.GPUImageFeatureMatchLightGlue({
+      first: image(),
+      second: image(),
+      keypointCount,
+      maximumIterations,
+      weights: {
+        aliked: view('float32', ALIKED_WEIGHTS.length),
+        projection: view('float32', LIGHTGLUE_PROJECTION_WEIGHTS.length),
+        layers: LIGHTGLUE_LAYER_WEIGHTS.map(layout => view('float32', layout.length)),
+        assignment: view('float32', maximumIterations * LIGHTGLUE_ASSIGNMENT_LAYER_LENGTH)
+      },
+      parameters: view('float32', raster.LIGHTGLUE_PARAMETER_COUNT),
+      output: lightGlueOutputs((id, format, length) => view(format, length, id), keypointCount)
+    })
+  );
+});
+
 // Maximum capacity with drift declares 48 command nodes.
 for (const [name, widthIncrease, matchIncrease] of [
   ['maximum grids and matches with masks, prior pose and drift', 0, 0],
