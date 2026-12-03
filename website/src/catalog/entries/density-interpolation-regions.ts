@@ -774,6 +774,97 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     maturity: 'stable'
   },
   {
+    id: 'kriging-variance-reduction',
+    symbol: 'GPUKrigingVarianceReduction',
+    kind: 'class',
+    importPath: ANALYSIS,
+    title: 'Kriging variance reduction',
+    summary:
+      'Ranks and selects measurement sites by how much they reduce simple-kriging uncertainty.',
+    explanation:
+      'Use it to plan a small set of new planar measurements where predictions are uncertain. Each pick reduces summed latent variance over a fixed target list, and the remaining gains are recomputed. Unresolved float32 conditioning or rankings clear validity, and extreme noise-to-signal ratios can be rejected.',
+    dataTypes: {input: ['points'], output: ['table']},
+    useCases: ['interpolate', 'model'],
+    domains: ['spatial-statistics'],
+    params: [
+      {
+        name: 'observationPositions',
+        type: F32X2,
+        required: true,
+        description: 'Existing sites, up to 32.'
+      },
+      {
+        name: 'candidatePositions',
+        type: F32X2,
+        required: true,
+        description: 'Candidate sites, 1–128.'
+      },
+      {
+        name: 'targetPositions',
+        type: F32X2,
+        required: true,
+        description: 'Equally weighted prediction sites, 1–256.'
+      },
+      {
+        name: 'parameters',
+        type: F32,
+        required: true,
+        description: 'Packed covariance and measurement error variance.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        required: true,
+        description: 'Pick budget, 0 to the lesser of candidate count and 32.'
+      },
+      {
+        name: 'output',
+        type: 'GPUKrigingVarianceReductionOutput',
+        required: true,
+        description: 'Caller-owned gain, selection, validity and status views.'
+      }
+    ],
+    outputs: [
+      {name: 'varianceReduction', type: F32, description: 'Initial gain per candidate.'},
+      {name: 'selectedCandidateRows', type: U32, description: 'Candidate rows in pick order.'},
+      {name: 'selectedVarianceReduction', type: F32, description: 'Marginal gain per pick.'},
+      {name: 'validity', type: U32, description: 'One on numerical success.'},
+      {
+        name: 'status',
+        type: 'GPUKrigingVarianceReductionStatus',
+        description: 'Pick count, convergence and budget exhaustion.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '${GRAPH}';
+import {
+  GPUKrigingVarianceReduction, GPU_KRIGING_VARIANCE_REDUCTION_PARAMETER_LENGTH,
+  getGPUKrigingVarianceReductionParameterValues
+} from '${ANALYSIS}';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+
+const graph = new GPUCommandGraph(device);
+const parameters = new GPUParameterBuffer(device, {
+  id: 'design-parameters', format: 'float32', length: GPU_KRIGING_VARIANCE_REDUCTION_PARAMETER_LENGTH,
+  values: getGPUKrigingVarianceReductionParameterValues({model: 'gaussian', range: 0.32, sill: 1}, 0.1)
+});
+// Positions and output fields are caller-owned graph views.
+graph.add(new GPUKrigingVarianceReduction({
+  observationPositions, candidatePositions, targetPositions,
+  parameters: parameters.importToGraph(graph), maximumIterations: 3,
+  output: {varianceReduction, selectedCandidateRows, selectedVarianceReduction, validity,
+    status: {iterationCount, converged, iterationLimitReached}}
+}));
+graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'points',
+      seed: 9211,
+      caption: 'Color shows initial gain; rings mark selected measurement sites.'
+    },
+    related: ['kriging', 'local-kriging', 'spatial-balanced-sample'],
+    reference: 'api/gpu-spatial-analysis/operators-density',
+    maturity: 'partial'
+  },
+  {
     id: 'conditional-gaussian-simulation',
     symbol: 'GPUConditionalGaussianSimulation',
     kind: 'class',
@@ -904,6 +995,102 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-spatial-analysis.local-rbf',
     reference: 'api/gpu-spatial-analysis/interpolation-expansion',
     maturity: 'stable'
+  },
+  {
+    id: 'global-rbf',
+    symbol: 'GPUGlobalRBF',
+    kind: 'class',
+    importPath: ANALYSIS,
+    title: 'Global radial basis interpolation',
+    summary:
+      'Fits one radial basis function to scattered observations and predicts at planar query points.',
+    explanation:
+      'Use a shared fit across a small set of sample sites. The GPU fits all usable observations with one positive-definite kernel system. Increasing smoothing reduces the influence of individual observations.',
+    interpretation: {
+      summary: 'The raster shows predictions from the same fitted model at every cell center.',
+      cautions: [
+        {text: 'The fit accepts at most 1,024 allocated samples and uses quadratic scratch.'},
+        {
+          text: 'Predictions at the iteration limit use the last iterate. The convergence flag reports the recursive solver residual.'
+        },
+        {
+          text: 'An inverse-kernel basis that rounds to zero at a usable center invalidates that query.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['interpolate', 'model'],
+    domains: ['spatial-statistics'],
+    params: [
+      {name: 'positions', type: F32X2, required: true, description: 'Planar sample locations.'},
+      {name: 'values', type: F32, required: true, description: 'One observation per sample.'},
+      {name: 'queries', type: F32X2, required: true, description: 'Planar prediction locations.'},
+      {name: 'mask', type: U32, description: 'Nonzero includes the sample if its data are finite.'},
+      {
+        name: 'kernel',
+        type: 'GPUGlobalRBFKernel',
+        default: "'gaussian'",
+        description: 'Gaussian, inverse multiquadric or inverse quadratic basis.'
+      },
+      {
+        name: 'parameters',
+        type: F32,
+        default: '[1, 0]',
+        description: 'Live [epsilon, smoothing] packed by getGPUGlobalRBFParameterValues.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '64',
+        description: 'PCG iteration budget from 1 to 128.'
+      },
+      {
+        name: 'output',
+        type: 'GPUGlobalRBFOutput',
+        required: true,
+        description: 'Caller-owned prediction, validity and solver status views.'
+      }
+    ],
+    outputs: [
+      {name: 'values', type: F32, description: 'One prediction per query, or NaN if invalid.'},
+      {name: 'validity', type: U32, description: 'One per finite, usable prediction.'},
+      {
+        name: 'status',
+        type: "GPUGlobalRBFOutput['status']",
+        description: 'Fit code, complete, converged and iterationLimitReached.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '${GRAPH}';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUGlobalRBF, GPU_GLOBAL_RBF_PARAMETER_LENGTH, getGPUGlobalRBFParameterValues} from '${ANALYSIS}';
+
+const graph = new GPUCommandGraph(device, {id: 'global-rbf'});
+const parameterBuffer = new GPUParameterBuffer(device, {
+  id: 'global-rbf-parameters',
+  format: 'float32',
+  length: GPU_GLOBAL_RBF_PARAMETER_LENGTH,
+  values: getGPUGlobalRBFParameterValues({epsilon: 4, smoothing: 0.2})
+});
+// positions, observations, queries, predictions and validity are graph views.
+// status holds one-row uint32 code, complete, converged and iterationLimitReached views.
+graph.add(
+  new GPUGlobalRBF({
+    positions,
+    values: observations,
+    queries,
+    parameters: parameterBuffer.importToGraph(graph),
+    output: {values: predictions, validity, status}
+  })
+);
+graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'interpolation',
+      seed: 9214,
+      caption: 'One Gaussian surface fitted to six synthetic observations.'
+    },
+    related: ['local-rbf', 'local-kriging', 'natural-neighbor'],
+    reference: 'api/gpu-spatial-analysis/interpolation-expansion',
+    maturity: 'partial'
   },
   {
     id: 'natural-neighbor',
@@ -1187,7 +1374,7 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     summary:
       'Estimates intensity, K and pair correlation for a point pattern with varying density.',
     explanation:
-      'Tests clustering after accounting for a non-uniform background such as population. Intensity comes from a kernel estimate or your own surface; K and g are edge-corrected over a polygon window. Compare against simulated envelopes.',
+      'Tests clustering while accounting for varying background density using supplied or estimated intensity. Polygon corrections include border, translation and isotropic. Isotropic arc weights can be unresolved, and annular pair correlation can fail even when K is valid.',
     dataTypes: {input: ['points', 'polygons'], output: ['table']},
     useCases: ['find-patterns', 'model'],
     domains: ['spatial-statistics', 'ecology'],
@@ -1214,8 +1401,8 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
       {
         name: 'edgeCorrection',
         default: "'border'",
-        type: "'border' | 'translation'",
-        description: 'Edge correction for K.'
+        type: "'border' | 'translation' | 'isotropic'",
+        description: 'Isotropic uses the fraction of the pair circle inside the window.'
       },
       {
         name: 'selfContribution',
@@ -1229,7 +1416,7 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
       {name: 'intensity', type: F32, description: 'Intensity at each point.'},
       {name: 'k', type: F32, description: 'Inhomogeneous K at each radius.'},
       {name: 'pairCorrelation', type: F32, description: 'Pair correlation g at each radius.'},
-      {name: 'status', type: U32, description: 'Capacity and validity flags.'}
+      {name: 'status', type: U32, description: 'Per radius. Code 5 means K is valid and g is NaN.'}
     ],
     example: `import {GPUCommandGraph} from '${GRAPH}';
 import {GPUInhomogeneousPointPattern} from '${ANALYSIS}';
@@ -1266,7 +1453,7 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     title: 'Point pattern envelope',
     summary: 'Builds simulation envelopes and a Monte Carlo p-value for a point pattern function.',
     explanation:
-      'Judges whether an observed K or g curve is more clustered than chance. Rank the simulated curves to get lower and upper bands, and a deviation statistic for a global test. State the null model and whether parameters were refit.',
+      'Compares an observed K or g curve with exchangeable simulations in a global deviation or extreme-rank test. Extreme-rank length compares full rank vectors and retains identical vectors as ties. State the null model and how parameters were fitted.',
     dataTypes: {input: ['table'], output: ['table']},
     useCases: ['model', 'find-patterns'],
     domains: ['spatial-statistics', 'ecology'],
@@ -1286,26 +1473,27 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
       {
         name: 'reference',
         type: F32,
-        required: true,
-        description: 'Theoretical reference per radius.'
+        description: 'Fixed reference for deviation tests.'
       },
       {
         name: 'integrationWeights',
         type: F32,
-        required: true,
-        description: 'Radius weights for global statistics.'
+        description: 'Positive quadrature weights for integrated squared deviation.'
       },
       {
         name: 'simulationCount',
         type: 'number',
-        required: true,
-        description: 'Number of replicates.'
+        description: 'Optional replicate count; inferred from the view lengths.'
       },
-      {name: 'rank', default: '1', type: 'number', description: 'Envelope rank from each end.'},
       {
         name: 'statistic',
-        type: "'maximum-deviation' | 'integrated-squared-deviation'",
-        description: 'Global deviation statistic.'
+        type: "'maximum-deviation' | 'integrated-squared-deviation' | 'extreme-rank'",
+        description: 'Global test statistic.'
+      },
+      {
+        name: 'rankTieBreaker',
+        type: "'extreme-rank-length'",
+        description: 'Compare sorted two-sided midrank vectors for extreme-rank tests.'
       },
       {
         name: 'nullModel',
@@ -1570,6 +1758,70 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-spatial-analysis.spatial-balanced-sample',
     reference: 'api/gpu-spatial-analysis/point-process',
     maturity: 'stable'
+  },
+  {
+    id: 'spatial-sample-local-variance',
+    symbol: 'GPUSpatialSampleLocalVariance',
+    kind: 'class',
+    importPath: ANALYSIS,
+    title: 'Spatial sample local variance',
+    summary: 'Estimates the design variance of a survey total for one finite planar stratum.',
+    explanation:
+      'Compares nearby observed sites using their realized inclusion probabilities. The GPU handles up to 32 sites, with at least four for a noncensus sample. After reserve substitution, supply analysis probabilities for the realized sample.',
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['summarize'],
+    domains: ['ecology', 'spatial-statistics'],
+    params: [
+      {name: 'positions', type: F32X2, required: true, description: 'Observed planar sites.'},
+      {name: 'values', type: F32, required: true, description: 'Response at each observed site.'},
+      {
+        name: 'inclusionProbabilities',
+        type: F32,
+        required: true,
+        description: 'Realized analysis probabilities, positive normal float32 values at most one.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSpatialSampleLocalVarianceOutput',
+        required: true,
+        description: 'Caller-owned scalar destinations.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'variance',
+        type: F32,
+        description: 'Design variance of the total, or NaN if unusable.'
+      },
+      {name: 'validity', type: U32, description: 'One when the variance estimate is usable.'},
+      {
+        name: 'status',
+        type: '{invalidCount: GPUStatusScalar}',
+        description: 'Count of unusable input rows.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '${GRAPH}';
+import {GPUSpatialSampleLocalVariance} from '${ANALYSIS}';
+
+const graph = new GPUCommandGraph(device, {id: 'survey-variance'});
+// Bind observed sites, responses and probabilities as graph views.
+graph.add(
+  new GPUSpatialSampleLocalVariance({
+    positions,
+    values,
+    inclusionProbabilities,
+    output: {variance, validity, status: {invalidCount}}
+  })
+);
+graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'points',
+      seed: 9231,
+      caption: 'Design variance for eight synthetic survey sites.'
+    },
+    related: ['spatial-balanced-sample', 'continuous-spatial-sample'],
+    reference: 'api/gpu-spatial-analysis/point-process',
+    maturity: 'experimental'
   },
   {
     id: 'geographic-distribution',
@@ -2029,33 +2281,49 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     kind: 'class',
     importPath: ANALYSIS,
     title: 'Rank Markov',
-    summary: 'Transitions of each place’s rank across periods, with mobility and rank diagnostics.',
+    summary: 'Measures how place ranks or the occupants of fixed ranks change across periods.',
     explanation:
-      'Studies rank mobility without picking class breaks. Places are ranked each period (full or geographic rank) and rank moves become the transitions. Ties break by the giddy rule or by row id.',
+      'Study mobility with full-rank or geographic-rank transitions. Full rank supports average ties, and either mode can interpolate interior gaps between finite endpoints. GPU diagnostics support up to 64 transition states.',
     dataTypes: {input: ['table', 'time-series'], output: ['table']},
     useCases: ['detect-change', 'model'],
     domains: ['demographics', 'spatial-statistics'],
     params: [
-      {name: 'values', type: F32, required: true, description: 'Values per place and period.'},
+      {name: 'values', type: F32, required: true, description: 'Period-major panel values.'},
       {name: 'periodCount', type: 'number', required: true, description: 'Number of periods.'},
       {
         name: 'mode',
         type: "'full-rank' | 'geographic-rank'",
-        description: 'Rank across all places or within geography.'
+        default: "'full-rank'",
+        description: 'Follow places through ranks or fixed ranks through occupants.'
       },
-      {name: 'tieOrder', type: "'giddy' | 'row-id'", description: 'Tie-breaking rule.'},
+      {
+        name: 'tieOrder',
+        type: "'giddy' | 'row-id' | 'average'",
+        default: "'giddy'",
+        description: 'Ordinal tie order or midranks in full-rank mode.'
+      },
+      {
+        name: 'missingPanel',
+        type: "'complete-case' | 'interpolate'",
+        default: "'complete-case'",
+        description: 'Exclude incomplete rows or fill interior gaps on an equally spaced axis.'
+      },
       {name: 'mask', type: U32, description: 'Zero excludes a row.'},
       {
         name: 'output',
-        type: 'GPUTransitionDiagnosticsOutput',
+        type: 'GPURankMarkovProps["output"]',
         required: true,
         description: 'Destination views.'
       }
     ],
     outputs: [
-      {name: 'ranks', type: U32, description: 'Rank per place and period.'},
-      {name: 'mobility', type: F32, description: 'Mobility per period pair.'},
-      {name: 'counts', type: U32, description: 'Transition counts.'},
+      {
+        name: 'ranks',
+        type: U32,
+        description: 'Rank per place and period, doubled for average ties.'
+      },
+      {name: 'mobility', type: F32, description: 'Mean absolute rank movement per period pair.'},
+      {name: 'counts', type: U32, description: 'Dense transition counts in row-major state order.'},
       {name: 'steadyStates', type: F32, description: 'Optional long-run distribution.'}
     ],
     example: `import {GPUCommandGraph} from '${GRAPH}';
@@ -2087,7 +2355,7 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     title: 'Transition diagnostics',
     summary: 'Tests homogeneity and finds steady states of transition counts.',
     explanation:
-      'Judges whether conditional transition matrices differ and where the process settles. Homogeneity is a chi-square across conditions; steady states come from iterating the normalized matrix. Sparse rows are flagged.',
+      'Compares conditional transition matrices with a chi-square test and solves for steady states. Sparse rows are flagged. The only writable status field is `converged`.',
     dataTypes: {input: ['table'], output: ['table']},
     useCases: ['model', 'detect-change'],
     domains: ['spatial-statistics', 'demographics'],
@@ -2520,6 +2788,104 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-spatial-analysis.spatial-weights-minimum-spanning-tree',
     reference: 'api/gpu-spatial-analysis/operators-statistics',
     maturity: 'stable'
+  },
+  {
+    id: 'point-minimum-spanning-forest',
+    symbol: 'GPUPointMinimumSpanningForest',
+    kind: 'class',
+    importPath: ANALYSIS,
+    title: 'Point minimum spanning forest',
+    summary:
+      'Builds a minimum spanning forest and single-linkage clusters from points or weighted edges.',
+    explanation:
+      'The forest is exact for the available graph after convergence. Close kNN cutoffs or sparse searches at the indexed k limit can scan all points for an affected row. An optional radius check can certify a Euclidean tree on an eligible coordinate lattice.',
+    interpretation: {
+      summary:
+        'Each forest edge contributes one finite H0 pair. Point colors follow the threshold labels.',
+      cautions: [
+        {
+          text: 'The kNN graph can omit Euclidean tree edges. The full radius certificate verifies the Euclidean tree when it is available.'
+        },
+        {
+          text: 'Wide coordinate exponent spans or an unresolved neighbor ranking can clear complete while still returning a forest.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points', 'network'], output: ['network', 'table']},
+    useCases: ['find-patterns', 'relate'],
+    domains: ['spatial-statistics'],
+    params: [
+      {
+        name: 'input',
+        type: 'GPUPointMinimumSpanningForestInput',
+        required: true,
+        description: 'Point positions and neighborCount, or vertices and weighted edges.'
+      },
+      {
+        name: 'parameters',
+        type: F32,
+        required: true,
+        description: 'Packed distanceThreshold and verificationRadius.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: 'ceil(log2(vertexCount)) + 1',
+        description: 'Maximum Boruvka merge rounds.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointMinimumSpanningForestOutput',
+        required: true,
+        description: 'Caller-owned edge, label, persistence and status views.'
+      }
+    ],
+    outputs: [
+      {name: 'ids', type: U32, description: 'Original edge rows or directed candidate slots.'},
+      {
+        name: 'endpoints',
+        type: "GraphDataView<'uint32x2'>",
+        description: 'Canonical vertex pairs in ascending weight order.'
+      },
+      {name: 'weights', type: F32, description: 'Weight of each emitted forest edge.'},
+      {name: 'persistencePairs', type: F32X2, description: 'Finite H0 pairs (0, edge weight).'},
+      {name: 'clusterLabels', type: U32, description: 'Minimum vertex ID per threshold cluster.'},
+      {
+        name: 'status',
+        type: 'GPUPointMinimumSpanningForestStatus',
+        description: 'Counts including componentCount, loss flags and optional cut certificates.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '${GRAPH}';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  getGPUPointMinimumSpanningForestParameterValues,
+  GPU_POINT_SPANNING_FOREST_PARAMETER_LENGTH,
+  GPUPointMinimumSpanningForest
+} from '${ANALYSIS}';
+
+const graph = new GPUCommandGraph(device, {id: 'point-forest'});
+const cutoff = new GPUParameterBuffer(device, {
+  id: 'point-forest-parameters',
+  format: 'float32',
+  length: GPU_POINT_SPANNING_FOREST_PARAMETER_LENGTH
+});
+cutoff.write(getGPUPointMinimumSpanningForestParameterValues({distanceThreshold: 0.17}));
+// positions and output are graph views over caller-owned buffers.
+graph.add(new GPUPointMinimumSpanningForest({
+  input: {kind: 'points', positions, neighborCount: 3},
+  parameters: cutoff.importToGraph(graph),
+  output
+}));
+graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'network',
+      seed: 9238,
+      caption: 'Forest edges connect the points. Colors show the clusters at the cutoff.'
+    },
+    related: ['spatial-weights-minimum-spanning-tree', 'hdbscan-clustering'],
+    reference: 'api/gpu-spatial-analysis/operators-statistics',
+    maturity: 'experimental'
   },
   {
     id: 'skater-regions',

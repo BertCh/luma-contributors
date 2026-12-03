@@ -400,6 +400,103 @@ device.submit();`,
     maturity: 'stable'
   },
   {
+    id: 'a5-cell-aggregation',
+    symbol: 'GPUA5CellAggregation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'A5 cell aggregation',
+    summary: 'Groups A5 keys into sorted cells with row counts and optional numeric statistics.',
+    explanation:
+      'Use the A5 0.8 CPU lookup to assign native keys, then group them on the GPU. Supply a mask or a numeric column to select rows and compute per-cell statistics. If capacity is short, the lowest unsigned keys keep their full statistics.',
+    dataTypes: {input: ['cells', 'table'], output: ['cells', 'table']},
+    useCases: ['summarize', 'index'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      {
+        name: 'resolution',
+        type: 'number',
+        required: true,
+        description: 'A5 0.8 key resolution, from 0 through 29.'
+      },
+      {
+        name: 'cells',
+        type: 'GraphDataView<"uint32x2">',
+        required: true,
+        description: 'Packed A5 0.8 keys, low word then high word.'
+      },
+      {
+        name: 'mask',
+        type: 'GraphDataView<"uint32">',
+        description: 'Nonzero keeps the input row.'
+      },
+      {
+        name: 'values',
+        type: 'GraphDataView<"float32">',
+        description: 'Numeric column to reduce. Nonfinite values exclude their rows.'
+      },
+      {
+        name: 'cellCapacity',
+        type: 'number',
+        required: true,
+        description: 'Number of cells the output can hold, from 1 to 1,048,576.'
+      },
+      {
+        name: 'output',
+        type: 'GPUA5CellAggregationOutput',
+        required: true,
+        description: 'Caller-owned cell columns and five uint32 status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'cells',
+        type: 'GraphDataView<"uint32x2">',
+        description: 'Distinct A5 keys in ascending unsigned order.'
+      },
+      {
+        name: 'rowCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'Number of accepted input rows per cell.'
+      },
+      {
+        name: 'sum',
+        type: 'GraphDataView<"float32">',
+        description: 'Optional fixed-order sum per cell. Large sums can overflow.'
+      },
+      {
+        name: 'minimum',
+        type: 'GraphDataView<"float32">',
+        description: 'Optional smallest accepted value per cell.'
+      },
+      {
+        name: 'maximum',
+        type: 'GraphDataView<"float32">',
+        description: 'Optional largest accepted value per cell.'
+      },
+      {
+        name: 'status',
+        type: 'GPUA5CellAggregationOutput["status"]',
+        description: 'Written and required counts, overflow, invalid rows and completeness.'
+      }
+    ],
+    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUA5CellAggregation, type GPUA5CellAggregationOutput}
+  from '@luma-contributors/analysis/geospatial-analysis';
+
+declare const graph: GPUCommandGraph;
+declare const cells: GraphDataView<'uint32x2'>; // A5 0.8 keys at resolution 9
+declare const mask: GraphDataView<'uint32'>; // lookup validity or another row selection
+declare const output: GPUA5CellAggregationOutput; // count-only table and five status views
+
+graph.add(new GPUA5CellAggregation({
+  resolution: 9, cells, mask, cellCapacity: output.cells.length, output
+}));`,
+    preview: {kind: 'cells', seed: 9006, caption: 'Selected synthetic points counted per A5 cell.'},
+    related: ['cell-aggregation', 'cell-geometry', 'healpix-cell-aggregation'],
+    reference: 'api/geospatial',
+    maturity: 'stable'
+  },
+  {
     id: 'cell-rollup',
     symbol: 'GPUCellRollup',
     kind: 'class',
@@ -1435,6 +1532,77 @@ const compiled = await graph.compileAsync();`,
     lensScenario: 'gpu-spatial-analysis.s2-polygon-covering',
     reference: 'api/gpu-spatial-analysis/global-coordinates',
     maturity: 'stable'
+  },
+  {
+    id: 'adaptive-s2-predicate',
+    symbol: 'GPUAdaptiveS2PredicateFilter',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'Adaptive S2 predicate filter',
+    summary:
+      'Certifies spherical orientation and proper arc crossing, flagging uncertain rows for CPU recheck.',
+    explanation:
+      'Use packed xyz directions to test which side of a great circle a point lies on or whether two minor arcs cross. The GPU flags rows it cannot certify, and the mixed graph form resolves those rows on the CPU with exact coplanar zeros.',
+    dataTypes: {input: ['points'], output: ['table']},
+    useCases: ['relate'],
+    domains: ['cartography', 'data-engineering'],
+    params: [
+      {
+        name: 'predicate',
+        type: 'AdaptiveS2PredicateKind',
+        required: true,
+        description: 'Geometric orientation or proper minor-arc crossing.'
+      },
+      {
+        name: 'first',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'First xyz direction per row. Use 1–262,144 packed rows.'
+      },
+      {
+        name: 'second',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Second xyz direction per row. With first, forms the reference arc.'
+      },
+      {
+        name: 'third',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Query direction or first endpoint of the second arc.'
+      },
+      {
+        name: 'fourth',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Second endpoint of the second arc. Required only for crossing.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Longitude/latitude coordinates and great-circle edges.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'output',
+        type: "GraphDataView<'sint32'>",
+        description: 'Relation code per row, with 2 for uncertain and 3 for invalid input.'
+      }
+    ],
+    example: `import {GPUAdaptiveS2PredicateFilter} from '@luma-contributors/analysis/geospatial-analysis';
+
+// The four direction views and signed band view have matching row counts.
+graph.add(new GPUAdaptiveS2PredicateFilter({
+  predicate: 'crossing', first, second, third, fourth, output: band
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 9019,
+      caption: 'Magnified equatorial directions show the band that needs CPU rechecking.'
+    },
+    related: ['spherical-arc-overlay', 'spherical-polygon-contains', 's2-polygon-covering'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
   },
   {
     id: 'spherical-convex-contains',

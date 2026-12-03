@@ -422,6 +422,434 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
     maturity: 'stable'
   },
   {
+    id: 'polygon-overlay-with-membership',
+    symbol: 'GPUPolygonOverlayWithMembership',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Polygon overlay with source membership',
+    summary:
+      'Overlays planar polygons and links each result polygon to source features that share interior area.',
+    explanation:
+      'Use the source row pairs to look up attributes at the assembled polygon grain. Membership compares snapped results with the original polygons, so snap-induced slivers can change the pairs. The predicate join requires supported simple polygons and reports completeness per operand.',
+    dataTypes: {input: ['polygons'], output: ['polygons', 'table']},
+    useCases: ['relate', 'transform'],
+    domains: ['cartography', 'data-engineering'],
+    params: [
+      {
+        name: 'left',
+        type: "GPUPolygonOverlayWithMembershipProps['left']",
+        required: true,
+        description: 'First operand as packed planar polygons.'
+      },
+      {
+        name: 'right',
+        type: "GPUPolygonOverlayWithMembershipProps['right']",
+        description: 'Second packed operand. Omit for dissolve.'
+      },
+      {
+        name: 'operation',
+        type: 'GPUPolygonOverlayOperation',
+        required: true,
+        description: 'Intersection, union, difference, symmetric difference or dissolve.'
+      },
+      {
+        name: 'vertexTolerance',
+        type: 'number',
+        required: true,
+        description: 'Snap-rounding tolerance in position units.'
+      },
+      {
+        name: 'capacity',
+        type: 'GPUPolygonOverlayCapacity',
+        required: true,
+        description: 'Upper bounds for intersections and noded segments.'
+      },
+      {
+        name: 'candidateCapacity',
+        type: '{left?: number; right?: number}',
+        description: 'Optional upper bound on candidate pairs for each operand.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPolygonOverlayWithMembershipOutput',
+        required: true,
+        description: 'Caller-owned geometry, boundary, status and operand membership views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'geometry',
+        type: "GPUPolygonOverlayWithMembershipOutput['geometry']",
+        description: 'Packed overlay polygons.'
+      },
+      {
+        name: 'status',
+        type: "GPUPolygonOverlayWithMembershipOutput['status']",
+        description: 'Overlay polygon count and geometry loss diagnostics.'
+      },
+      {
+        name: 'boundary',
+        type: 'GPUPolygonOverlayBoundaryPort',
+        description: 'Selected boundary segments with source information.'
+      },
+      {
+        name: 'membership',
+        type: "GPUPolygonOverlayWithMembershipOutput['membership']",
+        description: 'Output polygon and input feature row pairs with per-operand diagnostics.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUPolygonOverlayWithMembership} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'overlay-membership'});
+// left, right and output are caller-owned views on graph.
+graph.add(new GPUPolygonOverlayWithMembership({
+  left, right, operation: 'intersection', vertexTolerance: 1 / 64,
+  capacity: {intersections: 128, nodedSegments: 256}, output
+}));
+// Check each membership status.complete before joining its source rows.`,
+    preview: {
+      kind: 'polygon-overlay',
+      seed: 4261,
+      caption: 'Links connect overlap polygons to their source features.'
+    },
+    related: ['polygon-overlay', 'coverage-dissolve', 'spatial-predicate-join'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'prediction-reconciliation',
+    symbol: 'GPUPredictionReconciliation',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Prediction reconciliation',
+    summary:
+      'Finds missing, extra, shifted and reshaped polygon footprints and measures agreement.',
+    explanation:
+      'Compare predicted footprints with mapped references using mutual-best matches. Feature scores measure overlap, while global and optional zone scores count objects. Smaller-footprint coverage can be undefined at extreme area ratios, and ambiguous zoning withholds zone summaries.',
+    dataTypes: {input: ['polygons', 'raster', 'terrain'], output: ['table']},
+    useCases: ['relate', 'detect-change', 'summarize'],
+    domains: ['remote-sensing', 'urban'],
+    params: [
+      {
+        name: 'prediction',
+        type: 'GPUPackedGeometryPort<GPUPolygonGeometryPort>',
+        required: true,
+        description: 'Predicted Polygon or MultiPolygon rows in a common planar frame.'
+      },
+      {
+        name: 'reference',
+        type: 'GPUPackedGeometryPort<GPUPolygonGeometryPort>',
+        required: true,
+        description: 'Reference rows in the same planar frame.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Live conflation settings and shift and shape thresholds.'
+      },
+      {
+        name: 'candidateCapacity',
+        type: 'number',
+        required: true,
+        description: 'Candidate pair slots, from 1 to 262,144.'
+      },
+      {
+        name: 'maximumVerticesPerFeature',
+        type: 'number',
+        default: '64',
+        description: 'Stored vertex bound per feature across all rings.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '32',
+        description: 'Maximum overlap component labelling rounds.'
+      },
+      {
+        name: 'zones',
+        type: 'GPUPredictionReconciliationZones',
+        description: 'Optional polygon geometry or packed uint32 raster zone labels.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPredictionReconciliationOutput',
+        required: true,
+        description: 'Caller-owned output views and status scalars.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'prediction',
+        type: 'GPUPredictionReconciliationFeatureOutput',
+        description: 'Prediction-side matches, flags, scores, distances, zones and validity.'
+      },
+      {
+        name: 'reference',
+        type: 'GPUPredictionReconciliationFeatureOutput',
+        description: 'Reference-side matches, flags, scores, distances, zones and validity.'
+      },
+      {
+        name: 'summary',
+        type: 'GPUPredictionReconciliationSummaryOutput',
+        description: 'Global object counts, change counts, scores and validity.'
+      },
+      {
+        name: 'zones',
+        type: 'GPUPredictionReconciliationSummaryOutput',
+        description: 'One object summary per raster label or polygon zone row.'
+      },
+      {
+        name: 'status',
+        type: 'GPUPredictionReconciliationStatus',
+        description: 'Completeness, loss, approximation and labelling iteration diagnostics.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUPredictionReconciliation,
+  GPU_PREDICTION_RECONCILIATION_PARAMETER_LENGTH,
+  getGPUPredictionReconciliationParameterValues
+} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'footprint-comparison'});
+const parameters = new GPUParameterBuffer(device, {
+  id: 'comparison-settings', format: 'float32', length: GPU_PREDICTION_RECONCILIATION_PARAMETER_LENGTH
+});
+// Both packed inputs and the output views are on this graph.
+graph.add(new GPUPredictionReconciliation({
+  prediction, reference, output, candidateCapacity: 4096,
+  parameters: parameters.importToGraph(graph)
+}));
+const compiled = await graph.compileAsync();
+parameters.write(getGPUPredictionReconciliationParameterValues({
+  maximumUnshiftedDistance: 0.5, maximumUnreshapedDistance: 0.25
+}));
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'polygon-overlay',
+      caption: 'Synthetic reference and predicted footprints colored by change flags.'
+    },
+    related: ['polygon-overlay', 'coverage-validity'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'feature-conflation',
+    symbol: 'GPUFeatureConflation',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Polygon feature conflation',
+    summary:
+      'Matches features across two polygon datasets and classifies changes to their footprints.',
+    explanation:
+      'Use it to compare two surveys of building footprints or parcels in the same planar frame. Indexed pairs are scored by overlap, boundary and centroid distance, orientation and area ratio, then matched in one mutual-best pass. The boundary distance is discrete, and a limited component budget can leave provisional split and merge labels.',
+    interpretation: {
+      summary:
+        'Each footprint has a change class and optional matched row and overlap component. Pair scores describe similarity, while positive IoU edges determine the groups behind splits and merges.',
+      cautions: [
+        {
+          text: 'Require complete before accepting the full result. Pair overflow or unresolved pair metrics invalidate the per-feature results.'
+        },
+        {
+          text: 'Use valid planar polygons with normal float32 areas and coordinates that are zero or normal float32 values within ±10¹².'
+        }
+      ]
+    },
+    dataTypes: {input: ['polygons'], output: ['table']},
+    useCases: ['relate'],
+    domains: ['cartography', 'urban', 'data-engineering'],
+    params: [
+      {
+        name: 'left',
+        type: 'GPUPackedGeometryPort<GPUPolygonGeometryPort>',
+        required: true,
+        description: 'Baseline polygons or multipolygons.'
+      },
+      {
+        name: 'right',
+        type: 'GPUPackedGeometryPort<GPUPolygonGeometryPort>',
+        required: true,
+        description: 'Revised polygons or multipolygons in the same planar frame.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Live search, match, overlap group and change thresholds.'
+      },
+      {
+        name: 'maximumVerticesPerFeature',
+        type: 'number',
+        default: '64',
+        description: 'Budget of 3 to 64 stored vertices per feature, including holes.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '32',
+        description: 'Budget of 0 to 256 overlap component rounds.'
+      },
+      {
+        name: 'output',
+        type: 'GPUFeatureConflationOutput',
+        required: true,
+        description: 'Caller-owned views. Four pair columns have the same capacity.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'leftRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Baseline row per candidate.'
+      },
+      {
+        name: 'rightRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Revised row per candidate.'
+      },
+      {
+        name: 'distances',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Boundary Hausdorff, centroid, axial angle, aligned Hausdorff.'
+      },
+      {
+        name: 'scores',
+        type: "GraphDataView<'float32x3'>",
+        description: 'IoU, smaller-to-larger area ratio, combined similarity.'
+      },
+      {
+        name: 'left',
+        type: 'GPUFeatureConflationFeatureOutput',
+        description: 'Match row, component row, change class and validity per baseline feature.'
+      },
+      {
+        name: 'right',
+        type: 'GPUFeatureConflationFeatureOutput',
+        description: 'Match row, component row, change class and validity per revised feature.'
+      },
+      {
+        name: 'status',
+        type: 'GPUFeatureConflationStatus',
+        description: 'Pair counts, validity diagnostics and overlap convergence.'
+      }
+    ],
+    example: `import {GPUFeatureConflation, getGPUFeatureConflationParameterValues} from '${IMPORT_PATH}';
+
+// Import baseline and revised polygons and the caller-owned output views into graph.
+parameterBuffer.write(getGPUFeatureConflationParameterValues({
+  searchDistance: 1,
+  minimumMatchScore: 0.35,
+  minimumGroupIoU: 0.15
+}));
+graph.add(new GPUFeatureConflation({
+  left: baseline,
+  right: revised,
+  parameters: parameterBuffer.importToGraph(graph),
+  output
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});
+// Check output.status.complete before using the two change class columns.`,
+    preview: {
+      kind: 'polygons',
+      seed: 4140,
+      caption: 'Drag a revised building. Fill color shows the GPU change class.'
+    },
+    related: ['polygon-overlay', 'geometry-measures', 'spatial-join-candidates'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'object-lineage',
+    symbol: 'GPUObjectLineage',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Object lineage',
+    summary:
+      'Tracks polygon identities, change events and geometry histories across successive surveys.',
+    explanation:
+      'Chain adjacent polygon conflation results to track footprints or parcels across surveys. IDs follow a deterministic branch rule, and the event table records appearances, disappearances, splits, merges, moves and modifications.',
+    interpretation: {
+      summary:
+        'The same ID denotes a continued object. Event edges connect observation rows, and the history groups area and perimeter by ID and epoch.',
+      cautions: [
+        {
+          text: 'Require complete for the full history and event table. Uncertified or conflicting transitions withhold the lineage.'
+        },
+        {
+          text: 'A gap starts a new ID. In many-to-many components, the lowest-child rule can start extra IDs.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['relate'],
+    domains: ['cartography', 'urban', 'data-engineering'],
+    params: [
+      {
+        name: 'epochs',
+        type: 'readonly GPUObjectLineageEpoch[]',
+        required: true,
+        description: 'One packed area and perimeter column pair per ordered epoch.'
+      },
+      {
+        name: 'transitions',
+        type: 'readonly GPUObjectLineageTransition[]',
+        required: true,
+        description: 'Conflation result and its original settings view for each adjacent pair.'
+      },
+      {
+        name: 'output',
+        type: 'GPUObjectLineageOutput',
+        required: true,
+        description: 'Caller-owned views for IDs, history, events and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'objectIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Stable identity per observation in epoch and feature order.'
+      },
+      {
+        name: 'history',
+        type: "GPUObjectLineageOutput['history']",
+        description: 'Area, perimeter and validity grouped by object and epoch.'
+      },
+      {
+        name: 'events',
+        type: "GPUObjectLineageOutput['events']",
+        description: 'Bounded event table with epochs, types, endpoint rows and confidence.'
+      },
+      {
+        name: 'status',
+        type: 'GPUObjectLineageStatus',
+        description: 'Event counts and diagnostics for completeness, inputs and metrics.'
+      }
+    ],
+    example: `import {GPUFeatureConflation, GPUObjectLineage} from '${IMPORT_PATH}';
+
+// Supply one GPUFeatureConflationProps for each adjacent pair.
+const transitions = adjacentPairs.map(props => {
+  graph.add(new GPUFeatureConflation(props));
+  return {conflation: props.output, parameters: props.parameters};
+});
+// epochs contains the area and perimeter views in conflation feature order.
+graph.add(new GPUObjectLineage({epochs, transitions, output}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});
+// Read events through output.status.count and check output.status.complete.`,
+    preview: {
+      kind: 'polygons',
+      caption: 'Follow object IDs through three synthetic footprint surveys.'
+    },
+    related: ['feature-conflation', 'geometry-measures'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
     id: 'coverage-dissolve',
     symbol: 'GPUCoverageDissolve',
     kind: 'class',
@@ -1574,6 +2002,111 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     reference: 'api/gpu-spatial-analysis/expansion-lenses',
     maturity: 'stable'
   },
+  {
+    id: 'mesh-differential-operators',
+    symbol: 'GPUMeshDifferentialOperators',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Mesh differential operators',
+    summary: 'Assembles cotangent stiffness and mass and estimates distance along a triangle mesh.',
+    explanation:
+      'Use a Cartesian XYZ mesh to measure distance along a piecewise-flat surface or to compute gradient and divergence. Heat-method distances are approximate and cover the source component. Omitted faces, unsupported stiffness, unresolved heat directions, undershoot or an exhausted iteration budget can clear completeness.',
+    dataTypes: {input: ['table'], output: ['spatial-weights', 'table']},
+    useCases: ['measure', 'transform'],
+    domains: ['three-d', 'cartography'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed Cartesian XYZ vertices in a common linear unit.'
+      },
+      {
+        name: 'triangles',
+        type: "GraphDataView<'uint32x3'>",
+        required: true,
+        description: 'Indexed triangle corners. Either winding is accepted.'
+      },
+      {
+        name: 'vertexValues',
+        type: "GraphDataView<'float32'>",
+        description: 'One scalar per vertex when requesting gradient.'
+      },
+      {
+        name: 'faceVectors',
+        type: "GraphDataView<'float32x3'>",
+        description: 'One ambient vector per triangle when requesting divergence.'
+      },
+      {
+        name: 'geodesic',
+        type: 'GPUMeshHeatGeodesicOptions',
+        description: 'Packed sourceVertex and timeStep, PCG maximumIterations and toleranceSquared.'
+      },
+      {
+        name: 'output',
+        type: 'GPUMeshDifferentialOperatorsOutput',
+        required: true,
+        description: 'Caller-owned CSR, mass, status and optional field views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'laplacian',
+        type: '{rowOffsets, columnIndices, values}',
+        description: 'Signed cotangent stiffness in CSR. The final offset gives the live size.'
+      },
+      {
+        name: 'mass',
+        type: "GraphDataView<'float32'>",
+        description: 'Lumped area mass per vertex.'
+      },
+      {
+        name: 'gradient',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional tangential gradient per triangle.'
+      },
+      {
+        name: 'divergence',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional mass-normalized divergence per vertex.'
+      },
+      {
+        name: 'geodesic',
+        type: 'GPUMeshHeatGeodesicOutput',
+        description: 'Optional per-vertex distance, validity and solve status.'
+      },
+      {
+        name: 'status',
+        type: 'GPUMeshDifferentialStatus',
+        description: 'Assembly code, invalid triangle count and completeness.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUMeshDifferentialOperators, getGPUMeshDifferentialParameterValues,
+  MESH_DIFFERENTIAL_PARAMETER_LENGTH
+} from '${IMPORT_PATH}';
+
+// positions, triangles and output contain packed views on graph.
+// Supply output.geodesic for the optional distance pass.
+const parameters = new GPUParameterBuffer(device, {
+  id: 'mesh-heat-parameters', format: 'float32', length: MESH_DIFFERENTIAL_PARAMETER_LENGTH
+});
+parameters.write(getGPUMeshDifferentialParameterValues({sourceVertex: 0, timeStep: 1.25}));
+graph.add(new GPUMeshDifferentialOperators({
+  positions, triangles, output,
+  geodesic: {parameters: parameters.importToGraph(graph), maximumIterations: 64}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'tessellation',
+      caption: 'Estimated distance along a folded mesh from the selected vertex.'
+    },
+    related: ['constrained-delaunay-triangulation', 'terrain-adaptive-mesh', 'splat-to-mesh'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
 
   // ---------------------------------------------------------------------------------------------
   // Line operations
@@ -1754,6 +2287,77 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-spatial-analysis.great-circle-arcs',
     reference: 'api/gpu-spatial-analysis/operators-lines',
     maturity: 'stable'
+  },
+  {
+    id: 'antimeridian-line-cut',
+    symbol: 'GPUAntimeridianLineCut',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Antimeridian line cut',
+    summary:
+      'Splits longitude/latitude lines at the antimeridian and keeps the input row of every piece.',
+    explanation:
+      'Use before drawing or processing wrapped lines in a degree plane. Edges take the shorter longitude interval and use straight interpolation in degrees. Capacity loss retains only whole pieces.',
+    dataTypes: {input: ['lines'], output: ['lines', 'table']},
+    useCases: ['transform'],
+    domains: ['cartography', 'data-engineering'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'Packed longitude and latitude degrees. Longitude is normal or zero.'
+      },
+      {
+        name: 'lineOffsets',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Zero-based offsets with the live vertex count at the end.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Longitude/latitude with linear edges and metric none.'
+      },
+      {
+        name: 'output',
+        type: 'GPUAntimeridianLineCutOutput',
+        required: true,
+        description: 'Caller-owned geometry, source rows and scalar diagnostics.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'geometry',
+        type: "GPUAntimeridianLineCutOutput['geometry']",
+        description: 'Packed line pieces in input line and travel order.'
+      },
+      {
+        name: 'sourceFeatureRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Original line row for each piece. Spare rows hold 0xffffffff.'
+      },
+      {
+        name: 'status',
+        type: "GPUAntimeridianLineCutOutput['status']",
+        description: 'Live and required piece and vertex counts, loss and completion.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUAntimeridianLineCut} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'antimeridian-cut'});
+// positions, lineOffsets and output are caller-owned views on graph.
+graph.add(new GPUAntimeridianLineCut({positions, lineOffsets, output}));
+// Read the live prefixes using output.status.count and output.status.vertexCount.`,
+    preview: {
+      kind: 'lines',
+      seed: 4262,
+      caption: 'Two synthetic routes are cut at ±180 degrees.'
+    },
+    related: ['great-circle-arcs', 'line-segmentize', 'line-split'],
+    reference: 'api/gpu-spatial-analysis/operators-lines',
+    maturity: 'experimental'
   },
   {
     id: 'line-smooth',
@@ -2086,7 +2690,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     title: 'Line simplification',
     summary: 'Simplifies many polylines or tracks with Douglas-Peucker, TD-TR or Visvalingam.',
     explanation:
-      'Thins tracks and boundaries for drawing or storage. It scores every vertex by importance once, then keeps the vertices above the tolerance, so changing the tolerance is cheap. With timestamps and the `time-ratio` metric it becomes TD-TR for trajectories.',
+      'Scores vertices once, then keeps those above a live tolerance. The `time-ratio` metric runs TD-TR with relative float32 or signed Int64 word timestamps. Word times are rebased per line, then converted to float32, so long spans can lose spacing between nearby times.',
     dataTypes: {input: ['lines', 'trajectories'], output: ['lines']},
     useCases: ['transform'],
     domains: ['cartography', 'transport'],
@@ -2123,8 +2727,8 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       },
       {
         name: 'timestamps',
-        type: "GraphDataView<'float32'>",
-        description: 'Vertex times, for the time-ratio metric.'
+        type: "GraphDataView<'float32' | 'uint32x2'>",
+        description: 'Relative float32 times or signed Int64 (low, high) words for TD-TR.'
       },
       {
         name: 'parameters',
@@ -2183,6 +2787,129 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-spatial-analysis.line-simplification',
     reference: 'api/gpu-spatial-analysis/operators-lines',
     maturity: 'stable'
+  },
+  {
+    id: 'geometry-quantization',
+    symbol: 'GPUGeometryQuantization',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Geometry quantization',
+    summary:
+      'Compresses planar geometry at several levels and measures the error after GPU decoding.',
+    explanation:
+      'Simplify and snap a planar feature to a grid, then store its vertex deltas as varints. Each level reports continuous boundary Hausdorff distance and signed area and length changes. Use on tile-local geometry with at most 32 vertices per feature, where topology changes are acceptable.',
+    interpretation: {
+      summary:
+        'Compare each level’s byte counts with its boundary distance and decoded-minus-source changes in area and length.',
+      cautions: [
+        {text: 'Use only valid rows. Snapping and simplification can change topology.'},
+        {text: 'Boundary distances use float32 event calculations and can round or flush.'}
+      ]
+    },
+    dataTypes: {
+      input: ['points', 'lines', 'polygons', 'table'],
+      output: ['points', 'lines', 'polygons', 'table']
+    },
+    useCases: ['transform'],
+    domains: ['cartography'],
+    params: [
+      {
+        name: 'mode',
+        type: "'round-trip' | 'decode'",
+        default: "'round-trip'",
+        description: 'Encode and decode source geometry, or decode a saved level.'
+      },
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x2'>",
+        description: 'Required for round-trip. Tile-local vertices in feature and part order.'
+      },
+      {
+        name: 'featureOffsets',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'First part of each feature plus the terminal part offset.'
+      },
+      {
+        name: 'partOffsets',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'First vertex of each part plus the terminal vertex offset.'
+      },
+      {
+        name: 'partKinds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Required for round-trip. One point, line, shell or hole code per part.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Tile extent followed by one planar simplification tolerance per level.'
+      },
+      {
+        name: 'bits',
+        type: 'number',
+        description: 'Bits per axis for decode. Round-trip sets bits in each level descriptor.'
+      },
+      {
+        name: 'output',
+        type: 'GPUGeometryQuantizationOutput | GPUGeometryQuantizationDecodeOutput',
+        required: true,
+        description: 'Caller-owned destinations for the selected mode.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'levels',
+        type: 'readonly GPUGeometryQuantizationLevelOutput[]',
+        description: 'Round-trip payloads, byte counts, decoded geometry and error rows.'
+      },
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x2'>",
+        description: 'For decode mode, reconstructed vertices of the saved level.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One flag per feature indicating successful processing.'
+      },
+      {
+        name: 'sourceFeatureRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Source row for every feature, including rejected rows.'
+      },
+      {
+        name: 'status',
+        type: 'GPUGeometryQuantizationStatus | GPUGeometryQuantizationDecodeStatus',
+        description: 'Rejection count and completion. Round-trip also reports simplifier status.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUGeometryQuantization, getGPUGeometryQuantizationParameterValues} from '${IMPORT_PATH}';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+
+const graph = new GPUCommandGraph(device, {id: 'geometry-codec'});
+const parameters = new GPUParameterBuffer(device, {id: 'codec-settings', format: 'float32', length: 5});
+// Source views and output (one level with bits: 8) are on this graph.
+graph.add(new GPUGeometryQuantization({
+  positions, featureOffsets, partOffsets, partKinds,
+  parameters: parameters.importToGraph(graph), output
+}));
+const compiled = await graph.compileAsync();
+parameters.write(getGPUGeometryQuantizationParameterValues({
+  extent: [0, 0, 256, 256], tolerances: [1]
+}));
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'lines',
+      seed: 3811,
+      caption: 'A synthetic line and polygon, before and after GPU decoding.'
+    },
+    related: ['line-simplification', 'coverage-simplification'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
   },
   {
     id: 'line-clip-by-polygon',
@@ -2462,6 +3189,121 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-spatial-analysis.linear-referencing',
     reference: 'api/gpu-spatial-analysis/operators-lines',
     maturity: 'stable'
+  },
+  {
+    id: 'linear-network-conflation',
+    symbol: 'GPULinearNetworkConflation',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Linear network conflation',
+    summary:
+      'Matches target roads to source roads by covered length and transfers one source attribute.',
+    explanation:
+      'Compare planar road layers in one coordinate frame using direction-compatible flat-ended strips. Nonzero segments with both axis deltas below 2^-63 invalidate the frame. A local overlap window above 32 intervals leaves deviation unresolved, and candidate overflow makes assignments provisional.',
+    dataTypes: {input: ['lines', 'table'], output: ['table']},
+    useCases: ['relate', 'measure'],
+    domains: ['transport', 'urban'],
+    params: [
+      {
+        name: 'source',
+        type: 'GPULinearNetworkConflationGeometry',
+        required: true,
+        description: 'Packed source road positions and feature offsets.'
+      },
+      {
+        name: 'target',
+        type: 'GPULinearNetworkConflationGeometry',
+        required: true,
+        description: 'Packed target road positions and feature offsets.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packs bufferDistance, maximumDirectionAngle and ignoreDirection.'
+      },
+      {
+        name: 'candidateCapacity',
+        type: 'number',
+        required: true,
+        description: 'Maximum broad-phase candidate pairs retained.'
+      },
+      {
+        name: 'sourceAttribute',
+        type: "GraphDataView<'float32' | 'uint32'>",
+        description: 'Optional scalar column to transfer with output.attribute.'
+      },
+      {
+        name: 'output',
+        type: 'GPULinearNetworkConflationOutput',
+        required: true,
+        description: 'One assignment row per target and optional compact segment pairs.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'matchedSourceRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Winning source row or 0xffffffff.'
+      },
+      {
+        name: 'matchedLength',
+        type: "GraphDataView<'float32'>",
+        description: 'Union length covered by the winning source.'
+      },
+      {
+        name: 'coveredFraction',
+        type: "GraphDataView<'float32'>",
+        description: 'Matched length divided by full target length.'
+      },
+      {
+        name: 'matchedSourceInterval',
+        type: "GraphDataView<'float32x2'>",
+        description: 'Envelope of projected source measures from 0 to 1. May span gaps.'
+      },
+      {
+        name: 'maximumDeviation',
+        type: "GraphDataView<'float32'>",
+        description: 'Worst nearest projection distance over the covered intervals.'
+      },
+      {
+        name: 'attribute',
+        type: "GraphDataView<'float32' | 'uint32'>",
+        description: 'Optional transferred source value per target.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a positive-length match. Check status.complete before using it.'
+      },
+      {
+        name: 'status',
+        type: '{candidateOverflow, requiredCandidateCount, invalidCount, complete, unresolvedCount?}',
+        description: 'Completeness, invalid inputs and candidate loss for the frame.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPULinearNetworkConflation, getGPULinearNetworkConflationParameterValues} from '${IMPORT_PATH}';
+
+// source, target and output contain packed views on graph.
+const parameters = new GPUParameterBuffer(device, {
+  id: 'road-conflation-parameters', format: 'float32', length: 3
+});
+parameters.write(getGPULinearNetworkConflationParameterValues({
+  bufferDistance: 5, maximumDirectionAngle: Math.PI / 4, ignoreDirection: true
+}));
+graph.add(new GPULinearNetworkConflation({
+  source, target, parameters: parameters.importToGraph(graph), candidateCapacity: 65536, output
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'lines',
+      caption: 'Synthetic road surveys with offsets, reversed direction and a gap.'
+    },
+    related: ['linear-referencing', 'shared-paths', 'track-similarity'],
+    reference: 'api/gpu-spatial-analysis/operators-lines',
+    maturity: 'experimental'
   },
   {
     id: 'line-locate',

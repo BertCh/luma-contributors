@@ -686,6 +686,111 @@ graph.add(new GPUTerrainHydraulicErosion({
     maturity: 'experimental'
   },
   {
+    id: 'terrain-sediment-transport',
+    symbol: 'GPUTerrainSedimentTransport',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Terrain sediment transport',
+    summary:
+      'Moves suspended sediment through prescribed runoff and models erosion and deposition.',
+    explanation:
+      'Supply depth and velocity or face discharge for each step in a closed domain. Direct runoff handoff uses one accepted, source-free step with zero starting depth remainder. Adjust capacity and deposition in the synthetic channel to map where the bed loses or gains material.',
+    interpretation: {
+      summary: 'Negative bed change is erosion and positive bed change is deposition.',
+      cautions: [
+        {text: 'Each step caps the stored elevation change at maximumBedChange.'},
+        {text: 'Positive sediment transfers below 2^-126 m³ reject the step.'}
+      ]
+    },
+    dataTypes: {input: ['terrain', 'raster'], output: ['terrain', 'raster', 'table']},
+    useCases: ['simulate'],
+    domains: ['hydrology'],
+    params: [
+      {...gridParameter, description: 'Orthogonal raster grid with an authoritative affine.'},
+      {
+        name: 'elevation',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Initial unscaled bed elevation in meters.'
+      },
+      {
+        name: 'sediment',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Initial suspended material as equivalent bed thickness in meters.'
+      },
+      {
+        name: 'flowSteps',
+        type: 'readonly GPUTerrainSedimentTransportFlow[]',
+        required: true,
+        description: 'Up to 128 ordered depth and flow fields. Donor Courant limit is one.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Packed affine and controls including sedimentCapacity and depositionRate.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainSedimentTransportOutput',
+        required: true,
+        description: 'Separate writable bed, sediment, validity and status buffers.'
+      },
+      {
+        name: 'cellSizeMode',
+        type: 'GPURasterCellSizeMode',
+        default: 'uniform',
+        description: 'Metric affine axes or latitude-dependent ground sizes.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'elevation',
+        type: 'GraphDataView<"float32">',
+        description: 'Final bed elevation in meters, in input affine order.'
+      },
+      {
+        name: 'sediment',
+        type: 'GraphDataView<"float32">',
+        description: 'Final suspended material as equivalent bed thickness in meters.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One per usable cell. Missing cells publish NaN in both result bands.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainSedimentTransportStatus',
+        description: 'Accepted steps, Courant and completeness flags, and the material ledger.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUTerrainSedimentTransport, getGPUTerrainSedimentTransportParameterValues,
+  GPU_TERRAIN_SEDIMENT_TRANSPORT_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/gpu-terrain';
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'sediment-parameters', format: 'float32',
+  length: GPU_TERRAIN_SEDIMENT_TRANSPORT_PARAMETER_LENGTH,
+  values: getGPUTerrainSedimentTransportParameterValues({timeStep: 0.25}, grid)
+});
+
+graph.add(new GPUTerrainSedimentTransport({
+  grid, elevation, sediment,
+  flowSteps: [{depth, velocity}],
+  parameters: parameters.importToGraph(graph),
+  output
+}));`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Erosion and deposition after 2 s of prescribed flow in a synthetic channel.'
+    },
+    related: ['terrain-surface-runoff', 'terrain-hydraulic-erosion', 'raster-tracer-transport'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
     id: 'terrain-stream-power-erosion',
     symbol: 'GPUTerrainStreamPowerErosion',
     kind: 'class',
@@ -775,6 +880,240 @@ graph.add(new GPUTerrainStreamPowerErosion({
       caption: 'Elevation change after one timestep in a synthetic D8 valley.'
     },
     related: ['terrain-hydraulic-erosion', 'terrain-flow', 'terrain-stream-network'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
+    id: 'terrain-rockfall-ensemble',
+    symbol: 'GPUTerrainRockfallEnsemble',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Terrain rockfall ensemble',
+    summary:
+      'Maps reach, peak kinetic energy and passage counts for simulated rockfall over a DEM.',
+    explanation:
+      'Explore how releases and launch spread affect runout. Seeded spheres move independently over the same triangulated terrain.',
+    interpretation: {
+      summary: 'Reach probability is the fraction of all launched spheres observed in a cell.',
+      cautions: [
+        {text: 'Discrete contact and centre segments can miss grazing contact or peak energy.'},
+        {text: 'A gap in the interior terrain or an exhausted walk leaves the path unresolved.'},
+        {text: 'Use the status views to check whether the step budget left paths active.'}
+      ]
+    },
+    dataTypes: {input: ['terrain', 'table'], output: ['raster', 'table']},
+    useCases: ['simulate'],
+    domains: ['hydrology'],
+    params: [
+      {
+        ...gridParameter,
+        description: 'Metric DEM grid with the input affine and pixel convention.'
+      },
+      {
+        name: 'elevation',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Populated metric DEM in a COPY_SRC buffer with identity calibration.'
+      },
+      {
+        name: 'releaseZones',
+        type: 'readonly GPUTerrainRockfallEnsembleReleaseZone[]',
+        required: true,
+        description: 'Disjoint release cell lists with a realization count per zone.'
+      },
+      {
+        name: 'settings',
+        type: 'GPUTerrainRockfallEnsembleSettings',
+        required: true,
+        description: 'Sphere mass, radius, launch jitter, seed and contact settings.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        required: true,
+        description: 'Fixed-step budget. Zero publishes the seeded releases.'
+      },
+      {
+        name: 'maximumResidentBytes',
+        type: 'number',
+        default: '256 MiB',
+        description: 'Memory budget for solver, reset checkpoint and analysis scratch.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainRockfallEnsembleOutput',
+        required: true,
+        description: 'Caller-owned raster and scalar views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'reachProbability',
+        type: 'GraphDataView<"float32">',
+        description: 'Distinct visitors per cell divided by launches.'
+      },
+      {
+        name: 'maximumKineticEnergy',
+        type: 'GraphDataView<"float32">',
+        description: 'Peak interpolated kinetic energy per cell in joules.'
+      },
+      {
+        name: 'passageCounts',
+        type: 'GraphDataView<"uint32">',
+        description: 'Launches and cell entries, including re-entries.'
+      },
+      {
+        name: 'stoppingCounts',
+        type: 'GraphDataView<"uint32">',
+        description: 'Spheres that reached supported rest in each cell.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for each usable DEM sample.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainRockfallEnsembleStatus',
+        description: 'Completion, iteration budget, unresolved and invalid counts.'
+      }
+    ],
+    example: `import {GPUTerrainRockfallEnsemble} from '@luma-contributors/analysis/gpu-terrain';
+
+// Populate the DEM first. Allocate the raster and scalar views on this graph.
+const ensemble = await GPUTerrainRockfallEnsemble.create(graph, {
+  grid, elevation,
+  releaseZones: [{cells: releaseCells, realizationCount: 32}],
+  settings: {radius: 0.1, mass: 2, velocityJitter: 0.5, seed: 7},
+  maximumIterations: 48,
+  output: {reachProbability, maximumKineticEnergy, passageCounts, stoppingCounts, validity,
+    status: {complete, converged, iterationCount, iterationLimitReached,
+      unresolvedCount, invalidCount, approximation}}
+});
+let compiled: Awaited<ReturnType<typeof graph.compileAsync>> | undefined;
+try {
+  graph.add(ensemble);
+  compiled = await graph.compileAsync();
+  const encoder = device.createCommandEncoder();
+  compiled.encode(encoder, {parameters: undefined});
+  device.submit(encoder.finish());
+  await ensemble.readSolverStatus();
+} finally {
+  compiled?.destroy();
+  ensemble.destroy();
+}`,
+    preview: {
+      kind: 'terrain',
+      seed: 325,
+      caption: 'Reach probability for seeded spheres sliding and bouncing on a synthetic slope.'
+    },
+    related: ['slope-aspect-hillshade', 'terrain-traversability-cost', 'terrain-hydraulic-erosion'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
+    id: 'vegetation-stand-model',
+    symbol: 'GPUVegetationStandModel',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Vegetation stand model',
+    summary: 'Simulates the canopy cover and biomass of competing species on a terrain grid.',
+    explanation:
+      'Use aligned elevation, insolation and moisture to model where each species can establish. Growth, shade and crowding change cover from year to year. Each run starts from bare ground with fixed predictors and closed tile boundaries.',
+    dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'terrain']},
+    useCases: ['simulate'],
+    domains: ['ecology', 'hydrology'],
+    params: [
+      {
+        ...gridParameter,
+        description: 'Shared affine grid, up to 1,048,576 cells.'
+      },
+      {
+        name: 'elevation',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Calibrated elevation in meters.'
+      },
+      {
+        name: 'insolation',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Nonnegative energy in Wh/m².'
+      },
+      {
+        name: 'moisture',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Moisture in the calibrated units of the species niches.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Packed yearCount, seed and scenario.'
+      },
+      {
+        name: 'speciesParameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: '15 words per species, including crowdingMortalityRate (one to eight species).'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '32',
+        description: 'Construction-time cap on annual rounds, from 0 to 128.'
+      },
+      {
+        name: 'output',
+        type: 'GPUVegetationStandModelOutput',
+        required: true,
+        description: 'Separate writable species, cell validity and one-row status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'species',
+        type: 'readonly GPUVegetationStandSpeciesOutput[]',
+        description: 'Biomass density and cover bands per species in input-affine row order.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One validity word per cell. Invalid cells write NaN in every species band.'
+      },
+      {
+        name: 'status',
+        type: 'GPUVegetationStandModelStatus',
+        description: 'Table validity, years completed, horizon completion and cap exhaustion.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUVegetationStandModel, getGPUVegetationStandModelParameterValues,
+  getGPUVegetationStandSpeciesParameterValues
+} from '@luma-contributors/analysis/gpu-terrain';
+
+// Aligned predictor bands, species settings and distinct output views are supplied.
+const controls = getGPUVegetationStandModelParameterValues({yearCount: 12, seed: 1});
+const settings = getGPUVegetationStandSpeciesParameterValues(speciesSettings);
+const parameters = new GPUParameterBuffer(device, {
+  id: 'stand-controls', format: 'uint32', length: controls.length, values: controls
+});
+const speciesParameters = new GPUParameterBuffer(device, {
+  id: 'stand-species', format: 'float32', length: settings.length, values: settings
+});
+graph.add(new GPUVegetationStandModel({
+  grid, elevation, insolation, moisture,
+  parameters: parameters.importToGraph(graph),
+  speciesParameters: speciesParameters.importToGraph(graph),
+  output: {species, validity, status}
+}));`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Cover of two illustrative species on a synthetic valley.'
+    },
+    related: ['solar-irradiance', 'terrain-hydrologic-indices'],
     reference: TERRAIN_PROCESSING,
     maturity: 'experimental'
   },
@@ -1499,6 +1838,85 @@ device.submit();`,
     maturity: 'stable'
   },
   {
+    id: 'terrain-paged-depression-fill',
+    symbol: 'TerrainPagedDepressionFill',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Paged depression filling',
+    summary: 'Fills depressions across tile seams in a DEM supplied as host pages.',
+    explanation:
+      'Use this when the DEM arrives in pages. Host priority floods and a boundary spill graph find the exact zero-epsilon fill across eight-connected cells. WebGPU can apply the final per-page correction.',
+    dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'terrain', 'table']},
+    useCases: ['transform'],
+    domains: ['hydrology'],
+    params: [
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Full DEM grid and affine, in input row order.'
+      },
+      {
+        name: 'readTile',
+        type: 'TerrainPagedDepressionFillProps["readTile"]',
+        required: true,
+        description: 'Supplies float32 elevations and optional validity from one snapshot.'
+      },
+      {
+        name: 'tileSize',
+        type: 'number | undefined',
+        default: '256',
+        description: 'Tile side in cells, 1 to 1,024, clipped at the right and bottom edges.'
+      },
+      {
+        name: 'device',
+        type: 'Device | undefined',
+        description: 'WebGPU device for applying and reading back the final page correction.'
+      },
+      {
+        name: 'output',
+        type: 'TerrainPagedDepressionFillOutput',
+        required: true,
+        description: 'Sink for owned output pages. Each call may return a promise.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'writeTile',
+        type: 'TerrainPagedDepressionFillOutput["writeTile"]',
+        description: 'Receives each clipped page with filledElevation and validity.'
+      }
+    ],
+    interpretation: {
+      summary: 'Raised cells show the lowest surface that can drain to an outlet.',
+      cautions: [
+        {text: 'Both passes need the same source snapshot.'},
+        {
+          text: 'The grid, tile perimeters and spill graph are capped at 4,294,967,295 cells, 1,048,576 perimeter positions and 2,097,152 unique spill edges.'
+        },
+        {text: 'WebGPU correction needs six storage bindings and per-page readback.'},
+        {text: 'A successful run returns complete = 1 and the total invalidCount.'}
+      ]
+    },
+    example: `import {
+  TerrainPagedDepressionFill,
+  type TerrainPagedDepressionFillProps
+} from '@luma-contributors/analysis/gpu-terrain';
+
+async function fillDEM({grid, readTile, output, device}: TerrainPagedDepressionFillProps) {
+  const pager = new TerrainPagedDepressionFill({grid, readTile, output, device, tileSize: 256});
+  return await pager.run();
+}`,
+    preview: {
+      kind: 'terrain',
+      seed: 312,
+      caption: 'A depression fills to its outlet across tile seams.'
+    },
+    related: ['terrain-flow', 'terrain-tiled-flow', 'terrain-breach'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
     id: 'terrain-breach',
     symbol: 'GPUTerrainBreach',
     kind: 'class',
@@ -1798,10 +2216,9 @@ device.submit();`,
     kind: 'class',
     importPath: TERRAIN,
     title: 'DEM coregistration',
-    summary:
-      'Estimates a robust vertical shift between two DEMs on stable ground and returns the corrected difference.',
+    summary: 'Aligns two DEMs on stable ground and estimates elevation change and uncertainty.',
     explanation:
-      "Best before change detection, to remove a constant bias between epochs. It fits the median difference over a stable mask, like xDEM's `VerticalShift`.",
+      'Fit a vertical bias before measuring elevation change. Optional models estimate a horizontal translation or correct tilt, with uncertainty conditional on the fitted transform.',
     dataTypes: {input: ['terrain'], output: ['raster']},
     useCases: ['detect-change'],
     domains: ['hydrology', 'remote-sensing'],
@@ -1835,7 +2252,13 @@ device.submit();`,
         name: 'correlationLength',
         type: 'number | undefined',
         default: '0',
-        description: 'Exponential covariance range; zero means independent.'
+        description: 'Exponential e-folding length. Zero means independent errors.'
+      },
+      {
+        name: 'registration',
+        type: 'GPUTerrainDEMRegistrationOptions',
+        default: 'vertical shift when omitted',
+        description: 'Optional horizontal search, Nuth–Kääb refinement or a tilt fit.'
       }
     ],
     outputs: [
@@ -1858,6 +2281,16 @@ device.submit();`,
         name: 'volume',
         type: 'GraphDataView<"float32">',
         description: 'Integrated change, its deviation and valid area.'
+      },
+      {
+        name: 'transform',
+        type: 'GraphDataView<"float32">',
+        description: 'World shift X and Y, vertical correction, tilt X and Y. Registration only.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainDEMRegistrationStatus',
+        description: 'Optional one-row uint32 diagnostics for the selected registration model.'
       }
     ],
     example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
@@ -1982,6 +2415,124 @@ device.submit();`,
     lensScenario: 'gpu-raster.cost-distance',
     reference: RASTER_REFERENCE,
     maturity: 'stable'
+  },
+  {
+    id: 'terrain-traversability-cost',
+    symbol: 'GPUTerrainTraversabilityCost',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Terrain traversability cost',
+    summary:
+      'Builds travel costs and barriers from elevation, an agent profile and surface classes.',
+    explanation:
+      'Compare pedestrian, wheelchair, vehicle, robot or custom movement over a DEM. A surface class table can slow or close terrain.',
+    interpretation: {
+      summary:
+        'Use scalar friction with its validity for approximate cost distance. The eight outgoing cost planes can enforce hard move limits.',
+      cautions: [
+        {text: 'Float32 DEM differences must fit before nonzero scaling.'},
+        {
+          text: 'Overflow in the sum of squared roughness residuals makes a cell unusable, even when the weighted RMS would fit.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['route', 'measure'],
+    domains: ['transport', 'ecology'],
+    params: [
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Orthogonal raster grid with authoritative affine.'
+      },
+      {
+        name: 'elevation',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Buffer or texture DEM calibrated to metres.'
+      },
+      {
+        name: 'surfaceClasses',
+        type: 'GPURasterBand<"uint32">',
+        description: 'Co-registered class band with identity calibration.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Packed grid, profile and class multipliers.'
+      },
+      {
+        name: 'cellSizeMode',
+        type: 'GPURasterCellSizeMode',
+        default: 'uniform',
+        description: 'Uniform, geographic or Web Mercator ground spacing.'
+      },
+      {
+        name: 'window',
+        type: 'GPUTerrainTraversabilityWindow',
+        default: '3x3',
+        description: 'Centered roughness and step window, up to 7x7.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainTraversabilityCostOutput',
+        required: true,
+        description: 'Caller-owned scalar friction, move costs, validity and barrier views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'isotropicCost',
+        type: 'GraphDataView<"float32">',
+        description: 'Approximate friction in seconds per ground metre, or NaN.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One where isotropic friction is usable.'
+      },
+      {
+        name: 'directionalCosts',
+        type: 'GraphDataView<"float32">',
+        description: 'Eight outgoing costs in seconds per move. Blocked moves are Infinity.'
+      },
+      {
+        name: 'impassableMask',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a physical barrier or unusable input.'
+      },
+      {
+        name: 'status',
+        type: 'GPUInvalidStatusPort & GPUApproximationStatusPort',
+        description: 'Optional one-row invalidCount and approximation words.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUTerrainTraversabilityCost, getGPUTerrainTraversabilityCostParameterValues,
+  GPU_TERRAIN_TRAVERSABILITY_COST_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/gpu-terrain';
+
+const settings = {profile: 'pedestrian', classMultipliers: [1, 2, null]} as const;
+const parameters = new GPUParameterBuffer(device, {
+  id: 'traversability-settings', format: 'float32',
+  length: GPU_TERRAIN_TRAVERSABILITY_COST_PARAMETER_LENGTH,
+  values: getGPUTerrainTraversabilityCostParameterValues(settings, grid)
+});
+
+// elevation and surfaceClasses are co-registered bands. Outputs are views on graph.
+graph.add(new GPUTerrainTraversabilityCost({
+  grid, elevation, surfaceClasses, parameters: parameters.importToGraph(graph),
+  output: {isotropicCost, validity, directionalCosts, impassableMask}
+}));`,
+    preview: {
+      kind: 'terrain',
+      seed: 319,
+      caption: 'Agent profiles change friction and barriers on a synthetic slope.'
+    },
+    related: ['cost-distance', 'walking-cost', 'terrain-ruggedness'],
+    reference: TERRAIN_OPERATORS,
+    maturity: 'experimental'
   },
   {
     id: 'cost-distance-path',
@@ -2152,6 +2703,119 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
 device.submit();`,
     preview: {kind: 'isochrones', caption: 'Arrival bands bend where the medium changes.'},
     related: ['cost-distance', 'distance-field', 'walking-cost'],
+    reference: RASTER_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'crowd-simulation',
+    symbol: 'GPUCrowdSimulation',
+    kind: 'class',
+    importPath: RASTER,
+    title: 'Crowd simulation',
+    summary: 'Simulates pedestrians moving toward goals through a passability raster.',
+    explanation:
+      'A shared navigation field steers pedestrians, and local density and repulsion affect their speed. In the synthetic doorway, the halos show where agents are still clustered. Flat fields can stall agents, and local repulsion can leave overlaps.',
+    dataTypes: {input: ['raster', 'points', 'table'], output: ['points', 'raster', 'table']},
+    useCases: ['simulate'],
+    domains: ['urban', 'transport'],
+    params: [
+      {...gridParameter, description: 'Planar axis-aligned grid with square cells.'},
+      {
+        name: 'positions',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Initial planar position per agent.'
+      },
+      {
+        name: 'velocities',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Initial velocity per agent in native units per second.'
+      },
+      {
+        name: 'goals',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Planar goal per agent.'
+      },
+      {
+        name: 'navigation',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Nonnegative cost or travel time. Agents steer downhill.'
+      },
+      {
+        name: 'passability',
+        type: 'GPURasterBufferBand<"uint32">',
+        required: true,
+        description: 'Nonzero for open cells. Invalid cells are closed.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Eleven packed floats for grid affine and walking controls.'
+      },
+      {
+        name: 'maximumSteps',
+        type: 'number',
+        required: true,
+        description: 'Time step budget from zero to 16.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: 'GraphDataView<"float32x2">',
+        description: 'Final planar positions in input row order.'
+      },
+      {
+        name: 'velocities',
+        type: 'GraphDataView<"float32x2">',
+        description: 'Final velocities in input row order.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a valid agent row.'
+      },
+      {
+        name: 'arrived',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for an agent that reached its goal.'
+      },
+      {
+        name: 'arrivalCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'One scalar counting all arrivals.'
+      },
+      {
+        name: 'density',
+        type: 'GPUCrowdSimulationOutput["density"]',
+        description: 'Live-agent density and validity in affine cell order.'
+      },
+      {
+        name: 'status',
+        type: 'GPUCrowdSimulationStatus',
+        description: 'Executed steps, validity, remaining agents and force budget flags.'
+      }
+    ],
+    example: [
+      "import type {Device} from '@luma.gl/core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPUCrowdSimulation, getGPUCrowdSimulationParameterValues, GPU_CROWD_SIMULATION_PARAMETER_LENGTH, type GPUCrowdSimulationProps} from '${RASTER}';`,
+      '',
+      'declare const device: Device;',
+      'declare const graph: GPUCommandGraph;',
+      'declare const inputs: Omit<GPUCrowdSimulationProps, "parameters" | "maximumSteps">;',
+      '',
+      'const parameters = new GPUParameterBuffer(device, {',
+      '  id: "crowd-controls", format: "float32", length: GPU_CROWD_SIMULATION_PARAMETER_LENGTH,',
+      '  values: getGPUCrowdSimulationParameterValues({timeStep: 1, freeSpeed: Math.abs(inputs.grid.affine[0]) * 0.4}, inputs.grid)',
+      '});',
+      'graph.add(new GPUCrowdSimulation({...inputs, maximumSteps: 16, parameters: parameters.importToGraph(graph)}));'
+    ].join('\n'),
+    preview: {kind: 'points', caption: 'Pedestrians converge at a synthetic doorway.', seed: 17},
+    related: ['raster-travel-time', 'cost-distance', 'particle-advection'],
     reference: RASTER_REFERENCE,
     maturity: 'experimental'
   },
@@ -2813,6 +3477,137 @@ device.submit();`,
     lensScenario: 'gpu-raster.line-integral-convolution',
     reference: RASTER_REFERENCE,
     maturity: 'stable'
+  },
+  {
+    id: 'flow-pathlines',
+    symbol: 'GPUFlowPathlines',
+    kind: 'class',
+    importPath: RASTER,
+    title: 'Pathlines, streaklines and ribbons',
+    summary: 'Traces seeded trajectories through time-varying raster velocities.',
+    explanation:
+      'A pathline follows one particle while a streakline joins the positions of successive releases at one time. A ribbon follows a pair of seeds and measures the width and twist between their tracks.',
+    interpretation: {
+      summary:
+        'Compare the history of a single release with the shape formed by repeated releases at the observation time.',
+      cautions: [
+        {
+          text: 'Integration is forward on a planar grid. Each sampled spatial stencil needs valid velocity data.'
+        },
+        {
+          text: 'A coarse step can skip an exit or a no-data gap between samples. Unfinished streakline releases leave gaps.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster', 'terrain', 'points'], output: ['trajectories', 'lines', 'table']},
+    useCases: ['simulate'],
+    domains: ['hydrology', 'cartography'],
+    params: [
+      {...gridParameter, description: 'Shared planar area-pixel grid and affine.'},
+      {
+        name: 'velocityX',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'X velocity, in snapshot order then raster row order.'
+      },
+      {
+        name: 'velocityY',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Y velocity with the same layout and grid.'
+      },
+      {
+        name: 'seeds',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'One XY position per seed, in the declared planar frame.'
+      },
+      {
+        name: 'mode',
+        type: 'GPUFlowPathlinesMode',
+        required: true,
+        description: 'Pathline, common-time streakline or paired planar ribbon.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        required: true,
+        description: 'Maximum accepted midpoint advances per trace, from 0 to 2,048.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Start, end, step, release end and the packed snapshot times.'
+      },
+      {
+        name: 'releaseCount',
+        type: 'number | undefined',
+        description: 'Number of distinct release times per streakline, from 2 to 2,048.'
+      }
+    ],
+    moreRequired: ['temporalContext', 'snapshotCount', 'output'],
+    outputs: [
+      {
+        name: 'positions',
+        type: 'GraphDataView<"float32x2"> | GraphDataView<"float32x4">',
+        description: 'Seed-major XY vertices, with both edges packed in ribbon mode.'
+      },
+      {
+        name: 'times',
+        type: 'GraphDataView<"float32x2">',
+        description: 'Sample time and release time per vertex, in relative ticks.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a published vertex and zero for an unused slot or gap.'
+      },
+      {
+        name: 'traceDiagnostics',
+        type: 'GraphDataView<"uint32x4">',
+        description: 'Termination, iteration count, limit reached and convergence per trace.'
+      },
+      {
+        name: 'lastAcceptedState',
+        type: 'GraphDataView<"float32x4">',
+        description: 'Streakline XY, last accepted time and release time, even before a gap.'
+      },
+      {
+        name: 'ribbonGeometry',
+        type: 'GraphDataView<"float32x2">',
+        description: 'Ribbon width and signed planar twist in radians per vertex.'
+      },
+      {
+        name: 'status',
+        type: 'Required<Pick<GPUApproximationStatusPort, "approximation">>',
+        description: 'The scalar approximation flag identifies a valid fixed-step timing plan.'
+      }
+    ],
+    example: `import {GPUFlowPathlines, getGPUFlowPathlinesParameterValues}
+  from '@luma-contributors/analysis/raster-analysis';
+
+const snapshotTimes = [0, 1, 3];
+const maximumIterations = 64;
+// timing is a caller-owned float32 GPUParameterBuffer with 4 + snapshotTimes.length rows.
+timing.write(getGPUFlowPathlinesParameterValues({
+  snapshotTimes, startTime: 0, endTime: 3, timeStep: 0.1
+}));
+
+// Allocate maximumIterations + 1 vertex rows per seed and one diagnostic row per seed.
+graph.add(new GPUFlowPathlines({
+  mode: 'pathline', grid, velocityX, velocityY, seeds, maximumIterations,
+  temporalContext: {axis: {kind: 'irregular'}, encoding: 'float32-relative', epoch: 0n, unit: 'second'},
+  snapshotCount: snapshotTimes.length,
+  parameters: timing.importToGraph(graph),
+  output: {positions, times, validity, traceDiagnostics, status: {approximation}}
+}));`,
+    preview: {
+      kind: 'trajectories',
+      seed: 325,
+      caption: 'Particles trace paths through a synthetic time-varying vortex.'
+    },
+    related: ['particle-advection', 'streamlines', 'lagrangian-flow-map'],
+    reference: 'api/gpu-raster/flow-map-and-particle-diagnostics',
+    maturity: 'experimental'
   },
   {
     id: 'particle-advection',

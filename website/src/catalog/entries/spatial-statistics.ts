@@ -2099,6 +2099,143 @@ graph.add(new GPUSimilarLocations({
     reference: REFERENCE,
     maturity: 'stable'
   },
+  {
+    id: 'multimodal-analogue-search',
+    symbol: 'GPUMultimodalAnalogueSearch',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Multimodal analogue search',
+    summary:
+      'Finds places with similar embeddings and indicators while excluding nearby or masked candidates.',
+    explanation:
+      'Ranks places by weighted cosine and standardized Euclidean distances. Missing feature blocks are skipped, and the remaining weights are renormalized for each pair. Each match includes a distance contribution per block.',
+    interpretation: {
+      summary:
+        'Lower distance means a closer match. Read the block contributions to see what drives the distance.',
+      cautions: [
+        {
+          text: 'Work grows with every query–place pair, even when requesting only the closest match.'
+        },
+        {
+          text: 'A zero completeness flag signals invalid parameters or possible float32 underflow. Treat retained results as best effort.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table', 'points'], output: ['table']},
+    useCases: ['relate', 'find-patterns'],
+    domains: ['urban', 'data-engineering'],
+    params: [
+      {
+        name: 'values',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Row-major features with contiguous columns for each block.'
+      },
+      {
+        name: 'blocks',
+        type: 'readonly GPUMultimodalAnalogueSearchBlock[]',
+        required: true,
+        description: 'Column count and distance metric for each feature block.'
+      },
+      {
+        name: 'queryIds',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Source row ID for each query.'
+      },
+      {
+        name: 'blockMask',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: 'Nonzero marks a present block, in place then block order.'
+      },
+      {
+        name: 'regionMask',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: 'Nonzero includes a candidate for the query, in query then place order.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Live radius and block weights. A positive radius requires positions.'
+      },
+      {
+        name: 'resultCapacity',
+        type: 'number',
+        required: true,
+        description: 'Fixed slots per query, up to 256 and at most the number of places.'
+      },
+      {
+        name: 'maximumPairCount',
+        type: 'number',
+        required: true,
+        description: 'Explicit query-by-place scan budget, up to 1,048,576 pairs.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'topIds',
+        type: 'GraphDataView<"uint32">',
+        description: 'Matched source row IDs in query then rank order.'
+      },
+      {
+        name: 'distances',
+        type: 'GraphDataView<"float32">',
+        description: 'Weighted distances in query then rank order.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'Nonzero marks a filled result slot.'
+      },
+      {
+        name: 'counts',
+        type: 'GraphDataView<"uint32">',
+        description: 'Filled slots per query.'
+      },
+      {
+        name: 'contributions',
+        type: 'GraphDataView<"float32">',
+        description: 'Weighted distance terms in query, rank and block order.'
+      },
+      {
+        name: 'status',
+        type: 'Required<Pick<GPUCompletenessStatusPort, "complete">>',
+        description: 'Scalar completeness flag for parameter validity and underflow risk.'
+      }
+    ],
+    example: `import {
+  GPUMultimodalAnalogueSearch,
+  getGPUMultimodalAnalogueSearchParameterValues
+} from '${IMPORT_PATH}';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+
+const settings = getGPUMultimodalAnalogueSearchParameterValues(
+  {exclusionRadius: 0.2, weights: [2, 1]}, 2
+);
+const parameters = new GPUParameterBuffer(device, {
+  id: 'analogue-settings', format: 'float32', length: settings.length, values: settings
+});
+graph.add(new GPUMultimodalAnalogueSearch({
+  values, queryIds, positions,
+  blocks: [
+    {columnCount: 2, metric: 'cosine'},
+    {columnCount: 1, metric: 'euclidean'}
+  ],
+  parameters: parameters.importToGraph(graph),
+  maximumPairCount: (values.length / 3) * queryIds.length,
+  resultCapacity: 8,
+  output: {topIds, distances, validity, counts, contributions, status: {complete}}
+}));`,
+    preview: {
+      kind: 'points',
+      caption: 'Synthetic places. Colored matches show feature distance outside the ring.',
+      seed: 527
+    },
+    related: ['similar-locations', 'local-outlier-factor'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
   // ---------------------------------------------------------------- segregation and interaction
   {
     id: 'segregation-indices',

@@ -338,9 +338,9 @@ ${COMPILE_AND_ENCODE}`,
     kind: 'class',
     importPath: IMPORT_PATH,
     title: 'Track-relative times',
-    summary: "Int64 epoch-millisecond words to float32 ticks after each track's own first fix.",
+    summary: "Converts signed Int64 word timestamps to float32 ticks from each track's first fix.",
     explanation:
-      'A float32 cannot hold a current epoch in milliseconds; it is off by tens of seconds. Differences taken on the words are exact, so a track is exact while it spans fewer than 2^24 ticks. The output feeds float32 trajectory paths such as time-ratio simplification.',
+      'Subtracts timestamps on their words before converting to float32. Offsets through 2^24 ticks are exact, and longer spans can lose spacing between nearby times. Rows outside the ranges of the nondecreasing track offsets stay untouched.',
     dataTypes: {input: ['trajectories', 'time-series'], output: ['time-series']},
     useCases: ['measure'],
     domains: ['transport', 'urban'],
@@ -363,7 +363,7 @@ ${COMPILE_AND_ENCODE}`,
       {
         name: 'output',
         type: 'GraphDataView<"float32">',
-        description: 'Ticks after the first row of each track.'
+        description: 'Ticks from the first row of each track. Unowned rows stay untouched.'
       }
     ],
     example: `import {GPUTrajectoryTrackRelativeTimes} from '${IMPORT_PATH}';
@@ -692,7 +692,7 @@ ${COMPILE_AND_ENCODE}
     title: 'Brownian bridge utilization',
     summary: 'Probability density of where a track was, between its fixes, on a grid.',
     explanation:
-      'After Horne et al.: between two fixes the position is a normal whose variance swells mid-gap with `motionVariances` and the location errors at each end. The density of a cell is the time-weighted average over all segments. Reference tier: every cell loops over all fixes.',
+      'Averages bridge densities on a grid, weighted by segment duration. The CPU helper `estimateDynamicBrownianMotionVariance` fits at most one change per odd 7–127-fix window and needs a finite binary64 initial variance sum. Supply contiguous runs of valid estimates for dynamic utilization.',
     dataTypes: {input: ['trajectories'], output: ['raster']},
     useCases: ['interpolate', 'model'],
     domains: ['ecology', 'transport'],

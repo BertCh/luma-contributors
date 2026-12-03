@@ -116,7 +116,13 @@ export const CATALOG_HELPER_KINDS: Readonly<Record<string, CatalogAnalysisMetada
     createGPUComputationCaptures: {input: ['parameters'], output: ['summary']},
     createGPUComputationMetrics: {input: ['parameters'], output: ['summary']},
     createGPUComputationRecord: {input: ['parameters'], output: ['summary']},
+    GPUCrossfilterMaskBackend: {
+      input: ['attributes', 'pairs', 'parameters'],
+      output: ['attributes']
+    },
+    createA5DGGSJSON: {input: ['cells', 'attributes'], output: ['cells', 'attributes']},
     createHealpixDGGSJSON: {input: ['cells', 'attributes'], output: ['cells', 'attributes']},
+    createOGCHealpixDGGSJSON: {input: ['cells', 'attributes'], output: ['cells', 'attributes']},
     makeGPURasterBand: {input: ['attributes', 'parameters'], output: ['surface']},
     makeGPURasterMetadata: {input: ['parameters'], output: ['parameters']},
     makePointCloudLocalPositions: {input: ['points'], output: ['points']}

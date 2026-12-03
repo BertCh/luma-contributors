@@ -71,7 +71,7 @@ export const entries: CatalogEntry[] = [
     summary:
       'Fits a seasonal model to a stable history per pixel and flags the first break after it.',
     explanation:
-      'Use it to date a disturbance such as fire or clearing in dated scenes. Residuals after the history are summed in a moving window (MOSUM) and compared with `criticalValue * sqrt(2 * log+(t / n))`. A history that already holds the disturbance hides the break.',
+      'Use it to date a disturbance such as fire or clearing from a fixed, stable history. Moving sums of monitoring residuals (MOSUM) are compared with `criticalValue * sqrt(2 * log+(t / n))`. Optional asymptotic p-values require an intercept-only fit and a prespecified bandwidth and horizon.',
     dataTypes: {input: ['raster', 'time-series'], output: ['raster']},
     useCases: ['detect-change', 'model'],
     domains: ['remote-sensing', 'ecology'],
@@ -89,13 +89,14 @@ export const entries: CatalogEntry[] = [
         required: true
       }),
       makeParam('harmonicCount', 'number', 'Harmonics of the annual cycle.', {default: '3'}),
-      makeParam('mask', UINT, 'Per-observation QA; zero rejects the sample.')
+      makeParam('mosumCalibration', FLOAT, 'Packed quantiles for intercept-only p-values.')
     ],
     outputs: [
       makeOutput('coefficients', FLOAT, 'History fit per pixel: intercept, slope, harmonics.'),
       makeOutput('scores', FLOAT, 'Per pixel median residual and largest MOSUM to boundary ratio.'),
       makeOutput('cellSummary', UINT, 'Per pixel break slice, status and history count.'),
-      makeOutput('process', FLOAT, 'Optional MOSUM per monitoring slice.')
+      makeOutput('process', FLOAT, 'Optional MOSUM per monitoring slice.'),
+      makeOutput('pValue', FLOAT, 'Optional asymptotic p-value for an intercept-only fit.')
     ],
     example: makeExample({
       symbols: ['getGPURasterBFASTMonitorParameterValues', 'GPURasterBFASTMonitor'],
@@ -112,9 +113,78 @@ export const entries: CatalogEntry[] = [
       ]
     }),
     preview: {kind: 'time-series', seed: 201, caption: "A fire breaks a pixel's seasonal history."},
-    related: ['cold-monitor', 'seasonal-break-detection', 'harmonic-regression'],
+    related: [
+      'bfast-breakpoints',
+      'cold-monitor',
+      'seasonal-break-detection',
+      'harmonic-regression'
+    ],
     reference: 'api/gpu-raster/raster-change-monitoring',
     maturity: 'partial'
+  },
+  {
+    id: 'bfast-breakpoints',
+    symbol: 'GPURasterBFASTBreakpoints',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'BFAST breakpoints',
+    summary: 'Finds multiple breaks in the seasonal or trend model of each raster pixel.',
+    explanation:
+      'Use it to date shifts in a short raster history. Float32 fits use up to three harmonics, and BIC selects up to four breaks in the leading 32 slices. Each segment needs more usable observations than regression columns.',
+    dataTypes: {input: ['raster', 'time-series'], output: ['raster', 'table']},
+    useCases: ['detect-change', 'model'],
+    domains: ['remote-sensing', 'ecology'],
+    params: [
+      makeParam('cellCount', 'number', 'Number of pixels.', {required: true}),
+      makeParam('sliceCount', 'number', 'Observations per pixel, at most 256.', {required: true}),
+      makeParam('values', FLOAT, 'Cell-major series; nonfinite values are missing.', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'Positive period in fractional years in the first word.', {
+        required: true
+      }),
+      makeParam('dateAxis', DATE_AXIS, DATE_AXIS_DESCRIPTION, {required: true}),
+      makeParam('historySliceCount', 'number', 'Leading slices to search, at most 32.', {
+        default: 'sliceCount'
+      }),
+      makeParam('minimumSegmentLength', 'number', 'Minimum usable observations in a segment.', {
+        required: true
+      }),
+      makeParam(
+        'maximumBreakCount',
+        'number',
+        'Largest number of breaks to consider, from 1 to 4.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput('breakCount', UINT, 'Selected break count per pixel, zero for an invalid fit.'),
+      makeOutput(
+        'breakSlices',
+        UINT,
+        'Ascending input slice indices; unused slots are 0xffffffff.'
+      ),
+      makeOutput('validity', UINT, 'One for a valid model, including a valid zero-break fit.')
+    ],
+    example: makeExample({
+      symbols: ['GPURasterBFASTBreakpoints'],
+      setup: ['const cellCount = 16 * 16;', 'const sliceCount = 16;', DATE_AXIS_LINE],
+      values: 'Float32Array.of(1)',
+      constructorSymbol: 'GPURasterBFASTBreakpoints',
+      props: [
+        'cellCount, sliceCount, dateAxis,',
+        `values: view('series', 'float32', cellCount * sliceCount),`,
+        'harmonicCount: 0, includeTrend: false,',
+        'minimumSegmentLength: 4, maximumBreakCount: 3,',
+        `output: {breakCount: view('counts', 'uint32', cellCount), breakSlices: view('breaks', 'uint32', cellCount * 3), validity: view('validity', 'uint32', cellCount)}`
+      ]
+    }),
+    preview: {kind: 'time-series', seed: 207, caption: 'Break counts across a synthetic raster.'},
+    related: ['bfast-monitor', 'seasonal-break-detection', 'harmonic-regression'],
+    reference: 'api/gpu-raster/raster-change-monitoring',
+    maturity: 'experimental'
   },
   {
     id: 'cold-monitor',
@@ -400,20 +470,23 @@ export const entries: CatalogEntry[] = [
     summary:
       'Trailing rolling mean over a chunked raster stream, with window state kept between chunks.',
     explanation:
-      'Use it for the aggregation that SPI and SPEI apply before fitting, such as a 3-month total. A missing sample in the window makes that output missing. `ring` and `seenCount` are caller-owned buffers carried from chunk to chunk.',
+      'Use it for the aggregation that SPI and SPEI apply before fitting. Set `dateAxis` and `timeRing` to average observations in a trailing elapsed window. Dated windows beyond the ring capacity or with a nonzero exponent span above 63 yield NaN.',
     dataTypes: {input: ['raster', 'time-series'], output: ['raster', 'time-series']},
     useCases: ['summarize', 'transform'],
     domains: ['remote-sensing', 'hydrology'],
     params: [
       makeParam('cellCount', 'number', 'Number of pixels.', {required: true}),
       makeParam('chunkSliceCount', 'number', 'Slices of each chunk, 1 to 256.', {required: true}),
-      makeParam('windowLength', 'number', 'Trailing window in slices, 2 to 128.', {
+      makeParam('windowLength', 'number', 'Trailing slices or dated ring capacity, 1 to 128.', {
         required: true
       }),
       makeParam('values', FLOAT, 'Chunk, cell-major; non-finite is missing.', {required: true}),
-      makeParam('parameters', FLOAT, 'Packed reset flag and active slice count.', {
-        required: true
-      }),
+      makeParam(
+        'parameters',
+        `${FLOAT} | ${UINT}`,
+        'Packed reset and active slices. Dated controls also include duration.',
+        {required: true}
+      ),
       makeParam('ring', FLOAT, 'Caller-owned last windowLength samples per pixel.', {
         required: true
       }),
@@ -510,7 +583,7 @@ export const entries: CatalogEntry[] = [
     summary:
       'Accumulates counts, exact sums, squared deviations and extrema per pixel, chunk by chunk.',
     explanation:
-      'Use it for stacks too long to hold at once, or for per-calendar-slot climatologies. State is per pixel and slot; set `reset` on the first chunk. Sums are 96-bit fixed point, decoded with `getGPURasterFixedPointValues`; a sample above `maximumValueMagnitude` counts as missing.',
+      'Use it for stacks too long to hold at once or per-calendar-slot climatologies. Set `dateAxis` and `dateSlots` to map dates through up to 1,048,576 intervals. Sums are 96-bit fixed point and samples above `maximumValueMagnitude` count as missing.',
     dataTypes: {input: ['raster', 'time-series'], output: ['raster']},
     useCases: ['summarize'],
     domains: ['remote-sensing', 'hydrology'],
@@ -530,7 +603,7 @@ export const entries: CatalogEntry[] = [
         }
       ),
       makeParam('slotCount', 'number', 'Calendar slots per pixel.', {default: '1'}),
-      makeParam('slotIndices', UINT, 'Slot of each chunk slice; required above one slot.'),
+      makeParam('slotIndices', UINT, 'Without dates, required when slotCount exceeds one.'),
       makeParam('mask', UINT, 'Per-observation QA; zero rejects the sample.')
     ],
     outputs: [
@@ -566,9 +639,10 @@ export const entries: CatalogEntry[] = [
     kind: 'class',
     importPath: IMPORT_PATH,
     title: 'Lagged correlation',
-    summary: 'Correlates every pixel series with a reference index at a set of slice lags.',
+    summary:
+      'Correlates each pixel series with a reference index at slice lags or elapsed tick offsets.',
     explanation:
-      'Use it for teleconnection maps, such as rainfall against an ocean index. At lag `L` the index at `t` is paired with the pixel at `t + L`, so a positive lag means the index leads. Each lag uses only pairs where both are valid.',
+      'At lag `L` the index at `t` pairs with the pixel at `t + L`, so a positive lag means the index leads. With `dateAxis`, up to 64 `lagTicks` offsets pair exact acquisition times. A missing date or overflow supplies no pair.',
     dataTypes: {input: ['raster', 'time-series'], output: ['raster']},
     useCases: ['find-patterns', 'model'],
     domains: ['remote-sensing', 'spatial-statistics'],
@@ -582,9 +656,7 @@ export const entries: CatalogEntry[] = [
         required: true
       }),
       makeParam('parameters', FLOAT, 'Packed minimumPairCount.', {required: true}),
-      makeParam('lags', 'readonly number[]', 'Slice lags, within plus or minus sliceCount.', {
-        required: true
-      }),
+      makeParam('lags', 'readonly number[]', 'Slice lags required without dateAxis.'),
       makeParam('mask', UINT, 'Per-observation QA; zero rejects the sample.')
     ],
     outputs: [
@@ -612,7 +684,7 @@ export const entries: CatalogEntry[] = [
       caption: 'Where a remote index leads, and by how much.'
     },
     related: ['harmonic-regression', 'streaming-accumulator', 'rolling-mean'],
-    reference: 'api/gpu-raster/raster-time-series',
+    reference: 'api/gpu-raster/raster-eof-analysis',
     maturity: 'stable'
   }
 ];

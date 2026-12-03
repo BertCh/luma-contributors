@@ -92,6 +92,91 @@ const CONFORMAL_PARAMETERS = param(
 );
 
 export const entries: CatalogEntry[] = [
+  {
+    id: 'ensemble-cma-es',
+    symbol: 'GPUEnsembleCMAES',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Ensemble CMA-ES',
+    summary:
+      'Fits continuous parameters by minimizing losses from batches of forward-model evaluations.',
+    explanation:
+      'Use CMA-ES or particle swarm when your model supplies a loss for each candidate. The host updates the search after the GPU scores each population. The result is the best evaluated float32 candidate within the generation budget.',
+    interpretation: {
+      summary:
+        'Lower scores fit the model objective better. Check validity before using the best candidate.',
+      cautions: [
+        {text: 'A score threshold or exhausted budget gives an approximate result.'},
+        {
+          text: 'The search is unconstrained. Any sampled coordinate outside finite float32 stops the run.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['spatial-statistics'],
+    params: [
+      param(
+        'initialParameters',
+        'ArrayLike<number>',
+        'Initial mean or swarm center, 1 to 100 values.',
+        {required: true}
+      ),
+      param(
+        'initialStepSize',
+        'number',
+        'Initial standard deviation or swarm position and velocity scale.',
+        {required: true}
+      ),
+      param('populationSize', 'number', 'Candidates per forward batch, 2 to 256.', {
+        required: true
+      }),
+      param('maximumIterations', 'number', 'Generation budget, 0 to 4096.', {required: true}),
+      param('seed', 'number', 'Unsigned 32-bit seed for replayable samples.', {required: true}),
+      param('strategy', "'cma-es' | 'particle-swarm'", 'Search strategy.', {default: "'cma-es'"}),
+      param(
+        'batch',
+        'GPUEnsembleCMAESBatchBuffers',
+        'Distinct GPU buffers for candidates, the common seed and scores.',
+        {required: true}
+      ),
+      param(
+        'addModelNodes',
+        'GPUEnsembleCMAESModel',
+        'Declares model nodes that write one loss per candidate.',
+        {required: true}
+      )
+    ],
+    moreRequired: ['device', 'maximumModelCommandNodes'],
+    outputs: [
+      output('parameters', 'Float32Array', 'Parameters of the best evaluated candidate.'),
+      output('score', 'Float32Array', 'One loss, or NaN if every candidate failed or none ran.')
+    ],
+    example: [
+      "import {GPUEnsembleCMAES} from '@luma-contributors/analysis/analysis-core';",
+      '',
+      '// Supply a WebGPU device, distinct batch buffers and a forward-model adapter.',
+      'const output = {parameters: new Float32Array(2), score: new Float32Array(1)};',
+      'const optimizer = new GPUEnsembleCMAES({',
+      '  device, batch, addModelNodes, maximumModelCommandNodes: 1,',
+      '  initialParameters: [-1.2, 1], initialStepSize: 0.6,',
+      '  populationSize: 20, maximumIterations: 24, seed: 37, output',
+      '});',
+      'try {',
+      '  const {validity, iterationCount} = await optimizer.run();',
+      '  if (validity) console.log(output.parameters, output.score[0], iterationCount);',
+      '} finally {',
+      '  optimizer.destroy();',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      seed: 37,
+      caption: 'Synthetic Rosenbrock loss and the best candidate evaluated by the GPU.'
+    },
+    reference: 'api/analysis-core/fitting-kernels',
+    maturity: 'experimental'
+  },
   // ---------------------------------------------------------------- Gaussian-process likelihood
   {
     id: 'vecchia-log-likelihood',

@@ -181,6 +181,293 @@ graph.add(new GPUTesseraNanoEncoder({
     maturity: 'experimental'
   },
   {
+    id: 'raster-galileo-encoder',
+    symbol: 'GPURasterGalileoEncoder',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Galileo raster encoder',
+    summary: 'Encodes co-registered sensor histories into patch and optional pixel embeddings.',
+    explanation:
+      'Encode a normalized raster tile with caller-supplied Galileo Nano or Tiny weights. Each patch combines its visible sensor observations with tile-wide context. The preview uses synthetic observations and illustrative weights.',
+    interpretation: {
+      summary: 'The preview maps the first component of each patch embedding.',
+      cautions: [
+        {
+          text: 'Illustrative weights demonstrate the pipeline. Use a pretrained checkpoint for analysis.'
+        },
+        {text: 'A patch is invalid if a float32 channel sum overflows before averaging.'},
+        {
+          text: 'Tile-wide attention is limited to 1,536 declared token slots, including masked slots.'
+        }
+      ]
+    },
+    dataTypes: {
+      input: ['raster', 'terrain', 'time-series'],
+      output: ['raster', 'terrain', 'table']
+    },
+    useCases: ['transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('model', 'GalileoEncoderModel', 'Nano has 128 components. Tiny has 192.', {
+        required: true
+      }),
+      makeParam(
+        'grid',
+        'GPURasterMetadata',
+        'Square co-registered tile, at most 256 px per axis.',
+        {
+          required: true
+        }
+      ),
+      makeParam('patchSize', 'number', 'Patch edge, 1 to 8 px, dividing the tile width.', {
+        required: true
+      }),
+      makeParam('timeCount', 'number', 'Number of acquisition slots, 1 to 24.', {required: true}),
+      makeParam(
+        'groups',
+        'GPURasterGalileoEncoderProps["groups"]',
+        'Normalized bands by model group.',
+        {
+          required: true
+        }
+      ),
+      makeParam('months', UINT, 'Zero-based months, required for temporal groups.'),
+      makeParam('parameters', FLOAT, 'Packed ground sample spacing in metres per pixel.', {
+        required: true
+      }),
+      makeParam('weights', FLOAT, 'Caller-supplied weights packed for the model and patch size.', {
+        required: true
+      })
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      makeOutput(
+        'patches',
+        'GalileoEncoderEmbeddingRaster',
+        'Packed patch vectors and validity flags.'
+      ),
+      makeOutput(
+        'pixels',
+        'GalileoEncoderEmbeddingRaster',
+        'Optional patch vectors and flags on the input pixel grid.'
+      ),
+      makeOutput(
+        'status',
+        '{complete: GraphDataView<"uint32">}',
+        'One when all patches and visible attention queries completed.'
+      )
+    ],
+    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPURasterGalileoEncoder} from '${IMPORT_PATH}';
+
+// Import ndvi, months, parameters and packed weights into graph first.
+const grid = {width: 16, height: 16, affine: [10, 0, 0, 0, -10, 160] as const,
+  pixelInterpretation: 'area' as const};
+graph.add(new GPURasterGalileoEncoder({
+  grid, model: 'nano', patchSize: 8, timeCount: 2,
+  groups: {NDVI: [{id: 'NDVI', format: 'float32', storage: {kind: 'buffer', values: ndvi}}]},
+  months, parameters, weights,
+  output: {
+    patches: {
+      vectors: createTransientView(graph, 'vectors', 'float32', 4 * 128),
+      validity: createTransientView(graph, 'validity', 'uint32', 4)
+    },
+    status: {complete: createTransientView(graph, 'complete', 'uint32', 1)}
+  }
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 112,
+      caption: 'Galileo Nano component 1 from a synthetic tile and illustrative weights.'
+    },
+    related: ['tessera-nano-encoder', 'image-dense-features', 'raster-embedding-similarity'],
+    reference: EMBEDDINGS_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'prithvi-encoder',
+    symbol: 'GPURasterPrithviEncoder',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Prithvi-EO-2.0 Tiny-TL encoder',
+    summary: 'Encodes co-registered HLS acquisitions as one embedding vector per spatial patch.',
+    explanation:
+      'Supply one to four co-registered HLS acquisitions and caller-packed Tiny-TL weights, with optional date and location conditioning. Any missing sample, invalid metadata or numerical failure invalidates the tile. The preview uses illustrative weights.',
+    dataTypes: {input: ['raster', 'time-series'], output: ['raster', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam(
+        'grid',
+        'GPURasterMetadata',
+        'Shared affine grid with axes 16–224 in multiples of 16.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'frames',
+        'readonly PrithviRasterFrame[]',
+        'One to four ordered acquisitions with six HLS bands each.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'weights',
+        'readonly GraphDataView<"float32">[]',
+        'Caller-packed Tiny-TL encoder weight shards.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'standardize',
+        'boolean',
+        'Apply Tiny-TL training statistics to HLS digital numbers.',
+        {
+          default: 'true'
+        }
+      ),
+      makeParam(
+        'temporalCoordinates',
+        FLOAT,
+        'Packed Gregorian year and one-based day-of-year pairs.'
+      ),
+      makeParam(
+        'locationCoordinates',
+        FLOAT,
+        'Tile-centre latitude and longitude in WGS84 degrees.'
+      ),
+      makeParam(
+        'spatialContext',
+        'GPUSpatialContext',
+        'Required WGS84 longitude-latitude context for supplied location.'
+      ),
+      makeParam(
+        'output',
+        'GPURasterPrithviEncoderOutput',
+        'Caller-owned vectors, validity and complete views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput('vectors', FLOAT, 'Patch-major vectors with 192 channels per acquisition.'),
+      makeOutput('validity', UINT, 'One uint32 per patch, zero for NoData.'),
+      makeOutput(
+        'status',
+        '{complete: GraphDataView<"uint32">}',
+        'One uint32 certifying that every patch vector is usable.'
+      )
+    ],
+    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPURasterPrithviEncoder} from '${IMPORT_PATH}';
+
+// Supply the shared grid, packed HLS frames and uploaded encoder weights.
+const patchCount = (grid.width / 16) * (grid.height / 16);
+graph.add(new GPURasterPrithviEncoder({
+  grid,
+  frames,
+  weights,
+  output: {
+    vectors: createTransientView(graph, 'vectors', 'float32', patchCount * 192 * frames.length),
+    validity: createTransientView(graph, 'validity', 'uint32', patchCount),
+    status: {complete: createTransientView(graph, 'complete', 'uint32', 1)}
+  }
+}));`,
+    preview: {
+      kind: 'raster',
+      caption: 'Channel 116 of the second synthetic HLS acquisition, illustrative weights.'
+    },
+    related: ['tessera-nano-encoder', 'raster-embedding-similarity'],
+    reference: EMBEDDINGS_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'fourier-neural-operator',
+    symbol: 'GPUFourierNeuralOperator',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Fourier neural operator',
+    summary:
+      'Evaluates a physics surrogate with supplied weights on a complete periodic raster grid.',
+    explanation:
+      'Combine a pointwise skip with truncated Fourier modes to infer fields on a power-of-two grid. The preview uses illustrative weights. A missing cell or nonfinite intermediate invalidates the entire grid.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['model'],
+    domains: ['spatial-statistics'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Periodic raster with power-of-two axes.', {
+        required: true
+      }),
+      makeParam('inputChannelCount', 'number', 'Input channels per cell, from 1 to 64.', {
+        required: true
+      }),
+      makeParam('hiddenChannelCount', 'number', 'Hidden channels per cell, from 1 to 64.', {
+        required: true
+      }),
+      makeParam('outputChannelCount', 'number', 'Prediction channels per cell, from 1 to 64.', {
+        required: true
+      }),
+      makeParam(
+        'layers',
+        'readonly FourierNeuralOperatorLayerShape[]',
+        'One to eight layers with modeCountX, modeCountY and activation.',
+        {required: true}
+      ),
+      makeParam(
+        'input',
+        '{values, validity?}',
+        'Packed input channels and optional cell validity.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'weights',
+        'FourierNeuralOperatorWeights<GraphDataView<"float32">>',
+        'Caller-supplied affine weights and complex spectral coefficients.',
+        {required: true}
+      ),
+      makeParam('output', 'GPUFourierNeuralOperatorOutput', 'Caller-owned prediction and status.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput('values', FLOAT, 'Packed predictions in the input affine and row order.'),
+      makeOutput('validity', UINT, 'One per cell after a complete inference, zero on failure.'),
+      makeOutput('status', '{complete, approximation}', 'One uint32 view for each status flag.')
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPUFourierNeuralOperator, type GPUFourierNeuralOperatorProps} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      '// These views match a 64 × 32 field and the layer shape below.',
+      'declare const views: Pick<GPUFourierNeuralOperatorProps, "input" | "weights" | "output">;',
+      '',
+      'graph.add(new GPUFourierNeuralOperator({',
+      '  ...views,',
+      '  grid: {width: 64, height: 32, affine: [1, 0, 0, 0, -1, 32], pixelInterpretation: "area"},',
+      '  inputChannelCount: 1,',
+      '  hiddenChannelCount: 1,',
+      '  outputChannelCount: 1,',
+      '  layers: [{modeCountX: 4, modeCountY: 3, activation: "identity"}]',
+      '}));',
+      'const compiled = await graph.compileAsync();',
+      'compiled.encode(graph.device.commandEncoder, {parameters: undefined});'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Synthetic periodic field and prediction with illustrative weights.'
+    },
+    related: ['raster-spectral-poisson', 'raster-neural-field', 'tessera-nano-encoder'],
+    reference: EMBEDDINGS_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
     id: 'raster-embedding-dequantize',
     symbol: 'GPURasterEmbeddingDequantize',
     kind: 'class',
@@ -373,6 +660,199 @@ graph.add(new GPUTesseraNanoEncoder({
     maturity: 'experimental'
   },
   {
+    id: 'raster-embedding-change-classifier',
+    symbol: 'GPURasterEmbeddingChangeClassifier',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Embedding change classifier',
+    summary: 'Maps changes between two embedding rasters as per-pixel scores and classes.',
+    explanation:
+      'Compare co-registered dates with supplied weights, a bounded nearest-centroid fit or a cosine-Otsu baseline. Supply zone IDs to summarize valid pixels by object.',
+    dataTypes: {input: ['raster', 'table'], output: ['raster', 'table']},
+    useCases: ['detect-change', 'classify'],
+    domains: ['remote-sensing', 'ecology'],
+    params: [
+      makeParam('pixelCount', 'number', 'Pixels per date.', {required: true}),
+      makeParam('dimensions', 'number', 'Vector length. Up to 256 learned or 1,024 cosine.', {
+        required: true
+      }),
+      makeParam('before', FLOAT, 'Decoded pixel-major vectors of the earlier date.', {
+        required: true
+      }),
+      makeParam('after', FLOAT, 'Decoded vectors on the same grid at the later date.', {
+        required: true
+      }),
+      makeParam('beforeMask', UINT, 'Earlier date QA. Zero excludes the pixel.'),
+      makeParam('afterMask', UINT, 'Later date QA. Zero excludes the pixel.'),
+      makeParam(
+        'model',
+        'GPURasterEmbeddingChangeClassifierModel',
+        'Weights, fit or cosine-Otsu.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'zones',
+        '{zoneRaster: GraphDataView<"uint32">; zoneCount: number}',
+        'Object IDs and count.'
+      )
+    ],
+    outputs: [
+      makeOutput('changeProbability', FLOAT, 'Softmax change probability or cosine dissimilarity.'),
+      makeOutput('labels', UINT, 'Per-pixel class index. Invalid pixels receive 0xffffffff.'),
+      makeOutput('validity', UINT, 'One for each valid classification.'),
+      makeOutput('threshold', FLOAT, 'Optional one-word cosine-Otsu threshold.'),
+      makeOutput('fittedParameters', FLOAT, 'Optional packed fitted linear head.'),
+      makeOutput(
+        'zones',
+        '{mean: GraphDataView<"float32">; validCount: GraphDataView<"uint32">}',
+        'Optional zone mean and valid-pixel count.'
+      ),
+      makeOutput(
+        'status',
+        '{complete: GraphDataView<"uint32">; approximation: GraphDataView<"uint32">}',
+        'One-word completion and approximation flags.'
+      )
+    ],
+    example: makeExample({
+      symbols: ['GPURasterEmbeddingChangeClassifier'],
+      setup: [
+        'const pixelCount = 128 * 128;',
+        'const dimensions = 64;',
+        "const before = view('before', 'float32', pixelCount * dimensions);",
+        "const after = view('after', 'float32', pixelCount * dimensions);"
+      ],
+      constructorSymbol: 'GPURasterEmbeddingChangeClassifier',
+      props: [
+        'pixelCount, dimensions, before, after,',
+        "model: {kind: 'cosine-otsu'},",
+        'output: {',
+        "  changeProbability: view('score', 'float32', pixelCount),",
+        "  labels: view('labels', 'uint32', pixelCount),",
+        "  validity: view('validity', 'uint32', pixelCount),",
+        "  threshold: view('threshold', 'float32', 1),",
+        "  status: {complete: view('complete', 'uint32', 1), approximation: view('approximation', 'uint32', 1)}",
+        '}'
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      seed: 222,
+      caption: 'Synthetic date pair with a deterministic illustrative linear head.'
+    },
+    related: [
+      'raster-embedding-change',
+      'raster-embedding-linear-probe',
+      'raster-embedding-zone-mean'
+    ],
+    reference: EMBEDDINGS_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-embedding-trajectory',
+    symbol: 'GPURasterEmbeddingTrajectory',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster embedding trajectory',
+    summary: 'Measures cosine to a base year and the angular path of each pixel across years.',
+    explanation:
+      'Find pixels that turned abruptly or changed and returned to their starting direction. Use co-registered years and an embedding with finite components and nonzero norm for each usable pixel-year. A missing year invalidates the full path, while net angle uses only the base and last years.',
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['detect-change'],
+    domains: ['remote-sensing', 'ecology'],
+    params: [
+      makeParam('pixelCount', 'number', 'Pixels per year in the shared raster order.', {
+        required: true
+      }),
+      makeParam('yearCount', 'number', 'Chronological years, 1 to 64.', {required: true}),
+      makeParam('dimensions', 'number', 'Components per pixel-year, 1 to 1,024.', {required: true}),
+      makeParam('vectors', 'RasterEmbeddingView<"float32">', 'Packed pixel, year, then band.'),
+      makeParam(
+        'mask',
+        'RasterEmbeddingView<"uint32">',
+        'One flag per pixel-year. Zero excludes it.'
+      ),
+      makeParam(
+        'annual',
+        'GPURasterEmbeddingTrajectoryProps["annual"]',
+        'Separate annual views with optional masks.'
+      ),
+      makeParam('parameters', UINT, 'One packed word for the zero-based `baseYearIndex`.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPURasterEmbeddingTrajectoryOutput',
+        'Seven caller-owned output views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'similarity',
+        'RasterEmbeddingView<"float32">',
+        'Cosine to the base year per pixel-year.'
+      ),
+      makeOutput(
+        'similarityValidity',
+        'RasterEmbeddingView<"uint32">',
+        'One for each usable base-year comparison.'
+      ),
+      makeOutput(
+        'netAngle',
+        'RasterEmbeddingView<"float32">',
+        'Angle from base to last year in radians.'
+      ),
+      makeOutput(
+        'largestStepYearIndex',
+        'RasterEmbeddingView<"uint32">',
+        'Earliest end-year index of the largest step. Missing is `0xffffffff`.'
+      ),
+      makeOutput(
+        'largestStepAngle',
+        'RasterEmbeddingView<"float32">',
+        'Largest consecutive angle in radians.'
+      ),
+      makeOutput(
+        'cumulativeAngle',
+        'RasterEmbeddingView<"float32">',
+        'Sum of consecutive angles in radians.'
+      ),
+      makeOutput(
+        'validity',
+        'RasterEmbeddingView<"uint32">',
+        'One per pixel when all years are usable.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {getGPURasterEmbeddingTrajectoryParameterValues, GPURasterEmbeddingTrajectory, type GPURasterEmbeddingTrajectoryOutput} from '${IMPORT_PATH}';`,
+      '',
+      'export function addTrajectory(',
+      '  graph: GPUCommandGraph,',
+      '  vectors: GraphDataView<"float32">,',
+      '  parameters: GPUParameterBuffer<"uint32">,',
+      '  output: GPURasterEmbeddingTrajectoryOutput',
+      '): void {',
+      '  // Stack for an aligned 32 × 32 raster, with 6 years and 64 bands.',
+      '  const pixelCount = 32 * 32, yearCount = 6, dimensions = 64;',
+      '  graph.add(new GPURasterEmbeddingTrajectory({',
+      '    pixelCount, yearCount, dimensions, vectors, output,',
+      '    parameters: parameters.importToGraph(graph)',
+      '  }));',
+      '  parameters.write(getGPURasterEmbeddingTrajectoryParameterValues(0, yearCount));',
+      '}'
+    ].join('\n'),
+    preview: {kind: 'raster', caption: 'Net angle from the base to the last year.'},
+    related: ['raster-embedding-change', 'raster-embedding-similarity', 'change-detection'],
+    reference: EMBEDDINGS_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
     id: 'raster-embedding-kmeans',
     symbol: 'GPURasterEmbeddingKMeans',
     kind: 'class',
@@ -478,6 +958,113 @@ graph.add(new GPUTesseraNanoEncoder({
     maturity: 'experimental'
   },
   {
+    id: 'raster-embedding-few-shot-classifier',
+    symbol: 'GPUEmbeddingFewShotClassifier',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Few-shot embedding classifier',
+    summary:
+      'Classifies an embedding raster from a few editable labels and suggests pixels to label next.',
+    explanation:
+      'Move a label to update class prototypes or a nearest-neighbour memory, then classify the raster again. Pixels with the smallest probability margins are suggested for review. Search is exhaustive and portable cosine ranking can flush subnormal components to zero.',
+    dataTypes: {
+      input: ['raster', 'terrain', 'points', 'table'],
+      output: ['raster', 'terrain', 'table']
+    },
+    useCases: ['classify'],
+    domains: ['remote-sensing', 'ecology'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Dimensions and affine for world-coordinate labels.', {
+        required: true
+      }),
+      makeParam('vectors', FLOAT, 'Packed decoded embeddings, with components varying fastest.', {
+        required: true
+      }),
+      makeParam('positions', FLOAT, 'One world-coordinate pair per edit.', {required: true}),
+      makeParam('edits', UINT, 'Slot and class pairs. Class `0xffffffff` removes a label.', {
+        required: true
+      }),
+      makeParam(
+        'parameters',
+        UINT,
+        'Packed temperature, edit count and reset for this submission.',
+        {
+          required: true
+        }
+      ),
+      makeParam('state', 'GPUEmbeddingFewShotClassifierState', 'Imported label memory and sums.', {
+        required: true
+      }),
+      makeParam(
+        'method',
+        "'prototype' | 'knn'",
+        'Compare class means or individual label vectors.',
+        {
+          default: "'prototype'"
+        }
+      ),
+      makeParam(
+        'neighborCount',
+        'number',
+        'Required for kNN. At most 16 and at most label capacity.'
+      )
+    ],
+    moreRequired: ['dimensions', 'classCount', 'labelCapacity', 'editCapacity'],
+    outputs: [
+      makeOutput('labels', UINT, 'Winning class per pixel, or `0xffffffff` when unavailable.'),
+      makeOutput('probabilities', FLOAT, 'Normalized mass per pixel and class.'),
+      makeOutput('margin', FLOAT, 'Gap between the two highest class probabilities.'),
+      makeOutput('validity', UINT, 'One for usable classifications.'),
+      makeOutput('prototypes', FLOAT, 'Raw class means, with NaN components for empty classes.'),
+      makeOutput('classCounts', UINT, 'Number of occupied label slots per class.'),
+      makeOutput(
+        'suggestions',
+        "GPUEmbeddingFewShotClassifierOutput['suggestions']",
+        'Low-margin pixel indices and capacity status.'
+      ),
+      makeOutput(
+        'status',
+        'GPUEmbeddingFewShotClassifierStatus',
+        'Rejected edits, edit overflow and completeness.'
+      )
+    ],
+    example: [
+      "import {Buffer} from '@luma.gl/core';",
+      "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPUEmbeddingFewShotClassifier, getGPUEmbeddingFewShotClassifierParameterValues, getGPUEmbeddingFewShotClassifierStateWordCount} from '${IMPORT_PATH}';`,
+      'const graph = new GPUCommandGraph(device);',
+      "const view = <Format extends 'float32' | 'uint32'>(id: string, format: Format, data: Float32Array | Uint32Array) => {",
+      '  const usage = Buffer.STORAGE | Buffer.COPY_DST | Buffer.COPY_SRC;',
+      '  const buffer = device.createBuffer({data, usage});',
+      '  return graph.createDataView(graph.importBuffer({id, byteLength: buffer.byteLength, usage}, buffer), {format, length: data.length});',
+      '};',
+      "const floats = (id: string, length: number) => view(id, 'float32', new Float32Array(length));",
+      "const words = (id: string, length = 1) => view(id, 'uint32', new Uint32Array(length));",
+      "const grid = {width: 3, height: 1, affine: [1, 0, 0, 0, -1, 1], pixelInterpretation: 'area'} as const;",
+      'const values = getGPUEmbeddingFewShotClassifierParameterValues({editCount: 2, reset: true});',
+      "const controls = new GPUParameterBuffer(device, {id: 'controls', format: 'uint32', length: values.length});",
+      'graph.add(new GPUEmbeddingFewShotClassifier({grid, dimensions: 2, classCount: 2, labelCapacity: 2, editCapacity: 2,',
+      "  vectors: view('vectors', 'float32', Float32Array.of(1, 0, 1, 1, 0, 1)),",
+      "  positions: view('positions', 'float32', Float32Array.of(0.5, 0.5, 2.5, 0.5)), edits: view('edits', 'uint32', Uint32Array.of(0, 0, 1, 1)),",
+      "  parameters: controls.importToGraph(graph), state: {words: words('state', getGPUEmbeddingFewShotClassifierStateWordCount(3, 2, 2, 2)), memoryVectors: floats('memory-vectors', 4), memoryClasses: words('memory-classes', 2)},",
+      "  output: {labels: words('labels', 3), probabilities: floats('mass', 6), margin: floats('margin', 3), validity: words('validity', 3), prototypes: floats('means', 4), classCounts: words('class-counts', 2),",
+      "    suggestions: {ids: words('suggestions', 1), status: {count: words('count'), requiredCount: words('required'), overflow: words('overflow')}},",
+      "    status: {invalidCount: words('invalid'), candidateOverflow: words('edit-overflow'), complete: words('complete')}}}));",
+      'const compiled = await graph.compileAsync();',
+      'controls.write(values);',
+      'compiled.encode(device.commandEncoder, {parameters: undefined}); device.submit();'
+    ].join('\n'),
+    preview: {
+      kind: 'classification',
+      seed: 86,
+      caption: 'Move a label to classify synthetic embeddings and see suggested pixels.'
+    },
+    related: ['raster-embedding-knn-classifier', 'raster-embedding-linear-probe'],
+    reference: EMBEDDINGS_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
     id: 'raster-embedding-linear-probe',
     symbol: 'GPURasterEmbeddingLinearProbe',
     kind: 'class',
@@ -529,6 +1116,84 @@ graph.add(new GPUTesseraNanoEncoder({
     maturity: 'experimental'
   },
   {
+    id: 'raster-embedding-head',
+    symbol: 'GPURasterEmbeddingHead',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster embedding head',
+    summary:
+      'Maps per-pixel embeddings to class probabilities, class labels or continuous raster bands.',
+    explanation:
+      'Apply a linear or ReLU head to aligned pixel vectors, or fit it on labelled cells with bounded GPU Adam. Linear classifiers require feature and coefficient magnitudes at most 2^56. The live run uses deterministic illustrative weights, while real predictions require trained weights.',
+    dataTypes: {input: ['raster', 'table'], output: ['raster', 'table']},
+    useCases: ['classify', 'model'],
+    domains: ['remote-sensing', 'ecology'],
+    params: [
+      makeParam('mode', '"inference" | "fit"', 'Apply weights or fit them on labelled cells.', {
+        required: true
+      }),
+      makeParam('grid', 'GPURasterMetadata', 'Grid dimensions, affine and optional CRS metadata.', {
+        required: true
+      }),
+      makeParam('vectors', FLOAT, 'Packed float32 features in raster order.', {required: true}),
+      makeParam('validity', UINT, 'One uint32 per cell; zero masks the vector.'),
+      makeParam(
+        'model',
+        'GPURasterEmbeddingHeadModel',
+        'Task, input width and optional ReLU widths.',
+        {required: true}
+      ),
+      makeParam('weights', FLOAT, 'Inference only. Packed weights and biases.'),
+      makeParam('pixelRows', UINT, 'Fit only. Raster index per labelled observation.'),
+      makeParam('maximumIterations', 'number', 'Fit only. Maximum Adam updates, 0 to 64.')
+    ],
+    outputs: [
+      makeOutput(
+        'probabilities',
+        `readonly ${FLOAT}[]`,
+        'Inference: one probability band per class.'
+      ),
+      makeOutput('labels', UINT, 'Classification: argmax class, or `0xffffffff` for no data.'),
+      makeOutput('values', `readonly ${FLOAT}[]`, 'Regression: one continuous band per channel.'),
+      makeOutput('validity', UINT, 'Inference: shared validity across all prediction bands.'),
+      makeOutput('weights', FLOAT, 'Fit: packed weights and biases.'),
+      makeOutput('lossHistory', FLOAT, 'Fit: objective at index zero and after each update.'),
+      makeOutput(
+        'status',
+        'GPURasterEmbeddingHeadOutput["status"]',
+        'Complete flag and fit diagnostics.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';",
+      `import {GPURasterEmbeddingHead, type GPURasterEmbeddingHeadClassificationOutput} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      'declare const grid: GPURasterMetadata;',
+      'declare const vectors: GraphDataView<"float32">; // two features per cell',
+      'declare const weights: GraphDataView<"float32">; // four weights and two biases',
+      'declare const output: GPURasterEmbeddingHeadClassificationOutput;',
+      '',
+      'graph.add(new GPURasterEmbeddingHead({',
+      "  mode: 'inference', grid, vectors, weights, output,",
+      "  model: {kind: 'classification', dimensions: 2, classCount: 2}",
+      '}));'
+    ].join('\n'),
+    preview: {
+      kind: 'classification',
+      seed: 87,
+      caption: 'Class labels from deterministic illustrative weights.'
+    },
+    related: [
+      'raster-embedding-linear-probe',
+      'raster-embedding-knn-classifier',
+      'tessera-nano-encoder'
+    ],
+    reference: EMBEDDINGS_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
     id: 'raster-embedding-covariance',
     symbol: 'GPURasterEmbeddingCovariance',
     kind: 'class',
@@ -564,6 +1229,95 @@ graph.add(new GPUTesseraNanoEncoder({
     }),
     preview: {kind: 'histogram', seed: 88, caption: 'How the bands vary together inside a window.'},
     related: ['raster-embedding-projection'],
+    reference: EMBEDDINGS_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-embedding-anomaly',
+    symbol: 'GPURasterEmbeddingAnomaly',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Embedding anomaly distance',
+    summary:
+      'Scores each pixel by its distance from a Gaussian reference or the nearest labelled example.',
+    explanation:
+      'Use a mean and covariance with an optional diagonal ridge, or compare against labelled examples. Very ill-conditioned models can be sensitive to rounding. Subnormal values may flush to zero.',
+    dataTypes: {input: ['raster', 'table'], output: ['raster', 'table']},
+    useCases: ['measure', 'classify'],
+    domains: ['remote-sensing'],
+    params: [
+      PIXEL_PARAMS[0],
+      makeParam('dimensions', 'number', '1–128 for Mahalanobis, 1–1,024 for nearest-label.', {
+        required: true
+      }),
+      makeParam(
+        'vectors',
+        'RasterEmbeddingView<"float32">',
+        'Decoded vectors, `pixel * dimensions + band`.',
+        {
+          required: true
+        }
+      ),
+      makeParam('mask', 'RasterEmbeddingView<"uint32">', 'Per-pixel QA; zero excludes the pixel.'),
+      makeParam(
+        'model',
+        'GPURasterEmbeddingAnomalyModel',
+        'Mean and covariance or up to 256 labelled example vectors.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'distance',
+        'RasterEmbeddingView<"float32">',
+        'Unsquared distance per pixel, NaN for invalid pixels.'
+      ),
+      makeOutput(
+        'validity',
+        'RasterEmbeddingView<"uint32">',
+        'One for usable distances, zero for invalid pixels.'
+      ),
+      makeOutput(
+        'nearestLabelIndex',
+        'RasterEmbeddingView<"uint32">',
+        'Nearest label row, lowest on ties, or `0xffffffff` if missing.'
+      ),
+      makeOutput(
+        'pValue',
+        'RasterEmbeddingView<"float32">',
+        'Optional chi-square tail for a Gaussian with known mean and covariance.'
+      ),
+      makeOutput(
+        'status',
+        'GPURasterEmbeddingAnomalyStatus',
+        'Mahalanobis model validity and positive-definiteness diagnostics.'
+      )
+    ],
+    example: makeExample({
+      symbols: ['GPURasterEmbeddingAnomaly'],
+      setup: [
+        SHAPE_LINE,
+        "const mean = view('mean', 'float32', dimensions);",
+        "const covariance = view('covariance', 'float32', dimensions ** 2);",
+        '// Populate vectors, mean and covariance in the graph before scoring.'
+      ],
+      constructorSymbol: 'GPURasterEmbeddingAnomaly',
+      props: [
+        'pixelCount, dimensions,',
+        VECTORS_PROP,
+        "model: {method: 'mahalanobis', mean, covariance},",
+        "output: {distance: view('distance', 'float32', pixelCount),",
+        "  validity: view('validity', 'uint32', pixelCount),",
+        "  status: {validity: view('model-validity', 'uint32', 1),",
+        "    notPositiveDefinite: view('not-positive-definite', 'uint32', 1)}}"
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      seed: 96,
+      caption: 'Distance from a reference window or the closest labelled example.'
+    },
+    related: ['raster-embedding-covariance', 'raster-embedding-knn-classifier'],
     reference: EMBEDDINGS_REFERENCE,
     maturity: 'experimental'
   },
@@ -823,6 +1577,90 @@ function addDepth(
     reference: 'api/gpu-raster/monocular-depth',
     maturity: 'experimental'
   },
+  {
+    id: 'image-multiview-depth',
+    symbol: 'GPUImageMultiviewDepth',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Depth Anything 3 multiview depth',
+    summary: 'Estimates relative depth and camera calibration jointly from RGB views of one scene.',
+    explanation:
+      'Supply up to eight patch-aligned RGB views and packed DA3 Small weights. Depth and camera translations share an arbitrary scale, and one invalid view clears the scene. The preview uses synthetic RGB and illustrative weights.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['measure'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('device', 'Device', 'WebGPU device of the target graph.', {required: true}),
+      makeParam(
+        'grid',
+        'Pick<GPURasterMetadata, "width" | "height">',
+        'Common grid, 14–518 pixels per axis in multiples of 14.',
+        {required: true}
+      ),
+      makeParam('viewCount', 'number', 'Number of views in input order, from one through eight.', {
+        required: true
+      }),
+      makeParam('image', 'GPUImageMultiviewDepthImage', 'Three view-major RGB bands in [0, 1].', {
+        required: true
+      }),
+      makeParam('weights', 'GPUImageMultiviewDepthWeights', 'Packed DA3 Small weight shards.', {
+        required: true
+      }),
+      makeParam(
+        'referenceViewStrategy',
+        '"first" | "saddle-balanced"',
+        'Selects the reference view. With fewer than three views, uses view zero.',
+        {default: 'saddle-balanced'}
+      ),
+      makeParam(
+        'output',
+        'GPUImageMultiviewDepthOutput',
+        'Depth, confidence, two camera matrices, optional validity and status.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput('depth', FLOAT, 'Positive relative camera-space Z per input pixel.'),
+      makeOutput('confidence', FLOAT, 'Model confidence per input pixel, 1 + exp(logit).'),
+      makeOutput('validity', UINT, 'Optional pixel validity. A scene failure clears the mask.'),
+      makeOutput('extrinsics', FLOAT, 'Row-major 3 × 4 OpenCV world-to-camera matrix per view.'),
+      makeOutput('intrinsics', FLOAT, 'Row-major 3 × 3 calibration matrix in pixels per view.'),
+      makeOutput(
+        'status',
+        'Required<Pick<GPUCompletenessStatusPort, "complete">>',
+        'One uint32 word. One means the entire scene is usable.'
+      )
+    ],
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUImageMultiviewDepth, type GPUImageMultiviewDepthImage, type GPUImageMultiviewDepthWeights} from '${IMPORT_PATH}';
+
+// Pass packed RGB bands and weight shards already imported into this graph.
+function addDepth(
+  graph: GPUCommandGraph, grid: {width: number; height: number}, viewCount: number,
+  image: GPUImageMultiviewDepthImage, weights: GPUImageMultiviewDepthWeights
+) {
+  const pixelCount = grid.width * grid.height * viewCount;
+  const depth = createTransientView(graph, 'depth', 'float32', pixelCount);
+  const confidence = createTransientView(graph, 'confidence', 'float32', pixelCount);
+  const extrinsics = createTransientView(graph, 'extrinsics', 'float32', viewCount * 12);
+  const intrinsics = createTransientView(graph, 'intrinsics', 'float32', viewCount * 9);
+  const complete = createTransientView(graph, 'complete', 'uint32', 1);
+  graph.add(new GPUImageMultiviewDepth({
+    device: graph.device, grid, viewCount, image, weights,
+    output: {depth, confidence, extrinsics, intrinsics, status: {complete}}
+  }));
+  return {depth, confidence, extrinsics, intrinsics, complete};
+}
+`,
+    preview: {
+      kind: 'raster',
+      seed: 113,
+      caption: 'Relative depth for stacked RGB views with illustrative weights.'
+    },
+    related: ['monocular-depth', 'image-geometry-estimate'],
+    reference: 'api/gpu-raster/multiview-depth',
+    maturity: 'experimental'
+  },
 
   {
     id: 'image-segment-anything',
@@ -914,6 +1752,424 @@ function addDepth(
     ].join('\n'),
     preview: {kind: 'raster', caption: 'Move the point prompt to update the mask logits.'},
     related: ['monocular-depth', 'raster-embedding-linear-probe'],
+    reference: 'api/gpu-raster/segment-anything',
+    maturity: 'experimental'
+  },
+  {
+    id: 'image-segment-anything-2',
+    symbol: 'GPUImageSegmentAnything2',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'SAM 2.1 promptable image segmentation',
+    summary: 'Predicts image masks from points, a box or a prior mask.',
+    explanation:
+      'Encode an RGB image once with caller-supplied Hiera-Tiny weights, then reuse its features for one or three masks. Image mode accepts one prompt set per decode. The preview uses synthetic features and illustrative weights.',
+    dataTypes: {input: ['raster', 'points'], output: ['raster', 'table']},
+    useCases: ['model'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('stage', "'encode' | 'decode'", 'Encode RGB or decode masks from saved features.', {
+        required: true
+      }),
+      makeParam('device', 'Device', 'WebGPU device of the target command graph.', {
+        required: true
+      }),
+      makeParam('grid', 'SAM2Grid', 'Original axes of 1–4,096 pixels, subject to device limits.', {
+        required: true
+      }),
+      makeParam('weights', 'SAM2Weights', 'Packed checkpoint views keyed by weight group name.', {
+        required: true
+      }),
+      makeParam(
+        'image',
+        'MobileSAMImageBands',
+        'Three RGB bands in [0, 255] resampled to a fixed 1024 × 1024 canvas.'
+      ),
+      makeParam(
+        'features',
+        'GPUImageSegmentAnything2EncodeOutput',
+        'Decode input. Embedding, two projected feature maps and completeness.'
+      ),
+      makeParam(
+        'points',
+        'NonNullable<GPUImageSegmentAnything2DecodeProps["points"]>',
+        'Up to 64 x,y pairs. Labels 0 and 1 mean background and foreground.'
+      ),
+      makeParam('multimask', 'boolean', 'Decode three masks when true or one mask when false.', {
+        default: 'true'
+      })
+    ],
+    outputs: [
+      makeOutput('embedding', FLOAT, 'Encode output, with interleaved channels per patch.'),
+      makeOutput(
+        'highResolutionFeatures',
+        `readonly [${FLOAT}, ${FLOAT}]`,
+        'Two projected skip feature maps.'
+      ),
+      makeOutput('maskLogits', FLOAT, 'Decode mask logits resized to the original image grid.'),
+      makeOutput(
+        'lowResolutionLogits',
+        FLOAT,
+        'Native 256 × 256 mask planes clamped to [-32, 32].'
+      ),
+      makeOutput('iou', FLOAT, 'One predicted intersection-over-union score per mask.'),
+      makeOutput('objectScoreLogit', FLOAT, 'One raw object score logit for the prompt set.'),
+      makeOutput(
+        'status',
+        'GPUImageSegmentAnything2Output["status"]',
+        'One uint32 completeness word.'
+      )
+    ],
+    example: [
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {getSAM2OutputSizes, GPUImageSegmentAnything2, type GPUImageSegmentAnything2DecodeProps} from '${IMPORT_PATH}';`,
+      '',
+      'type Prompt = Pick<GPUImageSegmentAnything2DecodeProps, "grid" | "features" | "weights"> &',
+      '  Required<Pick<GPUImageSegmentAnything2DecodeProps, "points">>;',
+      'function addSingleMask(graph: GPUCommandGraph, input: Prompt) {',
+      '  const sizes = getSAM2OutputSizes(input.grid, false);',
+      "  const floats = (id: string, length: number) => createTransientView(graph, id, 'float32', length);",
+      "  const maskLogits = floats('mask-logits', sizes.maskLogits);",
+      "  const complete = createTransientView(graph, 'complete', 'uint32', 1);",
+      '  graph.add(new GPUImageSegmentAnything2({',
+      "    ...input, stage: 'decode', device: graph.device, multimask: false,",
+      '    output: {',
+      '      maskLogits,',
+      "      lowResolutionLogits: floats('native-logits', sizes.lowResolutionLogits),",
+      "      iou: floats('iou', sizes.iou),",
+      "      objectScoreLogit: floats('object-score-logit', sizes.objectScoreLogit),",
+      '      status: {complete}',
+      '    }',
+      '  }));',
+      '  return {maskLogits, complete};',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Point-prompt logits from synthetic features and illustrative weights.'
+    },
+    related: ['image-segment-anything', 'raster-embedding-linear-probe'],
+    reference: 'api/gpu-raster/segment-anything-2',
+    maturity: 'experimental'
+  },
+
+  {
+    id: 'video-segment-anything',
+    symbol: 'GPUVideoSegmentAnything',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'EfficientTAM video segmentation',
+    summary: 'Segments one prompted object and follows it through successive RGB video frames.',
+    explanation:
+      'Start with clicks, a box or a binary mask. Later frames use the same GPU memory bank to follow one object. The preview uses synthetic frames and illustrative weights.',
+    dataTypes: {input: ['raster', 'points', 'table'], output: ['raster', 'table']},
+    useCases: ['model'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('stage', "'initialize' | 'track'", 'Condition the anchor or track a later frame.', {
+        required: true
+      }),
+      makeParam('grid', 'GPUVideoSegmentAnythingProps["grid"]', 'Input dimensions and affine.', {
+        required: true
+      }),
+      makeParam(
+        'image',
+        'GPUVideoSegmentAnythingProps["image"]',
+        'Three planar RGB bands in [0, 1].',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'weights',
+        'GPUVideoSegmentAnythingProps["weights"]',
+        'Caller-packed EfficientTAM weights.',
+        {
+          required: true
+        }
+      ),
+      makeParam('memory', FLOAT, 'Persistent spatial memory and object pointers.', {
+        required: true
+      }),
+      makeParam(
+        'memoryState',
+        'GraphDataView<"uint32">',
+        'Three persistent words for readiness, count and cursor.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'maskPrompt',
+        'GraphDataView<"uint32">',
+        'Binary model-canvas mask for initialization. Exclusive with clicks or box.'
+      ),
+      makeParam('configuration', 'EfficientTAMConfiguration', 'Model and square canvas size.', {
+        default: 'EFFICIENT_TAM_CONFIGURATION'
+      })
+    ],
+    moreRequired: ['device'],
+    outputs: [
+      makeOutput(
+        'maskLogits',
+        FLOAT,
+        'Selected mask logits on the input grid. Positive values mark foreground.'
+      ),
+      makeOutput(
+        'lowResolutionLogits',
+        FLOAT,
+        'Selected mask logits at one-quarter of the model canvas resolution.'
+      ),
+      makeOutput('iou', FLOAT, 'Predicted mask IoU. A binary mask prompt returns one.'),
+      makeOutput('objectScoreLogit', FLOAT, 'A positive logit indicates object presence.'),
+      makeOutput(
+        'status',
+        'GPUVideoSegmentAnythingOutput["status"]',
+        'One uint32 completeness word for the frame and its bank update.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPUVideoSegmentAnything, type GPUVideoSegmentAnythingProps} from '${IMPORT_PATH}';`,
+      '',
+      'type Frame = Omit<GPUVideoSegmentAnythingProps, "device" | "stage" | "points" | "box" | "maskPrompt">;',
+      '',
+      'function addAnchor(graph: GPUCommandGraph, frame: Frame, maskPrompt: NonNullable<GPUVideoSegmentAnythingProps["maskPrompt"]>) {',
+      "  graph.add(new GPUVideoSegmentAnything({...frame, device: graph.device, stage: 'initialize', maskPrompt}));",
+      '}',
+      '',
+      '// Submit the anchor first. Import the same physical memory and memoryState into the next graph.',
+      'function addTrackingFrame(graph: GPUCommandGraph, frame: Frame) {',
+      "  graph.add(new GPUVideoSegmentAnything({...frame, device: graph.device, stage: 'track'}));",
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Place an anchor mask, then track a synthetic frame with illustrative weights.'
+    },
+    related: ['image-segment-anything', 'raster-optical-flow'],
+    reference: 'api/gpu-raster/segment-anything',
+    maturity: 'experimental'
+  },
+  {
+    id: 'prompt-extraction',
+    symbol: 'addPromptExtractionRecipe',
+    kind: 'recipe',
+    importPath: IMPORT_PATH,
+    title: 'Promptable raster extraction',
+    summary: 'Turns clicks or a drawn box into a raster mask and closed foreground polygons.',
+    explanation:
+      'Encode an RGB raster once and reuse the embedding when planar clicks or the box change. The preview uses illustrative weights. Text prompts await an image-text grounding model.',
+    dataTypes: {input: ['raster', 'points'], output: ['raster', 'polygons', 'table']},
+    useCases: ['model', 'transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam(
+        'cache',
+        'GPUPromptExtractionImageCache',
+        'Persistent image embedding and its completeness word.',
+        {required: true}
+      ),
+      makeParam('weights', 'MobileSAMWeights', 'Decoder groups from the matching checkpoint.', {
+        required: true
+      }),
+      makeParam('parameters', UINT, 'Packed world prompts and logit threshold.', {
+        required: true
+      }),
+      makeParam('pointCount', 'number', 'Up to 32 positive or negative clicks.', {default: '0'}),
+      makeParam('hasBox', 'boolean', 'Whether the input contains one drawn box.', {
+        default: 'false'
+      }),
+      makeParam('multimask', 'boolean', 'Choose the highest predicted IoU among three masks.', {
+        default: 'false'
+      }),
+      makeParam(
+        'spatialContext',
+        'GPUSpatialContext',
+        'Planar coordinate context used to pack the prompts.'
+      ),
+      makeParam(
+        'output',
+        'GPUPromptExtractionOutput',
+        'Caller-owned mask, polygon and status views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'outputs',
+        'GPUPromptExtractionRecipeResult["outputs"]',
+        'Source-grid mask, closed polygons and the polygon position origin.'
+      ),
+      makeOutput(
+        'contributors',
+        'GPUPromptExtractionRecipeResult["contributors"]',
+        'GPU contributors in declaration order.'
+      ),
+      makeOutput(
+        'intermediates',
+        'GPUPromptExtractionRecipeResult["intermediates"]',
+        'Graph-owned mask logits and predicted IoU.'
+      ),
+      makeOutput(
+        'status',
+        'GPUPromptExtractionRecipeResult["status"]',
+        'Prompt approximation and per-stage completeness and capacity status.'
+      ),
+      makeOutput(
+        'estimatedCommandNodeCount',
+        'number',
+        'Upper bound of command nodes added by the decoder recipe.'
+      )
+    ],
+    example: [
+      "import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';",
+      `import {addPromptExtractionRecipe, getGPUPromptExtractionParameterValues, type GPUPromptExtractionRecipeProps} from '${IMPORT_PATH}';`,
+      '',
+      'type Decoder = Pick<GPUPromptExtractionRecipeProps, "cache" | "weights" | "output">;',
+      'function extract(',
+      '  graph: GPUCommandGraph, decoder: Decoder,',
+      "  uploadPrompt: (words: Uint32Array) => GraphDataView<'uint32'>,",
+      '  click: readonly [number, number],',
+      '  box: readonly [number, number, number, number]',
+      ') {',
+      '  const words = getGPUPromptExtractionParameterValues(decoder.cache.grid, {',
+      '    points: [{coordinates: click, label: 1}], box, threshold: 0',
+      '  });',
+      '  return addPromptExtractionRecipe(graph, {',
+      '    ...decoder, pointCount: 1, hasBox: true, parameters: uploadPrompt(words)',
+      '  }).outputs;',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Move the box and point. Synthetic RGB and illustrative weights.'
+    },
+    related: ['image-segment-anything'],
+    reference: 'api/gpu-raster/segment-anything',
+    maturity: 'experimental'
+  },
+  {
+    id: 'instance-segmentation',
+    symbol: 'addInstanceSegmentationRecipe',
+    kind: 'recipe',
+    importPath: IMPORT_PATH,
+    title: 'Tiled instance segmentation',
+    summary:
+      'Turns point and box prompts across overlapping RGB tiles into scored instance polygons.',
+    explanation:
+      'Merge matching masks over observed tile overlap and trace each instance to its prompts. The preview uses illustrative MobileSAM weights. Supply a checkpoint for real imagery.',
+    dataTypes: {input: ['raster', 'points', 'polygons'], output: ['raster', 'polygons', 'table']},
+    useCases: ['model', 'transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Common area-pixel grid with a native XY affine.', {
+        required: true
+      }),
+      makeParam(
+        'tiles',
+        'readonly GPUInstanceSegmentationTile[]',
+        'Up to four placed RGB tiles with point or box prompts.',
+        {
+          required: true
+        }
+      ),
+      makeParam('weights', 'MobileSAMWeights', 'Caller-supplied packed MobileSAM groups.', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'Packed live mask logit and overlap IoU thresholds.', {
+        required: true
+      }),
+      makeParam(
+        'polygonParameters',
+        "GPUParameterBuffer<'float32'>",
+        'Separate placement buffer written at declaration.',
+        {
+          required: true
+        }
+      ),
+      makeParam('pairCapacity', 'number', 'Retained cross-tile edges.', {
+        default: 'Number of unordered prompt pairs'
+      }),
+      makeParam('maximumIterations', 'number', 'Budget of GPU-gated deduplication rounds.', {
+        default: '16'
+      }),
+      makeParam(
+        'localOrigin',
+        'readonly [number, number]',
+        'Native XY origin subtracted from stored polygon positions.',
+        {
+          default: '[0, 0]'
+        }
+      )
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      makeOutput(
+        'outputs',
+        'GPUInstanceSegmentationOutput',
+        'Caller-owned labels, scored polygons, prompt lineage and status.'
+      ),
+      makeOutput(
+        'status',
+        'GPURecipeStatusPort',
+        'Named stage certificates, loss and convergence views.'
+      ),
+      makeOutput(
+        'intermediates',
+        '{tileLabels, deduplication}',
+        'Tile labels and the pre-mosaic mask matching result.'
+      ),
+      makeOutput(
+        'contributors',
+        'GPUInstanceSegmentationRecipeResult["contributors"]',
+        'Contributors in declaration order.'
+      ),
+      makeOutput(
+        'grid / localOrigin',
+        'GPURasterMetadata / readonly [number, number]',
+        'Grid and native XY origin used to place vertices.'
+      ),
+      makeOutput(
+        'promptTileOffsets / callerPromptCounts',
+        'readonly number[]',
+        'Tile ranges and explicit prompt counts for joining source rows.'
+      ),
+      makeOutput(
+        'estimatedCommandNodeCount',
+        'number',
+        'Upper bound for the declared recipe command count.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {addInstanceSegmentationRecipe, getGPUInstanceSegmentationParameterValues, GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH, type GPUInstanceSegmentationRecipeProps} from '${IMPORT_PATH}';`,
+      '',
+      'type Inputs = Omit<GPUInstanceSegmentationRecipeProps, "parameters" | "polygonParameters">;',
+      'function addInstances(graph: GPUCommandGraph, inputs: Inputs) {',
+      '  // inputs carries placed tiles, packed weights and caller-owned destinations.',
+      '  const values = getGPUInstanceSegmentationParameterValues({',
+      '    maskLogitThreshold: 0, intersectionOverUnionThreshold: 0.5',
+      '  });',
+      "  const thresholds = new GPUParameterBuffer(graph.device, {id: 'thresholds', format: 'float32', length: values.length, values});",
+      '  const polygonParameters = new GPUParameterBuffer(graph.device, {',
+      "    id: 'polygon-placement', format: 'float32',",
+      '    length: GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH',
+      '  });',
+      '  const result = addInstanceSegmentationRecipe(graph, {',
+      "    ...inputs, parameters: thresholds.importToGraph(graph, 'thresholds'), polygonParameters",
+      '  });',
+      '  return {result, thresholds, polygonParameters};',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Trace tiled instances to prompts. Uses illustrative MobileSAM weights.'
+    },
+    related: ['image-segment-anything'],
     reference: 'api/gpu-raster/segment-anything',
     maturity: 'experimental'
   },
@@ -1119,6 +2375,84 @@ function addDepth(
     reference: 'api/gpu-raster/image-geometry',
     maturity: 'experimental'
   },
+  {
+    id: 'image-height-surface',
+    symbol: 'GPUImageHeightSurface',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Image height above ground',
+    summary: 'Maps canopy or building height from a nadir prediction or posed oblique depth.',
+    explanation:
+      'Supply a height regression band for nadir imagery or project oblique depth onto a metre DEM in the camera datum. Relative depth needs 2–32 supplied ground controls and a positive fit. Oblique output keeps cell maxima and leaves gaps without usable rays or terrain.',
+    dataTypes: {input: ['raster', 'table'], output: ['raster', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('mode', '"nadir" | "oblique"', 'Nadir prediction or oblique depth.', {
+        required: true
+      }),
+      makeParam('grid', 'GPURasterMetadata', 'Output grid shared by the DEM or nadir head.', {
+        required: true
+      }),
+      makeParam(
+        'prediction',
+        'Extract<GPUImageHeightSurfaceProps, {mode: "nadir"}>["prediction"]',
+        'Required in nadir mode. Georeferenced height-head scores.'
+      ),
+      makeParam(
+        'terrain',
+        'Extract<GPUImageHeightSurfaceProps, {mode: "oblique"}>["terrain"]',
+        'Required in oblique mode. Bare-earth DEM in camera-datum metres.'
+      ),
+      makeParam(
+        'depth',
+        'Extract<GPUImageHeightSurfaceProps, {mode: "oblique"}>["depth"]',
+        'Oblique camera depth or relative predictions shaped by imageGrid.'
+      ),
+      makeParam(
+        'depthKind',
+        '"metric-z" | "relative-inverse-z"',
+        'Required in oblique mode. Defines the camera depth encoding.'
+      ),
+      makeParam('parameters', FLOAT, 'Required in oblique mode. Packed camera and inverse affine.'),
+      makeParam(
+        'anchors',
+        'GraphDataView<"uint32x2">',
+        'Required for relative depth. Two to 32 image-pixel and ground-cell pairs.'
+      )
+    ],
+    outputs: [
+      makeOutput('heights', FLOAT, 'Height in metres above ground, or NaN for nodata.'),
+      makeOutput('validity', UINT, 'One per usable cell, including valid zero height.'),
+      makeOutput(
+        'status',
+        'GPUImageHeightSurfaceOutput["status"]',
+        'Frame completion and oblique approximation flags.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPUImageHeightSurface, type GPUImageHeightSurfaceProps} from '${IMPORT_PATH}';`,
+      '',
+      'type Nadir = Extract<GPUImageHeightSurfaceProps, {mode: "nadir"}>;',
+      'export function addNadirHeightSurface(',
+      '  graph: GPUCommandGraph,',
+      '  grid: Nadir["grid"],',
+      '  prediction: Nadir["prediction"],',
+      '  output: Nadir["output"]',
+      ') {',
+      '  graph.add(new GPUImageHeightSurface({mode: "nadir", grid, prediction, output}));',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      seed: 117,
+      caption: 'Nadir heights from synthetic features and illustrative regression weights.'
+    },
+    related: ['monocular-depth', 'image-geometry-estimate', 'raster-embedding-linear-probe'],
+    reference: 'api/gpu-raster/image-geometry',
+    maturity: 'experimental'
+  },
 
   {
     id: 'image-dense-features',
@@ -1202,7 +2536,300 @@ function addDepth(
     reference: 'api/gpu-raster/image-dense-features',
     maturity: 'experimental'
   },
+  {
+    id: 'image-object-detection',
+    symbol: 'GPUImageObjectDetection',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'RF-DETR object detection',
+    summary: 'Detects objects in one RGB raster tile and returns scored planar bounding boxes.',
+    explanation:
+      'Run Nano on a 384 × 384 tile or Small on a 512 × 512 tile with caller-supplied weights. The live preview uses illustrative weights on synthetic RGB. Real-checkpoint parity remains unverified.',
+    interpretation: {
+      summary: 'Hover over a box to read its checkpoint class column and score.',
+      cautions: [
+        {
+          text: 'The model selects the top 300 query and class pairs before clipping and filtering.'
+        },
+        {text: 'Capacity can truncate the live rows. Check count, requiredCount and complete.'}
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['table']},
+    useCases: ['model', 'classify'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('device', 'Device', 'WebGPU device of the target graph.', {required: true}),
+      makeParam('grid', 'GPURasterMetadata', 'Native-size planar tile with its pixel affine.', {
+        required: true
+      }),
+      makeParam('image', 'GPUImageDenseFeaturesImage', 'Three RGB float32 bands in [0, 1].', {
+        required: true
+      }),
+      makeParam('weights', 'GPUImageObjectDetectionProps["weights"]', 'Ordered float32 shards.', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'Packed scoreThreshold and affine for the frame.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPUImageObjectDetectionOutput',
+        'Detection views with 1–300 rows and status.',
+        {required: true}
+      ),
+      makeParam('model', 'ImageObjectDetectionModel', 'The Nano or Small preset.', {
+        default: "'nano'"
+      }),
+      makeParam('classCount', 'number', 'Checkpoint logit columns, from 1 to 256.', {
+        default: '91'
+      })
+    ],
+    outputs: [
+      makeOutput('boxes', 'GraphDataView<"float32x4">', 'Clipped planar XYXY boxes.'),
+      makeOutput('scores', FLOAT, 'Descending sigmoid scores, above scoreThreshold.'),
+      makeOutput('classIds', UINT, 'Checkpoint logit column IDs.'),
+      makeOutput('queryIds', UINT, 'Zero-based decoder query IDs.'),
+      makeOutput(
+        'status',
+        '{count, requiredCount, overflow, complete, invalidCount}',
+        'Live and required rows, capacity overflow, completeness and invalid queries.'
+      )
+    ],
+    example: [
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPUImageObjectDetection, type GPUImageObjectDetectionProps} from '${IMPORT_PATH}';`,
+      '',
+      'type Source = Omit<GPUImageObjectDetectionProps, "device" | "output">;',
+      '// Supply planar RGB, packed checkpoint shards and the current frame parameters.',
+      'function addDetections(graph: GPUCommandGraph, source: Source, outputCapacity = 300) {',
+      "  const word = (id: string) => createTransientView(graph, id, 'uint32', 1);",
+      '  const output = {',
+      "    boxes: createTransientView(graph, 'boxes', 'float32x4', outputCapacity),",
+      "    scores: createTransientView(graph, 'scores', 'float32', outputCapacity),",
+      "    classIds: createTransientView(graph, 'classes', 'uint32', outputCapacity),",
+      "    queryIds: createTransientView(graph, 'queries', 'uint32', outputCapacity),",
+      '    status: {',
+      "      count: word('count'), requiredCount: word('required-count'),",
+      "      overflow: word('overflow'), complete: word('complete'), invalidCount: word('invalid-count')",
+      '    }',
+      '  };',
+      '  graph.add(new GPUImageObjectDetection({...source, device: graph.device, output}));',
+      '  return output;',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      seed: 152,
+      caption: 'Illustrative RF-DETR weights. Hover over a GPU detection box.'
+    },
+    related: ['image-dense-features', 'instance-deduplication'],
+    reference: 'api/gpu-raster/image-dense-features',
+    maturity: 'experimental'
+  },
 
+  {
+    id: 'model-tensor',
+    symbol: 'GPUModelTensorInput',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster model tensor I/O',
+    summary:
+      'Prepares georeferenced raster bands for dense models and restores predictions to the source grid.',
+    explanation:
+      'Select and normalize named bands into a padded tensor with a validity mask. Pass the model prediction to `GPUModelTensorOutput` to crop and resample it onto the source grid.',
+    interpretation: {
+      summary: 'Swipe between the red input band and a restored stride-two filter result.',
+      cautions: [
+        {
+          text: 'The preview uses deterministic illustrative weights. Batch size is one, and float16 requires shader-f16.'
+        },
+        {
+          text: 'Extreme float32 calibration or centering can overflow before normalization and invalidate a sample.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['table']},
+    useCases: ['model', 'transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('device', 'Device', 'Device used for shader features and memory limits.', {
+        required: true
+      }),
+      makeParam(
+        'model',
+        'GPUModelCapability',
+        'Tensor schemas, weight format and memory estimate.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'sourceGrid',
+        'GPURasterMetadata',
+        'Source dimensions, CRS and authoritative affine.',
+        {
+          required: true
+        }
+      ),
+      makeParam('bands', 'readonly GPURasterBand[]', 'Named raster bands on the source grid.', {
+        required: true
+      }),
+      makeParam(
+        'modelSize',
+        'GPUModelTensorSize',
+        'Unpadded model size. Defaults to source dimensions.'
+      ),
+      makeParam('method', "'nearest' | 'bilinear'", 'Half-pixel resampling method.', {
+        default: "'bilinear'"
+      }),
+      makeParam('fillValue', 'number', 'Finite replacement in normalized units.', {default: '0'}),
+      makeParam(
+        'parameters',
+        UINT,
+        'Optional replayable normalization, calibration and nodata words.'
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'tensor',
+        'GraphDataView<"float32"> | GraphDataView<"uint32">',
+        'Contiguous float32 or packed binary16 in model layout.'
+      ),
+      makeOutput(
+        'validity',
+        UINT,
+        'One per tensor cell when every band is valid and inside the tile.'
+      ),
+      makeOutput(
+        'status',
+        'Required<GPUCompletenessStatusPort>',
+        'Completeness of the prepared tensor.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPUModelTensorInput, GPUModelTensorOutput, type GPUModelTensorInputProps, type GPUModelTensorOutputProps} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      "declare const input: Omit<GPUModelTensorInputProps, 'device'>;",
+      "declare const prediction: Pick<GPUModelTensorOutputProps, 'predictions' | 'predictionStatus' | 'output'>;",
+      '',
+      'const preparation = new GPUModelTensorInput({device: graph.device, ...input});',
+      'graph.add(preparation);',
+      '// Add the model producer here. It reads input.output.tensor and writes predictions.',
+      'graph.add(new GPUModelTensorOutput({',
+      '  device: graph.device,',
+      '  model: input.model,',
+      '  geometry: preparation.geometry,',
+      '  inputValidity: input.output.validity,',
+      '  ...prediction',
+      '}));',
+      'const compiled = await graph.compileAsync();',
+      'compiled.encode(graph.device.commandEncoder, {parameters: undefined});'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Synthetic bands and restored output with deterministic illustrative weights.'
+    },
+    related: ['image-dense-features', 'raster-embedding-projection'],
+    reference: 'api/gpu-raster/model-tensor',
+    maturity: 'experimental'
+  },
+
+  {
+    id: 'tiled-inference',
+    symbol: 'GPUTiledInference',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Tiled raster inference',
+    summary: 'Runs a dense model on overlapping raster tiles and stitches a prediction mosaic.',
+    explanation:
+      'Process large rasters one window at a time with a tile batch byte budget. A local model with matching boundary behavior, consistent tile phase and sufficient halo preserves identical predictions where tiles agree. Models with global context can produce approximate mosaics.',
+    interpretation: {
+      summary: 'Read the stitched prediction and weight sum after the final checkpoint.',
+      cautions: [
+        {
+          text: 'The byte budget covers tile slots and the mosaic correction. Inputs, outputs and model weights have separate device limits.'
+        },
+        {
+          text: 'Large windows can require multiple graph partitions. Submit them in order to complete the mosaic.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['model'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Full source grid in affine row order.', {
+        required: true
+      }),
+      makeParam(
+        'input',
+        'readonly GPUTiledInferenceInputBand[]',
+        'Packed float32 bands over the planned input window.',
+        {required: true}
+      ),
+      makeParam('tileWidth', 'number', 'Nominal tile width in cells.', {required: true}),
+      makeParam('tileHeight', 'number', 'Nominal tile height in cells.', {required: true}),
+      makeParam('halo', 'number', 'Context margin on each tile edge in cells.', {required: true}),
+      makeParam('blend', 'GPUTiledInferenceBlend', 'Taper across the context-safe overlap.', {
+        default: "'cosine'"
+      }),
+      makeParam(
+        'maximumTileBatchByteLength',
+        'number',
+        'Byte budget for tile slots and mosaic rounding correction.',
+        {required: true}
+      ),
+      makeParam('model', 'GPUTiledInferenceModel', 'Same-lattice dense model adapter.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput('values', FLOAT, 'Channel-major prediction mosaic on the requested window.'),
+      makeOutput('weightSum', FLOAT, 'Total eligible prediction weight per cell.'),
+      makeOutput('validity', UINT, 'One when a finite prediction contributed to the cell.'),
+      makeOutput('labels', UINT, 'Optional argmax channel, or 0xffffffff for nodata.'),
+      makeOutput(
+        'status',
+        'GPUTiledInferenceStatus',
+        'Tile and batch counts, completion and approximation.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPUTiledInference, planGPUTiledInference, type GPUTiledInferenceProps} from '${IMPORT_PATH}';`,
+      '',
+      'type Source = Pick<GPUTiledInferenceProps, "grid" | "outputBounds" | "model">;',
+      'function planWindow({grid, outputBounds, model}: Source) {',
+      '  return planGPUTiledInference({',
+      '    grid, tileWidth: 64, tileHeight: 64, halo: 8,',
+      '    receptiveFieldRadius: model.receptiveFieldRadius',
+      '  }).getWindow(outputBounds);',
+      '}',
+      '',
+      '// Bind input bands over planWindow(source).inputGrid',
+      '// and allocate output views over planWindow(source).outputGrid.',
+      'function addInference(graph: GPUCommandGraph, source: Source,',
+      '  input: GPUTiledInferenceProps["input"], output: GPUTiledInferenceProps["output"]) {',
+      '  const contributor = new GPUTiledInference({',
+      '    ...source, input, output, tileWidth: 64, tileHeight: 64, halo: 8,',
+      "    blend: 'cosine', maximumTileBatchByteLength: 64 * 1024 * 1024",
+      '  });',
+      '  if (contributor.graphPartitionCount > 1) throw new Error("Use ordered graph partitions");',
+      '  graph.add(contributor);',
+      '  return contributor;',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      seed: 153,
+      caption: 'Swipe from an illustrative convolution mosaic to its overlap weight sums.'
+    },
+    related: ['image-dense-features', 'tessera-nano-encoder'],
+    reference: EMBEDDINGS_REFERENCE,
+    maturity: 'experimental'
+  },
   {
     id: 'image-skyline',
     symbol: 'GPUImageSkyline',
@@ -1477,6 +3104,86 @@ function addSkySegmentation(graph: GPUCommandGraph, source: Source) {
     maturity: 'experimental'
   },
   {
+    id: 'video-point-tracking',
+    symbol: 'GPUVideoPointTracking',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'BootsTAPIR video point tracking',
+    summary: 'Tracks queried points forward and backward through an RGB clip.',
+    explanation:
+      'Track points using caller-supplied weights. Square grids define PyTorch parity, and multi-grid averaging requires terminal magnitudes within `1e38`. The preview uses illustrative weights.',
+    dataTypes: {input: ['raster', 'time-series', 'points'], output: ['trajectories', 'table']},
+    useCases: ['detect-change', 'measure'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'BootsTapirGrid', 'Source width and height, up to 4096 per axis.', {
+        required: true
+      }),
+      makeParam('video', FLOAT, 'Packed RGB clip in [frame, y, x, channel] order, in [−1, 1].', {
+        required: true
+      }),
+      makeParam('frameCount', 'number', 'Number of source frames, from 1 to 64.', {required: true}),
+      makeParam('queries', FLOAT, 'Packed (frame, y, x) anchors in source raster coordinates.', {
+        required: true
+      }),
+      makeParam('queryCount', 'number', 'Number of supplied anchors, from 1 to 256.', {
+        required: true
+      }),
+      makeParam(
+        'weights',
+        'Readonly<Record<string, GraphDataView<"float32">>>',
+        'Tensor views keyed by PyTorch state-dict name.',
+        {required: true}
+      ),
+      makeParam(
+        'refinementGrids',
+        'readonly BootsTapirGrid[]',
+        'One to three grids, 16–512 per axis in multiples of 16.',
+        {default: '[initialGrid]'}
+      ),
+      makeParam('maximumIterations', 'number', 'Zero to four rounds per configured grid.', {
+        default: 'four per grid'
+      })
+    ],
+    moreRequired: ['device'],
+    outputs: [
+      makeOutput('positions', FLOAT, 'Packed x, y per query and frame, in source raster pixels.'),
+      makeOutput('occlusion', FLOAT, 'Occlusion risk logit per query and frame.'),
+      makeOutput('expectedDistance', FLOAT, 'Localization error risk logit per query and frame.'),
+      makeOutput('validity', UINT, 'Zero for invalid rows, including any clip with invalid RGB.'),
+      makeOutput('status', 'GPUVideoPointTrackingStatus', 'Completeness and iteration diagnostics.')
+    ],
+    example: makeExample({
+      symbols: ['getBootsTapirWeightLayout', 'GPUVideoPointTracking'],
+      setup: [
+        'const grid = {width: 32, height: 32}, frameCount = 3, queryCount = 2;',
+        'const rowCount = frameCount * queryCount;',
+        '// Supply calibrated video samples, query anchors and checkpoint tensors.',
+        "const video = view('video', 'float32', frameCount * grid.width * grid.height * 3);",
+        "const queries = view('queries', 'float32', queryCount * 3);",
+        "const weights = Object.fromEntries(Object.entries(getBootsTapirWeightLayout().tensors).map(([name, shape]) => [name, view(name, 'float32', shape.reduce((product, axis) => product * axis, 1))]));",
+        "const status = {complete: view('complete', 'uint32', 1), iterationCount: view('rounds', 'uint32', 1), iterationLimitReached: view('limited', 'uint32', 1)};"
+      ],
+      constructorSymbol: 'GPUVideoPointTracking',
+      props: [
+        'device, grid, frameCount, queryCount, video, queries, weights,',
+        'initialGrid: grid, maximumIterations: 4,',
+        "output: {positions: view('positions', 'float32', 2 * rowCount),",
+        "  occlusion: view('occlusion', 'float32', rowCount),",
+        "  expectedDistance: view('expected-distance', 'float32', rowCount),",
+        "  validity: view('validity', 'uint32', rowCount), status}"
+      ]
+    }),
+    preview: {
+      kind: 'trajectories',
+      seed: 127,
+      caption: 'Synthetic clip with illustrative weights. Point at a frame to set a query.'
+    },
+    related: ['raster-optical-flow', 'image-feature-match'],
+    reference: 'api/gpu-raster/video-point-tracking',
+    maturity: 'experimental'
+  },
+  {
     id: 'lagrangian-flow-map',
     symbol: 'GPULagrangianFlowMap',
     kind: 'class',
@@ -1735,6 +3442,101 @@ function addSkySegmentation(graph: GPUCommandGraph, source: Source) {
     maturity: 'experimental'
   },
   {
+    id: 'particle-footprint',
+    symbol: 'GPUParticleFootprint',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Backward particle footprint',
+    summary: 'Maps where particles released at receptor cells spent time along backward paths.',
+    explanation:
+      'Trace a steady or time-sliced planar flow backward from selected receptors. The reverse is exact for deterministic advection in continuous time, and this run approximates it with midpoint steps and bounded chord traversal. Missing velocity ends a path and the map shows how much time its resolved prefix contributed.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['simulate'],
+    domains: ['hydrology', 'ecology'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Shared planar raster grid and affine.', {
+        required: true
+      }),
+      makeParam('temporalContext', 'GPUTemporalContext', 'Regular float32-relative time axis.', {
+        required: true
+      }),
+      makeParam(
+        'velocitySlices',
+        'readonly GPUParticleFootprintVelocitySlice[]',
+        'Paired float32 bands for one steady field or up to 64 regular slices.',
+        {required: true}
+      ),
+      makeParam(
+        'release',
+        'GPUParticleFootprintRelease',
+        'Receptor cell indices or a mask and particle count.',
+        {
+          required: true
+        }
+      ),
+      makeParam('maximumSteps', 'number', 'Fixed backward steps per particle, from 0 to 8192.', {
+        required: true
+      }),
+      makeParam(
+        'parameters',
+        FLOAT,
+        'Packed time step, release time, slice spacing and inverse affine.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput('dwellTime', FLOAT, 'Total particle-time in each cell, in temporal ticks.'),
+      makeOutput('visitDensity', FLOAT, 'Supported release and landing counts per unit release.'),
+      makeOutput('sensitivity', FLOAT, 'Dwell time per unit release.'),
+      makeOutput(
+        'firstArrivalTime',
+        FLOAT,
+        'Optional earliest entry time. NaN for untouched cells.'
+      ),
+      makeOutput(
+        'status',
+        'GPUParticleFootprintStatus',
+        'Release, escape, invalid, step and traversal counts and flags.'
+      )
+    ],
+    example: [
+      "import {createTransientView} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPUParticleFootprint, getGPUParticleFootprintParameterValues} from '${IMPORT_PATH}';`,
+      '',
+      '// Use a graph with imported velocity bands and uint32 receptor cell indices.',
+      "const grid = {width: 72, height: 48, affine: [1, 0, 0, 0, -1, 48], pixelInterpretation: 'area'} as const;",
+      "const temporalContext = {epoch: 0n, unit: 'second', encoding: 'float32-relative', axis: {kind: 'regular', step: 1}} as const;",
+      'const cellCount = grid.width * grid.height;',
+      "const raster = (id: string) => createTransientView(graph, id, 'float32', cellCount);",
+      "const scalar = (id: string) => createTransientView(graph, id, 'uint32', 1);",
+      'const words = getGPUParticleFootprintParameterValues({timeStep: 0.25, affine: grid.affine, sliceSpacing: 1});',
+      "const timing = new GPUParameterBuffer(device, {id: 'timing', format: 'float32', length: words.length});",
+      'timing.write(words);',
+      'graph.add(new GPUParticleFootprint({',
+      '  grid, temporalContext, velocitySlices: [{horizontal, vertical}], maximumSteps: 40,',
+      "  release: {kind: 'cells', receptorCells}, parameters: timing.importToGraph(graph),",
+      '  output: {',
+      "    dwellTime: raster('dwell'), visitDensity: raster('visits'), sensitivity: raster('sensitivity'),",
+      "    firstArrivalTime: raster('first-arrival'),",
+      "    status: {particleCount: scalar('particles'), escapedCount: scalar('escaped'),",
+      "      invalidCount: scalar('invalid'), stepCount: scalar('steps'), unresolvedCount: scalar('unresolved'),",
+      "      complete: scalar('complete'), approximation: scalar('approximation')}",
+      '  }',
+      '}));'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      seed: 184,
+      caption: 'Color shows backward dwell per release in a synthetic rotating current.'
+    },
+    related: ['residence-time', 'lagrangian-flow-map', 'particle-advection'],
+    reference: LAGRANGIAN_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
     id: 'lagrangian-finite-time-lyapunov-exponent',
     symbol: 'GPUFiniteTimeLyapunovExponent',
     kind: 'class',
@@ -1770,6 +3572,105 @@ function addSkySegmentation(graph: GPUCommandGraph, source: Source) {
     }),
     preview: {kind: 'raster', seed: 93, caption: 'Bright ridges split or gather the flow.'},
     related: ['lagrangian-flow-map', 'line-integral-convolution', 'streamlines'],
+    reference: LAGRANGIAN_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'variational-hyperbolic-lcs',
+    symbol: 'GPUVariationalHyperbolicLCS',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Variational hyperbolic LCS',
+    summary: 'Traces candidate hyperbolic material lines from a sampled planar flow map.',
+    explanation:
+      'Test stretching and normal curvature on a planar flow map, then follow the smaller-stretch axis from each eligible seed. Trace a forward map for repelling candidates or a backward map for forward-attracting candidates. Sampling and float32 precision can limit traces, and curve ranking and deduplication are separate steps.',
+    interpretation: {
+      summary:
+        'Teal cells pass the sampled eligibility tests, and lines connect accepted RK2 steps.',
+      cautions: [
+        {text: 'An empty region can reflect missing stencils or unresolved directions.'},
+        {
+          text: 'Extreme stretch ratios can lose the smaller eigenvalue on devices that flush subnormals.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points', 'table'], output: ['raster', 'lines', 'table']},
+    useCases: ['find-patterns', 'simulate'],
+    domains: ['hydrology', 'ecology'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Planar initial seed lattice and affine.', {
+        required: true
+      }),
+      makeParam('positions', POINTS, 'Flow endpoints in grid order, one pair per cell.', {
+        required: true
+      }),
+      makeParam('validity', UINT, 'Optional stencil mask for the flow endpoints.'),
+      makeParam('seeds', POINTS, 'Start points to test and trace in the initial plane.', {
+        required: true
+      }),
+      makeParam('maximumIterations', 'number', 'Accepted RK2 steps per seed and direction.', {
+        default: '64'
+      }),
+      makeParam('parameters', FLOAT, 'Packed affine, step length and ridge thresholds.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPUVariationalHyperbolicLCSOutput',
+        'Caller-owned diagnostics, line and status views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput('eigenvalues', POINTS, 'Ordered Cauchy–Green eigenvalues for each cell.'),
+      makeOutput(
+        'eigenvectors',
+        'GraphDataView<"float32x4">',
+        'Two planar unit axes per cell, smaller-stretch axis first.'
+      ),
+      makeOutput('conditionMask', UINT, 'One where the sampled ridge and stretch conditions pass.'),
+      makeOutput('validity', UINT, 'One where the condition is evaluable.'),
+      makeOutput(
+        'lines',
+        'GPUVariationalHyperbolicLCSOutput["lines"]',
+        'Packed candidate vertices, offsets and seed rows.'
+      ),
+      makeOutput(
+        'status',
+        'GPUVariationalHyperbolicLCSStatus',
+        'Retained and required counts, convergence and settings validity.'
+      )
+    ],
+    example: [
+      "import type {Device} from '@luma.gl/core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPUVariationalHyperbolicLCS, getGPUVariationalHyperbolicLCSParameterValues, type GPUVariationalHyperbolicLCSProps} from '${IMPORT_PATH}';`,
+      '',
+      'export function addCandidateTraces(device: Device, graph: GPUCommandGraph<undefined>,',
+      "  ports: Pick<GPUVariationalHyperbolicLCSProps, 'grid' | 'positions' | 'seeds' | 'output'>,",
+      '  stepLength: number) {',
+      '  const packed = getGPUVariationalHyperbolicLCSParameterValues({stepLength}, ports.grid);',
+      "  const controls = new GPUParameterBuffer(device, {id: 'lcs-parameters', format: 'float32', length: packed.length});",
+      '  controls.write(packed);',
+      '  graph.add(new GPUVariationalHyperbolicLCS({',
+      '    grid: ports.grid, positions: ports.positions, seeds: ports.seeds,',
+      '    parameters: controls.importToGraph(graph), output: ports.output',
+      '  }));',
+      '  return controls;',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Synthetic flow map. Teal marks eligible cells and lines show traced candidates.'
+    },
+    related: [
+      'lagrangian-flow-map',
+      'lagrangian-finite-time-lyapunov-exponent',
+      'lagrangian-vortex-boundaries'
+    ],
     reference: LAGRANGIAN_REFERENCE,
     maturity: 'experimental'
   },
