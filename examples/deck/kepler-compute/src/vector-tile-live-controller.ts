@@ -17,6 +17,7 @@
  * filters use the CPU mask planning of vector-tile-decoded-batch.ts as the source of truth.
  */
 
+import {fetchOpenFreeMapTileJson, OPEN_FREE_MAP_TILEJSON_URL} from '../../openfreemap';
 import {
   buildDecodedTileBatches,
   computeDecodedTileFilterMask,
@@ -32,6 +33,7 @@ import {
   type VectorTileAnalysisScope
 } from './vector-tile-analysis-scope';
 import type {VectorTileResidentRenderer} from './vector-tile-resident-layers';
+import type {LayerProps} from '@deck.gl/core';
 import {Tileset2D} from '@deck.gl/geo-layers';
 import {createVectorTileVisibilityTilesetClass} from './vector-tile-visibility';
 import {isGlobeBasemapVectorTile, renderGlobeBasemapTile} from './globe-basemap-tiles';
@@ -186,7 +188,18 @@ export class VectorTileLiveController {
     // Basemap accessors and tile-local positions belong to deck's MVT draw path, not the resident
     // lng/lat analysis population. Let MVT retain its own selected/cached tile visibility too.
     if (isGlobeBasemapVectorTile(layer)) {
-      return layer.clone({renderSubLayers: renderGlobeBasemapTile}) as LayerType;
+      // Kepler's keyless globe fallback uses the same OpenMapTiles source layers as OpenFreeMap.
+      const loadTile = layer.props['fetch'] as NonNullable<LayerProps['fetch']>;
+      const fetchTile: typeof loadTile = (url, options) =>
+        url === OPEN_FREE_MAP_TILEJSON_URL
+          ? fetchOpenFreeMapTileJson(options.signal ?? AbortSignal.timeout(10000))
+          : loadTile(url, options);
+      return layer.clone({
+        ...(layer.id.startsWith('globe-basemap-mvt-layer-carto-')
+          ? {data: OPEN_FREE_MAP_TILEJSON_URL, fetch: fetchTile}
+          : {}),
+        renderSubLayers: renderGlobeBasemapTile
+      }) as LayerType;
     }
     const original = layer.props;
     if ((original['onTileLoad'] as {[WRAPPED_MARK]?: boolean} | undefined)?.[WRAPPED_MARK])

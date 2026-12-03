@@ -13,12 +13,12 @@ export default defineScene<ResidualRepairOptions>({
   chapter: 'raster',
   order: 20,
   summary:
-    'Repair cloud and cloud-shadow masks in Sentinel-2 scenes of the Pilbara or the Colorado Plateau with deterministic GPU diffusion. A robust colour-and-contrast fit matches the older image to clear current-day pixels. A guarded mask excludes cloud fringes; coarse local colour estimates initialize the holes before a fixed GPU Laplacian refines their seams.',
+    'Repair cloud and cloud-shadow masks in Sentinel-2 scenes of the Pilbara or the Colorado Plateau with deterministic GPU diffusion over the wider cloud fields. A robust colour-and-contrast fit matches the older image to clear current-day pixels. A guarded mask excludes cloud fringes; coarse local colour estimates initialize the holes before a fixed GPU Laplacian refines their seams.',
   contributors: ['FrontierResidualDiffusion'],
   datasets: [
     {
       id: 'sentinel-cloud-repair',
-      role: 'two natural-colour cloudy/clear Sentinel-2 pairs with cloud-probability and projected-shadow masks'
+      role: 'two natural-colour Sentinel-2 observation pairs with cloud-probability and projected-shadow masks'
     }
   ],
   initialView: {longitude: 118.355, latitude: -22.066, zoom: 10.3},
@@ -44,15 +44,15 @@ export default defineScene<ResidualRepairOptions>({
         {
           value: 'pilbara',
           label: 'Hamersley Range, Pilbara',
-          help: 'Wet-season cumulus over red earth; clear prior five days earlier.'
+          help: 'Wet-season cumulus over red earth, paired with a mostly clear image five days earlier.'
         },
         {
           value: 'plateau',
           label: 'Colorado Plateau, Utah',
-          help: 'Monsoon cumulus over canyon country; clear prior two days earlier.'
+          help: 'Monsoon cumulus over canyon country, paired with a mostly clear image two days earlier.'
         }
       ],
-      help: 'Switches all resident image, prior and mask buffers, then moves the camera.'
+      help: 'Loads the selected pair on first use and frames its full extent.'
     },
     {
       kind: 'select',
@@ -65,9 +65,9 @@ export default defineScene<ResidualRepairOptions>({
         {value: 'cloudy', label: 'Cloudy observation'},
         {value: 'diffusion', label: 'Residual diffusion repair'},
         {value: 'naive', label: 'Naive older-image paste'},
-        {value: 'prior', label: 'Older clear reference'}
+        {value: 'prior', label: 'Older reference'}
       ],
-      help: 'Compare the observed target, the live GPU repair, a hard paste inside the same mask, and the complete prior.'
+      help: 'Compare the full-resolution observations with diffusion and direct substitution on a coarser grid covering the same area.'
     },
     {
       kind: 'toggle',
@@ -116,7 +116,7 @@ export default defineScene<ResidualRepairOptions>({
       headline: 'Cumulus and their shadows hide red earth and canyons',
       textAlternative:
         'A natural-colour Sentinel-2 crop shows scattered white cumulus and black cloud shadows over red desert terrain.',
-      body: 'Choose **Hamersley Range, Pilbara** (25.6 km across) or **Colorado Plateau, Utah** (20.5 km). Each is a natural-colour 1536 × 1536 Sentinel‑2 Level‑2A crop of observed fair-weather cumulus, not a painted hole. The mask follows the standard s2cloudless-style recipe: Sen2Cor **cloud probability ≥ 50 %**, plus **cloud shadow** where NIR is dark inside the cloud footprint projected away from the sun. Because a clear prior exists a few days earlier, two multitemporal checks refine it: thin fringes count as cloud where blue brightened since the prior, and shadow requires NIR to drop below 70 % of the prior. The dataset includes a 100 m buffer. At runtime, large colour mismatches within 48 pixels of that mask are also excluded, followed by a six-pixel guard around the repair boundary. This heuristic can also mask genuine date-to-date changes near clouds.',
+      body: 'Choose **Hamersley Range, Pilbara** or **Colorado Plateau, Utah**. Each Sentinel‑2 Level‑2A pair spans about 41 km, including the observed cumulus fields and surrounding terrain. The observations are shown at 20 m per pixel. Diffusion and direct substitution run at 40 m per pixel over the same area. The mask follows the standard s2cloudless-style recipe: Sen2Cor **cloud probability ≥ 50 %**, plus **cloud shadow** where NIR is dark inside the cloud footprint projected away from the sun. The earlier observation helps distinguish thin bright fringes and dark shadows. The mask includes a 100 m buffer. Large colour mismatches within about 800 m of the mask and a guard of about 100 m are also excluded. Where the earlier image contains cloud, shadow or missing data, the repair leaves the target observation in place.',
       options: {display: 'cloudy'},
       controls: ['place', 'display'],
       readouts: ['image', 'cloud']
@@ -149,7 +149,7 @@ export default defineScene<ResidualRepairOptions>({
       headline: 'Boundary continuity does not validate hidden content',
       textAlternative:
         'Residual diffusion and direct prior substitution reuse the same older detail; no target-date reference is available under cloud.',
-      body: 'Toggle between **Residual diffusion repair** and **Naive older-image paste** after the iteration count rises. The repair starts with current-day colour and contrast throughout each hole, then diffusion refines local continuity at its edges. Both methods use the same expanded repair mask; the naive result uses the unadjusted historical measurement. No target-date reference exists under the cloud, so this comparison cannot measure reconstruction accuracy or recover changes that occurred while hidden. Use **Older clear reference** to inspect the detail both methods reuse.',
+      body: 'Toggle between **Residual diffusion repair** and **Naive older-image paste** after the iteration count rises. The repair starts with current-day colour and contrast throughout each hole, then diffusion refines local continuity at its edges. Both methods use the same expanded repair mask; the naive result uses the unadjusted historical measurement. No target-date reference exists under the cloud, so this comparison cannot measure reconstruction accuracy or recover changes that occurred while hidden. Use **Older reference** to inspect the detail both methods reuse, including areas where the older observation is obscured.',
       controls: ['display', 'place'],
       readouts: ['iterations', 'image']
     }

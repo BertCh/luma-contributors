@@ -29,7 +29,8 @@ import {SpatialAnalysisResources} from '../../engine/resources';
 import {GraphSwap} from '../../engine/graph-swap';
 import {SummaryReader} from '../../engine/summary-reader';
 import type {SceneContext, SceneInstance} from '../scene';
-import {createGraphViewer, createUtmFrame, loadClassRaster, UtmRasterLayer} from './b16-common';
+import {createGraphViewer, createUtmFrame, UtmRasterLayer} from './b16-common';
+import {getProjectedGrid} from '../../data/remote/sentinel';
 import {HABITAT_PATCH_COLORS, WORLD_COVER_CLASSES} from './habitat-connectivity-style';
 
 export type HabitatConnectivityOptions = {
@@ -101,7 +102,7 @@ type HabitatGraphBuffers = {
 };
 
 /**
- * Habitat-connectivity scenarios from a bounded 20 m WorldCover crop. Patch topology and shape
+ * Habitat-connectivity scenarios from a bounded WorldCover crop. Patch topology and shape
  * are GPU products. A separate GPU walking-cost surface uses explicit class resistance assumptions
  * and the DEM; it is a scenario surface, not a measurement of animal movement or habitat quality.
  */
@@ -111,54 +112,38 @@ async function createHabitatConnectivityInstance(
 ): Promise<SceneInstance<HabitatConnectivityOptions>> {
   const dataset = ctx.datasets.get('dixie-fire');
   ctx.setStatus('Loading Dixie Fire WorldCover');
-  const worldCover = await loadClassRaster(dataset.info.id, 'worldcover.png', ctx.signal);
+  const worldCover = await dataset.loadRaster('worldcover', ctx.signal);
   ctx.signal.throwIfAborted();
-  const manifest = dataset.manifest as unknown as {
-    rasters: {
-      dem: {
-        width: number;
-        height: number;
-        boundsProjected: [number, number, number, number];
-        cellSizeM: number;
-      };
-      worldcover: {
-        width: number;
-        height: number;
-        boundsProjected: [number, number, number, number];
-        cellSizeM: number;
-      };
-    };
-  };
   const dem = dataset.raster?.values;
-  if (!(dem instanceof Float32Array)) throw new Error('dixie-fire needs its Terrarium DEM');
-  const sourceFrame = createUtmFrame(dataset.defaultOrigin, manifest.rasters.dem);
+  if (!(dem instanceof Float32Array) || !(worldCover.values instanceof Uint8Array)) {
+    throw new Error('dixie-fire needs aligned WorldCover and Terrarium rasters');
+  }
+  const grid = getProjectedGrid(dataset.manifest, dataset.raster?.spec);
+  const sourceFrame = createUtmFrame(dataset.defaultOrigin, {
+    boundsProjected: grid.bounds,
+    cellSizeM: grid.cellSize,
+    width: grid.width,
+    height: grid.height
+  });
   const originalCenter = sourceFrame.lngLatToCell(-120.9511, 40.1396);
   const startColumn = Math.max(
     0,
-    Math.min(
-      manifest.rasters.worldcover.width - GRID_SIZE,
-      Math.floor(originalCenter[0] - GRID_SIZE / 2)
-    )
+    Math.min(grid.width - GRID_SIZE, Math.floor(originalCenter[0] - GRID_SIZE / 2))
   );
   const startRow = Math.max(
     0,
-    Math.min(
-      manifest.rasters.worldcover.height - GRID_SIZE,
-      Math.floor(originalCenter[1] - GRID_SIZE / 2)
-    )
+    Math.min(grid.height - GRID_SIZE, Math.floor(originalCenter[1] - GRID_SIZE / 2))
   );
   const cellCount = GRID_SIZE * GRID_SIZE;
   const classes = new Uint8Array(cellCount);
   const coverValues = new Uint32Array(cellCount);
   const elevation = new Float32Array(cellCount);
-  const bounds = manifest.rasters.dem;
   for (let row = 0; row < GRID_SIZE; row++) {
     for (let column = 0; column < GRID_SIZE; column++) {
-      const sourceIndex =
-        (startRow + row) * manifest.rasters.worldcover.width + startColumn + column;
-      const demIndex = (startRow + row) * manifest.rasters.dem.width + startColumn + column;
+      const sourceIndex = (startRow + row) * grid.width + startColumn + column;
+      const demIndex = (startRow + row) * grid.width + startColumn + column;
       const index = row * GRID_SIZE + column;
-      classes[index] = worldCover.classes[sourceIndex];
+      classes[index] = worldCover.values[sourceIndex];
       coverValues[index] = Math.max(
         0,
         WORLD_COVER_CLASSES.findIndex(({code}) => code === classes[index])
@@ -166,13 +151,13 @@ async function createHabitatConnectivityInstance(
       elevation[index] = dem[demIndex];
     }
   }
-  const cellSize = bounds.cellSizeM;
+  const cellSize = grid.cellSize;
   // Build the local display frame from this exact projected crop.
   const cropBounds: [number, number, number, number] = [
-    manifest.rasters.worldcover.boundsProjected[0] + startColumn * cellSize,
-    manifest.rasters.worldcover.boundsProjected[3] - (startRow + GRID_SIZE) * cellSize,
-    manifest.rasters.worldcover.boundsProjected[0] + (startColumn + GRID_SIZE) * cellSize,
-    manifest.rasters.worldcover.boundsProjected[3] - startRow * cellSize
+    grid.bounds[0] + startColumn * cellSize,
+    grid.bounds[3] - (startRow + GRID_SIZE) * cellSize,
+    grid.bounds[0] + (startColumn + GRID_SIZE) * cellSize,
+    grid.bounds[3] - startRow * cellSize
   ];
   const frame = createUtmFrame(dataset.defaultOrigin, {
     boundsProjected: cropBounds,
@@ -679,7 +664,7 @@ async function createHabitatConnectivityInstance(
       const [column, row] = frame.lngLatToCell(longitude, latitude);
       if (column < 0 || row < 0 || column >= GRID_SIZE || row >= GRID_SIZE) return null;
       const index = Math.floor(row) * GRID_SIZE + Math.floor(column);
-      return `WorldCover ${classes[index]} · ${ctx.options.layer === 'cost' ? 'relative modeled walking cost' : '20 m cell'}`;
+      return `WorldCover ${classes[index]} · ${ctx.options.layer === 'cost' ? 'relative modeled walking cost' : `${cellSize} m cell`}`;
     }
   };
   return instance;

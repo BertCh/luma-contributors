@@ -11,6 +11,8 @@
  * shown beside the field and the local background stays.
  */
 
+import {OPEN_FREE_MAP_STYLE_URLS} from '../../openfreemap';
+
 export const BASEMAP_STYLE_INPUT_TEST_ID = 'basemap-style-url-input';
 
 export type BasemapStyleUrlInputOptions = {
@@ -28,7 +30,7 @@ function makeFormElement(options: BasemapStyleUrlInputOptions): HTMLFormElement 
 
   const input = document.createElement('input');
   input.type = 'url';
-  input.placeholder = 'https://example.com/style.json';
+  input.placeholder = OPEN_FREE_MAP_STYLE_URLS.dark;
   input.dataset['testid'] = BASEMAP_STYLE_INPUT_TEST_ID;
   input.setAttribute('aria-label', 'External map style URL');
   input.style.cssText =

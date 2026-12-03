@@ -23,7 +23,8 @@ import {
   formatPercent,
   UtmRasterLayer
 } from './b16-common';
-import {fetchBytes, fetchJson, getDataFileUrl} from '../../data/loaders';
+import type {LoadedDataset} from '../../data/catalog';
+import {getProjectedGrid} from '../../data/remote/sentinel';
 import {clamp} from '@math.gl/core/matrix';
 
 /** Option state of the vegetation-trends scene. */
@@ -94,50 +95,87 @@ export type NdviStack = {
 
 const DATASET_ID = 'ndvi-timeseries';
 
-type NdviManifest = {
-  bbox: [number, number, number, number];
-  raster: {
-    width: number;
-    height: number;
-    depth: number;
-    boundsProjected: [number, number, number, number];
-    cellSizeM: number;
-  };
-  properties: {dates: string[]; scenes: {meanNDVI: number; validFraction: number}[]};
-};
-
-/**
- * Loads the stack with the scene's own fetches: the shared catalog decodes every `manifest.raster`
- * file as a PNG, which fails for this dataset's raw `uint8-bin` (see the handoff).
- */
-export async function loadNdviStack(
-  signal: AbortSignal
-): Promise<NdviStack & {manifest: NdviManifest}> {
-  const manifest = await fetchJson<NdviManifest>(
-    getDataFileUrl(DATASET_ID, 'manifest.json'),
-    signal
-  );
-  const bytes = new Uint8Array(await fetchBytes(getDataFileUrl(DATASET_ID, 'ndvi.bin'), signal));
-  const {width, height, depth: sliceCount} = manifest.raster;
-  const cellCount = width * height;
-  const cellMajor = new Float32Array(cellCount * sliceCount);
-  for (let slice = 0; slice < sliceCount; slice++) {
-    const base = slice * cellCount;
-    for (let cell = 0; cell < cellCount; cell++) {
-      const value = bytes[base + cell];
-      cellMajor[cell * sliceCount + slice] = value === 0 ? Number.NaN : value / 127.5 - 1;
+/** Decodes the catalog's time-major uint8 NDVI stack for cell-major GPU access. */
+export function loadNdviStack(dataset: LoadedDataset, maximumCells: number) {
+  const {manifest, raster} = dataset;
+  const sourceGrid = getProjectedGrid(manifest, raster?.spec);
+  const scenes = manifest.properties?.['scenes'] as {date: string}[] | undefined;
+  if (!(raster?.values instanceof Uint8Array) || !scenes || scenes.length !== raster.depth) {
+    throw new Error(
+      'ndvi-timeseries requires a uint8 stack and one metadata entry per acquisition'
+    );
+  }
+  const {width: sourceWidth, height: sourceHeight, depth: sliceCount} = raster;
+  const sourceCount = sourceWidth * sourceHeight;
+  let factor = 1;
+  if (sourceCount > maximumCells) {
+    factor = Math.ceil(Math.sqrt(sourceCount / maximumCells));
+    while (sourceWidth % factor || sourceHeight % factor) {
+      factor++;
+      if (factor > Math.min(sourceWidth, sourceHeight)) {
+        throw new Error('NDVI grid cannot fit the available device storage limit');
+      }
     }
   }
+  const width = sourceWidth / factor;
+  const height = sourceHeight / factor;
+  const cellCount = width * height;
+  const cellMajor = new Float32Array(cellCount * sliceCount);
+  const meanNdvi: number[] = [];
+  const validFractions: number[] = [];
+  const bytes = raster.values;
+  for (let slice = 0; slice < sliceCount; slice++) {
+    const base = slice * sourceCount;
+    let sum = 0;
+    let support = 0;
+    for (let row = 0; row < height; row++) {
+      for (let column = 0; column < width; column++) {
+        let blockSum = 0;
+        let blockSupport = 0;
+        const block = base + row * factor * sourceWidth + column * factor;
+        for (let sourceRow = 0; sourceRow < factor; sourceRow++) {
+          for (let sourceColumn = 0; sourceColumn < factor; sourceColumn++) {
+            const code = bytes[block + sourceRow * sourceWidth + sourceColumn];
+            if (code) {
+              blockSum += code;
+              blockSupport++;
+            }
+          }
+        }
+        cellMajor[(row * width + column) * sliceCount + slice] = blockSupport
+          ? blockSum / blockSupport / 127.5 - 1
+          : Number.NaN;
+        sum += blockSum;
+        support += blockSupport;
+      }
+    }
+    meanNdvi.push(support ? sum / support / 127.5 - 1 : Number.NaN);
+    validFractions.push(support / sourceCount);
+  }
   return {
-    manifest,
+    grid: {...sourceGrid, width, height, cellSize: sourceGrid.cellSize * factor},
+    sourceGrid,
     width,
     height,
     cellCount,
     sliceCount,
-    dates: manifest.properties.dates,
-    meanNdvi: manifest.properties.scenes.map(scene => scene.meanNDVI),
+    dates: scenes.map(scene => scene.date),
+    meanNdvi,
+    validFractions,
     cellMajor
   };
+}
+
+/** Maximum cell count for one cell-major float32 stack on this device. */
+export function getNdviDeviceCapacity(
+  dataset: LoadedDataset,
+  limits: {maxStorageBufferBindingSize: number; maxBufferSize: number}
+): number {
+  const sliceCount = dataset.raster?.depth ?? 1;
+  return Math.floor(
+    Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize) /
+      (Float32Array.BYTES_PER_ELEMENT * sliceCount)
+  );
 }
 
 /**
@@ -151,19 +189,22 @@ export async function createVegetationTrends(
   ctx: SceneContext<VegetationTrendsOptions>
 ): Promise<SceneInstance<VegetationTrendsOptions>> {
   const {device} = ctx;
-  ctx.setStatus('Loading the NDVI stack');
-  const ndvi = await loadNdviStack(ctx.signal);
-  ctx.signal.throwIfAborted();
-  const {width, height, cellCount, sliceCount, manifest} = ndvi;
-  const frame = createUtmFrame(
-    [(manifest.bbox[0] + manifest.bbox[2]) / 2, (manifest.bbox[1] + manifest.bbox[3]) / 2],
-    {
-      boundsProjected: manifest.raster.boundsProjected,
-      cellSizeM: manifest.raster.cellSizeM,
-      width,
-      height
-    }
+  const dataset = ctx.datasets.get(DATASET_ID);
+  // Sen slope compares all date pairs per cell. Keep the full footprint at a
+  // coarser resolution to bound the cost of repeated interactive calculations.
+  const ndvi = loadNdviStack(
+    dataset,
+    Math.min(350_000, getNdviDeviceCapacity(dataset, device.limits))
   );
+  ctx.signal.throwIfAborted();
+  if (dataset.raster) ctx.fitBounds(dataset.raster.bounds, {transitionMs: 0});
+  const {width, height, cellCount, sliceCount, grid} = ndvi;
+  const frame = createUtmFrame(dataset.defaultOrigin, {
+    boundsProjected: grid.bounds,
+    cellSizeM: grid.cellSize,
+    width,
+    height
+  });
   const resources = new SpatialAnalysisResources(device, 'trend');
 
   // The stack the contributor reads: the date window rewrites it (dates outside become NaN).
@@ -484,10 +525,10 @@ export async function createVegetationTrends(
     sparkline(ndvi.meanNdvi) +
       `  (${ndvi.meanNdvi[0].toFixed(2)} in ${ndvi.dates[0].slice(0, 4)}, ${Math.min(...ndvi.meanNdvi).toFixed(2)} lowest, ${ndvi.meanNdvi[ndvi.meanNdvi.length - 1].toFixed(2)} in ${ndvi.dates[ndvi.dates.length - 1].slice(0, 4)})`
   );
-  const validFractions = manifest.properties.scenes.map(scene => scene.validFraction);
+  const {validFractions} = ndvi;
   ctx.setReadout(
     'acquisitionContract',
-    `${sliceCount} irregular summer acquisitions · ${ndvi.dates[0]} to ${ndvi.dates[sliceCount - 1]} · ${(Math.min(...validFractions) * 100).toFixed(1)}–${(Math.max(...validFractions) * 100).toFixed(1)}% valid pixels per scene`
+    `${width} × ${height} at ${grid.cellSize} m · ${sliceCount} irregular summer acquisitions · ${ndvi.dates[0]} to ${ndvi.dates[sliceCount - 1]} · ${(Math.min(...validFractions) * 100).toFixed(1)}–${(Math.max(...validFractions) * 100).toFixed(1)}% valid pixels per scene`
   );
   ctx.setReadout('pixel', 'click the map');
   ctx.setReadout('pixelSeries', 'click the map');

@@ -10,6 +10,20 @@
   36.24191957538869
  ],
  "crs": "EPSG:4326",
+ "remote": {
+  "dem.png": {
+   "kind": "xyz-mosaic",
+   "provider": "aws-terrarium",
+   "zoom": 13,
+   "originPixel": [
+    394522,
+    821777
+   ],
+   "width": 2048,
+   "height": 2048,
+   "quantisation": 0.5
+  }
+ },
  "raster": {
   "file": "dem.png",
   "encoding": "terrarium",

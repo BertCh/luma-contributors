@@ -295,7 +295,7 @@ export default defineScene<SpectralEvidenceOptions>({
       textAlternative:
         'A 64 by 64 UTM crop maps a GPU index with the selected pixel and three measured spectral exemplars marked.',
       title: 'Begin with measured reflectance',
-      body: 'This bounded crop pairs six calibrated unitless bands: blue, green, red, NIR, SWIR1 and SWIR2. Each scene is a separate observation; July 13 is the ignition date, while September 21 is post-ignition. Click a cell to inspect its six-band spectrum and source support.',
+      body: 'The 64 × 64 focus preserves the named spectral probe cells inside the regional mosaic. This bounded crop pairs six calibrated unitless bands: blue, green, red, NIR, SWIR1 and SWIR2. Each scene is a separate observation; July 13 is the ignition date, while September 21 is post-ignition. Click a cell to inspect its six-band spectrum and source support.',
       evidence: '**{{sourceSupport}}**',
       caveat:
         'The strict mask requires all six bands and contributing SCL classes 4, 5 or 6. It is conservative screening, not hand-checked cloud removal.',

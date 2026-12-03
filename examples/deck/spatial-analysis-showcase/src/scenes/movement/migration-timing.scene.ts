@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getClassTableLegend} from '../../cartography/class-table';
-import {CREDITS, joinCredits} from '../../cartography/credits';
 import {labelsFor, WORLD} from '../../cartography/gazetteer';
 import {ground} from '../../cartography/grounds';
 import type {MapGround} from '../../cartography/hue-registry';
@@ -433,7 +432,7 @@ new SpatialAnalysisRasterLayer({gridSize: [validBuckets, rowCount], bounds, valu
       'When is the population at each latitude?',
       'Share of weekly GPS fixes by 3° band · years folded onto 2024'
     ),
-    credit: joinCredits(MOVEMENT_CREDITS.birds, CREDITS.carto),
+    credit: MOVEMENT_CREDITS.birds,
     caveat: 'Rows sit at true latitude; Web Mercator makes the northern rows taller.'
   },
   annotations: [

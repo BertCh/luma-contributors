@@ -221,7 +221,7 @@ export default defineScene<PixelBoundariesOptions>({
       textAlternative:
         'The map shows a bounded Sentinel-2 near-infrared crop with analyst query outlines.',
       title: 'Start with the 60 m grid',
-      body: 'This 128 × 128 crop contains calibrated NIR reflectance averaged from Sentinel-2 native 10/20 m bands onto a 60 m UTM grid. Switch between the July 13 ignition-day and September 21 scenes to see how actual valid support changes.',
+      body: 'The 128 × 128 focus keeps exact polygon intersections within the coverage tuple budget. This 128 × 128 crop contains calibrated NIR reflectance averaged from Sentinel-2 native 10/20 m bands onto a 60 m UTM grid. Switch between the July 13 ignition-day and September 21 scenes to see how actual valid support changes.',
       evidence: '**{{coverage}}**',
       caveat:
         'The acquisitions are observations on different dates; their difference is not isolated fire impact. July 13 is the ignition day, so this scene is not described as strictly pre-fire. Source validity follows the supplied scene mask.',

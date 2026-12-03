@@ -3,7 +3,9 @@
 Reference and oracle JSON for the spatial-analysis showcase. The files are read by the scripts in
 `../scripts/` by relative path, so move them only together with those paths. They are captures
 from independent reference computations; regenerate one with the script named beside it, never by
-hand. Several embed rows derived from third-party datasets (OpenStreetMap under ODbL, BIXI, CTA,
+hand. Standalone raster oracle checks route fixture datasets through
+`test/utils/showcase-fixtures.mjs` before starting a scene. Several reference files embed rows
+derived from third-party datasets (OpenStreetMap under ODbL, BIXI, CTA,
 NYC TLC, NOAA AIS); their licences are in [`THIRD-PARTY-DATA.md`](../../../../THIRD-PARTY-DATA.md).
 
 | File | Read by |

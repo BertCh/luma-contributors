@@ -11,7 +11,7 @@ import {projectionEngine} from '@math.gl/geospatial/projection';
 
 import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import type {LoadedDataset} from '../../data/catalog';
-import {decodeRasterImage, fetchBytes, getDataFileUrl} from '../../data/loaders';
+import {getProjectedGrid} from '../../data/remote/sentinel';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {addKernelPass} from '../../engine/mode-kernels';
@@ -140,52 +140,71 @@ export function utmToLngLat(easting: number, northing: number, zone: number): [n
   return [longitude, latitude];
 }
 
-/**
- * Dixie fire grid: 20 m UTM 10N cells with an ESA WorldCover raster on the same grid. The raster is
- * drawn as an axis-aligned square around the true window centre; UTM grid north differs from true
- * north by about 1.3 degrees here, so the far corners can sit up to ~170 m from the basemap.
- */
+/** Crop the regional display around the fixed Greenville-to-Almanor routing experiment. */
 export async function createDixieGrid(
   dataset: LoadedDataset,
   signal?: AbortSignal
 ): Promise<TerrainGrid> {
   const raster = dataset.raster;
-  if (!raster) throw new Error('dixie-fire has no raster');
-  const manifest = dataset.manifest as unknown as {
-    rasters: {worldcover: {file: string; encoding: 'uint8-classes'}};
-    raster: {boundsProjected: [number, number, number, number]; cellSizeM: number};
-  };
-  const bytes = await fetchBytes(
-    getDataFileUrl('dixie-fire', manifest.rasters.worldcover.file),
-    signal
-  );
-  const landCover = await decodeRasterImage(bytes, 'uint8-classes');
-  const [minE, minN, maxE, maxN] = manifest.raster.boundsProjected;
-  const origin = utmToLngLat((minE + maxE) / 2, (minN + maxN) / 2, 10);
-  const projection = new LocalMetricProjection(origin);
-  const halfWidth = (maxE - minE) / 2;
-  const halfHeight = (maxN - minN) / 2;
-  const cellSize = manifest.raster.cellSizeM;
+  if (!raster || !(raster.values instanceof Float32Array)) {
+    throw new Error('dixie-fire requires the elevation display raster');
+  }
+  const landCover = await dataset.loadRaster('worldcover', signal);
+  if (!(landCover.values instanceof Uint8Array)) throw new Error('dixie-fire requires WorldCover');
+  const regional = getProjectedGrid(dataset.manifest, raster.spec);
+  const focus = getProjectedGrid(dataset.manifest);
+  const cellSize = regional.cellSize;
+  const [west, , , north] = regional.bounds;
+  const column = Math.floor((focus.bounds[0] - west) / cellSize);
+  const row = Math.floor((north - focus.bounds[3]) / cellSize);
+  const endColumn = Math.ceil((focus.bounds[2] - west) / cellSize);
+  const endRow = Math.ceil((north - focus.bounds[1]) / cellSize);
+  const width = endColumn - column;
+  const height = endRow - row;
+  const elevation = new Float32Array(width * height);
+  const cover = new Uint8Array(width * height);
+  for (let targetRow = 0; targetRow < height; targetRow++) {
+    const source = (row + targetRow) * regional.width + column;
+    elevation.set(raster.values.subarray(source, source + width), targetRow * width);
+    cover.set(landCover.values.subarray(source, source + width), targetRow * width);
+  }
+  const minimumEasting = west + column * cellSize;
+  const maximumNorthing = north - row * cellSize;
+  const halfWidth = (width * cellSize) / 2;
+  const halfHeight = (height * cellSize) / 2;
+  const origin = utmToLngLat(minimumEasting + halfWidth, maximumNorthing - halfHeight, 10);
   return {
     id: 'dixie-fire',
-    width: raster.width,
-    height: raster.height,
-    cellCount: raster.width * raster.height,
-    elevation: raster.values as Float32Array,
-    landCover: landCover.values as Uint8Array,
+    width,
+    height,
+    cellCount: width * height,
+    elevation,
+    landCover: cover,
     cellSizeMode: 'uniform',
     rasterGrid: makeGPURasterMetadata({
-      width: raster.width,
-      height: raster.height,
+      width,
+      height,
       cellSize,
-      origin: [minE, maxN]
+      origin: [minimumEasting, maximumNorthing]
     }),
     groundCellSize: [cellSize, cellSize],
     origin,
-    projection,
+    projection: new LocalMetricProjection(origin),
     bounds: [-halfWidth, -halfHeight, halfWidth, halfHeight],
-    displayCellSize: [(2 * halfWidth) / raster.width, (2 * halfHeight) / raster.height],
-    bbox: raster.bounds
+    displayCellSize: [cellSize, cellSize],
+    bbox:
+      focus.bounds[0] === minimumEasting && focus.bounds[3] === maximumNorthing
+        ? dataset.manifest.bbox
+        : [
+            utmToLngLat(minimumEasting, maximumNorthing, 10)[0],
+            utmToLngLat(minimumEasting, maximumNorthing - height * cellSize, 10)[1],
+            utmToLngLat(
+              minimumEasting + width * cellSize,
+              maximumNorthing - height * cellSize,
+              10
+            )[0],
+            utmToLngLat(minimumEasting + width * cellSize, maximumNorthing, 10)[1]
+          ]
   };
 }
 

@@ -4,6 +4,7 @@
 
 import {getResidentMapSplitMode} from './resident-view-plan';
 import {SAMPLE_MAP_BACKGROUND_STYLE} from './sample-map-catalog';
+import {OPEN_FREE_MAP_STYLE_URLS} from '../../openfreemap';
 
 import React, {useState, useEffect, useContext} from 'react';
 import {
@@ -490,4 +491,28 @@ const NativeChartManager = computeInjector.get(ChartManagerFactory);
 
 export const KeplerGl = computeInjector.get(ContainerFactory);
 
-export const mapStyles = [SAMPLE_MAP_BACKGROUND_STYLE];
+// Keep style IDs used by saved Kepler maps and published assistant tool calls.
+export const mapStyles = [
+  SAMPLE_MAP_BACKGROUND_STYLE,
+  {
+    id: 'dark-matter',
+    label: 'OpenFreeMap Dark',
+    url: OPEN_FREE_MAP_STYLE_URLS.dark,
+    colorMode: 'DARK' as const,
+    complimentaryStyleId: 'positron'
+  },
+  {
+    id: 'positron',
+    label: 'OpenFreeMap Positron',
+    url: OPEN_FREE_MAP_STYLE_URLS.positron,
+    colorMode: 'LIGHT' as const,
+    complimentaryStyleId: 'dark-matter'
+  },
+  {
+    id: 'voyager',
+    label: 'OpenFreeMap Bright',
+    url: OPEN_FREE_MAP_STYLE_URLS.bright,
+    colorMode: 'LIGHT' as const,
+    complimentaryStyleId: 'dark-matter'
+  }
+];

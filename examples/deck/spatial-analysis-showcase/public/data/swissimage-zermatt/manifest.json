@@ -33,6 +33,30 @@
       "description": "Earlier natural-colour SWISSIMAGE observation used as the structural prior"
     }
   },
+  "remote": {
+    "2018.png": {
+      "kind": "module",
+      "providers": ["swissimage"],
+      "parameters": {"year": 2018, "zoom": 18, "window": [34998016, 23868672, 1024, 1024], "displayZoom": 14, "displayWindow": [2185984, 1490944, 2048, 2048]},
+      "display": {
+        "width": 2048,
+        "height": 2048,
+        "bounds": [7.62451171875, 45.951149686691394, 7.80029296875, 46.07323062540836],
+        "cellSizeGroundM": 6.636
+      }
+    },
+    "2024.png": {
+      "kind": "module",
+      "providers": ["swissimage"],
+      "parameters": {"year": 2024, "zoom": 18, "window": [34998016, 23868672, 1024, 1024], "displayZoom": 14, "displayWindow": [2185984, 1490944, 2048, 2048]},
+      "display": {
+        "width": 2048,
+        "height": 2048,
+        "bounds": [7.62451171875, 45.951149686691394, 7.80029296875, 46.07323062540836],
+        "cellSizeGroundM": 6.636
+      }
+    }
+  },
   "properties": {
     "source": "SWISSIMAGE Journey through time WMTS",
     "attribution": "© swisstopo",

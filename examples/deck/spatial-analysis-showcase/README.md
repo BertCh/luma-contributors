@@ -15,6 +15,16 @@ Read the [scene builder guide](src/scenes/BUILDER-GUIDE.md),
 [cartography guide](src/scenes/CARTOGRAPHY-GUIDE.md), and [dataset format](src/data/README.md).
 Scenes and datasets are discovered by filename; new stories do not require a registry edit.
 
+The Dixie, NDVI, and Cloud Repair showcase scenes use separate, versioned display downloads
+prepared from their pinned imagery and terrain providers. Vite verifies or generates the display
+inventory before the dev server starts serving and before a static build emits the files.
+Run `node scripts/prepare-sentinel-display.mjs [dataset-ids...]` from this directory to warm
+the preparation cache. Increase
+a dataset's `displayDelivery.revision` when changing previously published inputs.
+Least Cost Paths also uses a prepared copy of its original Canyon terrain from the
+same AWS tile recipe, so its two landscapes can load together.
+
+
 From the repository root:
 
 ```sh
@@ -47,9 +57,13 @@ adapter available. Start the server in one terminal and run `check:smoke` in a s
 ### Showcase on localhost
 
 ```sh
-yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase start --host 127.0.0.1
+SHOWCASE_SKIP_DISPLAY_PREPARATION=1 yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase start --host 127.0.0.1
 yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase check:smoke
 ```
+
+The default smoke check routes Dixie Fire and Grand Canyon raster requests to the checked-in
+fixtures. For provider-backed raster coverage, start without `SHOWCASE_SKIP_DISPLAY_PREPARATION`
+and pass `--live-rasters` to the checker.
 
 ### Showcase at its Pages path
 

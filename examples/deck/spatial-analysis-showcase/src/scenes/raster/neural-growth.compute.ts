@@ -5,10 +5,10 @@
 import type {Layer} from '@deck.gl/core';
 import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import type {LoadedDataset, LoadedRaster} from '../../data/catalog';
+import {UNAVAILABLE_REPAIR_CLASS} from '../../data/remote/recipes/sentinel-cloud-repair';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisRasterLayer} from '../../engine/layers';
 import {SpatialAnalysisResources} from '../../engine/resources';
-import type {LocalMetricProjection} from '../../engine/projection';
 import type {SceneContext, SceneInstance} from '../scene';
 import {
   FRONTIER_RESIDUAL_PARAMETER_LENGTH,
@@ -41,7 +41,6 @@ type PlaceRasters = {
 
 type PreparedPlace = PlaceRasters & {
   origin: [number, number];
-  projection: LocalMetricProjection;
   bounds: [number, number, number, number];
   state: Float32Array;
   priorValues: Float32Array;
@@ -52,20 +51,25 @@ type PreparedPlace = PlaceRasters & {
   maskedPixels: number;
   cloudPixels: number;
   shadowPixels: number;
+  unavailablePixels: number;
   guardedPixels: number;
   style: CloudRepairStyle;
 };
 
 const STEPS_PER_FRAME = 16;
+const PLACE_TITLES = {
+  pilbara: 'Hamersley Range, Pilbara',
+  plateau: 'Colorado Plateau, Utah'
+};
 /** Mask class written by the dataset build for cloud; 2 is cloud shadow, 0 clear. */
 const CLOUD_CLASS = 1;
 
-function packRgba(red: number, green: number, blue: number): number {
+function packRgba(red: number, green: number, blue: number, alpha: number): number {
   return (
     (Math.round(clamp(red, 0, 1) * 255) |
       (Math.round(clamp(green, 0, 1) * 255) << 8) |
       (Math.round(clamp(blue, 0, 1) * 255) << 16) |
-      (255 << 24)) >>>
+      (alpha << 24)) >>>
     0
   );
 }
@@ -86,35 +90,88 @@ function validatePlace(place: PlaceRasters): void {
   if (
     mask.encoding !== 'uint8-classes' ||
     mask.bands !== 1 ||
-    mask.width !== target.width ||
-    mask.height !== target.height
+    target.width % mask.width !== 0 ||
+    target.height % mask.height !== 0 ||
+    mask.bounds.some((edge, index) => edge !== target.bounds[index]) ||
+    prior.bounds.some((edge, index) => edge !== target.bounds[index])
   ) {
     throw new Error(`${place.title} cloud mask does not match its target`);
   }
 }
 
+/** Average the full display footprint onto the analysis grid, with aligned cell edges. */
+function reduceImagery(raster: LoadedRaster, width: number, height: number): Uint8Array {
+  const source = raster.values as Uint8Array<ArrayBuffer>;
+  const columns = raster.width / width;
+  const rows = raster.height / height;
+  if (columns === 1 && rows === 1) return source;
+  const reduced = new Uint8Array(width * height * 4);
+  for (let row = 0; row < height; row++) {
+    for (let column = 0; column < width; column++) {
+      const destination = (row * width + column) * 4;
+      let red = 0;
+      let green = 0;
+      let blue = 0;
+      let coverage = 0;
+      for (let rowOffset = 0; rowOffset < rows; rowOffset++) {
+        for (let columnOffset = 0; columnOffset < columns; columnOffset++) {
+          const index =
+            ((row * rows + rowOffset) * raster.width + column * columns + columnOffset) * 4;
+          const alpha = source[index + 3];
+          red += source[index] * alpha;
+          green += source[index + 1] * alpha;
+          blue += source[index + 2] * alpha;
+          coverage += alpha;
+        }
+      }
+      if (coverage) {
+        reduced[destination] = Math.round(red / coverage);
+        reduced[destination + 1] = Math.round(green / coverage);
+        reduced[destination + 2] = Math.round(blue / coverage);
+        reduced[destination + 3] = Math.round(coverage / (rows * columns));
+      }
+    }
+  }
+  return reduced;
+}
+
+function getPackedImagery(raster: LoadedRaster): Uint32Array<ArrayBuffer> {
+  const bytes = raster.values as Uint8Array<ArrayBuffer>;
+  return new Uint32Array(bytes.buffer, bytes.byteOffset, raster.width * raster.height);
+}
+
 function preparePlace(dataset: LoadedDataset, place: PlaceRasters): PreparedPlace {
   validatePlace(place);
   const {target, prior, mask} = place;
-  const cellCount = target.width * target.height;
-  const after = target.values as Uint8Array;
-  const before = prior.values as Uint8Array;
-  const cloudMask = mask.values as Uint8Array;
+  const {width, height} = mask;
+  const cellCount = width * height;
+  const after = reduceImagery(target, width, height);
+  const before = reduceImagery(prior, width, height);
+  const cloudMask = (mask.values as Uint8Array).slice();
+  for (let cell = 0; cell < cellCount; cell++) {
+    const alphaIndex = cell * 4 + 3;
+    if (!(after[alphaIndex] && before[alphaIndex])) cloudMask[cell] = UNAVAILABLE_REPAIR_CLASS;
+  }
   const {state, priorValues, repairMask, style} = prepareCloudRepairStyle(
     after,
     before,
     cloudMask,
-    target.width,
-    target.height
+    width,
+    height,
+    {
+      unavailableClass: UNAVAILABLE_REPAIR_CLASS,
+      cellSizeGroundM: mask.spec.cellSizeGroundM
+    }
   );
-  const cloudyDisplay = new Uint32Array(cellCount);
+  const cloudyDisplay = getPackedImagery(target);
   const diffusionDisplay = new Uint32Array(cellCount);
   const naiveDisplay = new Uint32Array(cellCount);
-  const priorDisplay = new Uint32Array(cellCount);
+  const priorDisplay = getPackedImagery(prior);
   let maskedPixels = 0;
   let cloudPixels = 0;
   let shadowPixels = 0;
   let guardedPixels = 0;
+  let unavailablePixels = 0;
 
   for (let cell = 0; cell < cellCount; cell++) {
     const pixelBase = cell * 4;
@@ -126,32 +183,34 @@ function preparePlace(dataset: LoadedDataset, place: PlaceRasters): PreparedPlac
     const afterRed = after[pixelBase] / 255;
     const afterGreen = after[pixelBase + 1] / 255;
     const afterBlue = after[pixelBase + 2] / 255;
-    const masked = repairMask[cell] !== 0;
+    const unavailable = cloudMask[cell] === UNAVAILABLE_REPAIR_CLASS;
+    const masked = !unavailable && repairMask[cell] !== 0;
     if (masked) maskedPixels++;
-    if (cloudMask[cell] === CLOUD_CLASS) cloudPixels++;
+    if (unavailable) unavailablePixels++;
+    else if (cloudMask[cell] === CLOUD_CLASS) cloudPixels++;
     else if (cloudMask[cell]) shadowPixels++;
     else if (masked) guardedPixels++;
-    cloudyDisplay[cell] = packRgba(afterRed, afterGreen, afterBlue);
-    priorDisplay[cell] = packRgba(beforeRed, beforeGreen, beforeBlue);
-    naiveDisplay[cell] = masked ? priorDisplay[cell] : cloudyDisplay[cell];
+    const alpha = after[pixelBase + 3];
+    const observed = packRgba(afterRed, afterGreen, afterBlue, alpha);
+    naiveDisplay[cell] = masked ? packRgba(beforeRed, beforeGreen, beforeBlue, alpha) : observed;
     diffusionDisplay[cell] = masked
       ? packRgba(
           priorValues[priorBase] + state[stateBase],
           priorValues[priorBase + 1] + state[stateBase + 1],
-          priorValues[priorBase + 2] + state[stateBase + 2]
+          priorValues[priorBase + 2] + state[stateBase + 2],
+          alpha
         )
-      : cloudyDisplay[cell];
+      : observed;
   }
 
   const [west, south, east, north] = target.bounds;
   const origin: [number, number] = [(west + east) / 2, (south + north) / 2];
-  const projection = dataset.getProjection(origin);
+  const projection = dataset.getDisplayProjection(origin);
   const [minX, minY] = projection.project(west, south);
   const [maxX, maxY] = projection.project(east, north);
   return {
     ...place,
     origin,
-    projection,
     bounds: [minX, minY, maxX, maxY],
     state,
     priorValues,
@@ -163,6 +222,7 @@ function preparePlace(dataset: LoadedDataset, place: PlaceRasters): PreparedPlac
     cloudPixels,
     shadowPixels,
     guardedPixels,
+    unavailablePixels,
     style
   };
 }
@@ -174,39 +234,42 @@ export async function createResidualRepair(
   const dataset = ctx.datasets.get('sentinel-cloud-repair');
   const pilbaraTarget = dataset.raster;
   if (!pilbaraTarget) throw new Error('sentinel-cloud-repair has no primary Pilbara target');
-  const [pilbaraPrior, pilbaraMask, plateauTarget, plateauPrior, plateauMask] = await Promise.all([
-    dataset.loadRaster('pilbaraPrior', ctx.signal),
-    dataset.loadRaster('pilbaraMask', ctx.signal),
-    dataset.loadRaster('plateauTarget', ctx.signal),
-    dataset.loadRaster('plateauPrior', ctx.signal),
-    dataset.loadRaster('plateauMask', ctx.signal)
-  ]);
-  ctx.signal.throwIfAborted();
-  const places: Record<CloudRepairPlace, PreparedPlace> = {
-    pilbara: preparePlace(dataset, {
-      title: 'Hamersley Range, Pilbara',
-      targetDate: '4 Feb 2026',
-      priorDate: '30 Jan 2026',
-      target: pilbaraTarget,
-      prior: pilbaraPrior,
-      mask: pilbaraMask
-    }),
-    plateau: preparePlace(dataset, {
-      title: 'Colorado Plateau, Utah',
-      targetDate: '29 Jul 2026',
-      priorDate: '27 Jul 2026',
-      target: plateauTarget,
-      prior: plateauPrior,
-      mask: plateauMask
-    })
+  const places = new Map<CloudRepairPlace, Promise<PreparedPlace>>();
+  const loadPlace = (place: CloudRepairPlace): Promise<PreparedPlace> => {
+    const cached = places.get(place);
+    if (cached) return cached;
+    const report = (ready: number) => {
+      if (!ctx.signal.aborted && ctx.options.place === place) {
+        ctx.setStatus(`Loading ${PLACE_TITLES[place]} (${ready} of 3 rasters ready)…`);
+      }
+    };
+    const pending = (async () => {
+      report(0);
+      const target =
+        place === 'pilbara' ? pilbaraTarget : await dataset.loadRaster('plateauTarget', ctx.signal);
+      report(1);
+      const prior = await dataset.loadRaster(`${place}Prior`, ctx.signal);
+      report(2);
+      const mask = await dataset.loadRaster(`${place}Mask`, ctx.signal);
+      report(3);
+      ctx.signal.throwIfAborted();
+      return preparePlace(dataset, {
+        title: PLACE_TITLES[place],
+        targetDate: String(target.spec['date']),
+        priorDate: String(prior.spec['date']),
+        target,
+        prior,
+        mask
+      });
+    })();
+    places.set(place, pending);
+    void pending.catch(() => places.delete(place));
+    return pending;
   };
-  if (
-    plateauTarget.width !== pilbaraTarget.width ||
-    plateauTarget.height !== pilbaraTarget.height
-  ) {
-    throw new Error('sentinel-cloud-repair places must share one grid size');
-  }
-  const {width, height} = pilbaraTarget;
+  let activePlace = ctx.options.place;
+  let active = await loadPlace(activePlace);
+  const {width, height} = active.mask;
+  const {width: displayWidth, height: displayHeight} = active.target;
   const cellCount = width * height;
   const {device} = ctx;
   const resources = new SpatialAnalysisResources(device, 'neural-growth');
@@ -215,7 +278,6 @@ export async function createResidualRepair(
     buffer.write(values);
     return buffer;
   };
-  let active = places[ctx.options.place];
   const stateA = upload('state-a', active.state);
   const stateB = upload('state-b', active.state);
   const prior = upload('prior', active.priorValues);
@@ -256,7 +318,7 @@ export async function createResidualRepair(
     const percent = (pixels: number) => `${((pixels / cellCount) * 100).toFixed(1)}%`;
     ctx.setReadout(
       'cloud',
-      `${percent(active.maskedPixels)} (${percent(active.cloudPixels)} cloud · ${percent(active.shadowPixels)} shadow · ${percent(active.guardedPixels)} guard)`
+      `${percent(active.maskedPixels)} (${percent(active.cloudPixels)} cloud · ${percent(active.shadowPixels)} shadow · ${percent(active.guardedPixels)} guard). ${percent(active.unavailablePixels)} lacks a reliable prior.`
     );
     ctx.setReadout(
       'style',
@@ -264,6 +326,10 @@ export async function createResidualRepair(
     );
     ctx.setReadout('image', `${active.title} · ${active.targetDate} / ${active.priorDate}`);
   };
+  const reportReady = () =>
+    ctx.setStatus(
+      `Observations ${displayWidth} × ${displayHeight} at ${active.target.spec.cellSizeGroundM} m. Repair ${width} × ${height} at ${active.mask.spec.cellSizeGroundM} m over the same area.`
+    );
   const reset = () => {
     stateA.write(active.state);
     stateB.write(active.state);
@@ -271,22 +337,39 @@ export async function createResidualRepair(
     generation = 0;
     updateReadouts();
   };
-  const selectPlace = (place: CloudRepairPlace, moveCamera: boolean) => {
-    active = places[place];
+  let selection = 0;
+  const selectPlace = async (place: CloudRepairPlace) => {
+    const requested = ++selection;
+    if (place === activePlace) {
+      reportReady();
+      return;
+    }
+    const next = await loadPlace(place);
+    if (requested !== selection || ctx.signal.aborted) return;
+    if (
+      next.mask.width !== width ||
+      next.mask.height !== height ||
+      next.target.width !== displayWidth ||
+      next.target.height !== displayHeight
+    ) {
+      throw new Error('Cloud repair locations must share the declared image and analysis sizes');
+    }
+    activePlace = place;
+    active = next;
     prior.write(active.priorValues);
     cloudyDisplay.write(active.cloudyDisplay);
     naiveDisplay.write(active.naiveDisplay);
     referenceDisplay.write(active.priorDisplay);
     reset();
-    if (moveCamera) ctx.fitBounds(active.target.bounds, {transitionMs: 700, maxZoom: 12});
+    ctx.fitBounds(active.target.bounds, {transitionMs: 700, maxZoom: 12});
+    reportReady();
     ctx.requestLayers();
   };
 
   ctx.setReadout('cells', cellCount);
   updateReadouts();
-  ctx.setStatus(
-    'Current-day colour fit and guarded mask are ready; GPU diffusion refines local seams.'
-  );
+  ctx.fitBounds(active.target.bounds, {transitionMs: 0, maxZoom: 12});
+  reportReady();
 
   return {
     getCompiledGraphs: () => graphs as CompiledGPUCommandGraph<never>[],
@@ -304,6 +387,7 @@ export async function createResidualRepair(
       if (frame.frameIndex % 15 === 0) ctx.setReadout('iterations', generation);
     },
     getLayers(): Layer[] {
+      const observation = ctx.options.display === 'cloudy' || ctx.options.display === 'prior';
       const values =
         ctx.options.display === 'cloudy'
           ? cloudyDisplay
@@ -316,7 +400,7 @@ export async function createResidualRepair(
         new SpatialAnalysisRasterLayer({
           id: 'residual-repair-field',
           coordinateOrigin: [active.origin[0], active.origin[1], 0],
-          gridSize: [width, height],
+          gridSize: observation ? [displayWidth, displayHeight] : [width, height],
           bounds: active.bounds,
           rowOrigin: 'north',
           values,
@@ -327,7 +411,14 @@ export async function createResidualRepair(
       ];
     },
     setOption(id) {
-      if (id === 'place') selectPlace(ctx.options.place, true);
+      if (id === 'place') {
+        const place = ctx.options.place;
+        void selectPlace(place).catch(error => {
+          if (ctx.signal.aborted || ctx.options.place !== place) return;
+          ctx.setOptions({place: activePlace});
+          ctx.setStatus(error instanceof Error ? error.message : String(error));
+        });
+      }
       if (id === 'display' || id === 'opacity') ctx.requestLayers();
     },
     onAction(id) {

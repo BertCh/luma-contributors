@@ -8,7 +8,7 @@ export default {
   id: 'alps-dem-wide',
   title: 'Gornergrat view terrain (Swiss Alps, wide)',
   description:
-    'Terrarium-encoded DEM of the whole Gornergrat view from Zermatt to Monte Rosa and the Weisshorn at 13 m ground resolution (2331 x 2181, Web Mercator zoom 12, 0.25 m quantisation).',
+    'Terrarium DEM of the whole Gornergrat view from Zermatt to Monte Rosa and the Weisshorn at 13 m ground resolution (2331 x 2181, Web Mercator zoom 12, 0.25 m quantisation), fetched live from Mapterhorn.',
   license:
     'Mapterhorn terrain tiles built from swisstopo swissALTI3D (OGD), Copernicus GLO-30 and Italian regional models (CC BY 4.0)',
   attribution:

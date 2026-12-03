@@ -8,7 +8,7 @@ export default {
   id: 'wildfire-california-dem',
   title: 'Northern and central California DEM, 239 m (Terrarium z9)',
   description:
-    'A 1166 x 2148 Web Mercator elevation grid (about 239 m on the ground) from the key-free AWS Terrain Tiles, covering the Coast Ranges, Sierra foothills and the 2020 and 2021 complex fires. Ocean and water at or below 0 m are noData; 37 isolated spikes are median-repaired.',
+    'A 1166 x 2148 Web Mercator elevation grid (about 239 m on the ground), fetched live from AWS Terrain Tiles (Mapzen/Tilezen). It covers the Coast Ranges, Sierra foothills and the 2020 and 2021 complex fires. Cells at or below 0 m are noData after median repair of isolated spikes.',
   license: 'Terrain Tiles on AWS: public domain and open source data, attribution required',
   attribution:
     'Terrain Tiles on AWS (Mapzen, Tilezen): USGS NED, SRTM, GMTED2010, ETOPO1 and others; see https://github.com/tilezen/joerd/blob/master/docs/attribution.md',

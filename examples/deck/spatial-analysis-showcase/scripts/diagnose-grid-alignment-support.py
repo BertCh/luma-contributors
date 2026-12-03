@@ -10,8 +10,8 @@ from pathlib import Path
 import numpy
 from rasterio.warp import transform
 
-ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / 'public/data/dixie-spectral'
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'modules/analysis/test/oracles'))
+from showcase_data import resolve_showcase_data_path
 DEFAULT_OUTPUT = Path('/tmp/luma-showcase-overhaul-20261025/grid-support-boundaries.json')
 WIDTH = 64
 HEIGHT = 64
@@ -23,7 +23,7 @@ RADIUS = 6378137.0
 
 
 def load_array(name, dtype, shape):
-    return numpy.fromfile(DATA / name, dtype=dtype).reshape(shape)
+    return numpy.fromfile(resolve_showcase_data_path('dixie-spectral', name), dtype=dtype).reshape(shape)
 
 
 def make_destination_source_coordinates(center_longitude_latitude=None):

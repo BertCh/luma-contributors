@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {selectSpectralFocus, spectralLoadProgress} from './dixie-spectral-focus';
 import type {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
@@ -115,15 +116,16 @@ export async function createPixelBoundaries(
   ctx.setStatus('Loading pinned Sentinel-2 near-infrared reflectance and strict validity masks');
   const [beforeRaster, afterRaster, beforeMaskBytes, afterMaskBytes] = await Promise.all([
     dataset.loadRaster('nir_before', ctx.signal),
-    dataset.loadRaster('nir_after', ctx.signal),
+    dataset.loadRaster('nir_after', ctx.signal, spectralLoadProgress(ctx.setStatus)),
     fetchBytes(dataset.fileUrl('validity_before.bin'), ctx.signal),
     fetchBytes(dataset.fileUrl('validity_after.bin'), ctx.signal)
   ]);
   ctx.signal.throwIfAborted();
-  const beforeSource = beforeRaster.values as Float32Array;
-  const afterSource = afterRaster.values as Float32Array;
-  const beforeMask = new Uint8Array(beforeMaskBytes);
-  const afterMask = new Uint8Array(afterMaskBytes);
+  const focus = selectSpectralFocus(dataset);
+  const beforeSource = focus.crop(beforeRaster.values as Float32Array);
+  const afterSource = focus.crop(afterRaster.values as Float32Array);
+  const beforeMask = focus.crop(new Uint8Array(beforeMaskBytes));
+  const afterMask = focus.crop(new Uint8Array(afterMaskBytes));
   const before = new Float32Array(CELL_COUNT);
   const after = new Float32Array(CELL_COUNT);
   const beforeValidity = new Uint32Array(CELL_COUNT);

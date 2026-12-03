@@ -10,7 +10,9 @@ import {
 } from '../engine/projection';
 import {haversineDistance} from '../cartography/reference-geometry';
 import {BUILTIN_DATASETS} from './builtin-datasets';
-import type {DatasetInfo} from './dataset-types';
+import type {DatasetInfo, DatasetManifest, ManifestColumn, RasterSpec} from './dataset-types';
+import {getRasterSpecForExtent} from './dataset-types';
+import type {RemoteFile} from './remote/recipes';
 import {
   decodeColumn,
   decodeRasterBinary,
@@ -19,8 +21,9 @@ import {
   fetchBytes,
   type FetchOptions,
   fetchGeoJson,
-  fetchJson,
+  fetchRasterSource,
   fetchText,
+  loadDatasetManifest,
   parseCsv,
   getDtypeConstructor,
   getDataFileUrl,
@@ -28,64 +31,10 @@ import {
   type ColumnDtype,
   type DecodedRaster,
   type GeoJsonCollection,
-  type RasterEncoding,
-  type RasterImageEncoding,
   type UvRanges
 } from './loaders';
 
-/** One binary column of a manifest (see `src/data/README.md`). */
-export type ManifestColumn = {
-  file: string;
-  dtype: ColumnDtype;
-  /** Interleaved components per row. Defaults to 1. */
-  components?: number;
-  /** Row count. */
-  length: number;
-  unit?: string;
-  /** Names of dense category indexes, for `uint8` category columns. */
-  categories?: string[];
-};
-
-/** One raster file of a manifest: `manifest.raster` or an entry of `manifest.rasters`. */
-export type RasterSpec = {
-  file: string;
-  encoding: RasterEncoding;
-  width: number;
-  height: number;
-  /** Stacked slices for `*-bin` encodings (time or band), laid out `[t][row][col]`. Default 1. */
-  depth?: number;
-  /** `[west, south, east, north]` degrees. */
-  bounds: [number, number, number, number];
-  noData?: number | null;
-  unit?: string;
-  /** Multiply raw values by this (reflectance bands use 0.0001). */
-  scale?: number;
-  /** Added after `scale`. */
-  offset?: number;
-  /** `rg-uv-8bit` decode ranges; when absent they are read from `properties`. */
-  uRange?: [number, number];
-  vRange?: [number, number];
-  /** Extra georeferencing the data builder recorded, for example `projection: 'EPSG:3857'`. */
-  [key: string]: unknown;
-};
-
-/** `manifest.json` of a shipped dataset. */
-export type DatasetManifest = {
-  id: string;
-  version: number;
-  kind: 'points' | 'polygons' | 'lines' | 'network' | 'trajectories' | 'raster' | 'table' | 'flows';
-  count?: number;
-  /** `[west, south, east, north]` degrees. */
-  bbox: [number, number, number, number];
-  crs?: string;
-  columns?: Record<string, ManifestColumn>;
-  geometry?: {type: string; file: string};
-  /** The primary raster. */
-  raster?: RasterSpec;
-  /** Additional named rasters (for example the bands and masks of `dixie-fire`). */
-  rasters?: Record<string, RasterSpec>;
-  properties?: Record<string, unknown>;
-};
+export type {DatasetManifest, ManifestColumn, RasterSpec} from './dataset-types';
 
 /** Where a loaded dataset came from. */
 export type DatasetOrigin = 'bundled' | 'remote' | 'synthetic';
@@ -165,9 +114,13 @@ export class LoadedDataset {
 
   /**
    * Loads one of the extra rasters declared in `manifest.rasters` (for example `'red_before'` in
-   * `dixie-fire`). Memoized per dataset. Only available for shipped (bundled) datasets.
+   * `dixie-fire`). Memoized per dataset.
    */
-  loadRaster(name: string, signal?: AbortSignal): Promise<LoadedRaster> {
+  loadRaster(
+    name: string,
+    signal?: AbortSignal,
+    onProgress?: FetchOptions['onProgress']
+  ): Promise<LoadedRaster> {
     let promise = this.rasterPromises.get(name);
     if (!promise) {
       const spec = this.rasterSpecs[name];
@@ -178,7 +131,10 @@ export class LoadedDataset {
           )
         );
       }
-      promise = decodeRasterSpec(this.info.id, spec, this.manifest.properties, signal);
+      promise = decodeRasterSpec(this.info.id, spec, this.manifest.properties, {
+        signal,
+        onProgress
+      });
       promise.catch(() => this.rasterPromises.delete(name));
       this.rasterPromises.set(name, promise);
     }
@@ -336,6 +292,12 @@ export type DataCatalogOptions = {
   forceSynthetic?: boolean;
 };
 
+/** Lets a scene request an alternate delivery of the same primary raster. */
+type PrimaryRasterSource = (
+  manifest: DatasetManifest,
+  signal?: AbortSignal
+) => Promise<RemoteFile | undefined>;
+
 /** Lazily loads, decodes and memoizes datasets for one session. */
 export type DataCatalog = {
   readonly forceSynthetic: boolean;
@@ -348,7 +310,8 @@ export type DataCatalog = {
   load: (
     id: string,
     signal?: AbortSignal,
-    onProgress?: LoadProgressCallback
+    onProgress?: LoadProgressCallback,
+    primaryRasterSource?: PrimaryRasterSource
   ) => Promise<LoadedDataset>;
 };
 
@@ -408,18 +371,46 @@ function resolveColumnDtype(
  */
 export async function decodeRasterSpec(
   datasetId: string,
-  spec: RasterSpec,
+  sourceSpec: RasterSpec,
   properties?: Record<string, unknown>,
-  signalOrOptions?: AbortSignal | FetchOptions
+  signalOrOptions?: AbortSignal | FetchOptions,
+  primaryRasterSource?: PrimaryRasterSource
 ): Promise<LoadedRaster> {
-  const bytes = await fetchBytes(getDataFileUrl(datasetId, spec.file), signalOrOptions);
-  const decoded = isBinaryRasterEncoding(spec.encoding)
-    ? decodeRasterBinary(bytes, spec.encoding, spec)
-    : await decodeRasterImage(
-        bytes,
-        spec.encoding as RasterImageEncoding,
-        spec.encoding === 'rg-uv-8bit' ? findUvRanges(spec, properties) : undefined
+  const options: FetchOptions =
+    !signalOrOptions || 'aborted' in signalOrOptions ? {signal: signalOrOptions} : signalOrOptions;
+  const manifest = await loadDatasetManifest(datasetId, options.signal);
+  const spec = getRasterSpecForExtent(
+    sourceSpec,
+    manifest.remote?.[sourceSpec.file],
+    options.extent
+  );
+  const source =
+    (await primaryRasterSource?.(manifest, options.signal)) ??
+    (await fetchRasterSource(getDataFileUrl(datasetId, spec.file), options));
+  const {encoding} = spec;
+  let decoded: DecodedRaster;
+  if (isBinaryRasterEncoding(encoding)) {
+    if (!(source instanceof ArrayBuffer)) {
+      throw new Error(`Dataset ${datasetId}/${spec.file}: live recipe must return binary bytes`);
+    }
+    decoded = decodeRasterBinary(source, encoding, spec);
+  } else {
+    if (
+      !(source instanceof ArrayBuffer) &&
+      (source.width !== spec.width ||
+        source.height !== spec.height ||
+        source.pixels.length !== source.width * source.height * 4)
+    ) {
+      throw new Error(
+        `Dataset ${datasetId}/${spec.file}: live recipe returned invalid raster dimensions`
       );
+    }
+    decoded = await decodeRasterImage(
+      source,
+      encoding,
+      encoding === 'rg-uv-8bit' ? findUvRanges(spec, properties) : undefined
+    );
+  }
   return {
     ...decoded,
     bounds: spec.bounds,
@@ -509,14 +500,14 @@ export async function loadBundledPayload(
   id: string,
   signal?: AbortSignal,
   onProgress?: LoadProgressCallback,
-  expectedBytes?: number
+  expectedBytes?: number,
+  primaryRasterSource?: PrimaryRasterSource
 ): Promise<DatasetPayload> {
-  const aggregator = onProgress && createProgressAggregator(expectedBytes, onProgress);
+  const manifest = await loadDatasetManifest(id, signal);
+  // Recipes report bytes of the decoded raster as it is rebuilt.
+  const aggregator =
+    onProgress && createProgressAggregator(manifest.remote ? undefined : expectedBytes, onProgress);
   const options = (file: string): FetchOptions => ({signal, ...aggregator?.track(file)});
-  const manifest = await fetchJson<DatasetManifest>(
-    getDataFileUrl(id, 'manifest.json'),
-    options('manifest.json')
-  );
   const columns: Record<string, LoadedColumn> = {};
   await Promise.all(
     Object.entries(manifest.columns ?? {}).map(async ([name, spec]) => {
@@ -540,7 +531,8 @@ export async function loadBundledPayload(
         id,
         manifest.raster,
         manifest.properties,
-        options(manifest.raster.file)
+        options(manifest.raster.file),
+        primaryRasterSource
       )
     : null;
   aggregator?.finish();
@@ -553,10 +545,10 @@ export function createDataCatalog(options: DataCatalogOptions = {}): DataCatalog
   const memo = new Map<string, Promise<LoadedDataset>>();
   return {
     forceSynthetic,
-    load(id, signal, onProgress) {
+    load(id, signal, onProgress, primaryRasterSource) {
       let promise = memo.get(id);
       if (!promise) {
-        promise = loadDataset(id, forceSynthetic, signal, onProgress);
+        promise = loadDataset(id, forceSynthetic, signal, onProgress, primaryRasterSource);
         // Do not memoize failures: a later scene may retry after the network recovers.
         promise.catch(() => memo.delete(id));
         memo.set(id, promise);
@@ -570,7 +562,8 @@ async function loadDataset(
   id: string,
   forceSynthetic: boolean,
   signal?: AbortSignal,
-  onProgress?: LoadProgressCallback
+  onProgress?: LoadProgressCallback,
+  primaryRasterSource?: PrimaryRasterSource
 ): Promise<LoadedDataset> {
   const info = await loadDatasetInfo(id);
   if (!info) throw new Error(`Unknown dataset "${id}"`);
@@ -588,9 +581,12 @@ async function loadDataset(
       return done(new LoadedDataset(info, builtin.synthetic(), 'synthetic'));
     }
   }
-  return new LoadedDataset(
-    info,
-    await loadBundledPayload(id, signal, onProgress, info.approxBytes),
-    'bundled'
+  const payload = await loadBundledPayload(
+    id,
+    signal,
+    onProgress,
+    info.approxBytes,
+    primaryRasterSource
   );
+  return new LoadedDataset(info, payload, payload.manifest.remote ? 'remote' : 'bundled');
 }

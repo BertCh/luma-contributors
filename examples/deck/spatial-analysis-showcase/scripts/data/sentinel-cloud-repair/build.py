@@ -20,7 +20,7 @@ from scipy import ndimage
 from pyproj import Transformer
 from PIL import Image
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/sentinel-cloud-repair')
+OUT = os.environ.get('OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/sentinel-cloud-repair')
 os.makedirs(OUT, exist_ok=True)
 N = 1536
 CLOUD_PROBABILITY = 50

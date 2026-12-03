@@ -54,10 +54,8 @@ export default defineScene<VegetationTrendsOptions>({
   summary:
     'GPU change detection applies Welch, Mann-Kendall and Theil-Sen statistics to 16 Sentinel-2 NDVI dates around Greenville. The outputs describe sampled-date trends, with cloud, season and serial dependence limitations.',
   contributors: ['GPUChangeDetection'],
-  // `ndvi-timeseries` is fetched by the scene itself (see the handoff: the shared catalog cannot
-  // decode its raw uint8 stack); restore `datasets: [{id: 'ndvi-timeseries', ...}]` once it can.
-  datasets: [],
-  initialView: {longitude: -121.0, latitude: 40.17, zoom: 10.6},
+  datasets: [{id: 'ndvi-timeseries', role: 'Sentinel-2 NDVI time stack (200 m)'}],
+  initialView: {longitude: -120.86, latitude: 40.32, zoom: 8.3},
   basemap: ground('relief'),
   furniture: {
     title: {
@@ -260,7 +258,7 @@ export default defineScene<VegetationTrendsOptions>({
     {
       id: 'meanSeries',
       label: 'Window mean NDVI, 16 dates',
-      help: 'Mean NDVI of the whole 25.6 km window on each date (from the dataset): the fire is the step in 2021.'
+      help: 'Mean NDVI of the regional display window on each date (from the dataset): the fire is the step in 2021.'
     },
     {
       id: 'acquisitionContract',
@@ -385,7 +383,7 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
     what: '`GPUChangeDetection` runs one thread per pixel over its 16 NDVI values: two-date difference, log ratio and percent change; a Welch two-sample t-test between the dates before and after a split; the Theil-Sen slope (exact median of all pairwise slopes); and the Mann-Kendall S, Z and p. A significance class (increase, decrease, none) comes from the t-test or from Mann-Kendall.',
     why: 'A single before and after picture says how big a change is; a trend test says whether it is real given the noise of 16 imperfect images. The Mann-Kendall test and the Theil-Sen slope are the standard non-parametric tools for greening and browning maps because they ignore outliers such as an unmasked cloud.',
     howToRead:
-      'Red cells are significantly browning, green cells greening, grey cells indistinguishable from noise at the chosen alpha. The fire is a step, not a ramp: the t-test (split at the fire) sees it sharply, Mann-Kendall sees a monotone decline over all dates. The GPU values agree with a float64 CPU recomputation on a random sample of pixels.\n\n*Data: the `ndvi-timeseries` dataset, contains modified Copernicus Sentinel data 2017 to 2024 (ESA): 16 cloud-screened Sentinel-2 L2A summer scenes at 100 m.*'
+      'Red cells are significantly browning, green cells greening, grey cells indistinguishable from noise at the chosen alpha. The fire is a step, not a ramp: the t-test (split at the fire) sees it sharply, Mann-Kendall sees a monotone decline over all dates. The CPU check compares a sample of pixels from the current analysis grid.\n\n*Data: the `ndvi-timeseries` dataset, contains modified Copernicus Sentinel data 2017 to 2024 (ESA): 16 cloud-screened Sentinel-2 L2A summer scenes at 200 m.*'
   },
 
   create: async ctx => (await import('./vegetation-trends.compute')).createVegetationTrends(ctx),
@@ -397,12 +395,12 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative:
         'A per-pixel vegetation trend raster summarizes 16 Sentinel-2 acquisition dates around Greenville.',
       title: 'Has the forest around Greenville come back since the Dixie Fire?',
-      body: 'Sixteen cloud-screened Sentinel-2 summer scenes, from **2017 to 2024**, give every 100 m pixel around Greenville a time series of NDVI, a measure of green leaf cover. The **Dixie Fire** burned through in July to October 2021.\n\n`GPUChangeDetection` tests all 65,000 series at once. The map shows where the NDVI trend is **significantly down** (red), **significantly up** (green) or indistinguishable from noise (grey). The sparkline in the panel is the window mean: a step down in 2021 and a partial recovery. **Map shows** below picks the statistic to draw.',
+      body: 'Sixteen cloud-screened Sentinel-2 summer scenes, from **2017 to 2024**, supply a 200 m display stack across the full burn region of NDVI, a measure of green leaf cover. The **Dixie Fire** burned through in July to October 2021.\n\n`GPUChangeDetection` tests the regional series. The map shows where the NDVI trend is **significantly down** (red), **significantly up** (green) or indistinguishable from noise (grey). The sparkline is the regional mean. The 200 m analysis grid keeps repeated pairwise Sen slope calculations interactive across the full footprint. **Map shows** below picks the statistic to draw.',
       evidence:
         '**{{acquisitionContract}}**. The window mean series shows the 2021 step and the sampled trajectory that follows.',
       caveat:
         'Sixteen summer acquisitions are a sparse, irregular sample. They cannot separate fire recovery from rainfall, phenology, sun angle or residual cloud effects.',
-      camera: {longitude: -121.0, latitude: 40.17, zoom: 10.6, transitionMs: 1200},
+      camera: {longitude: -120.86, latitude: 40.32, zoom: 8.3, transitionMs: 1200},
       controls: ['layer'],
       readouts: ['meanSeries', 'acquisitionContract'],
       highlight: {readout: 'meanSeries'}

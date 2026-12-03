@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {selectSpectralFocus, spectralLoadProgress} from './dixie-spectral-focus';
 import type {Buffer} from '@luma.gl/core';
 import {
   GPUCommandGraph,
@@ -181,16 +182,17 @@ export async function createMissingObservations(
   ctx.setStatus('Loading the pinned July and September NIR observations and validity masks');
   const [julyRaster, septemberRaster, julyMaskBytes, septemberMaskBytes] = await Promise.all([
     dataset.loadRaster('nir_before', ctx.signal),
-    dataset.loadRaster('nir_after', ctx.signal),
+    dataset.loadRaster('nir_after', ctx.signal, spectralLoadProgress(ctx.setStatus)),
     fetchBytes(dataset.fileUrl('validity_before.bin'), ctx.signal),
     fetchBytes(dataset.fileUrl('validity_after.bin'), ctx.signal)
   ]);
   ctx.signal.throwIfAborted();
 
-  const julySource = Float32Array.from(julyRaster.values);
-  const septemberSource = Float32Array.from(septemberRaster.values);
-  const julyMaskSource = new Uint8Array(julyMaskBytes);
-  const septemberMaskSource = new Uint8Array(septemberMaskBytes);
+  const focus = selectSpectralFocus(dataset);
+  const julySource = focus.crop(julyRaster.values as Float32Array);
+  const septemberSource = focus.crop(septemberRaster.values as Float32Array);
+  const julyMaskSource = focus.crop(new Uint8Array(julyMaskBytes));
+  const septemberMaskSource = focus.crop(new Uint8Array(septemberMaskBytes));
   const julyValues = new Float32Array(CELL_COUNT);
   const septemberValues = new Float32Array(CELL_COUNT);
   const julyValidity = new Uint32Array(CELL_COUNT);

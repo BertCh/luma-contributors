@@ -17,7 +17,11 @@ try {
   page = await browser.newPage({viewport: {width: 1440, height: 960}});
   page.on('pageerror', error => report.consoleErrors.push(error.message));
   page.on('console', message => {if (message.type() === 'error') report.consoleErrors.push(message.text());});
-  page.on('requestfailed', request => {if (/cartocdn|basemap|\.mvt/.test(request.url())) report.tileErrors.push({url: request.url(), failure: request.failure()?.errorText});});
+  page.on('requestfailed', request => {
+    if (/openfreemap\.org|basemap|\.mvt/.test(request.url())) {
+      report.tileErrors.push({url: request.url(), failure: request.failure()?.errorText});
+    }
+  });
   const url = new URL(baseUrl);
   url.hash = '#/story/bixi-service-locations/capacity-order';
   await page.goto(url.toString(), {waitUntil: 'domcontentloaded'});

@@ -3,13 +3,16 @@
 """Independent whole-focus 8-connected and four-edge adjacency reference."""
 
 import json
+import sys
 import math
 import struct
 from pathlib import Path
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'modules/analysis/test/oracles'))
+from showcase_data import resolve_showcase_data_path
+
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "public/data/dixie-spectral"
 ORACLE = ROOT / "reference/earth-source-oracles.json"
 SOURCE_SIZE = 250
 FOCUS_ROW = 82
@@ -55,8 +58,8 @@ def components(mask: list[bool], size: int) -> tuple[list[int], list[int]]:
 
 
 def make_record(date: str, filename: str, validity_filename: str) -> dict:
-    values = read_float_array(DATA / filename)
-    validity = DATA.joinpath(validity_filename).read_bytes()
+    values = read_float_array(resolve_showcase_data_path('dixie-spectral', filename))
+    validity = resolve_showcase_data_path('dixie-spectral', validity_filename).read_bytes()
     focus_values: list[float] = []
     focus_validity: list[bool] = []
     for row in range(FOCUS_SIZE):

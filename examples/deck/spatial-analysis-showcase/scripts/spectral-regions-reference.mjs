@@ -3,13 +3,14 @@
 
 import {createHash} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
+import {resolveShowcaseDataPath} from '../../../../test/utils/showcase-fixtures.mjs';
 
-const root = new URL('../public/data/dixie-spectral/', import.meta.url);
+const datasetId = 'dixie-spectral';
 const output = new URL(
   '../reference/earth-spectral-regions-oracle.json',
   import.meta.url
 );
-const manifest = JSON.parse(await readFile(new URL('manifest.json', root), 'utf8'));
+const manifest = JSON.parse(await readFile(resolveShowcaseDataPath(datasetId, 'manifest.json'), 'utf8'));
 const sourceWidth = manifest.rasters.nir_before.width;
 const crop = {row: 50, column: 101, width: 64, height: 64};
 const bandNames = ['blue', 'green', 'red', 'nir', 'swir16', 'swir22'];
@@ -17,10 +18,10 @@ const dates = {};
 for (const date of ['before', 'after']) {
   const bands = {};
   for (const band of bandNames) {
-    const bytes = await readFile(new URL(`${band}_${date}.bin`, root));
+    const bytes = await readFile(resolveShowcaseDataPath(datasetId, `${band}_${date}.bin`));
     bands[band] = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
   }
-  const validity = new Uint8Array(await readFile(new URL(`validity_${date}.bin`, root)));
+  const validity = new Uint8Array(await readFile(resolveShowcaseDataPath(datasetId, `validity_${date}.bin`)));
   const cells = [];
   for (let row = 0; row < crop.height; row++) {
     for (let column = 0; column < crop.width; column++) {
@@ -122,7 +123,7 @@ for (let region = 0; region < 4; region++) {
 
 const sources = ['validity_before.bin', 'validity_after.bin', 'nir_before.bin', 'nir_after.bin'];
 const checksums = {};
-for (const name of sources) checksums[name] = createHash('sha256').update(await readFile(new URL(name, root))).digest('hex');
+for (const name of sources) checksums[name] = createHash('sha256').update(await readFile(resolveShowcaseDataPath(datasetId, name))).digest('hex');
 const report = {
   dataset: 'dixie-spectral',
   acquisitionDates: {before: '2021-07-13', after: '2021-09-21'},

@@ -194,7 +194,7 @@ try {
     page.on('request', request => {
       if (
         checkingSampleStyles &&
-        /api\.mapbox\.com\/styles\/|basemaps\.cartocdn\.com\/gl\/|\/style\.json(?:\?|$)/i.test(
+        /api\.mapbox\.com\/styles\/|tiles\.openfreemap\.org\/styles\/|\/style\.json(?:\?|$)/i.test(
           request.url()
         )
       )

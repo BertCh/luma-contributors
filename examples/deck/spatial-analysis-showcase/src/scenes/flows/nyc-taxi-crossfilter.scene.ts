@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getClassTableLegend} from '../../cartography/class-table';
-import {CREDITS, joinCredits} from '../../cartography/credits';
+import {joinCredits} from '../../cartography/credits';
 import {CITY_FRAMES, labelsFor, NYC} from '../../cartography/gazetteer';
 import {ground} from '../../cartography/grounds';
 import {defineScene, type LegendSpec} from '../scene';
@@ -514,7 +514,7 @@ new SpatialAnalysisPointLayer({positions, ids: visibleIds, drawCommands: indirec
   furniture: {
     title: cartouche('Which trips make a taxi city?', 'Yellow-taxi trips, 1-2 Jan 2015'),
     scaleBar: {units: 'metric'},
-    credit: joinCredits(FLOW_CREDITS.nycTaxi, FLOW_CREDITS.osrmRoutes, CREDITS.carto),
+    credit: joinCredits(FLOW_CREDITS.nycTaxi, FLOW_CREDITS.osrmRoutes),
     caveat: 'Yellow cabs only: a map of where taxis were hailed.'
   },
 

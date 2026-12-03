@@ -8,12 +8,13 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {resolveShowcaseDataPath} from '../../../../test/utils/showcase-fixtures.mjs';
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const showcaseDirectory = resolve(scriptDirectory, '..');
 const sourceDirectory = resolve(showcaseDirectory, 'src/scenes/raster');
 const manifest = JSON.parse(
-  await readFile(resolve(showcaseDirectory, 'public/data/dixie-spectral/manifest.json'), 'utf8')
+  await readFile(resolveShowcaseDataPath('dixie-spectral', 'manifest.json'), 'utf8')
 );
 const sourceRaster = manifest.rasters.nir_before;
 const [minimumEasting, , , maximumNorthing] = sourceRaster.boundsProjected;

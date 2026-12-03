@@ -5,8 +5,11 @@ import numpy as np, requests, rasterio
 from rasterio.windows import from_bounds
 from rasterio.enums import Resampling
 from pyproj import Transformer
-RAW = '/private/tmp/claude-501/-Users-robertchristie-Documents-GitHub-deck-gl-master/85599621-aabc-441b-ab0f-35747be6f781/scratchpad/showcase/raw/ndvi-timeseries'
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/ndvi-timeseries')
+RAW = os.environ.get('RAW') or os.path.join(
+    os.environ.get('LUMA_CONTRIBUTORS_DATA_CACHE')
+    or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../../../../.data-cache'),
+    'raw', 'ndvi-timeseries')
+OUT = os.environ.get('OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/ndvi-timeseries')
 os.makedirs(RAW, exist_ok=True); os.makedirs(OUT, exist_ok=True)
 N, RES = 256, 100.0
 to_utm = Transformer.from_crs(4326, 32610, always_xy=True); to_ll = Transformer.from_crs(32610, 4326, always_xy=True)

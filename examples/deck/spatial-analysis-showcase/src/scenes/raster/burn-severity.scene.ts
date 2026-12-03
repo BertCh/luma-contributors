@@ -76,8 +76,8 @@ export default defineScene<BurnSeverityOptions>({
     'GPURasterDenseComponents',
     'GPURasterStatistics'
   ],
-  datasets: [{id: 'dixie-fire', role: 'Sentinel-2 bands before and after, WorldCover, DEM'}],
-  initialView: {longitude: -121.0, latitude: 40.17, zoom: 11.5},
+  datasets: [{id: 'dixie-fire', role: 'Sentinel-2 bands and scene classification, AWS elevation'}],
+  initialView: {longitude: -120.86, latitude: 40.32, zoom: 8.3},
   basemap: ground('relief'),
   furniture: {
     title: {title: 'Dixie Fire severity', subtitle: 'Sentinel-2 dNBR near Greenville'},
@@ -407,13 +407,13 @@ export default defineScene<BurnSeverityOptions>({
       label: 'Minimum patch size',
       group: 'Patches (metrics and sieve)',
       apply: 'param',
-      min: 0.04,
+      min: 1,
       max: 40,
-      step: 0.04,
-      default: 0.4,
+      step: 1,
+      default: 1,
       unit: 'ha',
       format: value => `${value.toFixed(2)} ha`,
-      help: 'The sieve threshold, in hectares (one 20 m pixel is 0.04 ha). Smaller patches are removed; it is a per-frame parameter.'
+      help: 'The sieve threshold, in hectares (one 200 m display pixel is 4 ha). Smaller patches are removed; it is a per-frame parameter.'
     },
     {
       kind: 'select',
@@ -489,7 +489,7 @@ export default defineScene<BurnSeverityOptions>({
     {
       id: 'grid',
       label: 'Grid',
-      help: '750 x 750 pixels of 20 m on one UTM zone 10N grid, row 0 north.'
+      help: 'Regional grid dimensions and cell size in UTM zone 10N, with north at row zero.'
     },
     {
       id: 'validCells',
@@ -498,28 +498,28 @@ export default defineScene<BurnSeverityOptions>({
     },
     {
       id: 'meanDnbr',
-      label: 'Mean dNBR (GPU vs CPU)',
-      help: 'GPU mean of the cloud-screened dNBR next to the CPU reference stored with the dataset.'
+      label: 'Mean dNBR',
+      help: 'GPU mean of cloud-screened dNBR over the regional grid.'
     },
     {
       id: 'meanNbr',
       label: 'Mean NBR before / after',
-      help: 'GPU means with the CPU reference in brackets.'
+      help: 'Before and after means over the regional grid.'
     },
     {
       id: 'meanNdvi',
       label: 'Mean NDVI before / after',
-      help: 'GPU means with the CPU reference in brackets.'
+      help: 'Before and after means over the regional grid.'
     },
-    {id: 'meanDndvi', label: 'Mean dNDVI (GPU vs CPU)'},
+    {id: 'meanDndvi', label: 'Mean dNDVI'},
     {
       id: 'burnedShare',
-      label: 'Burned share (GPU vs CPU)',
-      help: 'Fraction of valid pixels passing the burned condition; the reference is dNBR > 0.27.'
+      label: 'Burned share',
+      help: 'Fraction of valid pixels passing the current burned condition.'
     },
     {
       id: 'highShare',
-      label: 'High severity share (GPU vs CPU)',
+      label: 'High severity share',
       help: 'Fraction of valid pixels in the top USGS class, dNBR > 0.66.'
     },
     {
@@ -643,14 +643,14 @@ reclassifyParameters.write(getGPURasterReclassifyParameterValues({
 stretchParameters.write(getGPURasterStretchParameterValues({
   mode: '${state.stretchMode}', percentiles: [${state.percentiles[0]}, ${state.percentiles[1]}],
   gamma: ${state.gamma}${state.sigmoidContrast ? `, sigmoidContrast: ${state.sigmoidContrast}, sigmoidMidpoint: ${state.sigmoidMidpoint}` : ''}}));
-sieveParameters.write(getGPURasterSieveParameterValues({minimumPixels: ${Math.max(1, Math.round(state.minimumPatchHa / 0.04))}}));
+sieveParameters.write(getGPURasterSieveParameterValues({minimumPixels: ${Math.max(1, Math.round(state.minimumPatchHa))}}));
 compiled.encode(commandEncoder, {parameters: undefined});`,
 
   about: {
     what: 'A chain of small GPU kernels computes burn severity from two Sentinel-2 scenes: `GPURasterArithmetic` evaluates the normalized burn ratio (NBR) of each date and their difference (dNBR), `GPURasterConditional` screens clouds and makes a burned mask, `GPURasterReclassify` sorts dNBR into USGS severity classes, `GPURasterStretch` scales any layer for display, and `GPURasterConnectedComponents` with `GPURasterPatchMetrics` and `GPURasterSieve` measure and clean the burned patches.',
     why: 'dNBR is how fire agencies map severity from space (Key and Benson, FIREMON, 2006). Because every step is a per-frame parameter write, an analyst can move a threshold, change a break or re-stretch the map and see all downstream products update at once.',
     howToRead:
-      'Bright (high) dNBR means the near-infrared reflectance of living leaves vanished and shortwave-infrared rose, which is what charred ground and scorched canopy do. Compare the GPU numbers in the readouts with the CPU reference values stored with the dataset: they agree to float32 rounding.'
+      'Bright (high) dNBR means the near-infrared reflectance of living leaves vanished and shortwave-infrared rose, which is what charred ground and scorched canopy do. The readouts summarize the regional mosaic.'
   },
 
   create: async ctx => (await import('./burn-severity.compute')).createBurnSeverity(ctx),
@@ -662,12 +662,12 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative:
         'A dNBR raster shows Sentinel-2 spectral change across the Greenville study area.',
       title: 'Where did the Dixie Fire burn hardest around Greenville?',
-      body: 'The Dixie Fire started on **13 July 2021** near Cresta Dam, destroyed **Greenville on 4 August** and finally burned about 963,000 acres, the second largest fire in California history. This map covers a 15 km square around Greenville at 20 m resolution.\n\nTwo Sentinel-2 scenes frame the fire: **2021-07-13** (the ignition day) and **2021-09-21**. The colors show **dNBR**, how much the burn ratio fell between them. Brighter means a harder burn; **Map shows** below switches layers. Everything you see is computed live on the GPU from the raw red, near-infrared and shortwave-infrared bands.',
+      body: 'The Dixie Fire started on **13 July 2021** near Cresta Dam, destroyed **Greenville on 4 August** and finally burned about 963,000 acres, the second largest fire in California history. The 200 m display mosaic spans the final burn perimeter, with unobserved pixels left blank.\n\nTwo Sentinel-2 acquisition dates frame the fire: **2021-07-13** (the ignition day) and **2021-09-21**. The colors show **dNBR**, how much the burn ratio fell between them. Brighter means a harder burn; **Map shows** below switches layers. Everything you see is computed live on the GPU from the raw red, near-infrared and shortwave-infrared bands.',
       evidence:
         'The analysis covers **{{grid}}**; **{{validCells}}** survive the paired-scene and cloud mask, with mean **{{meanDnbr}}**.',
       caveat:
-        'dNBR is spectral canopy change between two dates, not observed ground severity. The 20 m cells can mix burned and surviving cover.',
-      camera: {longitude: -121.0, latitude: 40.17, zoom: 11.5, transitionMs: 1200},
+        'dNBR is spectral canopy change between two dates, not observed ground severity. The 200 m cells can mix burned and surviving cover.',
+      camera: {longitude: -120.86, latitude: 40.32, zoom: 8.3, transitionMs: 1200},
       controls: ['layer', 'opacity'],
       readouts: ['grid', 'validCells', 'meanDnbr'],
       callout: {coordinate: GREENVILLE, text: 'Greenville'},
@@ -679,7 +679,7 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative:
         'Before and after normalized burn-ratio rasters derive from near- and shortwave-infrared bands.',
       title: 'Step one is band math: the burn ratio',
-      body: '`GPURasterArithmetic` evaluates `(A - B) / (A + B)` for every pixel. With A = near-infrared (band 8) and B = shortwave-infrared (band 12) that is the **normalized burn ratio, NBR**. Healthy leaves reflect a lot of near-infrared and little shortwave, so NBR is high (the legend is bright); char and bare soil flip it.\n\nThis is the **before** scene. The same kernel runs again on the after bands, and a third time on red and near-infrared for **NDVI**. Switch **Map shows** below to *NBR after* to see the scar appear, and try **Index formula** for a simple ratio: the operation is a parameter, not a recompile. The readouts quote the CPU reference next to each GPU mean.',
+      body: '`GPURasterArithmetic` evaluates `(A - B) / (A + B)` for every pixel. With A = near-infrared (band 8) and B = shortwave-infrared (band 12) that is the **normalized burn ratio, NBR**. Healthy leaves reflect a lot of near-infrared and little shortwave, so NBR is high (the legend is bright); char and bare soil flip it.\n\nThis is the **before** scene. The same kernel runs again on the after bands, and a third time on red and near-infrared for **NDVI**. Switch **Map shows** below to *NBR after* to see the scar appear, and try **Index formula** for a simple ratio: the operation is a parameter, not a recompile. The readouts summarize the valid regional pixels.',
       evidence:
         '**{{meanNbr}}** across the cloud-screened cells; switching before and after preserves one authored display domain.',
       caveat:
@@ -695,7 +695,7 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative:
         'The raster subtracts post-fire NBR from pre-fire NBR for every valid pixel.',
       title: 'Differencing the dates gives dNBR',
-      body: 'A second `GPURasterArithmetic` node subtracts the two NBR rasters: **dNBR = NBR before - NBR after**. Positive values mean the burn ratio fell. The mean over the window is **0.489** on the CPU and the GPU matches it; 63% of pixels exceed 0.27, the USGS moderate-low severity boundary.\n\nThe operation is again a parameter. Switch **Change operation** below to the absolute difference and regrowth becomes indistinguishable from burn, a good reason for keeping the sign. The reference method is `gdal_calc.py` or rasterio band math.',
+      body: 'A second `GPURasterArithmetic` node subtracts the two NBR rasters: **dNBR = NBR before - NBR after**. Positive values mean the burn ratio fell. The regional readouts summarize the mean and the share exceeding 0.27, the USGS moderate-low severity boundary.\n\nThe operation is again a parameter. Switch **Change operation** below to the absolute difference and regrowth becomes indistinguishable from burn, a good reason for keeping the sign. The reference method is `gdal_calc.py` or rasterio band math.',
       evidence:
         'The live paired-scene result is **{{meanDnbr}}**; the signed operation retains the direction that absolute difference discards.',
       caveat:
@@ -727,11 +727,11 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative:
         'A binary raster separates cells above and below the selected dNBR threshold.',
       title: 'A conditional turns the index into a decision',
-      body: '`GPURasterConditional` is "where X take A, else B". First it uses the Sentinel-2 scene classification to drop cloud pixels from dNBR, then it compares what is left with a threshold to build the **burned mask**. At the USGS value of 0.27 the burned share is **63.4%**, matching the CPU reference.\n\nToggle **Screen clouds with the SCL layer**, then drag the **Threshold** and the map follows; set **Burned if dNBR is** to *between* to isolate a band of severity, or to *<* to find vegetation that grew. The comparison and thresholds are parameters of one compiled node.',
+      body: '`GPURasterConditional` is "where X take A, else B". First it uses the Sentinel-2 scene classification to drop cloud pixels from dNBR, then it compares what is left with a threshold to build the **burned mask**. At the USGS value of 0.27 the burned-share readout measures the fraction on the current valid grid.\n\nToggle **Screen clouds with the SCL layer**, then drag the **Threshold** and the map follows; set **Burned if dNBR is** to *between* to isolate a band of severity, or to *<* to find vegetation that grew. The comparison and thresholds are parameters of one compiled node.',
       evidence:
         '**{{burnedShare}}** among **{{validCells}}**. Play the threshold sweep to see classification sensitivity without changing the underlying raster.',
       caveat:
-        'The threshold is a rule, not a discovered boundary. Cloud screening and mixed 20 m cells change the population being classified.',
+        'The threshold is a rule, not a discovered boundary. Cloud screening and mixed 200 m cells change the population being classified.',
       options: {layer: 'burned', comparison: '>', threshold: 0.27},
       controls: ['maskClouds', 'threshold', 'comparison'],
       readouts: ['burnedShare', 'validCells'],
@@ -759,12 +759,12 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative:
         'Connected burned pixels form labeled patches whose areas and perimeters are summarized.',
       title: 'Measure the scar, sieve the specks, mind the limits',
-      body: 'The burned mask is labelled into connected **patches** (`GPURasterConnectedComponents`, `GPURasterDenseComponents`), each measured for area, perimeter and bounding box (`GPURasterPatchMetrics`, the FRAGSTATS way), and `GPURasterSieve` drops patches under a minimum size like `gdal_sieve`. Raise **Minimum patch size** below and the specks vanish; switch **Patches of** to *Unburned pixels (islands)* to see the islands inside the scar. Click a patch for its numbers.\n\n**Limits:** Sentinel-2 sees canopy, not ground; a 20 m pixel can hide unburned pockets; dNBR depends on the dates (the after image is 70 days post-ignition, the burn was still growing); and the 0.27 and 0.66 breaks are regional rules of thumb. **Try:** **Pixel connectivity** 8, a 10 ha sieve, the threshold at 0.44, or percentile 0 to 100.',
+      body: 'The burned mask is labelled into connected **patches** (`GPURasterConnectedComponents`, `GPURasterDenseComponents`), each measured for area, perimeter and bounding box (`GPURasterPatchMetrics`, the FRAGSTATS way), and `GPURasterSieve` drops patches under a minimum size like `gdal_sieve`. Raise **Minimum patch size** below and the specks vanish; switch **Patches of** to *Unburned pixels (islands)* to see the islands inside the scar. Click a patch for its numbers.\n\n**Limits:** Sentinel-2 sees canopy, not ground; a 200 m pixel can hide unburned pockets; dNBR depends on the dates (the after image is 70 days post-ignition, the burn was still growing); and the 0.27 and 0.66 breaks are regional rules of thumb. **Try:** **Pixel connectivity** 8, a 10 ha sieve, the threshold at 0.44, or percentile 0 to 100.',
       evidence:
         'After connectivity and sieving, **{{patchCount}}** remain; **{{largestPatch}}**, while **{{sieved}}** were removed by the current size rule.',
       caveat:
         'Patch identity depends on the threshold, four- versus eight-neighbor connectivity and sieve size. It is a raster topology, not a field-mapped fire perimeter.',
-      options: {layer: 'patches', minimumPatchHa: 1.2},
+      options: {layer: 'patches', minimumPatchHa: 2},
       controls: ['patchTarget', 'minimumPatchHa', 'connectivity', 'sieveMode'],
       readouts: ['patchCount', 'largestPatch', 'sieved'],
       highlight: {readout: 'patchCount'}

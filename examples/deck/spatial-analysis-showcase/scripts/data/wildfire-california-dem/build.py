@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 
 RAW = os.environ.get('RAW') or os.path.join(os.environ.get('TMPDIR', '/tmp'), 'wildfire-california-dem-raw')
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/wildfire-california-dem')
+OUT = os.environ.get('OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/wildfire-california-dem')
 os.makedirs(RAW, exist_ok=True)
 os.makedirs(OUT, exist_ok=True)
 

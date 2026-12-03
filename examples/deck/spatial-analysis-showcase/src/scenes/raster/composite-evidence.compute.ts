@@ -16,7 +16,7 @@ import {SpatialAnalysisResources, formatCount} from '../../engine/resources';
 import {SummaryReader} from '../../engine/summary-reader';
 import type {SceneContext, SceneInstance} from '../scene';
 import {createGraphViewer, createUtmFrame, UtmRasterLayer} from './b16-common';
-import {loadNdviStack} from './vegetation-trends.compute';
+import {getNdviDeviceCapacity, loadNdviStack} from './vegetation-trends.compute';
 import {SOURCE_DATE_COLORS} from './composite-evidence-data';
 
 export type CompositeEvidenceOptions = {
@@ -42,19 +42,17 @@ type CompositeBuffers = {
 export async function createCompositeEvidence(
   ctx: SceneContext<CompositeEvidenceOptions>
 ): Promise<SceneInstance<CompositeEvidenceOptions>> {
-  ctx.setStatus('Loading the Sentinel-2 NDVI time stack');
-  const ndvi = await loadNdviStack(ctx.signal);
+  const dataset = ctx.datasets.get('ndvi-timeseries');
+  const ndvi = loadNdviStack(dataset, getNdviDeviceCapacity(dataset, ctx.device.limits));
   ctx.signal.throwIfAborted();
-  const {width, height, cellCount, sliceCount, manifest} = ndvi;
-  const frame = createUtmFrame(
-    [(manifest.bbox[0] + manifest.bbox[2]) / 2, (manifest.bbox[1] + manifest.bbox[3]) / 2],
-    {
-      boundsProjected: manifest.raster.boundsProjected,
-      cellSizeM: manifest.raster.cellSizeM,
-      width,
-      height
-    }
-  );
+  if (dataset.raster) ctx.fitBounds(dataset.raster.bounds, {transitionMs: 0});
+  const {width, height, cellCount, sliceCount, grid} = ndvi;
+  const frame = createUtmFrame(dataset.defaultOrigin, {
+    boundsProjected: grid.bounds,
+    cellSizeM: grid.cellSize,
+    width,
+    height
+  });
   const resources = new SpatialAnalysisResources(ctx.device, 'composite');
   const stack = new Float32Array(ndvi.cellMajor);
   const stackBuffer = resources.createBuffer('stack', stack);
@@ -124,7 +122,8 @@ export async function createCompositeEvidence(
   ctx.setLegendData('dates', [...ndvi.dates]);
   let changed = true;
   let currentWindow = '';
-  let selectedCell = 13449;
+  const [selectedColumn, selectedRow] = frame.lngLatToCell(-121.045, 40.238);
+  let selectedCell = Math.floor(selectedRow) * width + Math.floor(selectedColumn);
   marker.write(
     Float32Array.of(...frame.cellToMeters(selectedCell % width, Math.floor(selectedCell / width)))
   );
@@ -235,7 +234,7 @@ export async function createCompositeEvidence(
     );
     ctx.setChart('pixelChart', {
       kind: 'line',
-      title: 'Observed NDVI at this 100 m cell',
+      title: `Observed NDVI at this ${grid.cellSize} m cell`,
       xLabel: 'acquisition date',
       yLabel: 'NDVI',
       xDomain: [acquisitionDays[0], acquisitionDays[acquisitionDays.length - 1]],
@@ -278,10 +277,11 @@ export async function createCompositeEvidence(
       ? -1
       : cellRow * width + cellColumn;
   };
+  ctx.setReadout('grid', `${width} × ${height} at ${grid.cellSize} m`);
   ctx.setReadout('pixel', 'click the map');
   ctx.setReadout(
     'screening',
-    `${sliceCount} Sentinel-2 acquisitions · ${ndvi.dates[0]} to ${ndvi.dates[sliceCount - 1]} · 100 m cells`
+    `${sliceCount} Sentinel-2 acquisitions · ${ndvi.dates[0]} to ${ndvi.dates[sliceCount - 1]} · ${grid.cellSize} m cells`
   );
   ctx.setStatus('');
 

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getClassTableLegend} from '../../cartography/class-table';
-import {CREDITS, joinCredits} from '../../cartography/credits';
+import {joinCredits} from '../../cartography/credits';
 import {CITY_FRAMES, labelsFor, NYC} from '../../cartography/gazetteer';
 import {ground} from '../../cartography/grounds';
 import type {ClassTable} from '../../cartography/types';
@@ -444,7 +444,7 @@ new SpatialAnalysisRasterLayer({gridSize, bounds: bounds.buffer, values,
   furniture: {
     title: cartouche('Where do taxi rides begin?', 'Pickups per km², yellow cabs, 1-2 Jan 2015'),
     scaleBar: {units: 'metric'},
-    credit: joinCredits(FLOW_CREDITS.nycTaxi, FLOW_CREDITS.osrmRoutes, CREDITS.carto),
+    credit: joinCredits(FLOW_CREDITS.nycTaxi, FLOW_CREDITS.osrmRoutes),
     caveat: 'Yellow cabs only, in 38 hours that start at New Year.'
   },
 

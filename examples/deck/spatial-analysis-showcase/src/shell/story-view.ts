@@ -3,11 +3,22 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import './story-view.css';
+import {BitmapLayer} from '@deck.gl/layers';
+import {OPEN_FREE_MAP_ATTRIBUTION} from '../../../openfreemap';
 import type {DataCatalog, LoadedDataset} from '../data/catalog';
 import {loadDatasetInfo} from '../data/catalog';
 import type {DatasetInfo} from '../data/dataset-types';
+import {loadDatasetManifest} from '../data/loaders';
+import {
+  CANYON_PREVIEW_FILE,
+  fetchDisplayPreview,
+  fetchDisplayTerrain
+} from '../data/remote/display-delivery';
+import type {DatasetManifest} from '../data/dataset-types';
+import {REMOTE_PROVIDERS} from '../data/remote/providers';
 import type {DeckHost, HostServices, StageRect, ViewPadding} from '../engine/deck-host';
 import {getNormalizedMercatorY} from '../engine/web-mercator';
+import {utmToLngLat} from '../engine/utm-projection';
 import {setCompareState} from '../engine/layers';
 import {prefersReducedMotion} from '../engine/motion';
 import {areValuesEqual, OptionsStore, type OptionChangeSource} from '../scenes/options-state';
@@ -102,7 +113,6 @@ const SHEET_CLEARANCE_PIXELS = 16;
 const MOVED_PIXELS = 80;
 const MOVED_ZOOM = 0.4;
 const MOVED_DEGREES = 8;
-const TILE_BASEMAP_CREDIT = 'Basemap © CARTO © OpenStreetMap contributors';
 
 const SHORTCUTS: readonly Shortcut[] = [
   {keys: 'Left Right', action: 'Previous or next step (focus in the story panel)'},
@@ -662,11 +672,15 @@ export class StoryView {
     const host = this.dependencies.getHost();
     host.setBasemap(this.getCumulativeBasemap(this.stepIndex));
     this.updateGround();
+    const {style, labels, labelPreset} = host.basemap;
     this.furniture?.setSpec(this.getCumulativeFurniture(this.stepIndex), {
       sceneTitle: scene.title,
       stepTitle: scene.story[this.stepIndex]?.title ?? '',
       credits: this.credits,
-      basemapCredit: host.basemap.style === 'none' ? undefined : TILE_BASEMAP_CREDIT
+      basemapCredit:
+        style !== 'none' || (labels === 'above' && labelPreset !== 'none')
+          ? OPEN_FREE_MAP_ATTRIBUTION
+          : undefined
     });
     this.syncClock();
     this.scheduleObstacles();
@@ -1162,7 +1176,38 @@ export class StoryView {
     void Promise.all(scene.datasets.map(ref => loadDatasetInfo(ref.id))).then(infos => {
       if (layoutGeneration !== this.mountGeneration) return;
       scene.datasets.forEach((ref, index) => {
-        datasetList.append(this.renderDatasetItem(ref.id, ref.role, infos[index]));
+        const item = this.renderDatasetItem(ref.id, ref.role, infos[index]);
+        datasetList.append(item);
+        void loadDatasetManifest(ref.id).then(
+          manifest => {
+            if (layoutGeneration !== this.mountGeneration) return;
+            const providers = new Set(
+              Object.values(manifest.remote ?? {}).flatMap(recipe =>
+                recipe.kind === 'xyz-mosaic' ? [recipe.provider] : recipe.providers
+              )
+            );
+            for (const provider of providers) {
+              if (!Object.hasOwn(REMOTE_PROVIDERS, provider)) continue;
+              const credit = REMOTE_PROVIDERS[provider];
+              item.append(
+                h(
+                  'div',
+                  {class: 'small'},
+                  'Live source · ',
+                  h(
+                    'a',
+                    {href: credit.attributionUrl, target: '_blank', rel: 'noreferrer noopener'},
+                    credit.name
+                  ),
+                  ` · ${credit.attribution}`
+                )
+              );
+            }
+          },
+          () => {
+            // Some builtin datasets have catalog metadata but no shipped manifest.
+          }
+        );
       });
       this.credits = infos.map(info => info?.attribution ?? '').filter(Boolean);
       this.applyStepCartography();
@@ -1806,9 +1851,44 @@ export class StoryView {
       view: this.getCumulativeCamera(this.stepIndex),
       create: async (services: HostServices) => {
         const loaded = new Map<string, LoadedDataset>();
+        if (!catalog.forceSynthetic) {
+          const displayDataset = scene.datasets.find(
+            ({id}) => id === 'dixie-fire' || id === 'dixie-spectral' || id === 'ndvi-timeseries'
+          );
+          if (displayDataset) {
+            // Start the light preview alongside the catalog and all final raster downloads.
+            void showLoadingRaster(
+              displayDataset.id,
+              services,
+              displayDataset.id === 'dixie-spectral' && scene.id !== 'fire-scar-topology',
+              scene.id === 'least-cost-paths' && services.getViewState().latitude < 39,
+              scene.id === 'burn-severity' ||
+                scene.id === 'site-suitability' ||
+                scene.id === 'vegetation-trends' ||
+                scene.id === 'composite-evidence' ||
+                (scene.id === 'fire-scar-topology' && snapshotAtStart.mapLayer === 'regionalDnbr')
+            ).catch(() => {
+              // The primary data loader reports failures with the provider and URL.
+            });
+          }
+        }
+
         await Promise.all(
           scene.datasets.map(async ref => {
-            const dataset = await catalog.load(ref.id, services.signal);
+            const dataset = await catalog.load(
+              ref.id,
+              services.signal,
+              progress => {
+                if (generation !== this.mountGeneration || services.signal.aborted) return;
+                if (progress.fraction !== null && progress.fraction < 1) {
+                  const percent = Math.floor(progress.fraction * 100);
+                  this.statusLine.textContent = `Loading ${ref.id} · ${percent}%`;
+                }
+              },
+              scene.id === 'least-cost-paths' && ref.id === 'grand-canyon-dem'
+                ? loadCanyonTerrainDelivery
+                : undefined
+            );
             loaded.set(ref.id, dataset);
           })
         );
@@ -2633,4 +2713,69 @@ function mergeBasemap(base: BasemapSpec | null, override: BasemapSpec): BasemapS
 /** Web Mercator y of a latitude as a fraction of the world height (north is 0). */
 function getMercatorY(latitude: number): number {
   return getNormalizedMercatorY(latitude);
+}
+
+/** Show the georeferenced provider image before the analytical layers are ready. */
+async function showLoadingRaster(
+  dataset: string,
+  services: HostServices,
+  retain: boolean,
+  canyon: boolean,
+  frameRegion: boolean
+): Promise<void> {
+  const {signal, setLoadingLayers} = services;
+  const manifest = await loadDatasetManifest(dataset, signal);
+  const preview = manifest.displayDelivery?.preview;
+  // Test and synthetic manifests have no display delivery.
+  if (!preview || !manifest.remote) return;
+  const base = new URL(import.meta.env.BASE_URL, globalThis.location.href).href;
+  const image = await fetchDisplayPreview(
+    base,
+    manifest,
+    signal,
+    canyon ? CANYON_PREVIEW_FILE : undefined
+  );
+  try {
+    signal.throwIfAborted();
+    const [west, south, east, north] = preview.boundsProjected;
+    const corners: [[number, number], [number, number], [number, number], [number, number]] = [
+      utmToLngLat(west, south, 10),
+      utmToLngLat(west, north, 10),
+      utmToLngLat(east, north, 10),
+      utmToLngLat(east, south, 10)
+    ];
+    const bounds = canyon
+      ? (await loadDatasetManifest('grand-canyon-dem', signal)).raster?.bounds
+      : corners;
+    if (!bounds) throw new Error('Missing display preview bounds');
+    if (frameRegion) services.fitBounds(preview.bounds, {transitionMs: 0});
+    setLoadingLayers(
+      [
+        new BitmapLayer({
+          id: 'showcase-display-preview',
+          image,
+          opacity: retain ? 0.6 : 1,
+          bounds,
+          pickable: false
+        })
+      ],
+      retain
+    );
+    signal.addEventListener('abort', () => image.close(), {once: true});
+  } catch (error) {
+    image.close();
+    throw error;
+  }
+}
+
+/** Least Cost Paths requests the same Canyon raster as a single image while loading Dixie. */
+async function loadCanyonTerrainDelivery(
+  canyon: DatasetManifest,
+  signal?: AbortSignal
+): Promise<ArrayBuffer | undefined> {
+  if (!canyon.remote || !canyon.raster) return undefined;
+  const dixie = await loadDatasetManifest('dixie-fire', signal);
+  if (!dixie.displayDelivery || !dixie.remote) return undefined;
+  const base = new URL(import.meta.env.BASE_URL, globalThis.location.href).href;
+  return fetchDisplayTerrain(base, dixie, canyon.raster, signal);
 }

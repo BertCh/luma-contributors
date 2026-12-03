@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// Live basemap tile occlusion on the globe. Kepler's globe draws CARTO vector tiles (water fill
+// Live basemap tile occlusion on the globe. The host draws OpenFreeMap vector tiles (water fill
 // and borders) over a depth disk. The script rotates so the tile-covered near hemisphere faces the
 // camera, then the antipode, and samples the canvas: pixels inside the globe disc must show tile
 // colours (not the bare disk or space colours), and pixels outside the disc must show only
@@ -15,10 +15,10 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {PNG} from 'pngjs';
 import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-playwright-launch-options.mjs';
+import {fetchOpenFreeMapTileJson, OPEN_FREE_MAP_ATTRIBUTION} from '../../openfreemap.ts';
 import {pinViteModules} from './pin-vite-modules.mjs';
 
 const url = process.argv.slice(2).find(value => value.startsWith('http')) || 'http://127.0.0.1:5318/?rows=256';
-const TILE_PROBE_URL = 'https://tiles-a.basemaps.cartocdn.com/vectortiles/carto.streets/v1/0/0/0.mvt';
 const NEAR = {longitude: -30, latitude: 20};
 const FAR = {longitude: 150, latitude: -20};
 
@@ -31,17 +31,17 @@ const isBackground = (red, green, blue) =>
     ([r, g, b]) => Math.abs(red - r) + Math.abs(green - g) + Math.abs(blue - b) < BACKGROUND_TOLERANCE
   );
 
-async function isTileServerReachable() {
-  try {
-    const response = await fetch(TILE_PROBE_URL, {signal: AbortSignal.timeout(8000)});
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-if (!(await isTileServerReachable())) {
-  console.log(JSON.stringify({passed: true, skipped: `tile server unreachable: ${TILE_PROBE_URL}`}));
+try {
+  const signal = AbortSignal.timeout(8000);
+  const {tiles: [template]} = await fetchOpenFreeMapTileJson(signal);
+  const tileUrl = template.replace('{z}', '0').replace('{x}', '0').replace('{y}', '0');
+  const response = await fetch(tileUrl, {signal}).catch(error => {
+    throw new Error(`${tileUrl}: ${error.message}`, {cause: error});
+  });
+  if (!response.ok) throw new Error(`${tileUrl}: HTTP ${response.status}`);
+  await response.body?.cancel();
+} catch (error) {
+  console.log(JSON.stringify({passed: true, skipped: `OpenFreeMap unavailable: ${error.message}`}));
   process.exit(0);
 }
 
@@ -90,6 +90,9 @@ try {
   for (const layer of config.config.visState.layers) layer.config.isVisible = false;
 
   const nearImage = await sampleGlobe(config, NEAR, 'near');
+  assert.ok(
+    (await page.locator('#basemap-attribution').innerText()).includes(OPEN_FREE_MAP_ATTRIBUTION)
+  );
   // The globe is centred in the full canvas; the sidebar floats over it.
   const centreX = Math.round(nearImage.width / 2);
   const centreY = Math.round(nearImage.height / 2);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {selectSpectralFocus, spectralLoadProgress} from './dixie-spectral-focus';
 import type {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
@@ -103,18 +104,26 @@ export async function createSpectralEvidence(
   const [beforeBands, afterBands, beforeMaskBytes, afterMaskBytes, afterLandMaskBytes] =
     await Promise.all([
       Promise.all(BAND_NAMES.map(name => dataset.loadRaster(`${name}_before`, ctx.signal))),
-      Promise.all(BAND_NAMES.map(name => dataset.loadRaster(`${name}_after`, ctx.signal))),
+      Promise.all(
+        BAND_NAMES.map(name =>
+          dataset.loadRaster(`${name}_after`, ctx.signal, spectralLoadProgress(ctx.setStatus))
+        )
+      ),
       fetchBytes(dataset.fileUrl('validity_before.bin'), ctx.signal),
       fetchBytes(dataset.fileUrl('validity_after.bin'), ctx.signal),
       fetchBytes(dataset.fileUrl('land_valid_after.bin'), ctx.signal)
     ]);
   ctx.signal.throwIfAborted();
-  const sourceBands = {before: beforeBands, after: afterBands};
-  const sourceMasks = {
-    before: new Uint8Array(beforeMaskBytes),
-    after: new Uint8Array(afterMaskBytes)
+  const focus = selectSpectralFocus(dataset);
+  const sourceBands = {
+    before: beforeBands.map(band => focus.crop(band.values as Float32Array)),
+    after: afterBands.map(band => focus.crop(band.values as Float32Array))
   };
-  const afterLandMask = new Uint8Array(afterLandMaskBytes);
+  const sourceMasks = {
+    before: focus.crop(new Uint8Array(beforeMaskBytes)),
+    after: focus.crop(new Uint8Array(afterMaskBytes))
+  };
+  const afterLandMask = focus.crop(new Uint8Array(afterLandMaskBytes));
   const cropBands = {} as Record<
     'before' | 'after',
     Record<(typeof BAND_NAMES)[number], Float32Array>
@@ -132,9 +141,9 @@ export async function createSpectralEvidence(
         const sourceCell = (CROP_ROW + row) * SOURCE_WIDTH + CROP_COLUMN + column;
         const valid =
           sourceMasks[date][sourceCell] !== 0 &&
-          sourceBands[date].every(band => Number.isFinite(band.values[sourceCell]));
+          sourceBands[date].every(band => Number.isFinite(band[sourceCell]));
         for (let band = 0; band < BAND_NAMES.length; band++) {
-          const value = valid ? sourceBands[date][band].values[sourceCell] : Number.NaN;
+          const value = valid ? sourceBands[date][band][sourceCell] : Number.NaN;
           cropBands[date][BAND_NAMES[band]][cell] = value;
           packedSpectra[date][cell * BAND_NAMES.length + band] = value;
         }

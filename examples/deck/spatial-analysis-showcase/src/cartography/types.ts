@@ -18,11 +18,11 @@ export type CartographyTheme = 'light' | 'dark';
 // ---------------------------------------------------------------------------------------------
 
 /**
- * A basemap style. The CARTO GL styles are free to use with attribution.
+ * A basemap style. Scene keys map to keyless OpenFreeMap styles.
  *
  * - `positron`: light grey, quiet; the default ground of the light theme.
- * - `dark-matter`: near-black; the default ground of the dark theme.
- * - `voyager`: light with coloured roads, water and parks; for orientation-heavy steps.
+ * - `dark-matter`: OpenFreeMap Dark, the default ground of the dark theme.
+ * - `voyager`: OpenFreeMap Bright, with coloured roads, water and parks.
  * - `none`: no tiles, a flat paper (light) or ink (dark) ground from the `--map-paper` token.
  */
 export type BasemapStyleName = 'positron' | 'dark-matter' | 'voyager' | 'none';

@@ -1,6 +1,9 @@
 {
   "id": "sentinel-cloud-repair",
   "version": 2,
+  "displayDelivery": {
+    "revision": 1
+  },
   "kind": "raster",
   "license": "Copernicus Sentinel data legal notice; free, full and open access with attribution",
   "attribution": "Contains modified Copernicus Sentinel data (2026)",
@@ -114,6 +117,74 @@
       "description": "0 clear, 1 cloud, 2 cloud shadow (CLD_20m >= 50 plus projected dark-NIR shadow, buffered)"
     }
   },
+  "remote": {
+    "pilbara-cloudy.png": {
+      "kind": "module",
+      "providers": ["earth-search"],
+      "parameters": {"place": "pilbara", "product": "target", "displayWindow10m": [1936, 2032, 6032, 6128]},
+      "display": {
+        "width": 2048,
+        "height": 2048,
+        "bounds": [118.15535289505009, -22.252928552653138, 118.55577491277359, -21.879693720388378],
+        "cellSizeGroundM": 20
+      }
+    },
+    "pilbara-prior.png": {
+      "kind": "module",
+      "providers": ["earth-search"],
+      "parameters": {"place": "pilbara", "product": "prior", "displayWindow10m": [1936, 2032, 6032, 6128]},
+      "display": {
+        "width": 2048,
+        "height": 2048,
+        "bounds": [118.15535289505009, -22.252928552653138, 118.55577491277359, -21.879693720388378],
+        "cellSizeGroundM": 20
+      }
+    },
+    "pilbara-mask.png": {
+      "kind": "module",
+      "providers": ["earth-search"],
+      "parameters": {"place": "pilbara", "product": "mask", "displayWindow10m": [1936, 2032, 6032, 6128]},
+      "display": {
+        "width": 1024,
+        "height": 1024,
+        "bounds": [118.15535289505009, -22.252928552653138, 118.55577491277359, -21.879693720388378],
+        "cellSizeGroundM": 40
+      }
+    },
+    "plateau-cloudy.png": {
+      "kind": "module",
+      "providers": ["earth-search"],
+      "parameters": {"place": "plateau", "product": "target", "displayWindow10m": [3576, 3328, 7672, 7424]},
+      "display": {
+        "width": 2048,
+        "height": 2048,
+        "bounds": [-110.6015488215963, 36.3742591640787, -110.14085723426282, 36.745904151504256],
+        "cellSizeGroundM": 20
+      }
+    },
+    "plateau-prior.png": {
+      "kind": "module",
+      "providers": ["earth-search"],
+      "parameters": {"place": "plateau", "product": "prior", "displayWindow10m": [3576, 3328, 7672, 7424]},
+      "display": {
+        "width": 2048,
+        "height": 2048,
+        "bounds": [-110.6015488215963, 36.3742591640787, -110.14085723426282, 36.745904151504256],
+        "cellSizeGroundM": 20
+      }
+    },
+    "plateau-mask.png": {
+      "kind": "module",
+      "providers": ["earth-search"],
+      "parameters": {"place": "plateau", "product": "mask", "displayWindow10m": [3576, 3328, 7672, 7424]},
+      "display": {
+        "width": 1024,
+        "height": 1024,
+        "bounds": [-110.6015488215963, 36.3742591640787, -110.14085723426282, 36.745904151504256],
+        "cellSizeGroundM": 40
+      }
+    }
+  },
   "properties": {
     "source": "Copernicus Sentinel-2 Level-2A Collection 1 via Element 84 Earth Search",
     "attribution": "Contains modified Copernicus Sentinel data (2026)",
@@ -137,6 +208,8 @@
     "places": [
       {
         "id": "pilbara",
+        "window10m": [2700, 2800, 5260, 5360],
+        "visualRedOverview": true,
         "title": "Hamersley Range, Pilbara",
         "target": "S2B_T50KPA_20260204T021823_L2A",
         "prior": "S2C_T50KPA_20260130T022322_L2A",
@@ -155,6 +228,7 @@
       },
       {
         "id": "plateau",
+        "window10m": [4600, 4352, 6648, 6400],
         "title": "Colorado Plateau, Utah",
         "target": "S2A_T12SWF_20260729T180917_L2A",
         "prior": "S2C_T12SWF_20260727T180433_L2A",

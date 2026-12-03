@@ -231,7 +231,7 @@ export default defineScene<TiledObservationsOptions>({
       id: 'ownership',
       title: 'Can tile-owned regions be joined?',
       headline: 'Four local cores reconcile into one 8-connected population',
-      body: 'The central 64 × 64 focus is split into four owned 32 × 32 cores. GPU components are labeled inside each core, then reconciled across seams for calibrated NIR below or above 0.2. **Map shows** colors those stable component IDs; **Acquisition** changes the measured source date. The white square marks the focus and its inner lines mark ownership seams.',
+      body: 'The 128 × 128 focus keeps the four-tile halo and seam comparison visible. The central 64 × 64 focus is split into four owned 32 × 32 cores. GPU components are labeled inside each core, then reconciled across seams for calibrated NIR below or above 0.2. **Map shows** colors those stable component IDs; **Acquisition** changes the measured source date. The white square marks the focus and its inner lines mark ownership seams.',
       evidence: '**{{topologyComponents}}** · **{{topologyPopulation}}** · **{{regionAdjacency}}**',
       textAlternative:
         'A categorical map shows globally reconciled component identities in a central 64 by 64 focus divided into four 32 by 32 cores; readouts compare local components with reconciled components and report region contacts.',

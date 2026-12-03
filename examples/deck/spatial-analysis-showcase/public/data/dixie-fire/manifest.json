@@ -423,5 +423,290 @@
    "WorldCover shows conifer tree cover dominating with grass/shrub in Indian Valley: zonal dNBR per class and slope-dependent debris-flow suitability are natural follow-ups.",
    "Same grid for every layer: no reprojection needed to combine DEM, WorldCover and bands."
   ]
+ },
+ "remote": {
+  "B04_after.bin": {
+   "kind": "module",
+   "providers": [
+    "earth-search"
+   ],
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   }
+  },
+  "B04_before.bin": {
+   "kind": "module",
+   "providers": [
+    "earth-search"
+   ],
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   }
+  },
+  "B08_after.bin": {
+   "kind": "module",
+   "providers": [
+    "earth-search"
+   ],
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   }
+  },
+  "B08_before.bin": {
+   "kind": "module",
+   "providers": [
+    "earth-search"
+   ],
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   }
+  },
+  "B12_after.bin": {
+   "kind": "module",
+   "providers": [
+    "earth-search"
+   ],
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   }
+  },
+  "B12_before.bin": {
+   "kind": "module",
+   "providers": [
+    "earth-search"
+   ],
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   }
+  },
+  "dem.png": {
+   "kind": "module",
+   "providers": [
+    "aws-terrarium"
+   ],
+   "parameters": {
+    "zoom": 13,
+    "displayItems": {
+     "S2B_10TFK_20210713_0_L2A": [
+      "S2B_10TFK_20210713_0_L2A",
+      "S2B_10TFL_20210713_0_L2A",
+      "S2B_10TGK_20210713_0_L2A",
+      "S2B_10TGL_20210713_0_L2A"
+     ],
+     "S2B_10TFK_20210921_0_L2A": [
+      "S2B_10TFK_20210921_0_L2A",
+      "S2B_10TFL_20210921_0_L2A",
+      "S2B_10TGK_20210921_0_L2A",
+      "S2B_10TGL_20210921_0_L2A"
+     ]
+    },
+    "displayZoom": 10
+   },
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   }
+  },
+  "scl_after.png": {
+   "kind": "module",
+   "providers": [
+    "earth-search"
+   ],
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   }
+  },
+  "scl_before.png": {
+   "kind": "module",
+   "providers": [
+    "earth-search"
+   ],
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   }
+  },
+  "worldcover.png": {
+   "kind": "module",
+   "providers": [
+    "planetary-computer"
+   ],
+   "parameters": {
+    "item": "ESA_WorldCover_10m_2021_v200_N39W123",
+    "displayOverview": 2
+   },
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   }
+  }
+ },
+ "displayDelivery": {
+  "revision": 2,
+  "preview": {
+   "width": 620,
+   "height": 560,
+   "bounds": [
+    -121.59765004475777,
+    39.804987182522645,
+    -120.10709779242221,
+    40.84026426517093
+   ],
+   "boundsProjected": [
+    620000,
+    4410000,
+    744000,
+    4522000
+   ],
+   "cellSizeM": 200,
+   "cellSizeGroundM": 200
+  }
  }
 }

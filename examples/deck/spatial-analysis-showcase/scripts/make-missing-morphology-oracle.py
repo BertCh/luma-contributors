@@ -6,8 +6,12 @@ Updates only morphology and reconstruction references; preserves fill/GDAL evide
 Run from the repository root with a Python environment containing NumPy.
 """
 import json
+import sys
 from pathlib import Path
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'modules/analysis/test/oracles'))
+from showcase_data import resolve_showcase_data_path
 
 
 def applyExtremum(values, radius, element, maximum):
@@ -34,7 +38,7 @@ assert sum(abs(rowOffset) + abs(columnOffset) <= 2
            for rowOffset in range(-2, 3) for columnOffset in range(-2, 3)) == 13
 assert applyExtremum(fixture, 2, 'square', True)[3, 3] == 11
 
-source = Path('examples/deck/spatial-analysis-showcase/public/data/dixie-spectral/nir_before.bin')
+source = resolve_showcase_data_path('dixie-spectral', 'nir_before.bin')
 values = np.fromfile(source, dtype='<f4').reshape(250, 250)[50:114, 101:165].astype(float)
 assert np.isfinite(values).all(), 'The measured July reference window must be finite.'
 morphology = []

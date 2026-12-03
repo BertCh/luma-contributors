@@ -4,8 +4,8 @@
 
 /**
  * Source credit constants with their licences. Use them in `furniture.credit` (a string replaces
- * the joined dataset attributions) and join several with {@link joinCredits}. The basemap's own
- * attribution stays in the map corner control.
+ * the joined dataset attributions) and join several with {@link joinCredits}. The shell adds
+ * the basemap attribution when it shows tiles or tile labels.
  *
  * Licence reminders for any public deployment:
  * - iNaturalist observations are CC0, CC BY or CC BY-NC per observation, so a public deployment
@@ -30,7 +30,6 @@ export const CREDITS = {
   usgs: 'US Geological Survey (public domain)',
   copernicus: 'Contains modified Copernicus data (CC BY 4.0)',
   esaWorldCover: '© ESA WorldCover project (CC BY 4.0)',
-  carto: 'Basemap © CARTO © OpenStreetMap contributors',
   colorBrewer: 'Colours: ColorBrewer (Brewer, Harrower, Penn State), Apache 2.0',
   crameri: 'Scientific colour maps: Crameri (MIT)',
   kovesiCet: 'Perceptually uniform colour maps: Kovesi CET (CC BY 4.0)',

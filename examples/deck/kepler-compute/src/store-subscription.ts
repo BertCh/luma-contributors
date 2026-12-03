@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {renderBasemapAttribution, getActiveBasemapAttributionSegments} from './basemap-attribution';
+import {
+  renderBasemapAttribution,
+  getActiveBasemapAttributionSegments,
+  type AttributionSegment
+} from './basemap-attribution';
 import {appState} from './app-state';
 import {type KeplerSelectionLayer} from '@luma-contributors/kepler';
 import {
@@ -33,17 +37,31 @@ import {
 import {publicationsInProgress, isResidentDataset} from './publication';
 import {isSampleMapMutationPending} from './sample-map-lifecycle';
 
+const OPEN_FREE_MAP_GLOBE_ATTRIBUTION: readonly AttributionSegment[] = [
+  {text: '© OpenFreeMap', href: 'https://openfreemap.org/'},
+  {text: ' '},
+  {text: '© OpenMapTiles', href: 'https://openmaptiles.org/'},
+  {text: ' Data from '},
+  {text: 'OpenStreetMap', href: 'https://www.openstreetmap.org/copyright'}
+];
+
 store.subscribe(() => {
-  // Attribution of the style Kepler currently shows (picker entry or native custom style).
+  const instance = store.getState().keplerGl['compute'];
+  const globe = instance?.mapState?.globe;
+  const usesOpenFreeMapGlobe =
+    Boolean(globe?.enabled && globe.config?.basemap) &&
+    instance?.mapStyle?.styleType !== 'satellite';
   renderBasemapAttribution(
-    getActiveBasemapAttributionSegments(store.getState().keplerGl['compute']?.mapStyle)
+    usesOpenFreeMapGlobe
+      ? [OPEN_FREE_MAP_GLOBE_ATTRIBUTION]
+      : getActiveBasemapAttributionSegments(instance?.mapStyle),
+    usesOpenFreeMapGlobe
   );
   if (!isSampleMapMutationPending()) nativeAutoPrepare.evaluate();
   groupByRequests.reconcile();
   joinRequests.reconcile();
   suitabilityRequests.reconcile();
   scheduleRecoveryCheckpoint();
-  const instance = store.getState().keplerGl['compute'];
   appState.nativeMapZoom = instance?.mapState?.zoom;
   if (instance?.mapState && instance.mapState !== appState.previousNativeMapState) {
     appState.previousNativeMapState = instance.mapState;

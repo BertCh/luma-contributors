@@ -24,7 +24,7 @@ export default defineScene<HabitatConnectivityOptions>({
     'GPURasterWalkingCost'
   ],
   datasets: [{id: 'dixie-fire', role: 'ESA WorldCover and USGS elevation'}],
-  initialView: {longitude: -120.9511, latitude: 40.1396, zoom: 14.8},
+  initialView: {longitude: -120.9511, latitude: 40.1396, zoom: 12.8},
   basemap: ground('relief'),
   furniture: {
     title: {
@@ -34,7 +34,7 @@ export default defineScene<HabitatConnectivityOptions>({
     scaleBar: {units: 'metric'},
     credit: 'ESA WorldCover 2021 (CC BY 4.0); USGS elevation',
     caveat:
-      'WorldCover is a 10 m classification resampled to the 20 m analysis grid. Connectivity is land-cover topology; walking cost is a chosen scenario, not observed movement or habitat suitability.'
+      'WorldCover is a 10 m classification resampled to the 200 m regional grid. Connectivity is land-cover topology; walking cost is a chosen scenario, not observed movement or habitat suitability.'
   },
   options: [
     {
@@ -85,7 +85,7 @@ export default defineScene<HabitatConnectivityOptions>({
       max: 4,
       step: 1,
       default: 1,
-      help: 'Keeps selected cells this many 20 m cells inside the selected-group edge using a square neighborhood. This sensitivity map is separate from the fixed one-cell source mask used by the cost scenario.'
+      help: 'Keeps selected cells this many analysis cells inside the selected-group edge using a square neighborhood. This sensitivity map is separate from the fixed one-cell source mask used by the cost scenario.'
     },
     {
       kind: 'select',
@@ -207,7 +207,7 @@ export default defineScene<HabitatConnectivityOptions>({
       title: 'Start with the classified land cover',
       headline: 'Classes show cover, not habitat quality',
       textAlternative: 'WorldCover classes in a bounded analysis window.',
-      body: 'ESA WorldCover labels the window around Greenville. The analysis uses a fixed **64 × 64 cell** crop on the Dixie dataset’s 20 m grid (about 1.28 km across); the source WorldCover classification is 10 m and has been resampled to that grid. Begin by reading the categorical map before grouping classes.',
+      body: 'ESA WorldCover labels the window around Greenville. The analysis uses a fixed **64 × 64 cell** crop on the regional 200 m grid (12.8 km across) to keep repeated connected-component and cost runs interactive. Begin by reading the categorical map before grouping classes.',
       options: {layer: 'cover', habitat: 'tree', coreCells: 1, resistance: 'mild'},
       controls: ['layer']
     },

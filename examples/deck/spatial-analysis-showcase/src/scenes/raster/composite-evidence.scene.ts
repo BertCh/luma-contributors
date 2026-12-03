@@ -15,8 +15,8 @@ export default defineScene<CompositeEvidenceOptions>({
   summary:
     'Compare GPU mean, minimum, maximum and median NDVI composites from 16 irregular Sentinel-2 acquisitions across the Dixie Fire and its recovery. Support counts and source-date attribution show where a composite summarizes enough observations and which acquisition controls an extreme.',
   contributors: ['GPURasterTemporal', 'GPURasterConditional'],
-  datasets: [{id: 'ndvi-timeseries', role: 'Sentinel-2 NDVI time stack (100 m)'}],
-  initialView: {longitude: -121.0, latitude: 40.17, zoom: 10.6},
+  datasets: [{id: 'ndvi-timeseries', role: 'Sentinel-2 NDVI time stack (200 m)'}],
+  initialView: {longitude: -120.86, latitude: 40.32, zoom: 8.3},
   basemap: ground('relief'),
   furniture: {
     title: {
@@ -129,6 +129,7 @@ export default defineScene<CompositeEvidenceOptions>({
     }
   ],
   readouts: [
+    {id: 'grid', label: 'Analysis grid'},
     {
       id: 'screening',
       label: 'Acquisition contract',
@@ -186,7 +187,7 @@ export default defineScene<CompositeEvidenceOptions>({
       headline: 'A composite summarizes acquisitions that were actually observed',
       textAlternative: 'The map starts with a median NDVI across the 16 sampled Sentinel-2 dates.',
       title: 'Sixteen summer snapshots are not a continuous record',
-      body: 'This stack contains **16 Sentinel-2 scenes** from **2017–2024**, sampled mostly in the warm season at irregular intervals. `GPURasterTemporal` reduces the valid values at each 100 m pixel; it does not fill dates between scenes. A missing pixel-date stays missing rather than becoming zero.\n\nBegin with **Composite statistic** below, then switch **Map shows** to support. The map colors are NDVI; the support map counts real valid observations in the chosen window.',
+      body: 'This stack contains **16 Sentinel-2 scenes** from **2017–2024**, sampled mostly in the warm season at irregular intervals. `GPURasterTemporal` reduces the valid values across the regional grid at the resolution shown in the readout; it does not fill dates between scenes. A missing pixel-date stays missing rather than becoming zero.\n\nBegin with **Composite statistic** below, then switch **Map shows** to support. The map colors are NDVI; the support map counts real valid observations in the chosen window.',
       evidence: '**{{screening}}** · **{{support}}**',
       caveat:
         'The source builder uses Sentinel-2 scene classification screening but retains some shadow and unclassified pixels, so “valid” does not mean perfectly cloud-free.',

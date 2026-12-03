@@ -175,5 +175,157 @@
    "For a pure recovery-trend test, use only dates after 2021-09-21 (indices in properties.dates).",
    "Dates are not evenly spaced (two per summer): treat time as ordinal for Mann-Kendall or use days.bin for Sen slope per year."
   ]
+ },
+ "remote": {
+  "ndvi.bin": {
+   "kind": "module",
+   "providers": [
+    "earth-search"
+   ],
+   "display": {
+    "width": 620,
+    "height": 560,
+    "bounds": [
+     -121.59765004475777,
+     39.804987182522645,
+     -120.10709779242221,
+     40.84026426517093
+    ],
+    "boundsProjected": [
+     620000,
+     4410000,
+     744000,
+     4522000
+    ],
+    "cellSizeM": 200,
+    "cellSizeGroundM": 200
+   },
+   "parameters": {
+    "displayItems": {
+     "S2B_10TFK_20170902_0_L2A": [
+      "S2B_10TFK_20170902_0_L2A",
+      "S2B_10TGK_20170902_0_L2A",
+      "S2B_10TGL_20170902_0_L2A"
+     ],
+     "S2B_10TFK_20180729_0_L2A": [
+      "S2B_10TFK_20180729_0_L2A",
+      "S2B_10TFL_20180729_0_L2A",
+      "S2B_10TGK_20180729_0_L2A",
+      "S2B_10TGL_20180729_0_L2A"
+     ],
+     "S2B_10TFK_20180808_0_L2A": [
+      "S2B_10TFK_20180808_0_L2A",
+      "S2B_10TFL_20180808_0_L2A",
+      "S2B_10TGK_20180808_0_L2A",
+      "S2B_10TGL_20180808_0_L2A"
+     ],
+     "S2B_10TFK_20190823_0_L2A": [
+      "S2B_10TFK_20190823_0_L2A",
+      "S2B_10TFL_20190823_0_L2A",
+      "S2B_10TGK_20190823_0_L2A",
+      "S2B_10TGL_20190823_0_L2A"
+     ],
+     "S2A_10TFK_20200603_0_L2A": [
+      "S2A_10TFK_20200603_0_L2A",
+      "S2A_10TFL_20200603_0_L2A",
+      "S2A_10TGK_20200603_0_L2A",
+      "S2A_10TGL_20200603_0_L2A"
+     ],
+     "S2A_10TFK_20200802_0_L2A": [
+      "S2A_10TFK_20200802_0_L2A",
+      "S2A_10TFL_20200802_0_L2A",
+      "S2A_10TGK_20200802_0_L2A",
+      "S2A_10TGL_20200802_0_L2A"
+     ],
+     "S2B_10TFK_20210603_0_L2A": [
+      "S2B_10TFK_20210603_0_L2A",
+      "S2B_10TFL_20210603_0_L2A",
+      "S2B_10TGK_20210603_0_L2A",
+      "S2B_10TGL_20210603_0_L2A"
+     ],
+     "S2B_10TFK_20210713_0_L2A": [
+      "S2B_10TFK_20210713_0_L2A",
+      "S2B_10TFL_20210713_0_L2A",
+      "S2B_10TGK_20210713_0_L2A",
+      "S2B_10TGL_20210713_0_L2A"
+     ],
+     "S2B_10TFK_20210911_0_L2A": [
+      "S2B_10TFK_20210911_0_L2A",
+      "S2B_10TFL_20210911_0_L2A",
+      "S2B_10TGK_20210911_0_L2A",
+      "S2B_10TGL_20210911_0_L2A"
+     ],
+     "S2B_10TFK_20210921_0_L2A": [
+      "S2B_10TFK_20210921_0_L2A",
+      "S2B_10TFL_20210921_0_L2A",
+      "S2B_10TGK_20210921_0_L2A",
+      "S2B_10TGL_20210921_0_L2A"
+     ],
+     "S2A_10TFK_20220623_0_L2A": [
+      "S2A_10TFK_20220623_0_L2A",
+      "S2A_10TFL_20220623_0_L2A",
+      "S2A_10TGK_20220623_0_L2A",
+      "S2A_10TGL_20220623_0_L2A"
+     ],
+     "S2B_10TFK_20220807_0_L2A": [
+      "S2B_10TFK_20220807_0_L2A",
+      "S2B_10TFL_20220807_0_L2A",
+      "S2B_10TGK_20220807_0_L2A",
+      "S2B_10TGL_20220807_0_L2A"
+     ],
+     "S2B_10TFK_20230713_0_L2A": [
+      "S2B_10TFK_20230713_0_L2A",
+      "S2B_10TFL_20230713_0_L2A",
+      "S2B_10TGK_20230713_0_L2A",
+      "S2B_10TGL_20230713_0_L2A"
+     ],
+     "S2B_10TFK_20230802_0_L2A": [
+      "S2B_10TFK_20230802_0_L2A",
+      "S2B_10TFL_20230802_0_L2A",
+      "S2B_10TGK_20230802_0_L2A",
+      "S2B_10TGL_20230802_0_L2A"
+     ],
+     "S2A_10TFK_20240622_0_L2A": [
+      "S2A_10TFK_20240622_0_L2A",
+      "S2A_10TFL_20240622_0_L2A",
+      "S2A_10TGK_20240622_0_L2A",
+      "S2A_10TGL_20240622_0_L2A"
+     ],
+     "S2A_10TFK_20240801_0_L2A": [
+      "S2A_10TFK_20240801_0_L2A",
+      "S2A_10TFL_20240801_0_L2A",
+      "S2A_10TGK_20240801_0_L2A",
+      "S2A_10TGL_20240801_0_L2A"
+     ]
+    }
+   }
+  },
+  "days.bin": {
+   "kind": "module",
+   "providers": [
+    "earth-search"
+   ]
+  }
+ },
+ "displayDelivery": {
+  "revision": 2,
+  "preview": {
+   "width": 620,
+   "height": 560,
+   "bounds": [
+    -121.59765004475777,
+    39.804987182522645,
+    -120.10709779242221,
+    40.84026426517093
+   ],
+   "boundsProjected": [
+    620000,
+    4410000,
+    744000,
+    4522000
+   ],
+   "cellSizeM": 200,
+   "cellSizeGroundM": 200
+  }
  }
 }

@@ -120,9 +120,9 @@ export const CANYON_PLACES = {
   second: {name: 'North Rim, Bright Angel Point', lngLat: [-112.0525, 36.192]}
 } as const;
 export const DIXIE_PLACES = {
-  start: {name: 'Greenville', rowColumn: [538, 587]},
-  destination: {name: 'Lake Almanor east shore', rowColumn: [300, 50]},
-  second: {name: 'Round Valley, south', rowColumn: [688, 470]}
+  start: {name: 'Greenville', lngLat: [-120.951018, 40.139653]},
+  destination: {name: 'Lake Almanor east shore', lngLat: [-121.075812, 40.184676]},
+  second: {name: 'Round Valley, south', lngLat: [-120.979271, 40.113124]}
 } as const;
 
 type Landscape = {

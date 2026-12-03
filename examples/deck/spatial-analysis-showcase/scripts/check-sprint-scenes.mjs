@@ -12,6 +12,7 @@ import {PNG} from 'pngjs';
 import {collectPageDiagnostics, probeWebGPU} from '../../../../scripts/playwright/collect-page-diagnostics.mjs';
 import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-playwright-launch-options.mjs';
 import {resolveExampleUrl} from '../../../../scripts/playwright/resolve-example-url.mjs';
+import {routeShowcaseFixtures} from '../../../../test/utils/showcase-fixtures.mjs';
 
 const DEFAULT_URL = 'http://127.0.0.1:5312/';
 const DEFAULT_OUTPUT = '/tmp/spatial-analysis-showcase-check';
@@ -160,6 +161,9 @@ async function checkScene(browserInstance, sceneId, baseUrl, artifactDirectory) 
   });
 
   try {
+    if (!options.liveRasters) {
+      await routeShowcaseFixtures(page, baseUrl, ['dixie-fire', 'grand-canyon-dem']);
+    }
     const url = new URL(baseUrl);
     url.hash = `#/story/${encodeURIComponent(sceneId)}`;
     await page.goto(url.toString(), {waitUntil: 'domcontentloaded', timeout: PAGE_READY_TIMEOUT_MS});
@@ -639,13 +643,15 @@ function parseArguments(argumentsList) {
     expectedLidarVoxels: DEFAULT_LIDAR_EXPECTED_VOXELS,
     help: false,
     all: false,
-    mobile: false
+    mobile: false,
+    liveRasters: false
   };
   for (let index = 0; index < argumentsList.length; index += 1) {
     const argument = argumentsList[index];
     if (argument === '--help' || argument === '-h') parsed.help = true;
     else if (argument === '--all') parsed.all = true;
     else if (argument === '--mobile') parsed.mobile = true;
+    else if (argument === '--live-rasters') parsed.liveRasters = true;
     else if (argument === '--url') parsed.url = argumentsList[++index];
     else if (argument.startsWith('--url=')) parsed.url = argument.slice('--url='.length);
     else if (argument === '--base') {
@@ -677,6 +683,7 @@ Options:
   --scenes <ids>         Comma-separated story scene ids (default: sprint scenes)
   --all                 Discover and check every story in the served atlas
   --mobile              Also capture and check a 390-pixel mobile story layout
+  --live-rasters        Use provider-backed display data for Dixie Fire and Grand Canyon
   --output <directory>   Screenshot and JSON artifact directory (default: ${DEFAULT_OUTPUT})
   --lidar-expected-voxels <count>  CPU reference count for lidar-ground (default: ${DEFAULT_LIDAR_EXPECTED_VOXELS})
 

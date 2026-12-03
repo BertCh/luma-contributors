@@ -517,7 +517,7 @@ export default defineScene<SpectralTextureOptions>({
       title: 'Distinguish an observation from its display',
       headline: 'Brightness can change while the measured band stays fixed',
       textAlternative: 'A correctly located 60 metre NIR reflectance crop with strict native QA.',
-      body: 'Begin with calibrated Sentinel-2 NIR means on a 60 m north-first UTM grid. Map shows can switch to transformed display values: linear contrast, gamma (exponent 1/gamma), or histogram equalization change appearance while the measured band remains the input to later analyses. The two histograms show that distinction. July 13 is ignition day; strict QA does not prove cloud-free support.',
+      body: 'The 128 × 128 focus bounds the per-cell co-occurrence and neighbourhood work. Begin with calibrated Sentinel-2 NIR means on a 60 m north-first UTM grid. Map shows can switch to transformed display values: linear contrast, gamma (exponent 1/gamma), or histogram equalization change appearance while the measured band remains the input to later analyses. The two histograms show that distinction. July 13 is ignition day; strict QA does not prove cloud-free support.',
       evidence: '{{sourceSupport}}',
       caveat:
         'Dates differ in season and valid support, so their means do not estimate fire impact.',

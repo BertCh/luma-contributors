@@ -376,6 +376,27 @@
       "date": "2021-09-21",
       "scene": "S2B_10TFK_20210921_0_L2A",
       "sourceUrl": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/10/T/FK/2021/9/S2B_10TFK_20210921_0_L2A/B12.tif"
+    },
+    "regional_dnbr": {
+      "file": "regional-dnbr.bin",
+      "encoding": "float32-bin",
+      "projection": "EPSG:32610",
+      "width": 620,
+      "height": 560,
+      "bounds": [
+        -121.59765004475777,
+        39.804987182522645,
+        -120.10709779242221,
+        40.84026426517093
+      ],
+      "boundsProjected": [
+        620000,
+        4410000,
+        744000,
+        4522000
+      ],
+      "cellSizeM": 200,
+      "cellSizeGroundM": 200
     }
   },
   "properties": {
@@ -453,5 +474,180 @@
       "Indices and spectral mixture weights are sensor-dependent models, not validated severity or cover classes.",
       "Gao-style NDWI with Sentinel SWIR1 1.61 micrometers is a sensor adaptation, not the original 1.24 micrometer band."
     ]
+  },
+  "remote": {
+    "blue_after.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "blue_before.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "green_after.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "green_before.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "nir_after.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "nir_before.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ],
+      "parameters": {
+        "displayItems": {
+          "S2B_10TFK_20210713_0_L2A": [
+            "S2B_10TFK_20210713_0_L2A",
+            "S2B_10TFL_20210713_0_L2A",
+            "S2B_10TGK_20210713_0_L2A",
+            "S2B_10TGL_20210713_0_L2A"
+          ],
+          "S2B_10TFK_20210921_0_L2A": [
+            "S2B_10TFK_20210921_0_L2A",
+            "S2B_10TFL_20210921_0_L2A",
+            "S2B_10TGK_20210921_0_L2A",
+            "S2B_10TGL_20210921_0_L2A"
+          ]
+        }
+      }
+    },
+    "red_after.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "red_before.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "swir16_after.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "swir16_before.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "swir22_after.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "swir22_before.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "land_valid_before.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ],
+      "parameters": {}
+    },
+    "land_valid_after.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ],
+      "parameters": {}
+    },
+    "validity_before.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ],
+      "parameters": {}
+    },
+    "validity_after.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ],
+      "parameters": {}
+    },
+    "before-source.json": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "after-source.json": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ]
+    },
+    "regional-dnbr.bin": {
+      "kind": "module",
+      "providers": [
+        "earth-search"
+      ],
+      "display": {
+        "width": 620,
+        "height": 560,
+        "bounds": [
+          -121.59765004475777,
+          39.804987182522645,
+          -120.10709779242221,
+          40.84026426517093
+        ],
+        "boundsProjected": [
+          620000,
+          4410000,
+          744000,
+          4522000
+        ],
+        "cellSizeM": 200,
+        "cellSizeGroundM": 200
+      }
+    }
+  },
+  "displayDelivery": {
+    "revision": 2,
+    "preview": {
+      "width": 620,
+      "height": 560,
+      "bounds": [
+        -121.59765004475777,
+        39.804987182522645,
+        -120.10709779242221,
+        40.84026426517093
+      ],
+      "boundsProjected": [
+        620000,
+        4410000,
+        744000,
+        4522000
+      ],
+      "cellSizeM": 200,
+      "cellSizeGroundM": 200
+    }
   }
 }

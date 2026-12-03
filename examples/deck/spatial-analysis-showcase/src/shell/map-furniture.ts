@@ -14,10 +14,7 @@ export type FurnitureContext = {
   stepTitle: string;
   /** Attribution strings of the scene's datasets (may be empty / still loading). */
   credits: readonly string[];
-  /**
-   * Attribution of the tile basemap when one is shown (for example `'Basemap © CARTO © OpenStreetMap'`).
-   * Appended to the credit line automatically; leave it out when no tile basemap is visible.
-   */
+  /** Attribution of the tile basemap or its labels when shown. */
   basemapCredit?: string;
 };
 
@@ -466,9 +463,7 @@ export class MapFurniture {
       const unique = [...new Set(credits.map(entry => entry.trim()).filter(Boolean))];
       if (unique.length > 0) parts.push(`Data: ${unique.join(' · ')}`);
     }
-    // The basemap credit follows automatically whenever furniture is declared and the credit
-    // line is not switched off explicitly.
-    if (spec && credit !== false && basemapCredit) parts.push(basemapCredit);
+    if (basemapCredit) parts.push(basemapCredit);
     const text = parts.join(' · ');
     const caveat = spec?.caveat ?? '';
     const key = `${text}\u0000${caveat}`;

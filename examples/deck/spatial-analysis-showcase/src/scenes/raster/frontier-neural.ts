@@ -27,7 +27,7 @@ export type FrontierResidualDiffusionProps = {
   /** Three-channel prior matched to current-day colour and contrast. */
   prior: GraphDataView<'float32'>;
   nextState: GraphDataView<'float32'>;
-  /** Packed RGBA8 output, with red in the low byte. */
+  /** Packed RGBA8 output, with red in the low byte and target coverage prefilled in alpha. */
   display: GraphDataView<'uint32'>;
   boundary?: 'clamp' | 'wrap';
 };
@@ -92,7 +92,9 @@ fn loadResidual(column: i32, row: i32) -> vec3<f32> {
   let red = u32(round(clamp(prior[priorBase] + next[0], 0.0, 1.0) * 255.0));
   let green = u32(round(clamp(prior[priorBase + 1u] + next[1], 0.0, 1.0) * 255.0));
   let blue = u32(round(clamp(prior[priorBase + 2u] + next[2], 0.0, 1.0) * 255.0));
-  display[displayOffset + index] = red | (green << 8u) | (blue << 16u) | (255u << 24u);`
+  let displayIndex = displayOffset + index;
+  let targetCoverage = display[displayIndex] & 0xff000000u;
+  display[displayIndex] = red | (green << 8u) | (blue << 16u) | targetCoverage;`
       })
     ];
   }

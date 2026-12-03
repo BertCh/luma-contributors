@@ -5,9 +5,10 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
 import {PNG} from 'pngjs';
+import {resolveShowcaseDataPath} from '../../../../test/utils/showcase-fixtures.mjs';
 
-const sourceUrl = new URL('../public/data/grand-canyon-dem/dem.png', import.meta.url);
-const manifestUrl = new URL('../public/data/grand-canyon-dem/manifest.json', import.meta.url);
+const sourceUrl = resolveShowcaseDataPath('grand-canyon-dem', 'dem.png');
+const manifestUrl = resolveShowcaseDataPath('grand-canyon-dem', 'manifest.json');
 const outputUrl = new URL(
   '../reference/earth-terrain-boundaries-oracle.json',
   import.meta.url

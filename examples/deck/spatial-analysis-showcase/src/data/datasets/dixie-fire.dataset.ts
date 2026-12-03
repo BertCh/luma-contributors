@@ -8,12 +8,12 @@ export default {
   id: 'dixie-fire',
   title: 'Dixie Fire before/after, Greenville CA (Sentinel-2, WorldCover, DEM)',
   description:
-    '15 km window at 20 m on one UTM 10N grid: Sentinel-2 L2A red/NIR/SWIR22 reflectance and scene classification for 2021-07-13 and 2021-09-21, ESA WorldCover 2021 classes and a Terrarium DEM.',
+    'Live Sentinel-2 reflectance and scene classification, ESA WorldCover 2021 and AWS terrain across the full Dixie burn region on a 200 m UTM grid.',
   license:
     'Copernicus Sentinel data: free, full and open; ESA WorldCover: CC BY 4.0; terrain: AWS Terrain Tiles',
   attribution:
-    'Contains modified Copernicus Sentinel data 2021; (c) ESA WorldCover 2021 (CC BY 4.0); terrain from AWS Terrain Tiles / USGS 3DEP',
+    'Contains modified Copernicus Sentinel data 2021 from Element 84 Earth Search. © ESA WorldCover project 2021 via Microsoft Planetary Computer. Terrain from AWS Terrain Tiles / USGS 3DEP.',
   sourceUrl: 'https://registry.opendata.aws/sentinel-2-l2a-cogs/',
-  approxBytes: 7256791,
-  bbox: [-121.0899, 40.1039, -120.9099, 40.2359]
+  approxBytes: 62_000_000,
+  bbox: [-121.59765, 39.80499, -120.1071, 40.84026]
 } satisfies DatasetInfo;

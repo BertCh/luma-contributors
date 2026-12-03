@@ -390,7 +390,7 @@ export default defineScene<MissingObservationsOptions>({
       headline: 'A blank pixel is a support statement',
       textAlternative: 'The source mask distinguishes measured NIR values from missing cells.',
       title: 'Start with the observation mask',
-      body: 'This 64 × 64 crop uses the supplied validity masks for two Sentinel-2 L2A acquisitions. **Map shows** below switches between observed reflectance and the cells excluded from analysis. Missing values remain missing; they are never converted to zero.',
+      body: 'The 64 × 64 focus preserves the measured holdout cells inside the regional mosaic. This 64 × 64 crop uses the supplied validity masks for two Sentinel-2 L2A acquisitions. **Map shows** below switches between observed reflectance and the cells excluded from analysis. Missing values remain missing; they are never converted to zero.',
       evidence: '**{{observedSupport}}**',
       caveat:
         'July 13 is the fire ignition date, not a strictly pre-fire scene. September 21 gaps are real source gaps, not withheld observations.',

@@ -3,12 +3,15 @@
 """Independent NumPy reductions and separable Gaussian/categorical support reference."""
 
 import json
+import sys
 from pathlib import Path
 
 import numpy
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'modules/analysis/test/oracles'))
+from showcase_data import resolve_showcase_data_path
+
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / 'public/data/dixie-spectral'
 ORACLE = ROOT / 'reference/earth-source-oracles.json'
 
 
@@ -59,8 +62,8 @@ assert numpy.array_equal(numpy.isnan(propagated_fixture), numpy.pad(numpy.ones((
 
 records = []
 for date in ('before', 'after'):
-    values = numpy.fromfile(DATA / f'nir_{date}.bin', dtype='<f4').reshape(250, 250)[50:178, 60:188].astype(float)
-    validity = numpy.fromfile(DATA / f'validity_{date}.bin', dtype='u1').reshape(250, 250)[50:178, 60:188] != 0
+    values = numpy.fromfile(resolve_showcase_data_path('dixie-spectral', f'nir_{date}.bin'), dtype='<f4').reshape(250, 250)[50:178, 60:188].astype(float)
+    validity = numpy.fromfile(resolve_showcase_data_path('dixie-spectral', f'validity_{date}.bin'), dtype='u1').reshape(250, 250)[50:178, 60:188] != 0
     values[~validity] = numpy.nan
     finite = values[numpy.isfinite(values)]
     minimum, maximum = finite.min(), finite.max()

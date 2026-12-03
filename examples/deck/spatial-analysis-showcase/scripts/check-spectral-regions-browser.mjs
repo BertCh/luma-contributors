@@ -2,6 +2,7 @@ import {captureBuildEvidence} from './earth-build-evidence.mjs';
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {routeShowcaseFixtures} from '../../../../test/utils/showcase-fixtures.mjs';
 import assert from 'node:assert/strict';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
@@ -23,6 +24,7 @@ const verifyBuildEvidence = await captureBuildEvidence(baseUrl, outputDirectory)
 
 const browser = await chromium.launch(getPlaywrightLaunchOptions({headless: true, backend: 'webgpu-core'}));
 const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
+await routeShowcaseFixtures(page, baseUrl, ['dixie-spectral']);
 const errors = [];
 const results = [];
 page.on('pageerror', error => errors.push(String(error)));

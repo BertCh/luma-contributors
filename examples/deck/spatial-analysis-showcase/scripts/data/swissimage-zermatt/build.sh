@@ -2,8 +2,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-OUT="$SCRIPT_DIR/../../../public/data/swissimage-zermatt"
-WORK="${TMPDIR:-/tmp}/swissimage-zermatt"
+CACHE_ROOT="${LUMA_CONTRIBUTORS_DATA_CACHE:-$SCRIPT_DIR/../../../../../../.data-cache}"
+OUT="${OUT:-$CACHE_ROOT/showcase-rebuilds/swissimage-zermatt}"
+WORK="${RAW:-$CACHE_ROOT/raw/swissimage-zermatt}"
 mkdir -p "$OUT" "$WORK"
 
 for year in 2018 2024; do

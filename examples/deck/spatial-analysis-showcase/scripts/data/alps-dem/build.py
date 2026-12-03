@@ -3,8 +3,11 @@ Source: Mapterhorn tiles (swissALTI3D OGD in Switzerland). Re-runnable; caches t
 import io, json, math, os, sys, urllib.request
 import numpy as np
 from PIL import Image
-RAW = os.environ.get('RAW', '/private/tmp/claude-501/-Users-robertchristie-Documents-GitHub-deck-gl-master/85599621-aabc-441b-ab0f-35747be6f781/scratchpad/showcase/raw/alps-dem')
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/alps-dem')
+RAW = os.environ.get('RAW') or os.path.join(
+    os.environ.get('LUMA_CONTRIBUTORS_DATA_CACHE')
+    or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../../../../.data-cache'),
+    'raw', 'alps-dem')
+OUT = os.environ.get('OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/alps-dem')
 os.makedirs(RAW, exist_ok=True); os.makedirs(OUT, exist_ok=True)
 Z, TS, N = 13, 512, 2048          # zoom, tile size, output px
 CENTER = (7.742, 45.985)          # lon, lat

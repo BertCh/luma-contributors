@@ -8,7 +8,7 @@ from pathlib import Path
 
 import rasterio
 
-SOURCE = Path('examples/deck/spatial-analysis-showcase/public/data/dixie-fire/worldcover.png')
+SOURCE = Path(__file__).resolve().parents[4] / 'test/data/showcase/dixie-fire/worldcover.png'
 ORACLE = Path('examples/deck/spatial-analysis-showcase/reference/earth-source-oracles.json')
 SOURCE_ROW = 506
 SOURCE_COLUMN = 555

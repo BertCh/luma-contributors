@@ -225,7 +225,7 @@ export default defineScene<GridAlignmentOptions>({
       textAlternative:
         'The map begins with a bounded 64 by 64 crop of July Sentinel-2 NIR reflectance.',
       title: 'Start from one source raster',
-      body: 'This 64 × 64 window comes from the pinned July 13 Dixie Sentinel-2 scene. Its 60 m UTM grid and strict validity are preserved; the outlined footprint and selected cell locate the measured window on the map. The full 250 × 250 tile remains available as the interpolation source, so the displayed crop does not truncate neighboring support.',
+      body: 'The Greenville focus preserves the known offsets and registration probes inside the regional mosaic. This 64 × 64 window comes from the pinned July 13 Dixie Sentinel-2 scene. Its 60 m UTM grid and strict validity are preserved; the outlined footprint and selected cell locate the measured window on the map. The full 250 × 250 tile remains available as the interpolation source, so the displayed crop does not truncate neighboring support.',
       evidence: '**{{selectedPixel}}**',
       caveat: 'This is a single optical acquisition. No displacement has been measured yet.',
       options: {product: 'reference', experiment: 'periodic'},

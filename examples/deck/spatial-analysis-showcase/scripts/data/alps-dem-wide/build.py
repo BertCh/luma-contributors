@@ -7,9 +7,11 @@ import json, math, os, sys, urllib.request
 import numpy as np
 from PIL import Image
 
-RAW = os.environ.get('RAW', '/private/tmp/claude-501/-Users-robertchristie-Documents-GitHub-deck-gl-master/'
-                     '14421614-4041-4f9e-a118-5d838928ca9c/scratchpad/fidelity/raw/alps-dem-wide')
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/alps-dem-wide')
+RAW = os.environ.get('RAW') or os.path.join(
+    os.environ.get('LUMA_CONTRIBUTORS_DATA_CACHE')
+    or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../../../../.data-cache'),
+    'raw', 'alps-dem-wide')
+OUT = os.environ.get('OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/alps-dem-wide')
 USER_AGENT = 'luma-showcase-data-build/1.0 (https://github.com/visgl/luma.gl)'
 os.makedirs(RAW, exist_ok=True)
 os.makedirs(OUT, exist_ok=True)

@@ -41,7 +41,7 @@ export default defineScene<SiteSuitabilityOptions>({
   chapter: 'raster',
   order: 2,
   summary:
-    'A GPU weighted overlay combines Dixie Fire severity, slope, land cover, Greenville proximity and greenness into 20-m suitability scores and candidate sites. User-selected weights are illustrative, not a calibrated hazard model.',
+    'A GPU weighted overlay combines Dixie Fire severity, slope, land cover, Greenville proximity and greenness into 200 m suitability scores and candidate sites. User-selected weights are illustrative, not a calibrated hazard model.',
   contributors: [
     'GPUWeightedOverlay',
     'GPURasterCellStatistics',
@@ -53,7 +53,7 @@ export default defineScene<SiteSuitabilityOptions>({
     'GPURasterConditional'
   ],
   datasets: [{id: 'dixie-fire', role: 'Sentinel-2 bands, WorldCover, DEM'}],
-  initialView: {longitude: -121.0, latitude: 40.17, zoom: 11.5},
+  initialView: {longitude: -120.86, latitude: 40.32, zoom: 8.3},
   basemap: ground('relief'),
   furniture: {
     title: {
@@ -426,7 +426,7 @@ export default defineScene<SiteSuitabilityOptions>({
     {
       id: 'zoneTree',
       label: 'Tree cover',
-      help: 'Share of the window, zonal mean score with its range, and the burned share (dNBR > 0.27) with the CPU reference stored with the dataset.'
+      help: 'Share of the window, zonal mean score with its range, and the burned share (dNBR > 0.27) for the current regional grid.'
     },
     {id: 'zoneGrass', label: 'Grassland'},
     {id: 'zoneCrop', label: 'Cropland'},
@@ -581,8 +581,8 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative:
         'A continuous suitability raster combines post-fire criteria near Greenville.',
       title: 'Where should erosion crews work first after the Dixie Fire?',
-      body: 'A burned slope above a town sheds ash and soil into the first heavy rain. Emergency teams (in the US, BAER teams) have to pick where mulch, straw wattles and debris basins go. Here the question is asked of the 15 km square around **Greenville**, which the fire destroyed on 4 August 2021.\n\nFive criteria become one map: **burn severity** (dNBR), **slope**, **land cover**, **closeness to Greenville** and **loss of greenness**. The map shows the weighted result: bright cells are the highest priority. The weights are yours to change, with the sliders below.',
-      camera: {longitude: -121.0, latitude: 40.17, zoom: 11.5, transitionMs: 1200},
+      body: 'A burned slope above a town sheds ash and soil into the first heavy rain. Emergency teams (in the US, BAER teams) have to pick where mulch, straw wattles and debris basins go. Here the question is asked of the full Dixie burn region around **Greenville**, which the fire destroyed on 4 August 2021.\n\nFive criteria become one map: **burn severity** (dNBR), **slope**, **land cover**, **closeness to Greenville** and **loss of greenness**. The map shows the weighted result: bright cells are the highest priority. The weights are yours to change, with the sliders below.',
+      camera: {longitude: -120.86, latitude: 40.32, zoom: 8.3, transitionMs: 1200},
       controls: [
         'weightSeverity',
         'weightSlope',
@@ -640,7 +640,7 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative:
         'Candidate treatment points are sampled from cells above the selected suitability threshold.',
       title: 'Sampling turns the raster into candidate sites',
-      body: '`GPURasterSampling` reads the score raster at jittered points, up to 5,400 of them and 3,000 active here ("extract values to points"). Only sites above the threshold are drawn. The active point count is a parameter, so **Active sites** needs no recompile; **Show sites scoring above** hides the weak ones.\n\nTry the three **Interpolation** methods below: *Nearest cell* is exact (the readout recomputes the score on the CPU and reports the largest difference), *Bilinear* blends four cells and *Bicubic* sixteen. With **Nodata in the support** set to *Strict*, a site next to water or town returns NaN; *Renormalize* keeps it.',
+      body: '`GPURasterSampling` reads the score raster at jittered points, about 5,400 across the region, with 3,000 active here ("extract values to points"). Only sites above the threshold are drawn. The active point count is a parameter, so **Active sites** needs no recompile; **Show sites scoring above** hides the weak ones.\n\nTry the three **Interpolation** methods below: *Nearest cell* is exact (the readout recomputes the score on the CPU and reports the largest difference), *Bilinear* blends four cells and *Bicubic* sixteen. With **Nodata in the support** set to *Strict*, a site next to water or town returns NaN; *Renormalize* keeps it.',
       options: {
         layer: 'score',
         showSites: true,
@@ -659,7 +659,7 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative:
         'Per-cover statistics compare suitability totals and selected candidate counts.',
       title: 'Zonal statistics summarise by land cover, then the caveats',
-      body: "`GPURasterZonalStatistics` takes the WorldCover class raster as zones and reports each class's cell count, mean, minimum and maximum score. A second instance averages a 0/1 burned raster, so its mean is the **burned share per class**: tree cover 66%, grassland 31%, cropland 27%, built-up 23% in the CPU reference, and the GPU matches. Press **Time sorted vs atomic zonal sums** to see why sorted sums are the default for contiguous zones.\n\n**Limits:** the criteria are proxies, not a hydrologic model; the weights are a judgement; 20 m pixels average mixed ground; and the overflow readout shows the zone capacity (8) being exceeded by a single wetland pixel. **Try:** **Leave tree cover out of the zones**, bicubic sampling with renormalize, severity weight 1 and slope weight 1.",
+      body: "`GPURasterZonalStatistics` takes the WorldCover class raster as zones and reports each class's cell count, mean, minimum and maximum score. A second instance averages a 0/1 burned raster, so its mean is the **burned share per class** across the regional grid. Press **Time sorted vs atomic zonal sums** to see why sorted sums are the default for contiguous zones.\n\n**Limits:** the criteria are proxies, not a hydrologic model; the weights are a judgement; 200 m pixels average mixed ground. The zone capacity covers all intervals in the land-cover table. **Try:** **Leave tree cover out of the zones**, bicubic sampling with renormalize, severity weight 1 and slope weight 1.",
       options: {layer: 'score', ignoreTrees: false},
       controls: ['ignoreTrees', 'zonalOrder', 'measure'],
       readouts: ['zoneTree', 'zoneGrass', 'zonalTiming'],

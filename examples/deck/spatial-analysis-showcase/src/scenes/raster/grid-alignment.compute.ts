@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {selectSpectralFocus, spectralLoadProgress} from './dixie-spectral-focus';
 import type {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
@@ -97,17 +98,20 @@ export async function createGridAlignment(
   ctx.setStatus('Loading the pinned Sentinel-2 UTM observations');
   const [beforeRaster, afterRaster, beforeMaskBytes, afterMaskBytes] = await Promise.all([
     dataset.loadRaster('nir_before', ctx.signal),
-    dataset.loadRaster('nir_after', ctx.signal),
+    dataset.loadRaster('nir_after', ctx.signal, spectralLoadProgress(ctx.setStatus)),
     fetchBytes(dataset.fileUrl('validity_before.bin'), ctx.signal),
     fetchBytes(dataset.fileUrl('validity_after.bin'), ctx.signal)
   ]);
   ctx.signal.throwIfAborted();
-  const beforeValues = Float32Array.from(beforeRaster.values);
-  const afterValues = Float32Array.from(afterRaster.values);
-  const beforeValidity = Uint32Array.from(new Uint8Array(beforeMaskBytes), value =>
+  const focus = selectSpectralFocus(dataset);
+  const beforeValues = focus.crop(beforeRaster.values as Float32Array);
+  const afterValues = focus.crop(afterRaster.values as Float32Array);
+  const beforeValidity = Uint32Array.from(focus.crop(new Uint8Array(beforeMaskBytes)), value =>
     value ? 1 : 0
   );
-  const afterValidity = Uint32Array.from(new Uint8Array(afterMaskBytes), value => (value ? 1 : 0));
+  const afterValidity = Uint32Array.from(focus.crop(new Uint8Array(afterMaskBytes)), value =>
+    value ? 1 : 0
+  );
   const reference = new Float32Array(CELL_COUNT);
   const referenceValidity = new Uint32Array(CELL_COUNT);
   for (let row = 0; row < GRID_SIZE; row++)

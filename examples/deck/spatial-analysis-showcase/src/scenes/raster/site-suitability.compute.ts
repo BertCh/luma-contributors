@@ -42,7 +42,6 @@ import {
   formatFixed,
   formatPercent,
   loadDixieRasters,
-  readDixieReference,
   UtmRasterLayer
 } from './b16-common';
 import {clamp} from '@math.gl/core/matrix';
@@ -87,12 +86,10 @@ const LAYER_NAMES = ['burn severity', 'slope', 'land cover', 'proximity', 'green
 /** Break table of the land cover layer: WorldCover codes 10, 20, ... become classes 0, 1, ... */
 const COVER_BREAKS = [15, 25, 35, 45, 55, 65, 75, 85];
 const MAXIMUM_BREAKS = COVER_BREAKS.length;
-/** Zones the zonal statistics keep. The 9th class (herbaceous wetland, one pixel) overflows on purpose. */
-const ZONE_CAPACITY = 8;
-const SITE_SPACING = 200;
+/** Capacity includes every land-cover interval defined by the break table. */
+const ZONE_CAPACITY = COVER_BREAKS.length + 1;
+const TARGET_SITE_COUNT = 5400;
 const SETTLE_MILLISECONDS = 350;
-/** Greenville grid column and row (`properties.greenvilleGridRowCol`). */
-const GREENVILLE_CELL: readonly [number, number] = [587, 538];
 
 type Criteria = {dnbr: Float32Array; slope: Float32Array; ndviAfter: Float32Array};
 
@@ -109,9 +106,14 @@ export async function createSiteSuitability(
   const dataset = ctx.datasets.get('dixie-fire');
   const {device} = ctx;
   ctx.setStatus('Loading Sentinel-2 bands and the DEM');
-  const rasters = await loadDixieRasters(dataset, ctx.signal);
+  const rasters = await loadDixieRasters(
+    dataset,
+    ['nirBefore', 'swirBefore', 'redAfter', 'nirAfter', 'swirAfter', 'worldCover'],
+    ctx.signal,
+    (complete, total) => ctx.setStatus(`Loading regional layers · ${complete}/${total}`)
+  );
   ctx.signal.throwIfAborted();
-  const reference = readDixieReference(dataset);
+  if (dataset.raster) ctx.fitBounds(dataset.raster.bounds, {transitionMs: 0});
   const {width, height, cellCount, frame} = rasters;
   const resources = new SpatialAnalysisResources(device, 'suit');
   // Local UTM meters around the window centre; row 0 is the north edge.
@@ -124,30 +126,37 @@ export async function createSiteSuitability(
 
   // --- Static inputs prepared on the CPU ---------------------------------------------------------
   // Distance from Greenville in meters, and the land cover class index (0 = tree cover).
+  const greenvilleCell = frame.lngLatToCell(-120.9511, 40.1396);
   const distance = new Float32Array(cellCount);
   for (let row = 0; row < height; row++) {
     for (let column = 0; column < width; column++) {
       distance[row * width + column] =
-        frame.cellSize * Math.hypot(column - GREENVILLE_CELL[0], row - GREENVILLE_CELL[1]);
+        frame.cellSize *
+        Math.hypot(column + 0.5 - greenvilleCell[0], row + 0.5 - greenvilleCell[1]);
     }
   }
   const coverIndex = new Uint32Array(cellCount);
   for (let index = 0; index < cellCount; index++) {
-    coverIndex[index] = Math.max(0, Math.round(rasters.worldCoverClasses[index] / 10) - 1);
+    coverIndex[index] = Math.max(0, Math.round(rasters.worldCover[index] / 10) - 1);
   }
   // Candidate sites: a jittered lattice in local UTM meters (east, north from the grid center).
   const random = createSeededRandom(20210713);
-  const sitesPerSide = Math.floor((2 * frame.halfWidth) / SITE_SPACING) - 1;
-  const maximumSites = sitesPerSide * sitesPerSide;
+  const longitudeSites = Math.max(1, Math.floor(Math.sqrt((TARGET_SITE_COUNT * width) / height)));
+  const latitudeSites = Math.floor(TARGET_SITE_COUNT / longitudeSites);
+  const horizontalSpacing = (2 * frame.halfWidth) / (longitudeSites + 1);
+  const verticalSpacing = (2 * frame.halfHeight) / (latitudeSites + 1);
+  const maximumSites = longitudeSites * latitudeSites;
   const sitePositions = new Float32Array(maximumSites * 2);
   const siteDisplayPositions = new Float32Array(maximumSites * 2);
-  for (let row = 0; row < sitesPerSide; row++) {
-    for (let column = 0; column < sitesPerSide; column++) {
-      const index = row * sitesPerSide + column;
+  for (let row = 0; row < latitudeSites; row++) {
+    for (let column = 0; column < longitudeSites; column++) {
+      const index = row * longitudeSites + column;
       const x =
-        -frame.halfWidth + SITE_SPACING * (column + 1) + (random() - 0.5) * SITE_SPACING * 0.8;
+        -frame.halfWidth +
+        horizontalSpacing * (column + 1) +
+        (random() - 0.5) * horizontalSpacing * 0.8;
       const y =
-        -frame.halfHeight + SITE_SPACING * (row + 1) + (random() - 0.5) * SITE_SPACING * 0.8;
+        -frame.halfHeight + verticalSpacing * (row + 1) + (random() - 0.5) * verticalSpacing * 0.8;
       sitePositions[index * 2] = x;
       sitePositions[index * 2 + 1] = y;
       const [meterX, meterY] = frame.localToMeters(x, y);
@@ -750,7 +759,6 @@ export async function createSiteSuitability(
         ? `${formatFixed(range[0], 3)} to ${formatFixed(range[1], 3)}`
         : 'no defined cells'
     );
-    const defaultBurn = true;
     for (const row of ZONE_READOUTS) {
       const cells = scoreZones.cellCounts[row.zone];
       if (cells === 0) {
@@ -760,20 +768,17 @@ export async function createSiteSuitability(
       const share = formatPercent(cells / cellCount, cells / cellCount < 0.01 ? 2 : 1);
       const mean = scoreZones.means[row.zone];
       const burned = burnedZones.means[row.zone];
-      const burnedReference = reference.burnedByCover[row.reference ?? ''];
       const scoreText = Number.isFinite(mean)
         ? `score ${formatFixed(mean, 2)} (${formatFixed(scoreZones.minimums[row.zone], 2)} to ${formatFixed(scoreZones.maximums[row.zone], 2)})`
         : 'score restricted';
-      const burnedText = defaultBurn
-        ? `burned ${formatPercent(burned, 1)}${burnedReference === undefined ? '' : ` (CPU ${formatPercent(burnedReference, 1)})`}`
-        : '';
-      ctx.setReadout(row.id, `${share} of area · ${scoreText} · ${burnedText}`);
+      ctx.setReadout(
+        row.id,
+        `${share} of area · ${scoreText} · burned ${formatPercent(burned, 1)}`
+      );
     }
     ctx.setReadout(
       'zonalOverflow',
-      scoreZones.overflow
-        ? `yes: a zone id at or above the capacity of ${ZONE_CAPACITY} (herbaceous wetland, 1 pixel)`
-        : 'no'
+      scoreZones.overflow ? `yes: a zone id at or above the capacity of ${ZONE_CAPACITY}` : 'no'
     );
     if (siteSamples) updateSiteReadouts();
   }

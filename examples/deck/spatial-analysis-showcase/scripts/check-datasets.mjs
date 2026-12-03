@@ -10,6 +10,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {PNG} from 'pngjs';
 import ts from 'typescript';
+import {validateRemoteManifest} from '../src/data/remote/manifest-schema.mjs';
 
 const SHOWCASE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_ROOT = path.join(SHOWCASE_ROOT, 'public/data');
@@ -38,12 +39,17 @@ for (const filename of fs.readdirSync(CATALOG_ROOT).filter(name => name.endsWith
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     if (manifest.id !== identifier) report.errors.push('Manifest id does not match catalog.');
     if (!isBounds(manifest.bbox)) report.errors.push('Manifest bbox must contain finite geographic bounds.');
+    const remoteErrors = validateRemoteManifest(manifest);
+    report.errors.push(...remoteErrors);
+    const liveFiles = new Set(remoteErrors.length ? [] : Object.keys(manifest.remote ?? {}));
+    if (liveFiles.size) report.notes.push(`${liveFiles.size} live recipe(s) declared; any absent local assets require live or cache verification.`);
     const checkedFiles = new Map();
     const readAsset = relativePath => {
       if (typeof relativePath !== 'string' || !relativePath) throw new Error('Missing asset filename.');
       const assetPath = path.resolve(datasetDirectory, relativePath);
       if (!assetPath.startsWith(`${datasetDirectory}${path.sep}`)) throw new Error(`Asset escapes its dataset: ${relativePath}`);
       if (checkedFiles.has(relativePath)) return checkedFiles.get(relativePath);
+      if (liveFiles.has(relativePath) && !fs.existsSync(assetPath)) return undefined;
       const bytes = fs.readFileSync(assetPath);
       checkedFiles.set(relativePath, bytes);
       report.files++;
@@ -58,7 +64,7 @@ for (const filename of fs.readdirSync(CATALOG_ROOT).filter(name => name.endsWith
         continue;
       }
       const expectedBytes = column.length * components * ELEMENT_BYTES[column.dtype];
-      if (bytes.length !== expectedBytes) report.errors.push(`Column ${name}: expected ${expectedBytes} bytes, found ${bytes.length}.`);
+      if (bytes && bytes.length !== expectedBytes) report.errors.push(`Column ${name}: expected ${expectedBytes} bytes, found ${bytes.length}.`);
     }
     const rasters = {...manifest.rasters};
     if (manifest.raster) rasters['primary'] = manifest.raster;
@@ -72,8 +78,9 @@ for (const filename of fs.readdirSync(CATALOG_ROOT).filter(name => name.endsWith
       if (raster.encoding?.endsWith('-bin')) {
         const elementBytes = ELEMENT_BYTES[raster.encoding.slice(0, -4)];
         const expectedBytes = raster.width * raster.height * (raster.depth ?? 1) * elementBytes;
-        if (bytes.length !== expectedBytes) report.errors.push(`Raster ${name}: expected ${expectedBytes} bytes, found ${bytes.length}.`);
-      } else if (raster.file.endsWith('.png')) {
+        if (!elementBytes) report.errors.push(`Raster ${name}: invalid binary encoding.`);
+        else if (bytes && bytes.length !== expectedBytes) report.errors.push(`Raster ${name}: expected ${expectedBytes} bytes, found ${bytes.length}.`);
+      } else if (bytes && raster.file.endsWith('.png')) {
         const decoded = PNG.sync.read(bytes);
         if (decoded.width !== raster.width || decoded.height !== raster.height) report.errors.push(`Raster ${name}: PNG dimensions differ from its manifest.`);
       }
@@ -89,7 +96,9 @@ for (const filename of fs.readdirSync(CATALOG_ROOT).filter(name => name.endsWith
           report.errors.push(`Unsupported SHA-256 checksum for ${filename}.`);
           continue;
         }
-        const actual = createHash('sha256').update(readAsset(filename)).digest('hex');
+        const bytes = readAsset(filename);
+        if (!bytes) continue;
+        const actual = createHash('sha256').update(bytes).digest('hex');
         if (actual !== expected.toLowerCase()) report.errors.push(`SHA-256 mismatch: ${filename}.`);
       }
     } else {

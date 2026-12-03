@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {selectSpectralFocus, spectralLoadProgress} from './dixie-spectral-focus';
+import {getProjectedGrid} from '../../data/remote/sentinel';
 import type {Buffer} from '@luma.gl/core';
 import {
   GPUCommandGraph,
@@ -55,6 +57,7 @@ const REGION_COLORS = [
 
 export type FireScarTopologyOptions = {
   mapLayer:
+    | 'regionalDnbr'
     | 'support'
     | 'nbrBefore'
     | 'nbrAfter'
@@ -306,25 +309,29 @@ export async function createFireScarTopology(
     nirAfterRaster,
     swirAfterRaster,
     validBeforeBytes,
-    validAfterBytes
+    validAfterBytes,
+    regionalRaster
   ] = await Promise.all([
     dataset.loadRaster('nir_before', ctx.signal),
     dataset.loadRaster('swir22_before', ctx.signal),
-    dataset.loadRaster('nir_after', ctx.signal),
+    dataset.loadRaster('nir_after', ctx.signal, spectralLoadProgress(ctx.setStatus)),
     dataset.loadRaster('swir22_after', ctx.signal),
     loadValidity(dataset, 'land_valid_before.bin', ctx.signal),
-    loadValidity(dataset, 'land_valid_after.bin', ctx.signal)
+    loadValidity(dataset, 'land_valid_after.bin', ctx.signal),
+    dataset.manifest.remote?.['regional-dnbr.bin']
+      ? dataset.loadRaster('regional_dnbr', ctx.signal)
+      : undefined
   ]);
   ctx.signal.throwIfAborted();
-  const width = nirBeforeRaster.width;
-  const height = nirBeforeRaster.height;
+  const focus = selectSpectralFocus(dataset);
+  const {width, height} = focus;
   const cellCount = width * height;
-  const nirBeforeValues = requireFloatRaster(nirBeforeRaster.values, 'nir_before');
-  const swirBeforeValues = requireFloatRaster(swirBeforeRaster.values, 'swir22_before');
-  const nirAfterValues = requireFloatRaster(nirAfterRaster.values, 'nir_after');
-  const swirAfterValues = requireFloatRaster(swirAfterRaster.values, 'swir22_after');
-  const validBefore = validBeforeBytes;
-  const validAfter = validAfterBytes;
+  const nirBeforeValues = focus.crop(requireFloatRaster(nirBeforeRaster.values, 'nir_before'));
+  const swirBeforeValues = focus.crop(requireFloatRaster(swirBeforeRaster.values, 'swir22_before'));
+  const nirAfterValues = focus.crop(requireFloatRaster(nirAfterRaster.values, 'nir_after'));
+  const swirAfterValues = focus.crop(requireFloatRaster(swirAfterRaster.values, 'swir22_after'));
+  const validBefore = focus.crop(validBeforeBytes);
+  const validAfter = focus.crop(validAfterBytes);
   if (validBefore.length !== cellCount || validAfter.length !== cellCount) {
     throw new Error('dixie-spectral paired land-valid masks must match the reflectance grid');
   }
@@ -402,6 +409,33 @@ export async function createFireScarTopology(
     origin: [-frame.halfWidth, frame.halfHeight]
   });
   const resources = new SpatialAnalysisResources(device, 'fire-scar-topology');
+  const regionalGrid = getProjectedGrid(
+    dataset.manifest,
+    regionalRaster?.spec ?? nirBeforeRaster.spec
+  );
+  const regionalFrame = createUtmFrame(dataset.defaultOrigin, {
+    boundsProjected: regionalGrid.bounds,
+    cellSizeM: regionalGrid.cellSize,
+    width: regionalGrid.width,
+    height: regionalGrid.height
+  });
+  const regionalValues = regionalRaster
+    ? requireFloatRaster(regionalRaster.values, 'regional_dnbr')
+    : new Float32Array(regionalGrid.width * regionalGrid.height).fill(Number.NaN);
+  if (!regionalRaster) {
+    for (let index = 0; index < regionalValues.length; index++) {
+      if (!validBefore[index] || !validAfter[index]) continue;
+      regionalValues[index] =
+        (nirBeforeValues[index] - swirBeforeValues[index]) /
+          (nirBeforeValues[index] + swirBeforeValues[index]) -
+        (nirAfterValues[index] - swirAfterValues[index]) /
+          (nirAfterValues[index] + swirAfterValues[index]);
+    }
+  }
+  const regionalDnbr = resources.createBuffer('regional-dnbr-context', regionalValues);
+  if (ctx.options.mapLayer === 'regionalDnbr') {
+    ctx.fitBounds(regionalRaster?.bounds ?? nirBeforeRaster.bounds, {transitionMs: 0});
+  }
   const inputBuffers = {
     nirBefore: resources.createBuffer('nir-before', maskedNirBefore),
     swirBefore: resources.createBuffer('swir22-before', maskedSwirBefore),
@@ -1479,6 +1513,20 @@ export async function createFireScarTopology(
       }
     },
     getLayers() {
+      if (ctx.options.mapLayer === 'regionalDnbr') {
+        return [
+          new UtmRasterLayer({
+            id: 'fire-scar-regional-dnbr',
+            frame: regionalFrame,
+            values: regionalDnbr,
+            valueFormat: 'float32',
+            colormap: 'diverging',
+            valueRange: DNBR_DOMAIN,
+            opacity: 0.9,
+            noDataColor: [0, 0, 0, 0]
+          })
+        ];
+      }
       const variant = latestVariant;
       if (!variant) return [];
       if (
@@ -1627,6 +1675,9 @@ export async function createFireScarTopology(
       ];
     },
     setOption(id) {
+      if (id === 'mapLayer' && ctx.options.mapLayer === 'regionalDnbr') {
+        ctx.fitBounds(regionalRaster?.bounds ?? nirBeforeRaster.bounds, {transitionMs: 300});
+      }
       if (id === 'thresholdValue' || id === 'rangeEndpoint') {
         variantDirty = true;
         readbackDirty = true;

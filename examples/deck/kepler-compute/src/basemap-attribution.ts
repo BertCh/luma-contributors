@@ -105,7 +105,8 @@ export const BASEMAP_ATTRIBUTION_ELEMENT_ID = 'basemap-attribution';
 
 /** Shows (or hides, when empty) the attribution overlay. Uses textContent only. */
 export function renderBasemapAttribution(
-  attributions: readonly (string | readonly AttributionSegment[])[]
+  attributions: readonly (string | readonly AttributionSegment[])[],
+  openFreeMapGlobe = false
 ): void {
   if (typeof document === 'undefined') return;
   let element = document.getElementById(BASEMAP_ATTRIBUTION_ELEMENT_ID);
@@ -132,6 +133,7 @@ export function renderBasemapAttribution(
     });
     document.body.appendChild(element);
   }
+  element.toggleAttribute('data-openfreemap-globe', openFreeMapGlobe);
   element.replaceChildren('Basemap: ');
   attributions.forEach((attribution, index) => {
     if (index > 0) element.append(' | ');

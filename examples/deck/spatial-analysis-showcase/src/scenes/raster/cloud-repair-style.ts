@@ -80,11 +80,18 @@ function getResidual(
 }
 
 /** Robust paired regression excludes the mask, its surroundings, saturation and RGB outliers. */
-function fitStyle(target: Uint8Array, prior: Uint8Array, distance: Float32Array): CloudRepairStyle {
+function fitStyle(
+  target: Uint8Array,
+  prior: Uint8Array,
+  distance: Float32Array,
+  mask: Uint8Array,
+  guardRadius: number,
+  unavailableClass?: number
+): CloudRepairStyle {
   const samples: number[] = [];
   const stride = Math.max(1, Math.ceil(distance.length / STYLE_SAMPLE_COUNT));
   for (let cell = 0; cell < distance.length; cell += stride) {
-    if (distance[cell] <= GUARD_RADIUS * 2) continue;
+    if (distance[cell] <= guardRadius * 2 || mask[cell] === unavailableClass) continue;
     let valid = true;
     for (let channel = 0; channel < 3; channel++) {
       const pixel = cell * 4 + channel;
@@ -152,15 +159,25 @@ export function prepareCloudRepairStyle(
   prior: Uint8Array,
   mask: Uint8Array,
   width: number,
-  height: number
+  height: number,
+  options: {unavailableClass?: number; cellSizeGroundM?: number} = {}
 ) {
-  const originalDistance = getMaskDistance(mask, width, height);
-  const style = fitStyle(target, prior, originalDistance);
+  const {unavailableClass, cellSizeGroundM} = options;
+  const guardRadius = cellSizeGroundM ? Math.ceil(100 / cellSizeGroundM) : GUARD_RADIUS;
+  const fringeRadius = cellSizeGroundM ? Math.ceil(800 / cellSizeGroundM) : FRINGE_RADIUS;
+  const coarseCellSize = cellSizeGroundM ? Math.ceil(500 / cellSizeGroundM) : COARSE_CELL_SIZE;
   const repairMask = mask.slice();
+  if (unavailableClass !== undefined) {
+    for (let cell = 0; cell < mask.length; cell++) {
+      if (mask[cell] === unavailableClass) repairMask[cell] = 0;
+    }
+  }
+  const originalDistance = getMaskDistance(repairMask, width, height);
+  const style = fitStyle(target, prior, originalDistance, mask, guardRadius, unavailableClass);
   for (let cell = 0; cell < repairMask.length; cell++) {
     if (
       !mask[cell] &&
-      originalDistance[cell] <= FRINGE_RADIUS &&
+      originalDistance[cell] <= fringeRadius &&
       getResidual(target, prior, cell, style) > style.residualLimit
     ) {
       repairMask[cell] = 3;
@@ -168,27 +185,30 @@ export function prepareCloudRepairStyle(
   }
   const distance = getMaskDistance(repairMask, width, height);
   for (let cell = 0; cell < repairMask.length; cell++) {
-    if (!repairMask[cell] && distance[cell] <= GUARD_RADIUS) repairMask[cell] = 3;
+    if (!mask[cell] && !repairMask[cell] && distance[cell] <= guardRadius) repairMask[cell] = 3;
   }
 
-  const coarseWidth = Math.ceil(width / COARSE_CELL_SIZE);
-  const coarseHeight = Math.ceil(height / COARSE_CELL_SIZE);
+  const coarseWidth = Math.ceil(width / coarseCellSize);
+  const coarseHeight = Math.ceil(height / coarseCellSize);
   const coarseCount = coarseWidth * coarseHeight;
   const counts = new Uint32Array(coarseCount);
   let coarseResidual = new Float32Array(coarseCount * 3);
   let nextResidual = new Float32Array(coarseCount * 3);
   const priorValues = new Float32Array(mask.length * 3);
   for (let cell = 0; cell < mask.length; cell++) {
+    const unavailable = mask[cell] === unavailableClass;
     const coarseCell =
-      Math.floor(Math.floor(cell / width) / COARSE_CELL_SIZE) * coarseWidth +
-      Math.floor((cell % width) / COARSE_CELL_SIZE);
+      Math.floor(Math.floor(cell / width) / coarseCellSize) * coarseWidth +
+      Math.floor((cell % width) / coarseCellSize);
     const reliable =
-      distance[cell] > GUARD_RADIUS * 2 &&
+      !unavailable &&
+      distance[cell] > guardRadius * 2 &&
       getResidual(target, prior, cell, style) <= style.residualLimit;
     if (reliable) counts[coarseCell]++;
     for (let channel = 0; channel < 3; channel++) {
-      const matched =
-        (prior[cell * 4 + channel] / 255) * style.gain[channel] + style.offset[channel];
+      const matched = unavailable
+        ? target[cell * 4 + channel] / 255
+        : (prior[cell * 4 + channel] / 255) * style.gain[channel] + style.offset[channel];
       priorValues[cell * 3 + channel] = matched;
       if (reliable)
         coarseResidual[coarseCell * 3 + channel] += target[cell * 4 + channel] / 255 - matched;
@@ -222,14 +242,14 @@ export function prepareCloudRepairStyle(
   }
   const state = new Float32Array(mask.length * 4);
   for (let row = 0; row < height; row++) {
-    const coarseRow = Math.max(0, Math.min(coarseHeight - 1, (row + 0.5) / COARSE_CELL_SIZE - 0.5));
+    const coarseRow = Math.max(0, Math.min(coarseHeight - 1, (row + 0.5) / coarseCellSize - 0.5));
     const lowerRow = Math.floor(coarseRow);
     const rowFraction = coarseRow - lowerRow;
     for (let column = 0; column < width; column++) {
       const cell = row * width + column;
       const coarseColumn = Math.max(
         0,
-        Math.min(coarseWidth - 1, (column + 0.5) / COARSE_CELL_SIZE - 0.5)
+        Math.min(coarseWidth - 1, (column + 0.5) / coarseCellSize - 0.5)
       );
       const lowerColumn = Math.floor(coarseColumn);
       const columnFraction = coarseColumn - lowerColumn;

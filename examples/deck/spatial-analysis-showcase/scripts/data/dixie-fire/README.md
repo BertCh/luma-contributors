@@ -1,9 +1,24 @@
-# dixie-fire
+# Dixie Fire
 
-15 km window at 20 m on one UTM 10N grid: Sentinel-2 L2A red/NIR/SWIR22 reflectance and scene classification for 2021-07-13 and 2021-09-21, ESA WorldCover 2021 classes and a Terrarium DEM.
+The display uses a 620 × 560 UTM zone 10N grid at 200 m across the final burn
+perimeter. Preparation mosaics pinned Sentinel-2 L2A tiles for July 13 and September
+21. It averages reflectance from roughly 160 m COG overviews and samples the 16×
+SCL overview by nearest neighbour. The DEM uses zoom 10 AWS Terrain Tiles.
+WorldCover uses the approximately 30–40 m Planetary Computer overview with
+modal resampling.
 
-- Licence: Copernicus Sentinel data: free, full and open; ESA WorldCover: CC BY 4.0; terrain: AWS Terrain Tiles
-- Attribution: Contains modified Copernicus Sentinel data 2021; (c) ESA WorldCover 2021 (CC BY 4.0); terrain from AWS Terrain Tiles / USGS 3DEP
-- Source: https://registry.opendata.aws/sentinel-2-l2a-cogs/
-- Rebuild: `geo-venv/bin/python -I build.py` (downloads are cached in scratchpad `showcase/raw/dixie-fire/`; re-runnable).
-- Output: `public/data/dixie-fire/` (see manifest.json `properties.storyNotes`).
+The browser downloads only the compressed inputs each scene needs. Its first map
+image uses Sentinel-2's 8-bit TCI. Generate the display downloads from the showcase
+directory with `node scripts/prepare-sentinel-display.mjs`. Vite includes the separate
+files in static deployments. Local preparation artifacts live under the repository's
+`.data-cache/showcase-display/`.
+
+The locked test extract is 750 × 750 at 20 m. Pass `extent: 'test'` to rebuild the original
+bands, z13 terrain and native WorldCover window from the live providers.
+
+To compare a local rebuild against the data lock, run `yarn fetch-data --refresh dixie-fire` from the
+repository root. Tests read the checked-in fixtures. The Python builder uses the ESA archive and accepts `OUT` and `RAW` directories.
+
+- Contains modified Copernicus Sentinel data 2021, free, full and open. [Sentinel-2 L2A archive](https://registry.opendata.aws/sentinel-2-l2a-cogs/)
+- © ESA WorldCover project 2021. Contains modified Copernicus Sentinel data (2021), processed by the WorldCover consortium. CC BY 4.0. [ESA WorldCover on Planetary Computer](https://planetarycomputer.microsoft.com/dataset/esa-worldcover)
+- Mapzen / Tilezen Terrain Tiles on AWS and USGS 3DEP. [Terrain Tiles attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)

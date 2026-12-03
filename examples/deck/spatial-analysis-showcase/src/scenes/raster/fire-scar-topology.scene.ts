@@ -43,7 +43,7 @@ export default defineScene<FireScarTopologyOptions>({
   datasets: [
     {id: 'dixie-spectral', role: 'Sentinel-2 pre/post bands and strict land-valid support'}
   ],
-  initialView: {longitude: -121.0, latitude: 40.17, zoom: 11.5},
+  initialView: {longitude: -120.86, latitude: 40.32, zoom: 8.3},
   basemap: ground('relief'),
   furniture: {
     title: {
@@ -62,8 +62,9 @@ export default defineScene<FireScarTopologyOptions>({
       label: 'Map shows',
       group: 'Display',
       apply: 'param',
-      default: 'cleaned',
+      default: 'regionalDnbr',
       options: [
+        {value: 'regionalDnbr', label: 'Regional dNBR · 200 m'},
         {value: 'support', label: 'Common land support'},
         {value: 'nbrBefore', label: 'NBR · 13 Jul 2021'},
         {value: 'nbrAfter', label: 'NBR · 21 Sep 2021'},
@@ -227,6 +228,20 @@ export default defineScene<FireScarTopologyOptions>({
     }
   ],
   legends: state => {
+    if (state.mapLayer === 'regionalDnbr') {
+      return [
+        {
+          id: 'regionalDnbr',
+          title: 'Regional dNBR (pre − post)',
+          kind: 'ramp',
+          ramp: 'diverging',
+          extent: [-2, 2],
+          midpoint: 0,
+          unit: 'dNBR',
+          note: 'Regional overview screening; unobserved cells are transparent.'
+        }
+      ];
+    }
     if (state.mapLayer === 'support') {
       return [
         {
@@ -385,19 +400,20 @@ export default defineScene<FireScarTopologyOptions>({
       id: 'spectral-change',
       title: 'Start with two observed dates',
       headline: 'The input is a two-date spectral difference',
-      body: 'The map derives NBR for **13 July** and **21 September 2021**, then dNBR = NBR before − NBR after, following the [USGS dNBR convention](https://burnseverity.cr.usgs.gov/glossary). The shared support requires both dates to pass the bundled land-valid screen: all native SCL samples are vegetation or non-vegetated land and source reflectance is valid.',
+      body: 'Connected components and polygon measurements use the 15 km Greenville focus to keep iterative calculations interactive. The map derives NBR for **13 July** and **21 September 2021**, then dNBR = NBR before − NBR after, following the [USGS dNBR convention](https://burnseverity.cr.usgs.gov/glossary). The regional map uses a 200 m mosaic with overview screening. Inside the Greenville focus, shared support requires both dates to pass the native-sample land-valid screen.',
       textAlternative:
-        'Three continuous rasters show joint land-valid support, either date’s NBR, or pre-fire minus post-fire dNBR over the 15 km Dixie Fire window.',
+        'The regional spectral-change mosaic spans the Dixie Fire perimeter. The focused maps provide the detailed NBR and support diagnostics.',
       evidence: '**{{validPixels}}** cells are valid in both scenes at the 60 m analysis grid.',
       caveat:
         'The pre-fire image is the fire ignition date, not a pre-season baseline. A two-date spectral difference can reflect vegetation, soil, moisture, illumination, or registration effects; strict SCL screening can censor dark burns mapped as shadow.',
       controls: ['mapLayer'],
       readouts: ['validPixels'],
-      options: {mapLayer: 'dnbr'}
+      options: {mapLayer: 'regionalDnbr'}
     },
     {
       id: 'threshold',
       title: 'Choose a mask threshold',
+      camera: {longitude: -121.0, latitude: 40.17, zoom: 11.5, transitionMs: 1200},
       headline: 'Threshold direction and boundary rules define the mask',
       body: 'Choose **above**, **below**, or **range**, then set whether boundary equality is included. The manual mode uses the selected dNBR cutoff; the source-probe mode reads an actual GPU dNBR cell as its scalar cutoff so inclusive and exclusive comparisons can be distinguished on an exact source value. Otsu remains a GPU histogram split for one-sided rules. Range uses two bounded manual endpoints, ordered before dispatch; the Otsu split remains visible as a reference but is not silently substituted for a range endpoint.',
       textAlternative:

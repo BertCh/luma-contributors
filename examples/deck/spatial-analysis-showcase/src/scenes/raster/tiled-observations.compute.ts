@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {selectSpectralFocus, spectralLoadProgress} from './dixie-spectral-focus';
 import {Buffer} from '@luma.gl/core';
 import {
   GPUCommandGraph,
@@ -226,15 +227,19 @@ export async function createTiledObservations(
   ctx.setStatus('Loading calibrated reflectance and strict Sentinel validity');
   const [julyRaster, septemberRaster, julyMaskBytes, septemberMaskBytes] = await Promise.all([
     dataset.loadRaster('nir_before', ctx.signal),
-    dataset.loadRaster('nir_after', ctx.signal),
+    dataset.loadRaster('nir_after', ctx.signal, spectralLoadProgress(ctx.setStatus)),
     fetchBytes(dataset.fileUrl('validity_before.bin'), ctx.signal),
     fetchBytes(dataset.fileUrl('validity_after.bin'), ctx.signal)
   ]);
+  const focus = selectSpectralFocus(dataset);
   const sourceByDate = {
-    july: makeCrop(Float32Array.from(julyRaster.values), new Uint8Array(julyMaskBytes)),
+    july: makeCrop(
+      focus.crop(julyRaster.values as Float32Array),
+      focus.crop(new Uint8Array(julyMaskBytes))
+    ),
     september: makeCrop(
-      Float32Array.from(septemberRaster.values),
-      new Uint8Array(septemberMaskBytes)
+      focus.crop(septemberRaster.values as Float32Array),
+      focus.crop(new Uint8Array(septemberMaskBytes))
     )
   };
   const frame = createUtmFrame(dataset.defaultOrigin, {

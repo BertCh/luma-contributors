@@ -6,6 +6,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import urllib.request
 
@@ -38,9 +39,9 @@ def read_native(asset):
 
 def build():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--cache', type=Path, default=Path('/tmp/showcase-dixie-spectral'))
+    parser.add_argument('--cache', type=Path, default=Path(os.environ.get('RAW', '/tmp/showcase-dixie-spectral')))
     parser.add_argument('--output', type=Path,
-                        default=Path(__file__).resolve().parents[3] / 'public/data' / DATASET_ID)
+                        default=Path(os.environ.get('OUT', Path(__file__).resolve().parents[3] / 'public/data' / DATASET_ID)))
     arguments = parser.parse_args()
     arguments.cache.mkdir(parents=True, exist_ok=True)
     arguments.output.mkdir(parents=True, exist_ok=True)

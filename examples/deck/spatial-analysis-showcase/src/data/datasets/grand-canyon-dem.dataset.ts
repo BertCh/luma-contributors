@@ -8,7 +8,7 @@ export default {
   id: 'grand-canyon-dem',
   title: 'Grand Canyon terrain (Bright Angel / Phantom Ranch)',
   description:
-    'Terrarium DEM of the central Grand Canyon at about 15.5 m ground resolution (2048 x 2048, Web Mercator): rims, side canyons and the Colorado River gorge.',
+    'Terrarium DEM of the central Grand Canyon at about 15.5 m ground resolution (2048 x 2048, Web Mercator), fetched live from AWS Terrain Tiles (Mapzen/Tilezen). It covers the rims, side canyons and Colorado River gorge.',
   license:
     'AWS Open Data Terrain Tiles (public bucket); underlying USGS 3DEP/NED is public domain, other sources require attribution per Tilezen list',
   attribution:

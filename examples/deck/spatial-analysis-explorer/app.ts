@@ -13,6 +13,7 @@ import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {ArrowDeck} from '../arrow-deck';
+import {OPEN_FREE_MAP_STYLE_URLS} from '../openfreemap';
 import {type DeckExampleDeviceOptions, getDeckExampleProps} from '../deck-example-device';
 import {
   createBasemapContainer,
@@ -29,7 +30,7 @@ import type {
 } from './spatial-analysis-mode';
 import {SPATIAL_ANALYSIS_MODES} from './modes/index';
 
-const BASEMAP_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+const BASEMAP_STYLE = OPEN_FREE_MAP_STYLE_URLS.dark;
 /** Frames a mode renders before the explorer reports it as ready (used by headless captures). */
 const READY_FRAME_COUNT = 20;
 const CONTROLLER = {
@@ -127,8 +128,8 @@ export function createSpatialAnalysisExplorerDeck(
     modes.map(mode => ({id: mode.id, title: mode.title})),
     id => activateMode(id)
   );
-  map.on('error', () =>
-    panel.setBasemapStatus('Basemap tiles unavailable; GPU outputs still render.')
+  map.on('error', ({error}) =>
+    panel.setBasemapStatus(`OpenFreeMap basemap unavailable (${BASEMAP_STYLE}). ${error.message}`)
   );
   map.on('load', () => panel.setBasemapStatus(''));
 

@@ -75,6 +75,8 @@ basemap: ground('night', {labels: 'above', labelPreset: 'places-only', suppressN
 | `relief` | terrain, hydrology, raster with a DEM | paper `#F3EFE6`, no tiles, labels ours; draw the relief underlay (12.4) | paper `#14171C` |
 
 - `ground(name, overrides)` merges; palettes merge per theme and field. `GROUNDS[name]` is the raw spec.
+- The tiled grounds use OpenFreeMap Positron, Dark and Bright. Existing scene keys
+  `positron`, `dark-matter` and `voyager` select those styles, respectively.
 - `BasemapSpec` fields: `style`, `labels` (`basemap | above | none`), `labelPreset`
   (`orientation | places-only | water-only | streets | all | none`), `labelScale` (0.6-1.4; < 1
   also caps city names at 15 px above z11), `suppressNames` (hide basemap names you annotate

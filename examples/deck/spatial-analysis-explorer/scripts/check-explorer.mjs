@@ -13,6 +13,7 @@ import {
 } from '../../../../scripts/playwright/collect-page-diagnostics.mjs';
 import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-playwright-launch-options.mjs';
 import {resolveExampleUrl} from '../../../../scripts/playwright/resolve-example-url.mjs';
+import {OPEN_FREE_MAP_STYLE_URLS} from '../../openfreemap.ts';
 
 const DEFAULT_URL = 'http://127.0.0.1:5313/';
 const DEFAULT_OUTPUT = '/tmp/spatial-analysis-explorer-check';
@@ -105,7 +106,7 @@ async function checkExplorer(page) {
       };
     });
     // Keep the GPU check independent of the third-party basemap service.
-    await page.route('https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json', route =>
+    await page.route(OPEN_FREE_MAP_STYLE_URLS.dark, route =>
       route.fulfill({
         headers: {'access-control-allow-origin': '*'},
         json: {version: 8, sources: {}, layers: []}

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// Vector-tile working set, cross-tile ids and analysis-scope check. Fetches real CARTO MVT tiles in
+// Vector-tile working set, cross-tile ids and analysis-scope check. Fetches OpenFreeMap MVT tiles in
 // node (@loaders.gl/mvt), then runs src/vector-tile-*.ts inside the Vite page (dynamic import of
 // the TypeScript sources) to verify: bounded LRU admission, stable ids that survive evict and
 // reload, and that a viewport population is refused for global analysis. Skips when the tile server
@@ -14,17 +14,18 @@ import {chromium} from 'playwright';
 import {parse} from '@loaders.gl/core';
 import {MVTLoader} from '@loaders.gl/mvt';
 import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-playwright-launch-options.mjs';
+import {fetchOpenFreeMapTileJson} from '../../openfreemap.ts';
 import {pinViteModules} from './pin-vite-modules.mjs';
 
 const url = process.argv.slice(2).find(value => value.startsWith('http')) || 'http://127.0.0.1:5318/?rows=256';
 const TILES = [[4, 7, 5], [4, 8, 5], [4, 7, 6], [4, 8, 6]];
-const tileUrl = ([zoom, column, row]) =>
-  `https://tiles-a.basemaps.cartocdn.com/vectortiles/carto.streets/v1/${zoom}/${column}/${row}.mvt`;
-
-async function loadTile(coordinates) {
-  const response = await fetch(tileUrl(coordinates), {signal: AbortSignal.timeout(10000)});
-  if (!response.ok) throw new Error(`tile ${coordinates} status ${response.status}`);
+async function loadTile(template, coordinates) {
   const [zoom, column, row] = coordinates;
+  const tileUrl = template.replace('{z}', zoom).replace('{x}', column).replace('{y}', row);
+  const response = await fetch(tileUrl, {signal: AbortSignal.timeout(10000)}).catch(error => {
+    throw new Error(`${tileUrl}: ${error.message}`, {cause: error});
+  });
+  if (!response.ok) throw new Error(`${tileUrl}: HTTP ${response.status}`);
   const features = await parse(await response.arrayBuffer(), MVTLoader, {
     mvt: {coordinates: 'wgs84', tileIndex: {x: column, y: row, z: zoom}, shape: 'geojson'}
   });
@@ -33,9 +34,10 @@ async function loadTile(coordinates) {
 
 let tiles;
 try {
-  tiles = await Promise.all(TILES.map(loadTile));
+  const {tiles: [template]} = await fetchOpenFreeMapTileJson(AbortSignal.timeout(10000));
+  tiles = await Promise.all(TILES.map(coordinates => loadTile(template, coordinates)));
 } catch (error) {
-  console.log(JSON.stringify({passed: true, skipped: `tile server unreachable: ${error.message}`}));
+  console.log(JSON.stringify({passed: true, skipped: `OpenFreeMap unavailable: ${error.message}`}));
   process.exit(0);
 }
 
@@ -65,7 +67,7 @@ try {
     set.admitTile(first.key, sizes[0], first.features);
     const idsAfter = set.featureRegistry.getTileFeatureIds(first.key);
     const identical = idsAfter.length === idsBefore.get(first.key).length && idsAfter.every((id, index) => id === idsBefore.get(first.key)[index]);
-    const scope = describeVectorTileAnalysisScope({datasetId: 'carto', zoom: 4, visibleTileKeys: decodedTiles.map(tile => tile.key), loadedTileKeys: set.getResidentTileKeys(), rejectedTileKeys: set.getStatus().rejectedTileKeys, featureSummary: set.featureRegistry.summarize()});
+    const scope = describeVectorTileAnalysisScope({datasetId: 'openfreemap', zoom: 4, visibleTileKeys: decodedTiles.map(tile => tile.key), loadedTileKeys: set.getResidentTileKeys(), rejectedTileKeys: set.getStatus().rejectedTileKeys, featureSummary: set.featureRegistry.summarize()});
     return {afterAdmit, evicted, identical, scope, global: decideVectorTileAnalysis(scope, {requiresCompleteDataset: true}), budgetBytes};
   }, tiles);
   // Live wiring: controller on the real host (registry reservations + GPU buffers when a runtime exists).

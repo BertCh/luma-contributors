@@ -3,8 +3,11 @@ Source: AWS Terrain Tiles (Mapzen/Tilezen; USGS 3DEP/NED ~10 m in CONUS), z13 25
 import json, math, os, urllib.request
 import numpy as np
 from PIL import Image
-RAW = '/private/tmp/claude-501/-Users-robertchristie-Documents-GitHub-deck-gl-master/85599621-aabc-441b-ab0f-35747be6f781/scratchpad/showcase/raw/grand-canyon-dem'
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/grand-canyon-dem')
+RAW = os.environ.get('RAW') or os.path.join(
+    os.environ.get('LUMA_CONTRIBUTORS_DATA_CACHE')
+    or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../../../../.data-cache'),
+    'raw', 'grand-canyon-dem')
+OUT = os.environ.get('OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/grand-canyon-dem')
 os.makedirs(RAW, exist_ok=True); os.makedirs(OUT, exist_ok=True)
 Z, TS, N = 13, 256, 2048
 CENTER = (-112.10, 36.10)

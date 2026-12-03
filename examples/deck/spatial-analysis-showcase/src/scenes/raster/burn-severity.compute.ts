@@ -41,7 +41,6 @@ import {
   createGraphViewer,
   formatPercent,
   loadDixieRasters,
-  readDixieReference,
   UtmRasterLayer
 } from './b16-common';
 import {PATCH_COLORS, SEVERITY_COLORS, SEVERITY_NAMES} from './b16-colors';
@@ -97,12 +96,9 @@ const STRETCH_LAYERS: readonly StretchLayer[] = [
   'dndvi'
 ];
 /** Largest dense patch label measured and sieved (compile-time). */
-const PATCH_CAPACITY = 8192;
 const MAXIMUM_BREAKS = 6;
 const CLASS_COUNT = MAXIMUM_BREAKS + 1;
 const HISTOGRAM_BINS = 1024;
-/** Hectares in one 20 m pixel. */
-const PIXEL_HECTARES = 0.04;
 const SETTLE_MILLISECONDS = 350;
 const SPARK = ['.', ':', '-', '=', '+', '*', '#', '@'];
 const COLUMN_NAMES = [
@@ -167,13 +163,21 @@ export async function createBurnSeverity(
   const dataset = ctx.datasets.get('dixie-fire');
   const {device} = ctx;
   ctx.setStatus('Loading Sentinel-2 bands');
-  const rasters = await loadDixieRasters(dataset, ctx.signal);
+  const rasters = await loadDixieRasters(
+    dataset,
+    ['redBefore', 'nirBefore', 'swirBefore', 'redAfter', 'nirAfter', 'swirAfter', 'sclAfter'],
+    ctx.signal,
+    (complete, total) => ctx.setStatus(`Loading regional layers · ${complete}/${total}`)
+  );
   ctx.signal.throwIfAborted();
-  const reference = readDixieReference(dataset);
+  if (dataset.raster) ctx.fitBounds(dataset.raster.bounds, {transitionMs: 0});
   const {width, height, cellCount, frame} = rasters;
+  // In the four-neighbour worst case, isolated active cells form a checkerboard.
+  const patchCapacity = Math.ceil(cellCount / 2);
+  const pixelHectares = frame.cellSize ** 2 / 10_000;
   const resources = new SpatialAnalysisResources(device, 'burn');
 
-  ctx.setReadout('grid', `${width} × ${height} px, 20 m`);
+  ctx.setReadout('grid', `${width} × ${height} at ${frame.cellSize} m`);
   // Local UTM meters around the window centre; row 0 is the north edge.
   const rasterGrid = makeGPURasterMetadata({
     width,
@@ -223,23 +227,23 @@ export async function createBurnSeverity(
     componentCount: makeWord('component-count', 1),
     overflow: makeWord('overflow', 1),
     columns: {
-      pixelCounts: makeWord('pixel-counts', PATCH_CAPACITY),
-      areas: makeWord('areas', PATCH_CAPACITY),
-      perimeters: makeWord('perimeters', PATCH_CAPACITY),
-      minColumns: makeWord('min-columns', PATCH_CAPACITY),
-      minRows: makeWord('min-rows', PATCH_CAPACITY),
-      maxColumns: makeWord('max-columns', PATCH_CAPACITY),
-      maxRows: makeWord('max-rows', PATCH_CAPACITY)
+      pixelCounts: makeWord('pixel-counts', patchCapacity),
+      areas: makeWord('areas', patchCapacity),
+      perimeters: makeWord('perimeters', patchCapacity),
+      minColumns: makeWord('min-columns', patchCapacity),
+      minRows: makeWord('min-rows', patchCapacity),
+      maxColumns: makeWord('max-columns', patchCapacity),
+      maxRows: makeWord('max-rows', patchCapacity)
     },
     sieves: {
       remove: {
         labels: makeWord('remove-labels'),
-        targets: makeWord('remove-targets', PATCH_CAPACITY),
+        targets: makeWord('remove-targets', patchCapacity),
         count: makeWord('remove-count', 1)
       },
       merge: {
         labels: makeWord('merge-labels'),
-        targets: makeWord('merge-targets', PATCH_CAPACITY),
+        targets: makeWord('merge-targets', patchCapacity),
         count: makeWord('merge-count', 1)
       }
     }
@@ -416,7 +420,7 @@ export async function createBurnSeverity(
     compiledStretch[layer] = resources.track(await graph.compileAsync());
   }
 
-  // Statistics graph: GPU means and extents of every product, compared with the CPU reference.
+  // Statistics graph: GPU means and extents of every product, over the regional display grid.
   const statisticsGraph = new GPUCommandGraph<void>(device, {id: 'burn-statistics'});
   {
     const view = createGraphViewer(statisticsGraph);
@@ -485,7 +489,7 @@ export async function createBurnSeverity(
       outputValidity: labelValidity,
       componentCount,
       overflow,
-      capacity: PATCH_CAPACITY
+      capacity: patchCapacity
     }).addToGraph(graph);
     const patchInput = {
       grid: rasterGrid,
@@ -497,7 +501,7 @@ export async function createBurnSeverity(
     const column = <F extends 'uint32' | 'float32'>(
       name: (typeof COLUMN_NAMES)[number],
       format: F
-    ) => view(name, patch.columns[name], format, PATCH_CAPACITY);
+    ) => view(name, patch.columns[name], format, patchCapacity);
     graph.add(
       new GPURasterPatchMetrics({
         ...patchInput,
@@ -521,13 +525,13 @@ export async function createBurnSeverity(
         new GPURasterSieve({
           ...patchInput,
           id: `sieve-${mode}`,
-          patchCapacity: PATCH_CAPACITY,
+          patchCapacity: patchCapacity,
           parameters: sieveView,
           mode,
           connectivity,
           output: {
             labels: w(`${mode}-labels`, sieve.labels),
-            patchTargets: w(`${mode}-targets`, sieve.targets, PATCH_CAPACITY),
+            patchTargets: w(`${mode}-targets`, sieve.targets, patchCapacity),
             sievedCount: w(`${mode}-count`, sieve.count, 1)
           }
         })
@@ -652,7 +656,7 @@ export async function createBurnSeverity(
     );
     sieveParameters.write(
       getGPURasterSieveParameterValues({
-        minimumPixels: Math.max(1, Math.round(o.minimumPatchHa / PIXEL_HECTARES))
+        minimumPixels: Math.max(1, Math.round(o.minimumPatchHa / pixelHectares))
       })
     );
   };
@@ -676,7 +680,7 @@ export async function createBurnSeverity(
       {buffer: patch.overflow, size: 4},
       {buffer: patch.sieves.remove.count, size: 4},
       {buffer: patch.sieves.merge.count, size: 4},
-      ...COLUMN_NAMES.map(name => ({buffer: patch.columns[name], size: PATCH_CAPACITY * 4}))
+      ...COLUMN_NAMES.map(name => ({buffer: patch.columns[name], size: patchCapacity * 4}))
     ],
     bytes => {
       if (destroyed) return;
@@ -734,13 +738,13 @@ export async function createBurnSeverity(
     });
     const scalars = take(Uint32Array, 5);
     const columns = {
-      pixelCounts: take(Uint32Array, PATCH_CAPACITY),
-      areas: take(Float32Array, PATCH_CAPACITY),
-      perimeters: take(Float32Array, PATCH_CAPACITY),
-      minColumns: take(Uint32Array, PATCH_CAPACITY),
-      minRows: take(Uint32Array, PATCH_CAPACITY),
-      maxColumns: take(Uint32Array, PATCH_CAPACITY),
-      maxRows: take(Uint32Array, PATCH_CAPACITY)
+      pixelCounts: take(Uint32Array, patchCapacity),
+      areas: take(Float32Array, patchCapacity),
+      perimeters: take(Float32Array, patchCapacity),
+      minColumns: take(Uint32Array, patchCapacity),
+      minRows: take(Uint32Array, patchCapacity),
+      maxColumns: take(Uint32Array, patchCapacity),
+      maxRows: take(Uint32Array, patchCapacity)
     };
     return {
       stretch,
@@ -762,19 +766,11 @@ export async function createBurnSeverity(
     return [...SEVERITY_NAMES];
   }
 
-  function formatReference(gpu: number, expected: number, digits: number, unit = ''): string {
-    if (!Number.isFinite(gpu)) return 'n/a';
-    const difference = Math.abs(gpu - expected);
-    const text =
-      difference < 5 * 10 ** -(digits + 1) ? 'match' : `Δ ${difference.toExponential(1)}`;
-    return `${formatFixed(gpu, digits)}${unit} · CPU ${formatFixed(expected, digits)}${unit} (${text})`;
-  }
-
   function getPatchStatistics(state: BurnSeverityOptions) {
     if (!summary) return null;
     const {columns, componentCount} = summary;
-    const rows = Math.min(componentCount, PATCH_CAPACITY);
-    const minimumPixels = Math.max(1, Math.round(state.minimumPatchHa / PIXEL_HECTARES));
+    const rows = Math.min(componentCount, patchCapacity);
+    const minimumPixels = Math.max(1, Math.round(state.minimumPatchHa / pixelHectares));
     let kept = 0;
     let keptPixels = 0;
     let perimeter = 0;
@@ -797,68 +793,41 @@ export async function createBurnSeverity(
   }
 
   function describePatch(label: number): string {
-    if (!summary || label < 1 || label > PATCH_CAPACITY) return 'none';
+    if (!summary || label < 1 || label > patchCapacity) return 'none';
     const row = label - 1;
     const {columns} = summary;
     const pixels = columns.pixelCounts[row] as number;
     if (pixels === 0) return 'removed by the sieve';
-    const hectares = pixels * PIXEL_HECTARES;
+    const hectares = pixels * pixelHectares;
     const perimeter = columns.perimeters[row] as number;
     const boxWidth =
-      ((columns.maxColumns[row] as number) - (columns.minColumns[row] as number) + 1) * 0.02;
+      ((columns.maxColumns[row] as number) - (columns.minColumns[row] as number) + 1) *
+      (frame.cellSize / 1000);
     const boxHeight =
-      ((columns.maxRows[row] as number) - (columns.minRows[row] as number) + 1) * 0.02;
+      ((columns.maxRows[row] as number) - (columns.minRows[row] as number) + 1) *
+      (frame.cellSize / 1000);
     return `#${label}: ${formatHectares(hectares)}, perimeter ${(perimeter / 1000).toFixed(2)} km, box ${boxWidth.toFixed(1)} × ${boxHeight.toFixed(1)} km`;
   }
 
   function updateReadouts(): void {
     if (!summary) return;
     const state = ctx.options;
-    const defaults =
-      state.indexFormula === 'normalizedDifference' && state.changeOperation === 'subtract';
     const [dnbr, nbrBefore, nbrAfter, ndviBefore, ndviAfter, dndvi, burned] = summary.statistics;
     ctx.setReadout('validCells', `${formatCount(dnbr.count)} of ${formatCount(cellCount)}`);
-    ctx.setReadout(
-      'meanDnbr',
-      defaults
-        ? formatReference(dnbr.mean, reference.meanDNBR, 4)
-        : `${formatFixed(dnbr.mean, 4)} (the CPU reference needs the defaults)`
-    );
-    const pair = (before: number, after: number, expectedBefore: number, expectedAfter: number) =>
-      defaults
-        ? `${formatFixed(before, 3)} / ${formatFixed(after, 3)} (CPU ${formatFixed(expectedBefore, 3)} / ${formatFixed(expectedAfter, 3)})`
-        : `${formatFixed(before, 3)} / ${formatFixed(after, 3)}`;
-    ctx.setReadout(
-      'meanNbr',
-      pair(nbrBefore.mean, nbrAfter.mean, reference.meanNBRBefore, reference.meanNBRAfter)
-    );
-    ctx.setReadout(
-      'meanNdvi',
-      pair(ndviBefore.mean, ndviAfter.mean, reference.meanNDVIBefore, reference.meanNDVIAfter)
-    );
-    ctx.setReadout(
-      'meanDndvi',
-      defaults ? formatReference(dndvi.mean, reference.meanDNDVI, 4) : formatFixed(dndvi.mean, 4)
-    );
-    const referenceBurned = state.comparison === '>' && Math.abs(state.threshold - 0.27) < 1e-6;
-    ctx.setReadout(
-      'burnedShare',
-      defaults && referenceBurned && state.maskClouds
-        ? `${formatPercent(burned.mean, 2)} · CPU ${formatPercent(reference.moderateFraction, 2)}`
-        : `${formatPercent(burned.mean, 2)} (reference at dNBR > 0.27)`
-    );
+    ctx.setReadout('meanDnbr', formatFixed(dnbr.mean, 4));
+    const pair = (before: number, after: number) =>
+      `${formatFixed(before, 3)} / ${formatFixed(after, 3)}`;
+    ctx.setReadout('meanNbr', pair(nbrBefore.mean, nbrAfter.mean));
+    ctx.setReadout('meanNdvi', pair(ndviBefore.mean, ndviAfter.mean));
+    ctx.setReadout('meanDndvi', formatFixed(dndvi.mean, 4));
+    ctx.setReadout('burnedShare', formatPercent(burned.mean, 2));
     const counts = summary.classCounts;
     const classNames = getClassNames(state);
     const used = classNames.length;
     let total = 0;
     for (let index = 0; index < used; index++) total += counts[index];
     const top = total > 0 ? counts[used - 1] / total : Number.NaN;
-    ctx.setReadout(
-      'highShare',
-      defaults && state.classScheme === 'usgs' && state.closed === 'left'
-        ? `${formatPercent(top, 2)} · CPU ${formatPercent(reference.highFraction, 2)}`
-        : `${formatPercent(top, 2)} (top class of this scheme)`
-    );
+    ctx.setReadout('highShare', `${formatPercent(top, 2)} (top class of this scheme)`);
     ctx.setReadout(
       'classShares',
       classNames
@@ -880,7 +849,7 @@ export async function createBurnSeverity(
     if (patches) {
       const note = summary.converged ? '' : ' (labelling did not converge)';
       const overflow = summary.overflow
-        ? ` · overflow: more than ${formatCount(PATCH_CAPACITY)} patches`
+        ? ` · overflow: more than ${formatCount(patchCapacity)} patches`
         : '';
       ctx.setReadout(
         'patchCount',
@@ -888,22 +857,22 @@ export async function createBurnSeverity(
       );
       ctx.setReadout(
         'patchArea',
-        `${formatHectares(patches.keptPixels * PIXEL_HECTARES)} of ${formatHectares(patches.totalPixels * PIXEL_HECTARES)}`
+        `${formatHectares(patches.keptPixels * pixelHectares)} of ${formatHectares(patches.totalPixels * pixelHectares)}`
       );
       ctx.setReadout(
         'largestPatch',
-        patches.largestRow >= 0 ? formatHectares(patches.largest * PIXEL_HECTARES) : 'none'
+        patches.largestRow >= 0 ? formatHectares(patches.largest * pixelHectares) : 'none'
       );
       ctx.setReadout(
         'edgeDensity',
         patches.keptPixels > 0
-          ? `${(patches.perimeter / (patches.keptPixels * PIXEL_HECTARES)).toFixed(1)} m / ha`
+          ? `${(patches.perimeter / (patches.keptPixels * pixelHectares)).toFixed(1)} m / ha`
           : 'n/a'
       );
       const sieved = state.sieveMode === 'remove' ? summary.sievedRemove : summary.sievedMerge;
       ctx.setReadout(
         'sieved',
-        `${formatCount(sieved)} patches under ${formatHectares(patches.minimumPixels * PIXEL_HECTARES)}`
+        `${formatCount(sieved)} patches under ${formatHectares(patches.minimumPixels * pixelHectares)}`
       );
     }
     ctx.setReadout('selectedPatch', selectedLabel ? describePatch(selectedLabel) : 'click a patch');

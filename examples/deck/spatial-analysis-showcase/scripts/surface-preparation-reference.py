@@ -2,14 +2,17 @@
 # SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 """Regenerate only the independent median-preparation reference from pinned Sentinel data."""
 import json
+import sys
 from pathlib import Path
 
 import numpy
 
 repository_root = Path(__file__).resolve().parents[4]
-data_directory = Path(__file__).resolve().parents[1] / 'public/data/dixie-spectral'
-july = numpy.fromfile(data_directory / 'nir_before.bin', dtype='<f4').reshape(250, 250)[50:114, 101:165]
-september = numpy.fromfile(data_directory / 'nir_after.bin', dtype='<f4').reshape(250, 250)[50:114, 101:165]
+sys.path.insert(0, str(repository_root / 'modules/analysis/test/oracles'))
+from showcase_data import resolve_showcase_data_path
+
+july = numpy.fromfile(resolve_showcase_data_path('dixie-spectral', 'nir_before.bin'), dtype='<f4').reshape(250, 250)[50:114, 101:165]
+september = numpy.fromfile(resolve_showcase_data_path('dixie-spectral', 'nir_after.bin'), dtype='<f4').reshape(250, 250)[50:114, 101:165]
 rows, columns = numpy.indices((64, 64))
 masks = {
     'isolated': ((rows * 64 + columns) * 17 + 13) % 31 == 0,

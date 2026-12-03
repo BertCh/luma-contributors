@@ -7,18 +7,18 @@
  * {@link ResolvedBasemap} to `transformStyle` callbacks (or a whole style), so the Deck host only
  * decides which to apply and when.
  *
- * - Ground transform: recolours the CARTO styles (background, land, water, parks, roads,
+ * - Ground transform: recolours the OpenFreeMap styles (background, land, water, parks, roads,
  *   boundaries) from a {@link GroundPalette}, draws the graticule and reference latitudes.
- * - Label transform: keeps a whitelist of the CARTO symbol layers ({@link LabelPreset}), re-inks
+ * - Label transform: keeps the OpenFreeMap symbol layers for each {@link LabelPreset}, re-inks
  *   them for the ground, adds halos, scales, and hides names the scene annotates itself.
  * - Flat style: the `none` ground, a background plus optional Natural Earth land and coast.
  *
- * Layer ids are those of the CARTO `positron`, `dark-matter` and `voyager` GL styles (identical
- * in all three); filters and sizes there use the legacy function syntax, which these transforms
- * read and write without converting.
+ * Ground layers share OpenMapTiles source layers. Positron and Bright share several label IDs,
+ * while Dark uses different IDs to group place labels by importance.
  */
 
 import type {GeoJSONSourceSpecification, LayerSpecification, StyleSpecification} from 'maplibre-gl';
+import {OPEN_FREE_MAP_STYLE_URLS} from '../../../openfreemap';
 import {formatCssColor, parseCssColor} from '../cartography/grounds';
 import type {
   BasemapStyleName,
@@ -29,11 +29,11 @@ import type {
 } from '../cartography/types';
 import {getDataFileUrl} from '../data/loaders';
 
-/** CARTO GL style URLs (free with attribution, which the attribution control shows). */
+/** OpenFreeMap URLs keyed by the style names used by scene definitions. */
 export const BASEMAP_STYLE_URLS: Record<Exclude<BasemapStyleName, 'none'>, string> = {
-  positron: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
-  'dark-matter': 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
-  voyager: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json'
+  positron: OPEN_FREE_MAP_STYLE_URLS.positron,
+  'dark-matter': OPEN_FREE_MAP_STYLE_URLS.dark,
+  voyager: OPEN_FREE_MAP_STYLE_URLS.bright
 };
 
 /** A style with no layers (the map before its first style, and the `none` ground without a palette). */
@@ -50,7 +50,7 @@ const WORLD_LAND_FILE = 'ne_110m_land.geojson';
 const WORLD_COAST_FILE = 'ne_110m_coastline.geojson';
 
 /** Label layers dropped from a labels-above map: point-of-interest and house-number clutter. */
-const LABEL_CLUTTER = /housenumber|poi/i;
+const LABEL_CLUTTER = new Set(['housenumber', 'poi']);
 
 /** Halo colour on a ground with no palette, per ground luminance (alpha 0.92). */
 const DEFAULT_HALOS: Record<CartographyTheme, string> = {
@@ -73,32 +73,16 @@ const DEFAULT_GRATICULE_COLORS: Record<CartographyTheme, string> = {
   dark: 'rgba(255, 255, 255, 0.06)'
 };
 
-// Layer id patterns of the CARTO styles ------------------------------------------------------
-
-/** Background fills tinted by land use: take the palette's `land`. */
-const LAND_LAYERS = /^(landuse|landuse_residential)$/;
-/** Landcover and park polygons: take the palette's `park`. */
-const PARK_LAYERS = /^(landcover|park_national_park|park_nature_reserve)$/;
-/** Water polygons and lines: take the palette's `water`. */
-const WATER_LAYERS = /^(water|water_shadow|waterway)$/;
-/** Admin boundary lines. `boundary_country_outline` is the 8 px glow under them. */
-const BOUNDARY_LAYERS = /^boundary_(county|state|country_inner)$/;
-const BOUNDARY_GLOW = 'boundary_country_outline';
-/** Road, tunnel, bridge, rail and aeroway lines (the whole transport network of the ground). */
-const ROAD_LAYERS = /^(road|tunnel|bridge)_|^(rail|rail_dash|aeroway-runway|aeroway-taxiway)$/;
 /** Road casings (the outline under the fill), removed when roads are recoloured to a hairline. */
-const ROAD_CASINGS = /_case/;
-const BUILDING_LAYER = 'building';
-const BUILDING_TOP_LAYER = 'building-top';
+const ROAD_CASINGS = /[-_]casing$/;
+const RAIL_HATCHING = /(?:railway.*|cablecar)[-_](?:hatching|dashline|dash)$/;
 
 /** City and capital names (and towns): the strongest ink. */
-const CITY_LABELS = /^(place_(city|capital)|place_town$)/;
+const CITY_LABELS = /^(?:label|place)_(?:city(?:_capital|_large)?|town)$/;
 /** Smaller settlements: the secondary ink. */
-const MINOR_PLACE_LABELS = /^place_(suburbs|villages|hamlet)$/;
-const SUBURB_AND_STATE_LABELS = /^place_(suburbs|state)$/;
-const REGION_LABELS = /^place_(state|country|continent)/;
-const WATER_LABELS = /^(watername_|waterway_label)/;
-const ROAD_LABELS = /^roadname_/;
+const MINOR_PLACE_LABELS = /^(?:label|place)_(?:suburb|village|other)$/;
+const SUBURB_AND_STATE_LABELS = /^(?:label|place)_(?:suburb|state)$/;
+const REGION_LABELS = /^(?:label|place)_(?:state$|country(?:_|$))/;
 
 /** Zoom below which a recoloured road network is hidden, and where it reaches full strength. */
 const ROAD_HIDDEN_BELOW_ZOOM = 11.5;
@@ -123,6 +107,10 @@ type PaintLayer = LayerSpecification & {
   layout?: Record<string, unknown>;
   filter?: unknown;
 };
+
+function getSourceLayer(layer: LayerSpecification): string | undefined {
+  return 'source-layer' in layer ? layer['source-layer'] : undefined;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Keys
@@ -192,7 +180,7 @@ function hasCustomGround(palette: GroundPalette): boolean {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Builds the transform of a base map that shows CARTO tiles: recolours the ground from the
+ * Builds the transform of a base map that shows OpenFreeMap tiles: recolours the ground from the
  * palette, adds the graticule and reference lines under the labels, and either drops the symbol
  * layers (`includeLabels` false: they are on the labels-above map) or keeps them through the
  * label whitelist. With no palette, graticule or label settings the result is the style itself
@@ -270,44 +258,46 @@ function getRoadOpacity(opacity: number): unknown {
  * is missing keeps the style's own paint.
  */
 function recolourLayer(layer: PaintLayer, palette: GroundPalette): PaintLayer | null {
-  const {id} = layer;
   if (layer.type === 'background') {
     const color = palette.background ?? palette.land;
     return color ? setPaint(layer, {'background-color': color}) : layer;
   }
-  if (id === BOUNDARY_GLOW) {
-    return palette.boundary !== undefined || palette.boundaryOpacity === 0 ? null : layer;
-  }
-  if (BOUNDARY_LAYERS.test(id)) {
+  const sourceLayer = getSourceLayer(layer);
+  if (sourceLayer === 'boundary') {
     if (palette.boundaryOpacity === 0) return null;
     return setPaint(layer, {
       ...(palette.boundary ? {'line-color': palette.boundary} : {}),
       ...(palette.boundaryOpacity !== undefined ? {'line-opacity': palette.boundaryOpacity} : {})
     });
   }
-  if (WATER_LAYERS.test(id)) {
+  if (sourceLayer === 'water' || sourceLayer === 'waterway') {
     if (!palette.water) return layer;
     return setPaint(
       layer,
       layer.type === 'line' ? {'line-color': palette.water} : {'fill-color': palette.water}
     );
   }
-  if (PARK_LAYERS.test(id)) {
-    return palette.park ? setPaint(layer, {'fill-color': palette.park}) : layer;
+  if (sourceLayer === 'park' || sourceLayer === 'landcover' || layer.id === 'landuse_park') {
+    if (!palette.park) return layer;
+    if (layer.type === 'line') return setPaint(layer, {'line-color': palette.park});
+    const {'fill-pattern': _pattern, ...paint} = layer.paint ?? {};
+    return setPaint({...layer, paint} as PaintLayer, {'fill-color': palette.park});
   }
-  if (LAND_LAYERS.test(id)) {
+  if (sourceLayer === 'landuse') {
     return palette.land ? setPaint(layer, {'fill-color': palette.land}) : layer;
   }
-  if (id === BUILDING_LAYER || id === BUILDING_TOP_LAYER) {
+  if (sourceLayer === 'building') {
     if (!palette.road) return layer;
-    return id === BUILDING_LAYER
+    return layer.id !== 'building-top'
       ? setPaint(layer, {'fill-color': palette.road})
       : setPaint(layer, {
           'fill-color': palette.land ?? palette.background ?? palette.road,
           'fill-outline-color': palette.road
         });
   }
-  if (ROAD_LAYERS.test(id)) return recolourRoad(layer, palette);
+  if (sourceLayer === 'transportation' || sourceLayer === 'aeroway') {
+    return recolourRoad(layer, palette);
+  }
   return layer;
 }
 
@@ -325,10 +315,9 @@ function recolourRoad(layer: PaintLayer, palette: GroundPalette): PaintLayer | n
     'line-width': scaleZoomValue(layer.paint?.['line-width'], ROAD_HAIRLINE_SCALE)
   };
   if (palette.road !== undefined) {
-    paint['line-color'] =
-      layer.id === 'rail_dash'
-        ? (palette.background ?? palette.land ?? palette.road)
-        : palette.road;
+    paint['line-color'] = RAIL_HATCHING.test(layer.id)
+      ? (palette.background ?? palette.land ?? palette.road)
+      : palette.road;
   }
   return setPaint(layer, paint);
 }
@@ -381,13 +370,16 @@ export function createLabelTransform(
   };
 }
 
-/** Whether a CARTO symbol layer belongs to a label preset. */
-function isInPreset(id: string, preset: ResolvedBasemap['labelPreset']): boolean {
+/** Whether an OpenFreeMap symbol layer belongs to a label preset. */
+function isInPreset(layer: PaintLayer, preset: ResolvedBasemap['labelPreset']): boolean {
+  const {id} = layer;
+  const water = isWaterLabel(layer);
   const isOrientation =
     CITY_LABELS.test(id) ||
-    /^place_(suburbs|villages)$/.test(id) ||
-    (REGION_LABELS.test(id) && id !== 'place_continent') ||
-    WATER_LABELS.test(id);
+    /^(?:label|place)_(?:suburb|village)$/.test(id) ||
+    id === 'label_other' ||
+    REGION_LABELS.test(id) ||
+    water;
   switch (preset) {
     case 'none':
       return false;
@@ -396,44 +388,62 @@ function isInPreset(id: string, preset: ResolvedBasemap['labelPreset']): boolean
     case 'places-only':
       return CITY_LABELS.test(id) || MINOR_PLACE_LABELS.test(id);
     case 'water-only':
-      return WATER_LABELS.test(id);
+      return water;
     case 'streets':
-      return isOrientation || ROAD_LABELS.test(id);
+      return isOrientation || getSourceLayer(layer) === 'transportation_name';
     default:
       return true;
   }
 }
 
+function isWaterLabel(layer: PaintLayer): boolean {
+  const sourceLayer = getSourceLayer(layer);
+  return sourceLayer === 'waterway' || sourceLayer === 'water_name';
+}
+
 /** Processes one symbol layer for a label preset; `null` when the preset drops it. */
 function processLabel(layer: PaintLayer, options: LabelOptions): PaintLayer | null {
   const {id} = layer;
-  if (!isInPreset(id, options.preset)) return null;
-  if (options.preset === 'all' && options.dropClutter && LABEL_CLUTTER.test(id)) return null;
+  if (!isInPreset(layer, options.preset)) return null;
+  const sourceLayer = getSourceLayer(layer);
+  if (
+    options.preset === 'all' &&
+    options.dropClutter &&
+    sourceLayer &&
+    LABEL_CLUTTER.has(sourceLayer)
+  ) {
+    return null;
+  }
+  // Positron and Bright group suburbs with hamlets in label_other.
+  const suburbOnly =
+    id === 'label_other' && (options.preset === 'orientation' || options.preset === 'streets');
   const untouched =
     options.scale === 1 &&
     !options.reink &&
     !options.suppressNames.length &&
+    !suburbOnly &&
     options.preset !== 'streets';
   if (untouched) return layer;
 
   const layout: Record<string, unknown> = {...layer.layout};
   const paint: Record<string, unknown> = {...layer.paint};
-  const isCity = CITY_LABELS.test(id) && id !== 'place_town';
-  if (options.scale !== 1) {
+  const road = sourceLayer === 'transportation_name';
+  const isCity = CITY_LABELS.test(id) && !id.endsWith('_town');
+  if (options.scale !== 1 && layout['text-field']) {
     layout['text-size'] = scaleTextSize(
       layout['text-size'],
       options.scale,
       isCity && options.scale < 1 ? CITY_LABEL_CAP_PIXELS : undefined
     );
   }
-  if (options.reink) {
-    const water = WATER_LABELS.test(id);
+  if (options.reink && layout['text-field']) {
+    const water = isWaterLabel(layer);
     const ink = LABEL_INK[options.tone];
     paint['text-color'] = water
       ? ink.water
       : CITY_LABELS.test(id)
         ? ink.city
-        : ROAD_LABELS.test(id)
+        : road
           ? ink.road
           : ink.secondary;
     paint['text-halo-color'] = options.halo;
@@ -442,11 +452,15 @@ function processLabel(layer: PaintLayer, options: LabelOptions): PaintLayer | nu
     if (SUBURB_AND_STATE_LABELS.test(id)) layout['text-letter-spacing'] = WIDE_LETTER_SPACING;
   }
   const result: PaintLayer = {...layer, layout, paint} as PaintLayer;
-  if (options.preset === 'streets' && ROAD_LABELS.test(id)) {
+  if (suburbOnly) {
+    const suburbFilter = ['match', ['get', 'class'], ['suburb', 'neighbourhood'], true, false];
+    result.filter = layer.filter ? ['all', layer.filter, suburbFilter] : suburbFilter;
+  }
+  if (options.preset === 'streets' && road) {
     result.minzoom = Math.max(layer.minzoom ?? 0, STREET_LABEL_MIN_ZOOM);
   }
-  if (options.suppressNames.length && !ROAD_LABELS.test(id)) {
-    result.filter = excludeNames(layer.filter, options.suppressNames);
+  if (options.suppressNames.length && !road && layout['text-field']) {
+    result.filter = excludeNames(result.filter, options.suppressNames);
   }
   return result;
 }
@@ -521,8 +535,7 @@ const COMPOUND_OPERATORS = new Set(['all', 'any', 'none']);
 
 /**
  * True when a filter can only be an expression filter (`['==', ['get', 'class'], 'x']`, `case`,
- * `match`, `get` ...). The CARTO styles use the legacy syntax (`['==', 'class', 'x']`), which is
- * the default here.
+ * `match`, `get` ...). A comparison naming a property directly uses the legacy syntax.
  */
 function isExpressionFilter(filter: unknown): boolean {
   if (!Array.isArray(filter) || typeof filter[0] !== 'string') return false;
@@ -535,7 +548,7 @@ function isExpressionFilter(filter: unknown): boolean {
 
 /**
  * Combines a layer's filter with "name is not one of `names`" (exact match on `name` or
- * `name_en`, which CARTO uses below zoom 13), in the filter syntax the layer already uses.
+ * `name_en`), in the filter syntax the layer already uses.
  */
 function excludeNames(filter: unknown, names: readonly string[]): unknown {
   if (filter && isExpressionFilter(filter)) {

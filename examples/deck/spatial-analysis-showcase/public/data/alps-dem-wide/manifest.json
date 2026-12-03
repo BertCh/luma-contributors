@@ -12,6 +12,20 @@
   46.120012400435094
  ],
  "crs": "EPSG:4326",
+ "remote": {
+  "dem.png": {
+   "kind": "xyz-mosaic",
+   "provider": "mapterhorn",
+   "zoom": 12,
+   "originPixel": [
+    1092732,
+    745079
+   ],
+   "width": 2331,
+   "height": 2181,
+   "quantisation": 0.25
+  }
+ },
  "raster": {
   "file": "dem.png",
   "encoding": "terrarium",

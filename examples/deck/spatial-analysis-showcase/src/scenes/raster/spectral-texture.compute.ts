@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {selectSpectralFocus, spectralLoadProgress} from './dixie-spectral-focus';
 import type {Layer} from '@deck.gl/core';
 import {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
@@ -199,24 +200,31 @@ async function loadSource(
 ): Promise<Source> {
   const dataset = ctx.datasets.get('dixie-spectral');
   const [nirRaster, swirRaster, validityBytes] = await Promise.all([
-    dataset.loadRaster(`nir_${date}`, ctx.signal),
+    dataset.loadRaster(
+      `nir_${date}`,
+      ctx.signal,
+      date === 'after' ? spectralLoadProgress(ctx.setStatus) : undefined
+    ),
     dataset.loadRaster(`swir22_${date}`, ctx.signal),
     fetchBytes(getDataFileUrl('dixie-spectral', `validity_${date}.bin`), ctx.signal)
   ]);
   const nir = new Float32Array(CROP_SIZE * CROP_SIZE);
   const swir = new Float32Array(CROP_SIZE * CROP_SIZE);
   const validity = new Uint32Array(CROP_SIZE * CROP_SIZE);
-  const nativeValidity = new Uint8Array(validityBytes);
+  const focus = selectSpectralFocus(dataset);
+  const nativeValidity = focus.crop(new Uint8Array(validityBytes));
+  const sourceNir = focus.crop(nirRaster.values as Float32Array);
+  const sourceSwir = focus.crop(swirRaster.values as Float32Array);
   for (let row = 0; row < CROP_SIZE; row++) {
     for (let column = 0; column < CROP_SIZE; column++) {
       const targetIndex = row * CROP_SIZE + column;
       const sourceIndex = (row + CROP_ROW) * FULL_SIZE + column + CROP_COLUMN;
       const valid =
         nativeValidity[sourceIndex] === 1 &&
-        Number.isFinite(nirRaster.values[sourceIndex]) &&
-        Number.isFinite(swirRaster.values[sourceIndex]);
-      nir[targetIndex] = valid ? nirRaster.values[sourceIndex] : Number.NaN;
-      swir[targetIndex] = valid ? swirRaster.values[sourceIndex] : Number.NaN;
+        Number.isFinite(sourceNir[sourceIndex]) &&
+        Number.isFinite(sourceSwir[sourceIndex]);
+      nir[targetIndex] = valid ? sourceNir[sourceIndex] : Number.NaN;
+      swir[targetIndex] = valid ? sourceSwir[sourceIndex] : Number.NaN;
       validity[targetIndex] = valid ? 1 : 0;
     }
   }
@@ -285,7 +293,8 @@ export async function createSpectralTexture(
   ctx: SceneContext<SpectralTextureOptions>
 ): Promise<SceneInstance<SpectralTextureOptions>> {
   ctx.setStatus('Loading calibrated Sentinel-2 reflectance');
-  const sources = {before: await loadSource(ctx, 'before'), after: await loadSource(ctx, 'after')};
+  const [before, after] = await Promise.all([loadSource(ctx, 'before'), loadSource(ctx, 'after')]);
+  const sources = {before, after};
   ctx.signal.throwIfAborted();
   const frame = createUtmFrame(ctx.datasets.get('dixie-spectral').defaultOrigin, {
     boundsProjected: [

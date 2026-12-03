@@ -124,6 +124,8 @@ export type HostServices = {
   limits: HostLimits;
   /** Re-reads `getLayers()` of the active instance and hands them to Deck. */
   updateLayers: () => void;
+  /** Draws temporary imagery while the scene factory prepares analysis. */
+  setLoadingLayers: (layers: Layer[], retain?: boolean) => void;
   setMapDragEnabled: (enabled: boolean) => void;
 };
 
@@ -260,9 +262,12 @@ export class DeckHost {
       this.labelsMap?.resize();
     });
     this.resizeObserver.observe(this.element);
-    this.map.on('error', () =>
-      this.onStatus?.('Basemap tiles unavailable; GPU outputs still render.')
-    );
+    this.map.on('error', ({error}) => {
+      const {style} = this.basemap;
+      const source =
+        style === 'none' ? 'Natural Earth ground' : `OpenFreeMap (${BASEMAP_STYLE_URLS[style]})`;
+      this.onStatus?.(`${source} unavailable. ${error.message}`);
+    });
     this.applyBasemap();
   }
 
@@ -478,8 +483,16 @@ export class DeckHost {
         limits: this.limits,
         updateLayers: () => {
           if (currentGeneration === this.generation && this.instance) {
-            this.deck.setProps({layers: this.instance.getLayers()});
+            this.deck.setProps({
+              layers: [...this.retainedLoadingLayers, ...this.instance.getLayers()]
+            });
           }
+        },
+        setLoadingLayers: (layers, retain = false) => {
+          if (currentGeneration !== this.generation) return;
+          if (retain) this.retainedLoadingLayers = layers;
+          if (!this.instance) this.deck.setProps({layers});
+          else if (retain) this.deck.setProps({layers: [...layers, ...this.instance.getLayers()]});
         },
         setMapDragEnabled: enabled => {
           if (currentGeneration === this.generation) {
@@ -494,7 +507,7 @@ export class DeckHost {
       this.instance = instance;
       for (const graph of instance.getCompiledGraphs()) this.seenGraphs.add(graph);
       this.effect?.setMode(instance);
-      this.deck.setProps({layers: instance.getLayers()});
+      this.deck.setProps({layers: [...this.retainedLoadingLayers, ...instance.getLayers()]});
       return instance;
     } catch (error) {
       if (currentGeneration === this.generation && !abortController.signal.aborted) {
@@ -851,7 +864,10 @@ export class DeckHost {
     this.element.remove();
   }
 
+  private retainedLoadingLayers: Layer[] = [];
+
   private clearActive(): void {
+    this.retainedLoadingLayers = [];
     const previous = this.instance;
     this.effect?.setMode(null);
     this.instance = null;
@@ -988,7 +1004,7 @@ export class DeckHost {
     if (pending === 0) finish();
   }
 
-  /** The CARTO style that supplies labels: the base style, or the theme's own over a flat ground. */
+  /** The OpenFreeMap style that supplies labels, including over a flat ground. */
   private getLabelStyleName(resolved: ResolvedBasemap): Exclude<BasemapStyleName, 'none'> {
     if (resolved.style !== 'none') return resolved.style;
     return getBasemapGround(resolved, this.theme) === 'dark' ? 'dark-matter' : 'positron';
@@ -1039,6 +1055,10 @@ export class DeckHost {
         bearing: this.viewState.bearing,
         interactive: false,
         attributionControl: false
+      });
+      this.labelsMap.on('error', ({error}) => {
+        const styleUrl = BASEMAP_STYLE_URLS[this.getLabelStyleName(this.basemap)];
+        this.onStatus?.(`OpenFreeMap labels unavailable (${styleUrl}). ${error.message}`);
       });
     }
     if (labelsKey !== this.appliedLabelsStyle) {

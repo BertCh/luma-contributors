@@ -8,7 +8,7 @@ export default {
   id: 'alps-dem',
   title: 'Matterhorn and Zermatt terrain (Swiss Alps)',
   description:
-    'Terrarium-encoded DEM of the Matterhorn, Gornergrat and Gorner Glacier at 6.6 m ground resolution (2048 x 2048, Web Mercator, 0.25 m quantisation).',
+    'Terrarium DEM of the Matterhorn, Gornergrat and Gorner Glacier at 6.6 m ground resolution (2048 x 2048, Web Mercator, 0.25 m quantisation), fetched live from Mapterhorn.',
   license:
     'Mapterhorn terrain tiles built from swisstopo swissALTI3D (OGD, free use with attribution) and Copernicus GLO-30',
   attribution: '(c) swisstopo (swissALTI3D), (c) Mapterhorn; contains modified Copernicus data',

@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {DatasetManifest, RemoteExtent, RemoteRecipe} from './dataset-types';
+import {decodeImagePixels, encodeImagePng, type RgbaImage} from './remote/image';
+import type {RemoteFile} from './remote/recipes';
+import {decodeTerrariumElevation} from './remote/terrarium';
+
 /** Typed-array dtypes of binary columns. */
 export type ColumnDtype =
   | 'float32'
@@ -44,15 +49,36 @@ export function isBinaryRasterEncoding(encoding: string): encoding is RasterBina
   return encoding.endsWith('-bin');
 }
 
-/** Base URL of shipped data: `<base>data/<dataset-id>/<file>`. */
+/** Logical dataset URL. The showcase fetch helpers resolve any recipe declared for the file. */
 export function getDataFileUrl(datasetId: string, file: string): string {
   return `${import.meta.env.BASE_URL}data/${datasetId}/${file}`;
+}
+
+const loadedManifests = new Map<string, DatasetManifest>();
+
+/** Loads committed metadata without resolving any of its live recipes. */
+export async function loadDatasetManifest(
+  datasetId: string,
+  signalOrOptions?: AbortSignal | FetchOptions
+): Promise<DatasetManifest> {
+  const options = toFetchOptions(signalOrOptions);
+  options.signal?.throwIfAborted();
+  const cached = loadedManifests.get(datasetId);
+  if (cached) return cached;
+  const manifest = await fetchJson<DatasetManifest>(
+    getDataFileUrl(datasetId, 'manifest.json'),
+    options
+  );
+  loadedManifests.set(datasetId, manifest);
+  return manifest;
 }
 
 /** Options of the fetch helpers. */
 export type FetchOptions = {
   /** Aborts the request. */
   signal?: AbortSignal;
+  /** Use the live reconstruction of the locked extract for parity checks. */
+  extent?: RemoteExtent;
   /**
    * Called as the body streams in. `total` is the `Content-Length` when the server sent one
    * (`null` otherwise; with transfer compression `loaded` can exceed it). Setting it makes the
@@ -72,7 +98,21 @@ export async function fetchChecked(
   url: string,
   signalOrOptions?: AbortSignal | FetchOptions
 ): Promise<Response> {
-  const response = await fetch(url, {signal: toFetchOptions(signalOrOptions).signal});
+  const options = toFetchOptions(signalOrOptions);
+  const {signal} = options;
+  const remote = await fetchRemoteFile(url, options);
+  if (remote !== undefined) {
+    const body = remote instanceof ArrayBuffer ? remote : await encodeImagePng(remote);
+    signal?.throwIfAborted();
+    return new Response(body, {
+      headers: {'Content-Length': String(body instanceof Blob ? body.size : body.byteLength)}
+    });
+  }
+  return fetchBundled(url, signal);
+}
+
+async function fetchBundled(url: string, signal?: AbortSignal): Promise<Response> {
+  const response = await fetch(url, {signal});
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   return response;
 }
@@ -108,9 +148,51 @@ export async function fetchBytes(
 ): Promise<ArrayBuffer> {
   const options = toFetchOptions(signalOrOptions);
   const response = await fetchChecked(url, options);
+  return readResponseBytes(response, options);
+}
+
+/** Loads reconstruction pixels directly when possible and bundled bytes otherwise. */
+export async function fetchRasterSource(
+  url: string,
+  signalOrOptions?: AbortSignal | FetchOptions
+): Promise<RemoteFile> {
+  const options = toFetchOptions(signalOrOptions);
+  const remote = await fetchRemoteFile(url, options);
+  if (remote !== undefined) {
+    const size = remote instanceof ArrayBuffer ? remote.byteLength : remote.pixels.byteLength;
+    options.onProgress?.(size, size);
+    return remote;
+  }
+  return readResponseBytes(await fetchBundled(url, options.signal), options);
+}
+
+async function fetchRemoteFile(
+  url: string,
+  options: FetchOptions
+): Promise<RemoteFile | undefined> {
+  const {signal, extent, onProgress} = options;
+  const prefix = `${import.meta.env.BASE_URL}data/`;
+  if (!url.startsWith(prefix)) return undefined;
+  const match = /^([\w-]+)\/(.+)$/.exec(url.slice(prefix.length));
+  if (!match || match[2] === 'manifest.json') return undefined;
+  const [, datasetId, file] = match;
+  const manifest = await loadDatasetManifest(datasetId, signal);
+  const recipe: RemoteRecipe | undefined = Object.hasOwn(manifest.remote ?? {}, file)
+    ? manifest.remote?.[file]
+    : undefined;
+  if (!recipe) return undefined;
+  const {loadRemoteFile} = await import('./remote/recipes');
+  return loadRemoteFile(manifest, file, recipe, signal, {extent, onProgress});
+}
+
+async function readResponseBytes(response: Response, options: FetchOptions): Promise<ArrayBuffer> {
   const {onProgress} = options;
   const reader = onProgress ? response.body?.getReader() : undefined;
-  if (!onProgress || !reader) return response.arrayBuffer();
+  if (!onProgress || !reader) {
+    const bytes = await response.arrayBuffer();
+    onProgress?.(bytes.byteLength, bytes.byteLength);
+    return bytes;
+  }
   const header = response.headers.get('content-length');
   const total = header !== null && Number.isFinite(Number(header)) ? Number(header) : null;
   const chunks: Uint8Array[] = [];
@@ -296,27 +378,20 @@ export type UvRanges = {uRange: readonly [number, number]; vRange: readonly [num
  * `v` from G).
  */
 export async function decodeRasterImage(
-  bytes: ArrayBuffer,
+  source: ArrayBuffer | RgbaImage,
   encoding: RasterImageEncoding,
   ranges?: UvRanges
 ): Promise<DecodedRaster> {
-  const bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/png'}), {
-    premultiplyAlpha: 'none',
-    colorSpaceConversion: 'none'
-  });
-  const {width, height} = bitmap;
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext('2d', {willReadFrequently: true});
-  if (!context) throw new Error('2D canvas unavailable for raster decoding');
-  context.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  const pixels = context.getImageData(0, 0, width, height).data;
+  const {width, height, pixels} =
+    source instanceof ArrayBuffer
+      ? await decodeImagePixels(new Blob([source], {type: 'image/png'}))
+      : source;
   const count = width * height;
   if (encoding === 'rgba8') {
     return {
       width,
       height,
-      values: new Uint8Array(pixels),
+      values: pixels,
       encoding,
       depth: 1,
       bands: 4
@@ -347,7 +422,7 @@ export async function decodeRasterImage(
     const blue = pixels[index * 4 + 2];
     elevation[index] =
       encoding === 'terrarium'
-        ? red * 256 + green + blue / 256 - 32768
+        ? decodeTerrariumElevation(red, green, blue)
         : -10000 + (red * 65536 + green * 256 + blue) * 0.1;
   }
   return {width, height, values: elevation, encoding, depth: 1, bands: 1};

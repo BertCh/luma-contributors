@@ -10,8 +10,11 @@ from rasterio.transform import from_origin
 from pyproj import Transformer
 from PIL import Image
 import urllib.request
-RAW = '/private/tmp/claude-501/-Users-robertchristie-Documents-GitHub-deck-gl-master/85599621-aabc-441b-ab0f-35747be6f781/scratchpad/showcase/raw/dixie-fire'
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/dixie-fire')
+RAW = os.environ.get('RAW') or os.path.join(
+    os.environ.get('LUMA_CONTRIBUTORS_DATA_CACHE')
+    or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../../../../.data-cache'),
+    'raw', 'dixie-fire')
+OUT = os.environ.get('OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../public/data/dixie-fire')
 os.makedirs(RAW, exist_ok=True); os.makedirs(OUT, exist_ok=True)
 N, RES = 750, 20.0
 to_utm = Transformer.from_crs(4326, 32610, always_xy=True); to_ll = Transformer.from_crs(32610, 4326, always_xy=True)
