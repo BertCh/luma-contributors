@@ -198,3 +198,8 @@ formats; the one-argument overload reads output ports and checks their declared 
   These are source-verified boundaries, not a new GPU measurement. The transfer timings above remain
   dated measurements of the older release, not performance claims for the integration target.
 - **Reference tier.** A contributor registered with `tier: 'reference'` (section 2) should have a twin, and its documentation should name the twin as the path to prefer.
+- **Hosted ensemble search (GN-DIFF-02).** `GPUEnsembleCMAES.run()` needs a completed GPU
+  score readback before it can sample the next generation. The matched operation forms apply at
+  the single-population boundary through `GPUEnsembleCMAESBatchOperation` and
+  `CPUEnsembleCMAESBatchOperation`. `computeEnsembleCMAESOnCPU` shares the hosted result
+  and status contract. See the [ensemble fitting contract](../docs/api/analysis-core/fitting-kernels.md#gpuensemblecmaes).
