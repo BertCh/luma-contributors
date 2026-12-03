@@ -23,6 +23,10 @@ zones strictly nearer to `i` than `j`, excluding both. The output is `T_i` times
 the expected flow, laid out `flows[i * zoneCount + j]` with a zero diagonal. It draws no random
 integers, unlike scikit-mobility's `Radiation.generate`.
 
+For a tiled radiation model supporting up to 4,096 zones, use
+[`GPUScalableRadiationFlowModel`](../gpu-spatial-analysis/movement-semantics.md#gpuscalableradiationflowmodel)
+from `@luma-contributors/analysis/gpu-spatial-analysis`.
+
 | Prop | Meaning |
 | --- | --- |
 | `positions`, `populations`, `outflows` | One row per zone. `outflows` is `T_i`, the trips leaving each zone, not counting trips that stay inside it |
@@ -55,36 +59,39 @@ against the closed-form row sum `T_i (1 - m_i / M)`. scikit-mobility was not run
 
 ## `GPUKernelFlowSmoothing`
 
-Smoothing of OD flows: each flow is re-estimated as the kernel-weighted mean of the flows between
-neighbouring origins and neighbouring destinations. Smoothing over neighbourhoods of both ends is the idea
-of Guo and Zhu (IEEE TVCG 2014); this contributor does not reproduce their estimator. The definition used:
+`GPUKernelFlowSmoothing` computes a Nadaraya–Watson mean using the product of two adaptive
+Gaussian zone kernels, one for each endpoint.
 
 1. The neighbourhood of zone `i` is every zone within the smallest distance `h_i` at which the
    `locationWeights` of the zones within `h_i` (zone `i` included) sum to at least
-   `neighborhoodSize`. Ties at `h_i` are included. When float32 rounding could change whether
-   the sum reaches the threshold, the comparison uses the exact sum of the encoded finite weights.
-2. A neighbour `k` has the Gaussian weight `exp(-d_ik^2 / (2 sigma_i^2))` with
-   `sigma_i = bandwidthRatio * h_i`; `K_ii = 1`. The kernel evaluates `exp(-(d_ik / sigma_i)^2 / 2)`
-   and gives a zone at distance 0 weight one before any division, so a bandwidth too small for
-   float32 keeps each zone's own flow instead of producing NaN.
-3. `S_ij = sum_a sum_b K_ia K_jb M_ab / (sum_a K_ia * sum_b K_jb)`. Pairs without a flow count as
-   zero. Each pass scales the running sum by a power of two only when a same-sign weighted addition
-   would overflow, returns to unscaled accumulation once cancellation brings the sum back in range,
-   and restores the scale after division, so a representable mean does not overflow its numerator.
+   `neighborhoodSize`. The radius includes the complete boundary shell. When float32 rounding
+   could change whether the threshold is reached, the comparison uses the exact sum of the
+   encoded finite weights.
+2. The weight pass admits distances up to `1.000001 * h_i` to absorb float32 rounding between
+   passes. Within that bound the Gaussian weight is `exp(-(d_ik / sigma_i)^2 / 2)` with
+   `sigma_i = bandwidthRatio * h_i`. Distance-zero neighbours, including coincident zones, get
+   weight one before any division. If the bandwidth underflows, the kernel retains the
+   distance-zero weights.
+3. Divide each row of Gaussian weights by its sum to get `W`. The result is `S = W M Wᵀ`,
+   where `M` is the input flow matrix. Absent flows count as zero. The result includes the
+   diagonal and pairs with overlapping neighbourhoods. Each pass scales the running sum by a
+   power of two when a same-sign weighted addition would overflow, returns to unscaled
+   accumulation once cancellation brings it back in range, and restores the scale after division.
 
-This is a normalised kernel mean, so it does not conserve the total flow. Each row of weights is
-divided by its own sum; the columns are not. A zone that is a neighbour of many zones spreads its flows
-into all of them and the total grows, and a zone that is nobody's neighbour loses part of its flows. With
-zones at x = 0, 1 and 10, unit weights, `neighborhoodSize` 2 and `bandwidthRatio` 0.5, one flow of 100
-inside the middle zone sums to 125.3 after smoothing and one flow of 100 inside the far zone sums to 77.6.
-Rescale the output when totals must match the input.
+The smoother generally changes total flow because the rows of `W` sum to one and its columns
+need not. With zones at x = 0, 1 and 10, unit weights, `neighborhoodSize` 2 and `bandwidthRatio`
+0.5, a flow of 100 within the middle zone sums to 125.3 after smoothing. A flow of 100 within
+the far zone sums to 77.6.
 
-The neighbourhood size, the kernel and the bandwidth ratio are this library's own choices; the paper
-was not available to check them and no packaged implementation exists. The tests use a binary64
-reference written from the three points above, the three-zone case worked by hand, and closed-form
-limits (a zero-size neighbourhood returns the input for distinct centroids, and a very wide
-kernel returns the mean). Coincident zones have distance zero and receive equal kernel weight. Flow
-selection, which removes duplicate smoothed flows, is not provided.
+At distinct centroids, a zero-size neighbourhood returns the input. When all zones are in each
+neighbourhood and the Gaussian weights approach one, each smoothed entry approaches the overall mean.
+
+[Guo and Zhu (2014), sections 4.1–4.4](https://vis.cs.ucdavis.edu/vis2014papers/TVCG/papers/2043_20tvcg12-guo-2346271.pdf#page=3)
+reach the exact location-size threshold by taking a fraction of the boundary location (definition 2).
+Their equations 2–3 calibrate Gaussian weights to the weighted location sizes. Equations 4–5 use
+the endpoint product in a weighted flow sum for non-overlapping endpoint neighbourhoods.
+Section 4.4 applies a separate flow selection for mapping.
+
 
 | Prop | Meaning |
 | --- | --- |

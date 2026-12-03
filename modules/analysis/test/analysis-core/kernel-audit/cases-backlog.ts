@@ -188,6 +188,88 @@ for (const method of ['nearest', 'bilinear'] as const) {
     });
   }
 }
+cases.push({
+  exportName: 'GPURasterTileReprojection',
+  name: 'automatic Lanczos-3 window, binding-limited scratch and double-single projection',
+  build(context) {
+    const destinationCount = context.maximumRows(8);
+    const maximumSourceWindowCellCount = context.maximumRows(4);
+    const sourceGrid = {...GRID, width: 2 ** 24, height: 128};
+    const destinationGrid = {...GRID, width: destinationCount / GRID.height};
+    context.graph.add(
+      new raster.GPURasterTileReprojection({
+        sourceGrid,
+        destinationGrid,
+        sources: [
+          {
+            pixelBounds: [0, 0, 128, 128],
+            input: {
+              id: 'first',
+              format: 'sint32',
+              storage: {kind: 'buffer', values: context.view('sint32', ROWS)},
+              validity: context.view('uint32', ROWS),
+              scale: 2,
+              offset: 1,
+              noDataValue: -9999
+            }
+          },
+          {
+            pixelBounds: [64, 0, 128, 128],
+            input: raster.makeGPURasterBand(context.view('float32', ROWS / 2), {
+              ...GRID,
+              width: 64
+            })
+          }
+        ],
+        inverseProjection: compileProjectionProgram({
+          precision: 'double-single',
+          operations: [{type: 'affine', scale: [1, 1], offset: [10, 20]}]
+        }),
+        parameters: context.view('float32', raster.GPU_RASTER_REPROJECTION_PARAMETER_LENGTH),
+        method: 'lanczos-3',
+        noDataPolicy: 'renormalize',
+        maximumSourceWindowCellCount,
+        output: {
+          values: context.view('float32', destinationCount),
+          validity: context.view('uint32', destinationCount),
+          status: {candidateOverflow: context.view('uint32', 1)}
+        }
+      })
+    );
+  }
+});
+cases.push({
+  exportName: 'GPURasterTileReprojection',
+  name: 'automatic nearest window with masked native labels and all outputs',
+  build(context) {
+    context.graph.add(
+      new raster.GPURasterTileReprojection({
+        sourceGrid: GRID,
+        destinationGrid: GRID,
+        sources: [
+          {
+            pixelBounds: [0, 0, 128, 128],
+            input: {
+              id: 'labels',
+              format: 'uint32',
+              storage: {kind: 'buffer', values: context.view('uint32', ROWS)},
+              validity: context.view('uint32', ROWS),
+              noDataValue: 0xffffffff
+            }
+          }
+        ],
+        method: 'nearest',
+        maximumSourceWindowCellCount: ROWS,
+        output: {
+          values: context.view('float32', ROWS),
+          validity: context.view('uint32', ROWS),
+          labels: context.view('uint32', ROWS),
+          status: {candidateOverflow: context.view('uint32', 1)}
+        }
+      })
+    );
+  }
+});
 for (const maximumFrontierSize of [1024, 65536]) {
   cases.push({
     exportName: 'GPUAlternativeRoutes',

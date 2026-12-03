@@ -258,8 +258,11 @@ export type GPUKernelFlowSmoothingProps = {
  * Kernel smoothing of origin-destination flows: a flow is re-estimated as the kernel-weighted mean
  * of the flows between neighbouring origins and neighbouring destinations (a Nadaraya-Watson
  * estimator on the product of two adaptive zone kernels). The idea of smoothing flows over
- * neighbourhoods of both ends is that of Guo and Zhu (IEEE TVCG 20(12), 2014); this is not a
- * reproduction of their estimator, which was not available to check.
+ * neighbourhoods of both ends is shared with Guo and Zhu (2014, DOI 10.1109/TVCG.2014.2346271).
+ * Their estimator fractionally weights the last location to reach an exact size threshold,
+ * calibrates the Gaussian weights by location sizes, and sums weighted flows between
+ * non-overlapping endpoint neighbourhoods. The estimator here uses the full boundary shell,
+ * divides by the product of the sums of kernel weights, and smooths every OD cell.
  *
  * The estimate is a mean, so it does not conserve the total flow: each weight row is normalised
  * to sum to 1, the columns are not. A zone that is a neighbour of many zones spreads its flows
@@ -272,10 +275,12 @@ export type GPUKernelFlowSmoothingProps = {
  * 1. The neighbourhood of zone `i` is every zone within the smallest distance `h_i` at which the
  *    weights of the zones within `h_i` (zone `i` included) sum to at least `p`. Zones at distance
  *    exactly `h_i` belong to it. If all weights sum to less than `p`, `h_i` is the largest distance.
- * 2. Zone `k` of that neighbourhood has the Gaussian weight `K_ik = exp(-d_ik^2 / (2 sigma_i^2))`,
- *    `sigma_i = bandwidthRatio * h_i` (`K_ii = 1`); other zones have weight 0. A zone at distance 0
- *    has weight one before any division, and the others use `(d_ik / sigma_i)^2`, so a bandwidth
- *    too small for float32 keeps each zone's own flow rather than giving NaN.
+ * 2. The Gaussian weight is `K_ik = exp(-d_ik^2 / (2 sigma_i^2))` for `d_ik <= h_i * 1.000001`
+ *    and zero outside that range. The multiplier admits a small shell beyond the radius to
+ *    cover float32 rounding across the separate radius and weight kernels. It applies only
+ *    to membership in this pass. The bandwidth is `sigma_i = bandwidthRatio * h_i`. A zone
+ *    at distance zero has weight one. Positive distances use `(d_ik / sigma_i)^2`, with zero
+ *    weight if the bandwidth rounds to zero.
  * 3. `S_ij = sum_a sum_b K_ia K_jb M_ab / (sum_a K_ia * sum_b K_jb)`, a weighted mean of the
  *    flows `M_ab` over the pairs of neighbouring origins and neighbouring destinations. Pairs
  *    without a flow count as 0, so smoothing also spreads mass into empty pairs.

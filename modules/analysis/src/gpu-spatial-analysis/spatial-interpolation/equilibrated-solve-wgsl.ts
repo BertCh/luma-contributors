@@ -6,6 +6,26 @@ import {getDenseLUWGSL} from '../../analysis-core/kernels/dense-solve-wgsl';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {KRIGING_PIVOT_RATIO_TOLERANCE} from './kriging-parameters';
 
+/** Sequential symmetric Ruiz scaling shared by private and cooperative interpolation. @internal */
+export const PREDICTION_SYSTEM_EQUILIBRATION_WGSL = /* wgsl */ `  for (var row = 0u; row < size; row++) { systemScale[row] = 1.0; }
+  for (var equilibrationPass = 0u; equilibrationPass < 4u; equilibrationPass++) {
+    for (var row = 0u; row < size; row++) {
+      var rowMaximum = 0.0;
+      for (var column = 0u; column < size; column++) {
+        rowMaximum = max(rowMaximum, abs(matrix[row * SYSTEM_CAPACITY + column]) * systemScale[row] * systemScale[column]);
+      }
+      if (!(rowMaximum > 0.0) || !isFiniteValue(rowMaximum)) { return false; }
+      systemScale[row] *= inverseSqrt(rowMaximum);
+    }
+  }`;
+
+/** Shared dimensions and pivot policy for private and cooperative interpolation. @internal */
+export function getPredictionSystemConstantsWGSL(capacity: number): string {
+  return /* wgsl */ `const SYSTEM_CAPACITY: u32 = ${capacity}u;
+const SYSTEM_PIVOT_TOLERANCE: f32 = 1e-6;
+const SYSTEM_PIVOT_RATIO_TOLERANCE: f32 = ${getWGSLFloatLiteral(KRIGING_PIVOT_RATIO_TOLERANCE)};`;
+}
+
 /**
  * Prediction adapter for the analysis-core bounded dense LU solver.
  *
@@ -22,9 +42,7 @@ import {KRIGING_PIVOT_RATIO_TOLERANCE} from './kriging-parameters';
 export function getEquilibratedSolveWGSL(capacity: number): string {
   return /* wgsl */ `
 ${getDenseLUWGSL(capacity)}
-const SYSTEM_CAPACITY: u32 = ${capacity}u;
-const SYSTEM_PIVOT_TOLERANCE: f32 = 1e-6;
-const SYSTEM_PIVOT_RATIO_TOLERANCE: f32 = ${getWGSLFloatLiteral(KRIGING_PIVOT_RATIO_TOLERANCE)};
+${getPredictionSystemConstantsWGSL(capacity)}
 var<private> matrix: array<f32, ${capacity * capacity}>;
 var<private> right: array<f32, ${capacity}>;
 var<private> solution: array<f32, ${capacity}>;
@@ -32,17 +50,7 @@ var<private> systemScale: array<f32, ${capacity}>;
 var<private> pivotRatio: f32;
 fn solveSystem(size: u32) -> bool {
   pivotRatio = 0.0;
-  for (var row = 0u; row < size; row++) { systemScale[row] = 1.0; }
-  for (var equilibrationPass = 0u; equilibrationPass < 4u; equilibrationPass++) {
-    for (var row = 0u; row < size; row++) {
-      var rowMaximum = 0.0;
-      for (var column = 0u; column < size; column++) {
-        rowMaximum = max(rowMaximum, abs(matrix[row * SYSTEM_CAPACITY + column]) * systemScale[row] * systemScale[column]);
-      }
-      if (!(rowMaximum > 0.0) || !isFiniteValue(rowMaximum)) { return false; }
-      systemScale[row] *= inverseSqrt(rowMaximum);
-    }
-  }
+${PREDICTION_SYSTEM_EQUILIBRATION_WGSL}
   // The core API takes function-local arrays; prediction kernels fill private arrays.
   var factorMatrix: array<f32, ${capacity * capacity}>;
   var factorRight: array<f32, ${capacity}>;

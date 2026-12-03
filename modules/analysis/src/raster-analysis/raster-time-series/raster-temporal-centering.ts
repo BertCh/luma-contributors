@@ -11,9 +11,17 @@ import {getFixedPointHeadroomBits} from '../../analysis-core/kernels/fixed-point
 export function getRasterTemporalCenteringBody(
   sliceCount: number,
   cell: string,
-  hasMask: boolean
+  hasMask: boolean,
+  hasTemporalWeights = false
 ): string {
   const normalizationExponent = Math.ceil(Math.log2(sliceCount));
+  const displacement = `values[valuesOffset + ${cell} * ${sliceCount}u + slice] - anchor`;
+  const term = hasTemporalWeights
+    ? `(${displacement}) * temporalWeights[temporalWeightsOffset + slice]`
+    : displacement;
+  const mean = hasTemporalWeights
+    ? 'getFixedPointFloat(total, meanUnitExponent)'
+    : `getFixedPointFloat(total, meanUnitExponent - ${normalizationExponent}) * ${getWGSLFloatLiteral(2 ** normalizationExponent / sliceCount)}`;
   return `let firstValue = values[valuesOffset + ${cell} * ${sliceCount}u];
 var lowest = firstValue;
 var highest = firstValue;
@@ -31,10 +39,10 @@ let meanUnitExponent = getFixedPointUnitExponent(getFixedPointExponentBits(limit
 var total = vec3<u32>(0u);
 if (kept) {
   for (var slice = 0u; slice < ${sliceCount}u; slice++) {
-    total = addFixedPoint(total, quantizeFixedPoint(values[valuesOffset + ${cell} * ${sliceCount}u + slice] - anchor, meanUnitExponent));
+    total = addFixedPoint(total, quantizeFixedPoint(${term}, meanUnitExponent));
   }
 }
-let meanOffset = getFixedPointFloat(total, meanUnitExponent - ${normalizationExponent}) * ${getWGSLFloatLiteral(2 ** normalizationExponent / sliceCount)};`;
+let meanOffset = ${mean};`;
 }
 
 /** Rounded temporal displacement with an integer subtraction boundary. Metal may otherwise turn

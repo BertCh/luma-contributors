@@ -17,12 +17,18 @@ import {
   validateRasterGrid,
   validateRasterGridAxisAligned
 } from '../../raster-analysis/raster-band-utils';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  validateCapacity,
+  validateCommandNodeBudget,
   validateGraphPorts,
   validateFiniteNumber,
   validateMaximumCount,
   validateGPUStorageBindingByteLength,
+  validateOption,
   validateRequirement,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -31,6 +37,7 @@ import {
   type GPURasterCellSizeMode
 } from '../../analysis-core/contracts/raster-grid';
 import {
+  createFillNode,
   createWGSLKernelNode,
   getWGSLFloatLiteral
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
@@ -42,9 +49,29 @@ import {
   createTerrainValidityMask,
   getTerrainGroundMeasureWGSL,
   terrainBinding,
+  validateTerrainStatusPorts,
   validateTerrainValidityView,
   TERRAIN_FINITE_WGSL
 } from './terrain-processing-utils';
+import {MEDIAN_MIDPOINT_WGSL} from './dem-registration/dem-registration-kernels';
+import {
+  appendDEMRegistration,
+  appendDEMRegistrationOutput,
+  getDEMRegistrationAffine,
+  getDEMRegistrationCommandNodeCount,
+  preflightDEMRegistration
+} from './dem-registration/dem-registration-nodes';
+import {
+  DEM_REGISTRATION_DEFAULT_ITERATIONS,
+  DEM_REGISTRATION_HORIZONTAL_RADIUS_STEPS,
+  DEM_REGISTRATION_HORIZONTAL_SPACING,
+  DEM_REGISTRATION_MAXIMUM_CELL_COUNT,
+  DEM_REGISTRATION_MAXIMUM_ITERATIONS,
+  DEM_REGISTRATION_STATUS_FIELDS,
+  validateNuthKaabGridCRS,
+  type GPUTerrainDEMRegistrationOptions,
+  type GPUTerrainDEMRegistrationStatus
+} from './dem-registration/dem-registration-parameters';
 
 /** Maximum covariance terms summed by one invocation, independent of raster size. */
 export const TERRAIN_COREGISTRATION_COVARIANCE_TILE_SIZE = 256;
@@ -55,26 +82,6 @@ export const TERRAIN_COREGISTRATION_COVARIANCE_TILE_SIZE = 256;
  * @internal
  */
 const TERRAIN_COREGISTRATION_MAXIMUM_CORRELATED_CELL_COUNT = 92672;
-
-const MEDIAN_MIDPOINT_WGSL = /* wgsl */ `
-fn getMedianMidpoint(lower: f32, upper: f32) -> f32 {
-  // Compare words so that opposite signed zeros still use the original averaging rule.
-  if (bitcast<u32>(lower) == bitcast<u32>(upper)) { return lower; }
-  let sameSign = (lower > 0.0 && upper > 0.0) || (lower < 0.0 && upper < 0.0);
-  let largerWord = bitcast<u32>(max(abs(lower), abs(upper)));
-  // Overflow can only occur if the larger finite magnitude is at least 2^127. In
-  // that binade each word is 2^104 apart. Rounding reaches infinity at half a step
-  // below 2^128, so measure the gap to that point without adding the endpoints.
-  if (sameSign && largerWord >= 0x7f000000u && largerWord < 0x7f800000u) {
-    let gap = (f32(0x7f800000u - largerWord) - 0.5) * 0x1p104;
-    if (min(abs(lower), abs(upper)) >= gap) {
-      // Metal reassociated half-scaled addition into the overflowing sum.
-      return lower + (upper - lower) * 0.5;
-    }
-  }
-  return (lower + upper) * 0.5;
-}
-`;
 
 export type GPUTerrainDEMCoregistrationProps = {
   id?: string;
@@ -98,7 +105,7 @@ export type GPUTerrainDEMCoregistrationProps = {
   /** Optional per-cell validity of both DEMs (uint32, nonzero valid); a zero word counts as NaN. */
   validity?: GraphDataView<'uint32'>;
   stableMask: GraphDataView<'uint32'>;
-  /** Known variance of the raw difference per cell, in squared vertical units. */
+  /** Known variance of the difference per destination cell, in squared vertical units. */
   differenceVariance: GraphDataView<'float32'>;
   /**
    * E-folding length `L` of the exponential error correlation `exp(-d / L)`, in the horizontal
@@ -111,19 +118,47 @@ export type GPUTerrainDEMCoregistrationProps = {
    * uncertainty.
    */
   correlationLength?: number;
-  output: {
-    /** [moving-minus-reference median, residual NMAD, stable count, estimated bias standard error]. */
-    fit: GraphDataView<'float32'>;
-    /** Two floats per cell: corrected moving-minus-reference difference and its standard deviation. */
-    differences: GraphDataView<'float32'>;
-    validity: GraphDataView<'uint32'>;
-    /** [integrated change, estimated standard deviation, valid area], in vertical units times the area units above. */
-    volume: GraphDataView<'float32'>;
-  };
+  /** Optional compile-time registration model. Omission selects the legacy vertical shift. */
+  registration?: GPUTerrainDEMRegistrationOptions;
+  output: GPUTerrainDEMCoregistrationOutput;
+};
+
+export type GPUTerrainDEMCoregistrationOutput = {
+  /**
+   * [stable median, residual NMAD, stable count, bias standard error]. Nuth–Kääb reports the
+   * median after the final horizontal warp as a diagnostic. With a positive iteration budget
+   * the applied vertical correction comes from the last update and is reported in transform.
+   * Tilt reports the post-plane median and leaves its bias standard error NaN.
+   */
+  fit: GraphDataView<'float32'>;
+  /** Two floats per cell: corrected moving-minus-reference difference and its standard deviation. */
+  differences: GraphDataView<'float32'>;
+  validity: GraphDataView<'uint32'>;
+  /** [integrated change, estimated standard deviation, valid area], in the declared ground units. */
+  volume: GraphDataView<'float32'>;
+  /**
+   * Required with registration. [shift X, shift Y, vertical correction, tilt X, tilt Y].
+   * Shift is the world translation applied to the moving DEM. Vertical correction is additive,
+   * and tilt is additive per affine unit, relative to the center of the raster.
+   */
+  transform?: GraphDataView<'float32'>;
+  /** Optional one-row registration status destinations. */
+  status?: GPUTerrainDEMRegistrationStatus;
 };
 
 /**
- * Robust vertical-shift model, matching xDEM's median VerticalShift objective. No horizontal registration is implied.
+ * Coregister congruent DEMs on a shared raster grid. The default is xDEM's median VerticalShift
+ * objective. The optional registration stages use a bounded DhMinimize dispersion search,
+ * unbinned Nuth–Kääb refinement, or a planar restriction of Deramp (intercept and two slopes).
+ *
+ * Grid, registration model, iteration budget, covariance length and view shapes are compile-time.
+ * Elevations, masks, destination-domain variance and the contents of the optional registration
+ * parameters view are per-frame. Horizontal and Nuth–Kääb use bilinear pull resampling. Their
+ * uncertainty is conditional on the estimated horizontal shift and includes the shared median-bias
+ * term. Tilt uncertainty is conditional on the fitted plane and uses the supplied measurement
+ * variance and covariance only. In latitude-dependent modes, mean-area uncertainty sets
+ * approximation. Float32 covariance overflow withholds volume uncertainty and clears complete.
+ *
  * The stable count, covariance sum, volume sums and counts are `GPUReduction` sums and the median
  * comes from a `GPUSort`. The bias and absolute-deviation medians average their middle values
  * without overflowing on large finite same-sign endpoints.
@@ -138,6 +173,8 @@ export type GPUTerrainDEMCoregistrationProps = {
 export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUTerrainDEMCoregistrationProps;
+  /** Upper bound for the opt-in registration graph, including the existing output stages. */
+  readonly estimatedCommandNodeCount?: number;
 
   constructor(inputProps: GPUTerrainDEMCoregistrationProps) {
     const captured = captureConstructionFields(inputProps, [
@@ -150,16 +187,51 @@ export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
       'stableMask',
       'differenceVariance',
       'correlationLength',
+      'registration',
       'output'
     ]);
+    this.id = captured.id ?? 'terrain-dem-coregistration';
+    const registration = captured.registration;
+    validateRequirement(
+      this.id,
+      registration === undefined || (registration !== null && typeof registration === 'object'),
+      'registration must be an options object or omitted'
+    );
+    const output =
+      captured.output &&
+      captureConstructionFields(captured.output, [
+        'fit',
+        'differences',
+        'validity',
+        'volume',
+        'transform',
+        'status'
+      ]);
+    const status = output?.status;
+    validateRequirement(
+      this.id,
+      status === undefined || (status !== null && typeof status === 'object'),
+      'output.status must be a registration status object or omitted'
+    );
     const props = Object.freeze({
       ...captured,
       grid: snapshotRasterGrid(captured.grid),
-      output:
-        captured.output &&
-        captureConstructionFields(captured.output, ['fit', 'differences', 'validity', 'volume'])
+      ...(registration
+        ? {
+            registration: captureConstructionFields(registration, [
+              'model',
+              'parameters',
+              'maximumIterations'
+            ])
+          }
+        : {}),
+      output: status
+        ? Object.freeze({
+            ...output,
+            status: captureWritableStatusFields(this.id, status, DEM_REGISTRATION_STATUS_FIELDS)
+          })
+        : output
     });
-    this.id = props.id ?? 'terrain-dem-coregistration';
     validateGraphPorts(this.id, props, {
       reference: {required: true, viewType: 'data', formats: ['float32']},
       moving: {required: true, viewType: 'data', formats: ['float32']},
@@ -192,13 +264,118 @@ export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
         TERRAIN_COREGISTRATION_MAXIMUM_CORRELATED_CELL_COUNT
       );
     }
-    validateRequirement(
-      this.id,
-      Math.abs(
-        props.grid.affine[0] * props.grid.affine[4] - props.grid.affine[1] * props.grid.affine[3]
-      ) > 0,
-      'grid affine must have a nonzero determinant'
-    );
+    const [columnX, rowX, , columnY, rowY] = props.grid.affine;
+    const cellArea = Math.abs(columnX * rowY - rowX * columnY);
+    validateRequirement(this.id, cellArea > 0, 'grid affine must have a nonzero determinant');
+    const registrationPlan = props.registration;
+    const {
+      fit,
+      differences,
+      validity,
+      volume,
+      transform,
+      status: registrationStatus
+    } = props.output;
+    const statusViews = Object.values(registrationStatus ?? {}).filter(view => view != null);
+    if (registrationPlan) {
+      validateOption(this.id, 'registration.model', registrationPlan.model, [
+        'horizontal',
+        'nuth-kaab',
+        'tilt'
+      ]);
+      validateCapacity(this.id, 'grid.width with registration', props.grid.width, 2);
+      validateCapacity(this.id, 'grid.height with registration', props.grid.height, 2);
+      validateMaximumCount(
+        this.id,
+        'grid cell count with registration',
+        count,
+        DEM_REGISTRATION_MAXIMUM_CELL_COUNT
+      );
+      validateRequirement(
+        this.id,
+        registrationPlan.model === 'nuth-kaab' || registrationPlan.maximumIterations === undefined,
+        'registration.maximumIterations is supported only for nuth-kaab'
+      );
+      validateRequirement(
+        this.id,
+        registrationPlan.model !== 'tilt' || registrationPlan.parameters === undefined,
+        'registration.parameters is supported only for horizontal or nuth-kaab'
+      );
+      validateRequirement(
+        this.id,
+        registrationPlan.model !== 'nuth-kaab' || props.cellSizeMode !== 'geographic',
+        'cellSizeMode with nuth-kaab must use a projected planar grid'
+      );
+      if (registrationPlan.model === 'nuth-kaab') {
+        validateNuthKaabGridCRS(this.id, props.grid.coordinateReferenceSystem);
+      }
+      validateCapacity(
+        this.id,
+        'registration.maximumIterations',
+        registrationPlan.maximumIterations ?? DEM_REGISTRATION_DEFAULT_ITERATIONS,
+        0,
+        DEM_REGISTRATION_MAXIMUM_ITERATIONS
+      );
+      validateGraphPorts(this.id, props, {
+        'output.transform': {required: true, viewType: 'data', formats: ['float32']},
+        'registration.parameters': {required: false, viewType: 'data', formats: ['float32']},
+        ...Object.fromEntries(
+          DEM_REGISTRATION_STATUS_FIELDS.map(name => [
+            `output.status.${name}`,
+            {required: false, viewType: 'data', formats: ['uint32']}
+          ])
+        )
+      });
+      validateViewLength(this.id, 'output.transform', transform!, 5);
+      if (registrationPlan.parameters) {
+        validateViewLength(this.id, 'registration.parameters', registrationPlan.parameters, 1);
+      }
+      if (registrationStatus) validateTerrainStatusPorts(this.id, registrationStatus);
+      const affine = getDEMRegistrationAffine(props.grid, registrationPlan.model === 'tilt');
+      validateRequirement(
+        this.id,
+        affine.every(value => Number.isFinite(Math.fround(value))) &&
+          Math.fround(affine[0]) * Math.fround(affine[3]) !==
+            Math.fround(affine[1]) * Math.fround(affine[2]),
+        'grid.affine registration coefficients must be finite, nonsingular float32 values'
+      );
+      if (registrationPlan.model !== 'tilt') {
+        const maximumSearchOffset =
+          DEM_REGISTRATION_HORIZONTAL_RADIUS_STEPS * DEM_REGISTRATION_HORIZONTAL_SPACING.maximum;
+        validateRequirement(
+          this.id,
+          [0, 2].every(row =>
+            Number.isFinite(
+              Math.fround(
+                Math.abs(Math.fround(affine[row])) *
+                  Math.max(maximumSearchOffset, props.grid.width) +
+                  Math.abs(Math.fround(affine[row + 1])) *
+                    Math.max(maximumSearchOffset, props.grid.height)
+              )
+            )
+          ),
+          'grid.affine must map registration offsets to finite float32 coordinates'
+        );
+      }
+      validateRequirement(
+        this.id,
+        Math.fround(cellArea) > 0 && Number.isFinite(Math.fround(cellArea)),
+        'grid.affine cell area with registration must be positive and finite in float32'
+      );
+      this.estimatedCommandNodeCount = getDEMRegistrationCommandNodeCount(count, registrationPlan);
+      validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
+    } else {
+      validateRequirement(
+        this.id,
+        transform === undefined,
+        'output.transform requires registration'
+      );
+      validateRequirement(
+        this.id,
+        registrationStatus === undefined,
+        'output.status requires registration'
+      );
+    }
     checkTerrainViews(
       this.id,
       [
@@ -206,9 +383,10 @@ export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
         props.moving,
         props.stableMask,
         props.differenceVariance,
-        ...(props.validity ? [props.validity] : [])
+        ...(props.validity ? [props.validity] : []),
+        ...(registrationPlan?.parameters ? [registrationPlan.parameters] : [])
       ],
-      Object.values(props.output),
+      [fit, differences, validity, volume, ...(transform ? [transform] : []), ...statusViews],
       [
         {
           reads: [...(!props.validity ? [props.reference, props.moving] : []), props.stableMask],
@@ -223,7 +401,9 @@ export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
           ],
           writes: [props.output.differences, props.output.validity]
         },
-        {reads: [props.output.fit], writes: [props.output.volume]}
+        {reads: [props.output.fit], writes: [props.output.volume]},
+        ...(transform ? [{reads: [fit, volume], writes: [transform]}] : []),
+        ...(statusViews.length ? [{writes: statusViews}] : [])
       ]
     );
     this.props = props;
@@ -233,13 +413,22 @@ export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
     const count = props.reference.length;
+    const {registration} = props;
+    const tilt = registration?.model === 'tilt';
+    const {fit, differences, validity, volume, transform, status} = props.output;
     checkTerrainGraph(id, graph, [
       props.reference,
       props.moving,
       props.stableMask,
       props.differenceVariance,
       ...(props.validity ? [props.validity] : []),
-      ...Object.values(props.output)
+      ...(registration?.parameters ? [registration.parameters] : []),
+      fit,
+      differences,
+      validity,
+      volume,
+      ...(transform ? [transform] : []),
+      ...Object.values(status ?? {}).filter(view => view != null)
     ]);
     const correlation = props.correlationLength ?? 0;
     const covarianceTileCount =
@@ -251,6 +440,7 @@ export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
       count * covarianceTileCount * 4,
       'reduce grid size or use independent errors (correlationLength = 0)'
     );
+    if (registration) preflightDEMRegistration(graph, id, count, registration.model);
     const operation = 'GPUTerrainDEMCoregistration';
     const maskedReference = createTerrainValidityMask(graph, {
       id: `${id}-reference`,
@@ -264,6 +454,35 @@ export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
       values: props.moving,
       validity: props.validity
     });
+    const nodes: GPUCommandNode<Parameters>[] = [...maskedReference.nodes, ...maskedMoving.nodes];
+    const aligned =
+      registration &&
+      appendDEMRegistration(
+        graph,
+        `${id}-registration`,
+        nodes,
+        props.grid,
+        registration,
+        maskedReference.values,
+        maskedMoving.values,
+        props.stableMask
+      );
+    const iterationMedian = aligned?.iterationMedian;
+    const covarianceOverflow =
+      aligned && correlation > 0
+        ? createTransientView(graph, `${id}-covariance-overflow`, 'uint32', 1)
+        : undefined;
+    if (covarianceOverflow) {
+      nodes.push(
+        createFillNode(graph, {
+          id: `${id}-clear-covariance-overflow`,
+          operation,
+          view: covarianceOverflow,
+          type: 'u32',
+          value: '0u'
+        })
+      );
+    }
     const isUniform = (props.cellSizeMode ?? 'uniform') === 'uniform';
     const keys = createTransientView(graph, `${id}-keys`, 'uint32', count);
     const cells = createTransientView(graph, `${id}-cells`, 'uint32', count);
@@ -324,15 +543,23 @@ export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
       count
     );
     const inputs = [
-      terrainBinding('reference', maskedReference.values),
-      terrainBinding('moving', maskedMoving.values),
+      ...(aligned
+        ? [terrainBinding('alignedResiduals', aligned.residuals)]
+        : [
+            terrainBinding('reference', maskedReference.values),
+            terrainBinding('moving', maskedMoving.values)
+          ]),
       terrainBinding('stable', props.stableMask)
     ];
     const measureDeclarations = `${getTerrainFlowTracingWGSL(props.grid.width, props.grid.height)}
 ${TERRAIN_FINITE_WGSL}
 ${getTerrainGroundMeasureWGSL(props.grid, props.cellSizeMode)}`;
     const declarations = `${measureDeclarations}
-fn residual(cell: u32) -> f32 { return moving[movingOffset + cell] - reference[referenceOffset + cell]; }
+fn residual(cell: u32) -> f32 { return ${
+      aligned
+        ? 'alignedResiduals[alignedResidualsOffset + cell]'
+        : 'moving[movingOffset + cell] - reference[referenceOffset + cell]'
+    }; }
 fn usable(cell: u32) -> bool { return stable[stableOffset + cell] != 0u && isFiniteValue(residual(cell)); }
 fn correlation(first: u32, second: u32) -> f32 {
  ${
@@ -341,9 +568,7 @@ fn correlation(first: u32, second: u32) -> f32 {
      : `return exp(-getGroundEdgeLength(first, second) / ${getWGSLFloatLiteral(correlation)});`
  }
 }`;
-    const nodes: GPUCommandNode<Parameters>[] = [
-      ...maskedReference.nodes,
-      ...maskedMoving.nodes,
+    nodes.push(
       // Materialize square roots across a dispatch boundary: fast-math can otherwise rewrite
       // sqrt(a) * sqrt(b) as sqrt(a * b), overflowing/underflowing finite covariance inputs.
       createWGSLKernelNode(graph, {
@@ -435,7 +660,7 @@ measurementRows[measurementRowsOffset + index] = measurementCovariance;`
         output: stableCovarianceTotal,
         operation: 'sum'
       }).getCommandNodes(graph)
-    ];
+    );
     for (const absoluteDeviation of [false, true]) {
       nodes.push(
         createWGSLKernelNode(graph, {
@@ -485,7 +710,11 @@ ${
   absoluteDeviation
     ? `let deviation = median * 1.4826022;
 fit[fitOffset + 1u] = deviation;
-fit[fitOffset + 3u] = select(getNaN(), 1.2533141 * deviation * sqrt(covariance) / max(samples, 1.0), samples >= 2.0);`
+fit[fitOffset + 3u] = ${
+        tilt
+          ? 'getNaN()'
+          : 'select(getNaN(), 1.2533141 * deviation * sqrt(covariance) / max(samples, 1.0), samples >= 2.0)'
+      };`
     : 'fit[fitOffset] = median; fit[fitOffset + 1u] = getNaN(); fit[fitOffset + 2u] = samples; fit[fitOffset + 3u] = getNaN();'
 }`
         })
@@ -501,17 +730,50 @@ fit[fitOffset + 3u] = select(getNaN(), 1.2533141 * deviation * sqrt(covariance) 
           ...inputs,
           terrainBinding('variance', props.differenceVariance),
           terrainBinding('fit', props.output.fit),
+          ...(iterationMedian ? [terrainBinding('iterationMedian', iterationMedian)] : []),
           terrainBinding('differences', props.output.differences, 'read_write'),
           terrainBinding('validity', props.output.validity, 'read_write')
         ],
-        body: `let difference = residual(index) - fit[fitOffset];
+        body: `let difference = residual(index)${
+          tilt
+            ? ''
+            : iterationMedian
+              ? ' - iterationMedian[iterationMedianOffset]'
+              : ' - fit[fitOffset]'
+        };
 let cellVariance = variance[varianceOffset + index];
-let biasError = fit[fitOffset + 3u];
+let biasError = ${tilt ? '0.0' : 'fit[fitOffset + 3u]'};
 let valid = isFiniteValue(difference) && isFiniteValue(cellVariance) && cellVariance >= 0.0 && isFiniteValue(biasError);
 validity[validityOffset + index] = u32(valid);
 differences[differencesOffset + index * 2u] = select(getNaN(), difference, valid);
 differences[differencesOffset + index * 2u + 1u] = select(getNaN(), sqrt(max(cellVariance, 0.0) + biasError * biasError), valid);`
       }),
+      ...(covarianceOverflow
+        ? [
+            createWGSLKernelNode(graph, {
+              id: `${id}-check-covariance-overflow`,
+              operation,
+              invocationCount: count,
+              declarations: TERRAIN_FINITE_WGSL,
+              bindings: [
+                terrainBinding('measurementRows', measurementCovarianceRows),
+                terrainBinding('validity', props.output.validity),
+                {
+                  name: 'covarianceOverflow',
+                  view: covarianceOverflow,
+                  type: 'atomic<u32>',
+                  access: 'read_write'
+                }
+              ],
+              // The masked sum treats nonfinite input rows as zero. A row's nonnegative tile
+              // contributions reach this check even if they overflowed before the segment sum.
+              body: `if (validity[validityOffset + index] != 0u &&
+    !isFiniteValue(measurementRows[measurementRowsOffset + index])) {
+  atomicOr(&covarianceOverflow[covarianceOverflowOffset], 1u);
+}`
+            })
+          ]
+        : []),
       // Per-cell planes for the volume sums: GPUReduction needs packed scalar inputs.
       createWGSLKernelNode(graph, {
         id: `${id}-volume-planes`,
@@ -576,10 +838,11 @@ areaValues[areaValuesOffset + index] = select(0.0, cellArea, valid);`
           terrainBinding('changeTotal', changeTotal),
           ...(isUniform ? [] : [terrainBinding('areaTotal', areaTotal)]),
           terrainBinding('measurementTotal', measurementCovarianceTotal),
+          ...(covarianceOverflow ? [terrainBinding('covarianceOverflow', covarianceOverflow)] : []),
           terrainBinding('volume', props.output.volume, 'read_write')
         ],
         body: `let samples = validCount[validCountOffset];
-let biasError = fit[fitOffset + 3u];
+let biasError = ${tilt ? '0.0' : 'fit[fitOffset + 3u]'};
 let covariance = measurementTotal[measurementTotalOffset];
 ${
   isUniform
@@ -589,10 +852,28 @@ let deviation = sqrt(covariance + f32(samples) * f32(samples) * biasError * bias
 let deviation = sqrt(covariance * meanArea * meanArea + validArea * validArea * biasError * biasError);`
 }
 volume[volumeOffset] = select(getNaN(), change, samples > 0u);
-volume[volumeOffset + 1u] = select(getNaN(), deviation, samples > 0u);
+volume[volumeOffset + 1u] = select(getNaN(), deviation, samples > 0u${
+          aligned ? ' && isFiniteValue(covariance) && isFiniteValue(deviation)' : ''
+        }${covarianceOverflow ? ' && covarianceOverflow[covarianceOverflowOffset] == 0u' : ''});
 volume[volumeOffset + 2u] = validArea;`
       })
     );
+    if (registration && aligned && transform) {
+      appendDEMRegistrationOutput(
+        graph,
+        `${id}-registration`,
+        nodes,
+        registration,
+        aligned.state,
+        fit,
+        volume,
+        validCount,
+        transform,
+        status,
+        Boolean(iterationMedian),
+        !isUniform
+      );
+    }
     return nodes;
   }
 }

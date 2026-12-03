@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {LOCAL_REGRESSION_INTERCEPT_WGSL} from './local-regression-intercept-wgsl';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 import {createGTWRIndexedSummaryNodes} from './gtwr-indexed-summary';
 

@@ -63,6 +63,79 @@ outputs. The operation declares the exact output lengths for the selected stage.
 When supplying `inputStatus`, give `inputStatus.complete` a nonempty graph value name
 for a one-row `uint32` view.
 
+## `addPromptExtractionImageRecipe`
+
+Use `addPromptExtractionImageRecipe` from `@luma-contributors/analysis/raster-analysis`
+to encode a georeferenced RGB raster once for interactive prompt edits. Supply three
+packed float32 RGB buffer bands in [0, 255] and caller-supplied MobileSAM encoder
+weights. Import persistent views for `output.embedding` and `output.status.complete`.
+Size the embedding with `getMobileSAMOutputSizes(grid, 0, false, false, configuration).embedding`
+and supply a one-row uint32 completeness view.
+
+Compile and submit the encoder graph once, then retain `result.outputs.cache` and
+its buffers. The cache carries the captured source affine, grid and model configuration.
+Reencode when RGB samples, source validity, encoder weights or model configuration
+change. An invalid RGB sample invalidates the whole embedding. The source grid is
+limited to 1,024 pixels per axis and 262,144 cells. MobileSAM model and device limits
+also apply.
+
+{/* lens:addPromptExtractionImageRecipe */}
+
+## `addPromptExtractionRecipe`
+
+Use `addPromptExtractionRecipe` from `@luma-contributors/analysis/raster-analysis`
+to extract a mask and foreground polygons from positive and negative clicks, a drawn
+box, or both. Pass the image recipe's cache directly in the encoder graph,
+or import its embedding and completeness buffers into a separate decoder graph and
+replace both cache views with the new graph's views. Order the encode submission
+before any decode that consumes its cache. Use decoder weights from the same
+checkpoint. Text prompts await an image-text grounding model.
+
+Pack the prompt with `getGPUPromptExtractionParameterValues(cache.grid, {points, box, threshold}, spatialContext)`.
+Click coordinates are planar world XY in the raster CRS. Label 1 includes a point
+and label 0 excludes it. The box uses `[minimumX, minimumY, maximumX, maximumY]`
+in the same CRS. Use the same optional `spatialContext` for packing and declaration.
+The default uses native planar coordinates.
+
+The packer inverts the source affine in float64 and accounts for area-pixel centers.
+Clicks use the image footprint with inclusive top and left edges and exclusive
+bottom and right edges in raster coordinates. Coordinates between a first center and
+its outer edge clamp to zero on that axis. The packer clips the transformed box to
+the footprint before taking its raster-coordinate envelope. The overlap must have
+positive area and the envelope must retain positive extent after decoder clipping
+and float32 rounding.
+
+Supply the packed uint32 words in `parameters`, with `pointCount` and `hasBox`
+matching the prompt. The view has `2 + 3 * pointCount + (hasBox ? 4 : 0)` words,
+including the final approximation flag. There must be at least one prompt. A decode
+accepts up to 32 clicks and one box. Rewrite the same view to replay new coordinates,
+labels or threshold. Rebuild the decoder graph when the prompt shape changes and
+reuse the same image cache. A finite logit strictly above the threshold is foreground.
+The threshold defaults to zero. The default uses one mask token. Set `multimask: true`
+to take the highest predicted IoU among three masks, resolving ties in model order.
+
+Supply independent caller-owned mask values and validity, polygon positions and
+offsets, polygon class, area and source row columns, and one-row uint32 status views.
+The mask uses the source grid's affine and row order. Value 0 with validity 1 is
+background. Invalid cells carry value and validity 0. Mask `complete` certifies
+that every cell is valid. The prompt stage's `approximation` word records clipping
+to decoder coordinates or a box that requires an envelope because the affine mixes
+axes. Supply `output.mask.status.approximation` to retain that word in a caller-owned
+buffer.
+
+Polygonization traces class 1 with four-connectivity and writes closed rings.
+Areas use squared CRS units. Add `outputs.polygonLocalOrigin` to positions in float64
+to recover world XY. The origin defaults to the source translation. Polygon
+`complete` requires both a complete mask and enough capacity for every polygon.
+Required counts report the full result. Capacity loss retains a prefix of whole
+polygons and sets `overflow`. A valid empty detection has zero counts and
+`complete = 1`. An invalid decode returns zero counts and `complete = 0`.
+
+The caller owns the external buffers, graph compilation, submission and cleanup.
+Use a distinct recipe `id` for each declaration in the same graph.
+
+{/* lens:addPromptExtractionRecipe */}
+
 ## Weights and limits
 
 Pass a named float32 tensor archive and its `MobileSAMCheckpointLayout` to
@@ -86,3 +159,140 @@ activations to enable the optional checkpoint checks. Those checks cover a reduc
 canvas, a default encoder window and standalone default-canvas decoding. The full
 default encoder has declaration and resource coverage. The preview generates
 illustrative weights. Supply real weights for real output.
+
+## `GPUVideoSegmentAnything`
+
+Use `GPUVideoSegmentAnything` from `@luma-contributors/analysis/raster-analysis` to
+segment one prompted object and follow it through ordered RGB frames. The default
+configuration is EfficientTAM-Ti 512 (`efficienttam_ti_512x512`). Decode the caller's
+checkpoint into named float32 tensors in their original PyTorch shapes, then pass those
+tensors to `prepareEfficientTAMWeights`. Upload each returned group to STORAGE and pass
+the views keyed by group name.
+
+Supply three packed planar RGB bands with calibrated float32 values in [0, 1], scale
+one and offset zero. Optional per-band `uint32` validity views mark missing pixels.
+Each input axis spans 1 to 1,024 pixels. The encoder stretches the frame to the square
+model canvas with half-pixel bilinear sampling and applies ImageNet normalization.
+The model canvas is 16 to 512 pixels per axis in multiples of 16. Input-grid output
+uses the original row order and raster affine.
+
+Use `getGPUVideoSegmentAnythingOutputSizes(grid, configuration)` to size the exact
+packed outputs, `memory` and `memoryState`. Allocate the memory bank and state as
+persistent STORAGE buffers, and initialize the three uint32 state words to zero.
+Add a contributor with `graph.add(new GPUVideoSegmentAnything({stage: 'initialize', ...props}))`
+to condition the stream. Supply up to 32 points and an optional box, a box alone, or a
+binary `maskPrompt` on the square model canvas. Point coordinates are packed input-grid
+x,y pairs with the upper-left origin. Label 1 includes a point and label 0 excludes it.
+Box coordinates are left, top, right, bottom in input-grid pixels. A mask prompt uses
+0 and 1 and is exclusive with points and a box.
+
+Compile a `stage: 'track'` contributor with the same physical bank and state imported
+into its graph. Omit prompts, update the frame buffers, and submit once per frame in
+sequence. A successful initialization replaces the conditioning anchor and resets
+history. Use separate state and bank buffers for independent objects or retained runs.
+Stage, dimensions, model configuration, prompt kind, point count and view identities
+are fixed at construction.
+
+The float32 bank stores one conditioning anchor and six recent spatial memories, then
+one anchor pointer and fifteen recent object pointers. Each spatial slot is row-major
+with interleaved channels. The state words hold anchor readiness, the recent-frame
+count saturated at fifteen, and the rolling cursor modulo thirty.
+
+| Output | Contract |
+| --- | --- |
+| `output.maskLogits` | Selected float32 mask logits on the input grid. Positive values indicate foreground. |
+| `output.lowResolutionLogits` | Selected float32 logits at one-quarter of the model canvas resolution per axis. |
+| `output.iou` | One float32 predicted mask IoU. A binary mask prompt returns one. |
+| `output.objectScoreLogit` | One float32 presence logit. Positive values indicate presence. |
+| `output.status.complete` | One uint32 word. One certifies the result and its memory update. |
+
+With at most one sparse token before padding, the SAM decoder selects the highest
+sigmoid IoU score from mask tokens one through three. Ties select the earliest token.
+Two or more sparse tokens select token zero. The box contributes two tokens. A binary
+mask prompt publishes ±10 logits on the model canvas before resampling. A complete
+SAM prediction of occlusion publishes -1024 mask logits and adds a learned no-object
+pointer to history. An invalid frame, prompt or memory state publishes NaN in all four
+float outputs, clears `complete`, and preserves the bank and state.
+
+This API covers the forward path with ordinary rotary memory attention. Pooled
+attention, multiple conditioning anchors, correction of past frames, reverse
+propagation, hole filling and stability fallback are outside its supported scope.
+The [reduced WebGPU fixture](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/test/gpu-raster/video-segment-anything/gpu-video-segment-anything.spec.ts)
+exercises mask selection and memory replay with synthetic weights. Full-checkpoint
+parity and complete default-frame resource measurements remain open.
+
+{/* lens:GPUVideoSegmentAnything */}
+
+## `addInstanceSegmentationRecipe`
+
+Use `addInstanceSegmentationRecipe(graph, props)` from
+`@luma-contributors/analysis/raster-analysis` to delineate prompted instances across
+overlapping RGB tiles. It encodes each tile with MobileSAM, decodes one mask per
+declared prompt slot, deduplicates tile labels and polygonizes the common mosaic.
+
+Supply an area-pixel `grid` with an affine, and place each tile at zero-based integer
+`columnOffset` and `rowOffset` within the grid. Tile bands contain planar RGB in
+[0, 255]. Use `prepareMobileSAMWeights` to pack the caller-supplied checkpoint.
+Each explicit prompt may include positive or negative points, a box, or both.
+`detections.boxes` takes packed `float32x4` rows in tile-local original pixels, in
+left, top, right, bottom order. A supplied detector `status.count` selects the live
+prefix. Count or required-count loss, `overflow`, `candidateOverflow` or an incomplete
+`complete` certificate clears labeling completeness and leaves available rows usable.
+The recipe refuses other defined detector status fields. Detector confidence stays with
+the source rows. Polygon scores come from MobileSAM's IoU head.
+
+Pack the replayable `maskLogitThreshold` and `intersectionOverUnionThreshold` with
+`getGPUInstanceSegmentationParameterValues` into a float32 view of
+`INSTANCE_SEGMENTATION_PARAMETER_LENGTH` words. Both comparisons are strict. The
+logit cutoff accepts signed zero and finite normal float32 values. A raw subnormal
+or nonfinite cutoff produces background and clears labeling completeness.
+Subnormal model predictions are subject to WGSL floating-point precision. Reserve
+a separate caller-owned `GPUParameterBuffer<'float32'>` of
+`GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH` words for `polygonParameters`.
+The recipe stages the static affine and optional `localOrigin` there.
+
+A foreground cell claimed by multiple prompts on the same tile goes to the highest
+predicted IoU, with ties going to the earlier prompt slot. Mask IoU is measured over
+the observed tile overlap. Each merged component uses its minimum flat prompt row
+as its ID and its highest owning-prompt score as its score. The common raster uses
+this score and then the smaller ID to resolve claims. Polygonization joins cells
+across tile seams by shared edges. Disconnected parts of one ID receive separate
+polygon rows.
+
+| Output | Contract |
+| --- | --- |
+| `labels` | One uint32 ID per common-grid cell in affine row order. Background is `0xffffffff`. |
+| `polygons` | Compact XY positions, offsets, component IDs in `polygonClassValue`, areas, first occupied mosaic cells in `sourceFeatureRows` and scores. |
+| `lineage` | One row per declared prompt slot. Columns hold the instance ID, raw score, validity and tile ownership. |
+| `status` | Labeling, deduplication and aggregate completeness. Polygonization has its own compact status in `polygons.status`. |
+
+Lineage rows follow tile order, explicit prompts first and detector rows second.
+Use `promptTileOffsets` and `callerPromptCounts` to recover the source tile and row.
+A prompt that owns tile cells keeps its root ID with `ownership = 1`. A fully
+suppressed nonempty mask links to the mosaic root covering the most cells of that
+mask, with ties going to the smaller root. Its ownership is zero. A linked ID has
+`validity = 1`. Inactive, failed and empty slots have missing IDs. Every successful
+decode retains its raw score, including empty masks. Inactive and failed slots
+carry NaN scores. Lineage can retain tile evidence when a component loses its
+mosaic cells or polygon capacity drops its geometry. Join retained polygons to
+lineage using `polygonClassValue`.
+
+Read the compact geometry and scores through their retained counts, including
+the terminal entries in the ring and polygon offsets. Add `result.localOrigin`
+to stored positions to recover native XY. Areas are in squared CRS units.
+`result.status.stages` includes labeling, deduplication, polygonization and the
+aggregate certificate. Any stage loss clears the aggregate certificate while
+available rows remain usable. Use separate buffers for labeling's `invalidCount`
+and `complete`, and separate or disjoint aligned writable ranges for the lineage
+columns. Stage certificates that are only read together may share a buffer.
+
+The reference-tier path allows one to four tiles, up to eight declared prompt slots
+including inactive detector capacity, and up to 262,144 common-grid cells. The
+`pairCapacity` defaults to the number of unordered prompt pairs. The
+`maximumIterations` budget defaults to 16 and accepts 1 to 64 GPU-gated rounds.
+Construction also checks the inherited MobileSAM grid and device limits and the
+graph command budget. Rebuild on tile placement, model or view shape, grid affine
+or capacity changes. Destroy the compiled graph before destroying its imported
+buffers. Graph-owned scratch views follow the compiled graph's lifetime.
+
+{/* lens:addInstanceSegmentationRecipe */}

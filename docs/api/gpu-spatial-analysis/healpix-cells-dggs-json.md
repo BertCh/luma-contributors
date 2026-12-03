@@ -1,7 +1,9 @@
 # HEALPix cells and DGGS-JSON zone data
 
 RTS-08. Import from `@luma-contributors/analysis/gpu-spatial-analysis`. HEALPix nested point-to-cell, aggregation, and DGGS-JSON output are implemented.
-A5 point-to-cell and aggregation are not: see the last section.
+[A5 point lookup and aggregation](../geospatial.md#a5-point-lookup) are available from
+`@luma-contributors/analysis/geospatial-analysis`, along with
+[OGC HEALPix zone data](../geospatial.md#dggs-json-zone-data).
 
 ## Point to cell: `GPUHealpixPointToCell`
 
@@ -98,7 +100,9 @@ Checked against an independent grouping of the read-back keys, including a high-
 OGC API - DGGS Part 1 (approved 2025-10-24) zone data in DGGS-JSON: `dggrs`, `zoneId`, `depths`, `schema` and `values` with `depth`, `shape {count, subZones}` and a dense `data` array (null where a cell is absent), following `dggs-json.json` and the OGC example `1-temperature.json`.
 The output is checked in a spec against the required members and shapes of that schema; the schema was not run through a validator, and DGGS-JSON-FG and the binary encodings are not produced.
 
-The OGC HEALPix DGGRS defines its own zone IDs and sub-zone order (root rhombus hex digits, row-major scanlines, WGS84), not the nested index on the sphere. So `zoneId` is `healpix-nested:<order>:<index>` and the data follows nested order; a conforming OGC client would need a mapping that is not provided.
+The spherical serializers on this page use `healpix-nested:<order>:<index>` zone IDs and nested
+ordering. For the WGS84-authalic workflow with Annex B.8 zone IDs and scanlines, use
+[`createOGCHealpixDGGSJSON`](../geospatial.md#dggs-json-zone-data) with authalic HEALPix keys.
 One ancestral zone and one relative depth (at most 10) per document.
 Property names are preserved as own keys in both `schema.properties` and `values`, including
 `__proto__`. These two dictionaries have null prototypes; serialization preserves every supplied
@@ -154,15 +158,13 @@ even when cells use UNIQ. `order` and `ancestorOrder` are dimensionless integer 
 `unit` is caller-supplied metadata; cell keys, row counts, validity, masks and capacities are
 unitless. Position coordinates and boundary coordinates are in degrees.
 
-## Not done: A5
+## A5 keys and zone data
 
-A5 point-to-cell and aggregation are still not implemented, and nothing A5-related is exported. The earlier "about 1500 lines" estimate was low.
-`pya5` 1.0.0 (Apache-2.0) is a 0.44 MB wheel that holds both a Rust backend and the pure-Python reference (`A5_BACKEND=python`). Reading the package, the lookup `lonlat_to_cell` runs through about 3,100 lines of Python:
-the authalic latitude series (`projections/authalic.py`), the dodecahedron face projection with quaternions (`projections/dodecahedron.py`, `core/dodecahedron_quaternions.py`, `math/quat.py`), the equal-area warp (`core/warp.py`, `projections/equal_area.py`),
-the origin and quintant tables (`core/origin.py`), the pentagon lattice and margin tests (`core/tiling.py`, `core/pentagon.py`, `geometry/pentagon.py`), the Hilbert-like curve with its L-system tables (`lattice/*`, 700 lines), and the 64-bit ID serialization (`core/serialization.py`, 430 lines).
-It also has a data-dependent boundary path (`_spherical_to_cell_boundary`: up to 15 re-lookups over the three nearest faces and all five quintants, with a lowest-ID tie-break), which does not map onto one fixed-size WGSL kernel without a bounded-candidate redesign.
-A float32 port needs the per-resolution accuracy table before any export, since the curve level reaches 2^29 lattice cells per face edge; this was not measured. The Python wheel needs no environment to read (`python -m pip download pya5==1.0.0 --no-deps`); an oracle fixture would run it with the Python backend.
-Next step: a binary64 TypeScript port of the lookup checked against pya5 fixtures, then the float32 kernel.
+[A5 point lookup](../geospatial.md#a5-point-lookup) uses the A5 0.8 reference on the CPU.
+[A5 aggregation](../geospatial.md#gpua5cellaggregation) groups those keys on the GPU.
+[`createA5DGGSJSON`](../geospatial.md#dggs-json-zone-data) writes a caller-defined A5 reference
+system's native zone identifiers and descendant order. GPU-native lookup, A5 topology and
+the A5 1.x key layout remain open.
 
 ## Display boundary: `getHealpixCellBoundary`
 

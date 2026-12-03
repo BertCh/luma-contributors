@@ -8,6 +8,9 @@ import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-u
 /** Number of float32 elements in a time-window parameter buffer. */
 export const GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH = 8;
 
+/** Subnormal fade durations may compare equal to zero on a WebGPU device. */
+const MINIMUM_POSITIVE_FADE_DURATION = 2 ** -126;
+
 /**
  * CPU description of one per-frame time window, the settings of {@link GPUTimeWindowFilter}.
  *
@@ -20,9 +23,9 @@ export type GPUTimeWindowFilterSettings = {
   start: number;
   /** Inclusive window end. A window with `end < start` accepts nothing. */
   end: number;
-  /** Fade weight ramps 0 to 1 over `[start, start + startFadeDuration]`. 0 (default) disables the ramp. */
+  /** Ramp from 0 to 1 after `start`. Zero disables it, and a positive duration must pack to at least 2^-126. */
   startFadeDuration?: number;
-  /** Fade weight ramps 1 to 0 over `[end - endFadeDuration, end]`. 0 (default) disables the ramp. */
+  /** Ramp from 1 to 0 before `end`. Zero disables it, and a positive duration must pack to at least 2^-126. */
   endFadeDuration?: number;
 };
 
@@ -44,66 +47,70 @@ export type GPUSplitTimestamps = {
  * @param settings Time window to encode.
  * @param target Optional destination of at least 8 elements. A new array is returned when omitted.
  * @throws If a split lane is not finite, an endpoint changes after packing, a fade is
- * negative or not finite in float32, a positive fade rounds to zero, or `target` is too short.
+ * negative, non-finite or below the positive normal float32 minimum after packing, or `target`
+ * is too short.
  * Exactly representable equal endpoints and reversed windows remain legal. Validation leaves `target` unchanged.
  */
 export function getGPUTimeWindowFilterParameterValues(
   settings: GPUTimeWindowFilterSettings,
   target: Float32Array = new Float32Array(GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH)
 ): Float32Array {
-  if (target.length < GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH) {
-    throw new Error(
-      `Time window target must hold ${GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH} elements`
-    );
-  }
-  const startFadeDuration = settings.startFadeDuration ?? 0;
-  const endFadeDuration = settings.endFadeDuration ?? 0;
-  for (const value of [settings.start, settings.end, startFadeDuration, endFadeDuration]) {
-    if (!Number.isFinite(value)) {
-      throw new Error('Time window values must be finite');
-    }
-  }
-  if (startFadeDuration < 0 || endFadeDuration < 0) {
-    throw new Error('Time window fade durations must be non-negative');
-  }
-  const [startHigh, startLow] = fp64ify(settings.start);
-  const [endHigh, endLow] = fp64ify(settings.end);
-  const packed = new Float32Array([
-    startHigh,
-    startLow,
-    endHigh,
-    endLow,
-    startFadeDuration,
-    endFadeDuration,
-    0,
-    0
-  ]);
-  if (!packed.subarray(0, 4).every(Number.isFinite)) {
-    throw new Error('Time window split lanes must be finite in float32');
-  }
-  // A rounded low lane can move an inclusive edge onto a representable row outside the
-  // requested window even when the start/end order survives. Reject any endpoint loss.
-  if (packed[1] !== startLow || packed[3] !== endLow) {
-    throw new Error('Time window endpoints must be exactly representable as two float32 lanes');
-  }
-  // Match the GPU's lexicographic double-single comparison, without adding away low lanes.
-  const originalOrder = Math.sign(settings.end - settings.start);
-  const packedOrder = Math.sign(packed[2] - packed[0]) || Math.sign(packed[3] - packed[1]);
-  if (originalOrder !== packedOrder) {
-    throw new Error('Time window endpoint order must survive float32 packing');
-  }
-  for (const [duration, rounded] of [
-    [startFadeDuration, packed[4]],
-    [endFadeDuration, packed[5]]
-  ]) {
-    if (!Number.isFinite(rounded) || (duration > 0 && !(rounded > 0))) {
-      throw new Error(
-        'Time window positive fade durations must remain finite and positive in float32'
-      );
-    }
-  }
-  target.set(packed);
+  validateRequirement(
+    'time-window-filter',
+    target.length >= GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,
+    `target must hold at least ${GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH} float32 elements`
+  );
+  const {start, end, startFadeDuration, endFadeDuration} = settings;
+  const [startHigh, startLow] = packFloatTimeEndpoint('start', start);
+  const [endHigh, endLow] = packFloatTimeEndpoint('end', end);
+  const startFade = packTimeWindowFadeDuration('startFadeDuration', startFadeDuration);
+  const endFade = packTimeWindowFadeDuration('endFadeDuration', endFadeDuration);
+  target.set([startHigh, startLow, endHigh, endLow, startFade, endFade, 0, 0]);
   return target;
+}
+
+function packFloatTimeEndpoint(name: 'start' | 'end', value: number): [number, number] {
+  validateRequirement('time-window-filter', Number.isFinite(value), `${name} must be finite`);
+  const [high, residual] = fp64ify(value);
+  const low = Math.fround(residual);
+  validateRequirement(
+    'time-window-filter',
+    Number.isFinite(high) && Number.isFinite(low),
+    `${name} split lanes must be finite in float32`
+  );
+  // A rounded low lane can move an inclusive edge onto a representable row outside the
+  // requested window. Exact residuals and the monotonic rounded high lane preserve window order.
+  validateRequirement(
+    'time-window-filter',
+    low === residual,
+    `${name} must be exactly representable as two float32 lanes`
+  );
+  return [high, low];
+}
+
+/** Pack a fade shared by the float and Int64 word windows. @internal */
+export function packTimeWindowFadeDuration(
+  name: 'startFadeDuration' | 'endFadeDuration',
+  duration: number | undefined
+): number {
+  const value = duration ?? 0;
+  validateRequirement(
+    'time-window-filter',
+    Number.isFinite(value) && value >= 0,
+    `${name} must be finite and non-negative`
+  );
+  const packed = Math.fround(value);
+  validateRequirement(
+    'time-window-filter',
+    Number.isFinite(packed) && (value === 0 || packed > 0),
+    `${name} must remain finite in float32 and positive when supplied as positive`
+  );
+  validateRequirement(
+    'time-window-filter',
+    value === 0 || packed >= MINIMUM_POSITIVE_FADE_DURATION,
+    `${name} must be zero or at least 2^-126 in float32`
+  );
+  return packed;
 }
 
 /**

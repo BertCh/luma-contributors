@@ -25,7 +25,7 @@ import {validateRegressionOutputDispatches} from '../spatial-regression/regressi
 import {validateGraphOutputsDisjointFromInputs} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 /** Most predictors of the dissimilarity index. */
 export const GPU_AREA_OF_APPLICABILITY_MAXIMUM_PREDICTOR_COUNT = 16;

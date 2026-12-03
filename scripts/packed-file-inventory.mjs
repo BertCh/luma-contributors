@@ -15,7 +15,7 @@ export function assertPackedFileList(files) {
       path === 'src' ||
       path.startsWith('src/') ||
       path === 'dist/testing' ||
-      path.startsWith('dist/testing/') ||
+      (path.startsWith('dist/testing/') && !path.startsWith('dist/testing/inverse-problem/')) ||
       path === 'dist/.build-record.json'
     ) {
       throw new Error(`packed file policy: forbidden path ${path}`);

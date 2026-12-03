@@ -9,7 +9,7 @@ import {
   getDelaunayParallelStepCount,
   getDelaunayStepCount,
   GPU_DELAUNAY_MAXIMUM_COMMAND_NODE_COUNT
-} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 let viewCount = 0;

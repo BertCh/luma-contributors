@@ -8,6 +8,8 @@
  * This closed list is evidence, not a rule for newly encountered declarations.
  */
 export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> = Object.freeze({
+  '@luma-contributors/analysis/geospatial-analysis:GPUAdaptiveS2PredicateFilter':
+    'One signed relation, uncertainty or invalid code per row in output. Scalar counts belong to the mixed and CPU forms.',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUFiniteSizeLyapunovExponent':
     'one terminal status code per seed row (GPU_FINITE_SIZE_LYAPUNOV_STATUS)',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUSegmentSnap':
@@ -240,6 +242,8 @@ export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> =
     'gpu-spatial-analysis/trajectory-home-range/gpu-utilization-volume-isopleths.ts: publishes per-cell volume/inside and scalar float totalMass, which is not a status kind',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUModalSplit':
     'gpu-spatial-analysis/trajectory-mobility/gpu-modal-split.ts: publishes per-track/mode shares and per-tripleg predictedModes; input tripleg loss suppresses outputs',
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUScalableRadiationFlowModel':
+    'gpu-spatial-analysis/radiation-flow-model/gpu-scalable-radiation-flow-model.ts: optional output.status.invalidInput is one uint32 flag per origin',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUTrajectoryOutlierFlags':
     'gpu-spatial-analysis/trajectory-cleaning/gpu-trajectory-outlier-flags.ts: publishes per-position flags and per-track trackFlaggedCounts',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUTrajectoryHampel':
@@ -254,6 +258,8 @@ export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> =
     'gpu-spatial-analysis/spatial-entropy/gpu-spatial-entropy.ts: publishes packed summary, two-word row/link counts and optional category-pair matrix',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUColocationQuotient':
     'gpu-spatial-analysis/categorical-association/gpu-colocation-quotient.ts: publishes global/local quotients and per-category row counts',
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUColocationQuotientInference':
+    'gpu-spatial-analysis/categorical-association/inference/gpu-colocation-quotient-inference.ts: publishes p-value tables and optional per-pair valid permutation counts',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPULocalCategoryDependence':
     'gpu-spatial-analysis/categorical-association/gpu-local-category-dependence.ts: publishes per-row statistics and per-category row counts',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUAdaptiveBandwidthKernelDensity':

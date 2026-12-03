@@ -3,10 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  BufferType,
   DataType,
   DateUnit,
   Dictionary,
   Field,
+  FixedSizeList,
   Float32,
   Int32,
   Precision,
@@ -23,13 +25,19 @@ import {
   type Data
 } from 'apache-arrow';
 import {isWideNumericType, narrowWideNumericValue} from './arrow-analytics-wide-numeric';
-import {validateRequirement} from '../kernels/gpu-contributor-utils';
+import {validateMaximumCount, validateRequirement} from '../kernels/gpu-contributor-utils';
 import type {GPUAnalyticsDictionary} from '@luma.gl/graph/arrow';
 
 export type ArrowAnalyticsTimeUnit = 'second' | 'millisecond' | 'microsecond' | 'nanosecond';
 
-/** Combined scalar Arrow vectors use uint32 chunk offsets; prepare larger tables batch by batch. */
+/** Combined Arrow columns use uint32 chunk offsets. Prepare larger tables batch by batch. */
 export const MAXIMUM_ARROW_ANALYTICS_SCALAR_ROW_COUNT = 0xffffffff;
+
+// The published Arrow analytics uploader accepts two through four 32-bit components per vector.
+const MINIMUM_ARROW_ANALYTICS_VECTOR_WIDTH = 2;
+const MAXIMUM_ARROW_ANALYTICS_VECTOR_WIDTH = 4;
+// Arrow's child validity bitmap indexes components using signed 32-bit shifts.
+const MAXIMUM_ARROW_ANALYTICS_VECTOR_COMPONENT_COUNT = 0x7fffffff;
 
 /** Float64 conversion is opt-in. Round mode enforces an absolute-plus-relative error budget. */
 export type ArrowAnalyticsFloat64Policy =
@@ -43,6 +51,8 @@ export type PrepareArrowTableForGPUAnalyticsOptions = {
   dictionaries?: Readonly<Record<string, GPUAnalyticsDictionary>>;
   /** Signed Int64 is interpreted as time only when its unit is explicitly declared here. */
   timeColumns?: Readonly<Record<string, ArrowAnalyticsTimeUnit>>;
+  /** Decode numeric dictionaries and prepare numeric FixedSizeList columns of width 2–4. */
+  extendedNumericTypes?: boolean;
 };
 
 export type PreparedArrowAnalyticsTimeColumn = {
@@ -66,7 +76,7 @@ export type ArrowAnalyticsColumnConversion = {
 };
 
 export type PreparedArrowAnalyticsTable = {
-  /** Portable scalar columns only. With no scalar columns Arrow reports zero rows; use sourceRowCount. */
+  /** Portable analytics columns. If empty, use sourceRowCount for the logical row count. */
   table: Table;
   /** Logical source row count, including time-only inputs. */
   sourceRowCount: number;
@@ -82,11 +92,13 @@ export type PreparedArrowAnalyticsTable = {
 
 /**
  * Explicit CPU preparation before upload. Widens Boolean/narrow integers exactly, reconciles
- * categories and separates lossless time words. Existing portable scalar data is borrowed;
- * converted data and time words are owned by the returned Arrow/typed-array objects.
+ * categories and separates lossless time words. With extendedNumericTypes, numeric dictionary
+ * indices are decoded to values and fixed-size lists become portable vectors with Arrow validity.
+ * Existing portable scalars and vectors are borrowed. Converted data and time words are owned by the
+ * returned Arrow/typed-array objects.
  * No device allocation, submission, readback or implicit Float64 conversion occurs here.
- * Combined scalar tables support at most 4294967295 source rows; use
- * prepareArrowBatchesForGPUAnalytics for larger sources.
+ * A combined table supports at most 4294967295 source rows and 4294967295 flattened components
+ * per vector column. Use prepareArrowBatchesForGPUAnalytics for larger sources.
  * Each rebuilt physical Utf8 category dictionary permits at most 2147483647 encoded bytes
  * across all its labels; prepare smaller independent dictionaries when that limit is exceeded.
  */
@@ -94,28 +106,51 @@ export function prepareArrowTableForGPUAnalytics(
   source: Table,
   options: PrepareArrowTableForGPUAnalyticsOptions = {}
 ): PreparedArrowAnalyticsTable {
+  const {extendedNumericTypes} = options;
+  const sourceRowCount = source.numRows;
   validateFloat64Policy(options.float64);
+  validateExtendedNumericTypes(extendedNumericTypes);
   validateTimeColumnOptions(source, options.timeColumns);
   const names = validateColumnSelection(source, options.columns);
-  const hasScalars = names.some(name => {
-    const field = source.schema.fields.find(candidate => candidate.name === name);
-    return field && !getTimeUnit(field.type, getOwnOption(options.timeColumns, name));
+  const selectedColumns = names.map(name => {
+    const fieldIndex = source.schema.fields.findIndex(field => field.name === name);
+    return {fieldIndex, field: source.schema.fields[fieldIndex]};
   });
+  const hasTableColumns = selectedColumns.some(
+    ({field}) => !getTimeUnit(field.type, getOwnOption(options.timeColumns, field.name))
+  );
   validateRequirement(
     'prepareArrowTableForGPUAnalytics',
-    !hasScalars || source.numRows <= MAXIMUM_ARROW_ANALYTICS_SCALAR_ROW_COUNT,
-    `combined scalar sourceRowCount received ${source.numRows}; maximum ${MAXIMUM_ARROW_ANALYTICS_SCALAR_ROW_COUNT}; use prepareArrowBatchesForGPUAnalytics`
+    !hasTableColumns || sourceRowCount <= MAXIMUM_ARROW_ANALYTICS_SCALAR_ROW_COUNT,
+    `combined analytics sourceRowCount received ${sourceRowCount}; maximum ${MAXIMUM_ARROW_ANALYTICS_SCALAR_ROW_COUNT}; use prepareArrowBatchesForGPUAnalytics`
   );
+  if (extendedNumericTypes) {
+    for (const {field} of selectedColumns) {
+      if (!DataType.isFixedSizeList(field.type)) continue;
+      const width = field.type.listSize;
+      validateRequirement(
+        'prepareArrowTableForGPUAnalytics',
+        Number.isInteger(width) &&
+          width >= MINIMUM_ARROW_ANALYTICS_VECTOR_WIDTH &&
+          width <= MAXIMUM_ARROW_ANALYTICS_VECTOR_WIDTH,
+        `column "${field.name}" listSize received ${width}; expected ${MINIMUM_ARROW_ANALYTICS_VECTOR_WIDTH} through ${MAXIMUM_ARROW_ANALYTICS_VECTOR_WIDTH}`
+      );
+      const componentCount = sourceRowCount * width;
+      validateRequirement(
+        'prepareArrowTableForGPUAnalytics',
+        componentCount <= MAXIMUM_ARROW_ANALYTICS_SCALAR_ROW_COUNT,
+        `column "${field.name}" combined components received ${componentCount}; maximum ${MAXIMUM_ARROW_ANALYTICS_SCALAR_ROW_COUNT}; use prepareArrowBatchesForGPUAnalytics`
+      );
+    }
+  }
   const fields: Field[] = [];
   const columns: Data[][] = [];
   const dictionaries: Record<string, GPUAnalyticsDictionary> = Object.create(null);
   const timeColumns: Record<string, PreparedArrowAnalyticsTimeColumn> = Object.create(null);
   const conversions: ArrowAnalyticsColumnConversion[] = [];
 
-  for (const name of names) {
-    const fieldIndex = source.schema.fields.findIndex(field => field.name === name);
-    if (fieldIndex < 0) throw new Error(`Unknown analytics column "${name}"`);
-    const field = source.schema.fields[fieldIndex];
+  for (const {fieldIndex, field} of selectedColumns) {
+    const name = field.name;
     const vectors = source.batches.map(batch => {
       const vector = batch.getChildAt(fieldIndex);
       if (!vector || String(vector.type) !== String(field.type)) {
@@ -137,7 +172,24 @@ export function prepareArrowTableForGPUAnalytics(
     };
     let type: DataType;
     let chunks: Data[];
-    if (
+    let nullable = field.nullable;
+    const numericSource = getNumericSourceType(field.type, extendedNumericTypes);
+    const numericTarget = getPortableNumericType(numericSource);
+    if (extendedNumericTypes && DataType.isFixedSizeList(field.type)) {
+      ({type, chunks} = prepareNumericVectors(field.type, vectors, options.float64, report));
+    } else if (DataType.isDictionary(field.type) && numericTarget) {
+      type = numericTarget;
+      const convert = getNumericValueConverter(numericSource, options.float64, report);
+      chunks = vectors.map(vector => {
+        const read = getNumericValueReader(vector, name);
+        return vectorFromArray(
+          Array.from({length: vector.length}, (_, row) => convert(read(row))),
+          numericTarget
+        ).data[0];
+      });
+      // Index nullability does not describe the decoded values. Keep the schema batch-independent.
+      nullable = true;
+    } else if (
       DataType.isUtf8(field.type) ||
       DataType.isLargeUtf8(field.type) ||
       DataType.isDictionary(field.type)
@@ -160,44 +212,22 @@ export function prepareArrowTableForGPUAnalytics(
             type
           ).data[0]
       );
-    } else if (DataType.isInt(field.type) && field.type.bitWidth <= 32) {
-      type = field.type.isSigned ? new Int32() : new Uint32();
-      chunks = vectors.map(vector =>
-        field.type.bitWidth === 32
-          ? vector.data[0]
-          : vectorFromArray(Array.from(vector), type).data[0]
-      );
-    } else if (DataType.isFloat(field.type) && field.type.precision === Precision.HALF) {
-      type = new Float32();
-      chunks = vectors.map(vector => vectorFromArray(Array.from(vector), type).data[0]);
-    } else if (DataType.isFloat(field.type) && field.type.precision === Precision.SINGLE) {
-      type = field.type;
-      chunks = vectors.map(vector => vector.data[0]);
-    } else if (
-      (DataType.isFloat(field.type) && field.type.precision === Precision.DOUBLE) ||
-      isWideNumericType(field.type)
-    ) {
-      // Float64, Int64, Uint64 and Decimal narrow to Float32 only under the explicit error budget.
-      if (!options.float64)
-        throw new Error(`${field.type} column "${name}" requires an explicit precision policy`);
-      type = new Float32();
-      chunks = vectors.map(
-        vector =>
-          vectorFromArray(
-            Array.from(vector, value =>
-              isWideNumericType(field.type)
-                ? narrowWideNumericValue(field.type, value, options.float64!, report)
-                : convertFloat64(value as number | null, options.float64!, report)
-            ),
-            type
-          ).data[0]
-      );
+    } else if (numericTarget) {
+      const isFloat32 = DataType.isFloat(field.type) && field.type.precision === Precision.SINGLE;
+      type = isFloat32 ? field.type : numericTarget;
+      const borrow = isFloat32 || (DataType.isInt(field.type) && field.type.bitWidth === 32);
+      const convert = getNumericValueConverter(numericSource, options.float64, report);
+      chunks = borrow
+        ? vectors.map(vector => vector.data[0])
+        : vectors.map(
+            vector => vectorFromArray(Array.from(vector, convert), numericTarget).data[0]
+          );
     } else {
       throw new Error(`Unsupported analytics type ${field.type} for "${name}"`);
     }
     report.targetType = String(type);
     conversions.push(Object.freeze(report));
-    fields.push(new Field(name, type, field.nullable, new Map(field.metadata)));
+    fields.push(new Field(name, type, nullable, new Map(field.metadata)));
     columns.push(chunks);
   }
   const schema = new Schema(fields, new Map(source.schema.metadata));
@@ -220,7 +250,7 @@ export function prepareArrowTableForGPUAnalytics(
   });
   return {
     table: new Table(schema, batches),
-    sourceRowCount: source.numRows,
+    sourceRowCount,
     dictionaries: Object.freeze(dictionaries),
     timeColumns: Object.freeze(timeColumns),
     conversions: Object.freeze(conversions),
@@ -231,14 +261,16 @@ export function prepareArrowTableForGPUAnalytics(
 /**
  * Independently addressable prepared record batches, retaining safe-integer source offsets.
  * Dictionary codes remain stable across yielded batches. The iterator never creates a combined
- * scalar vector, so totals above 4294967295 are supported (each scalar batch is limited to
- * 4294967295 rows). Retain the last dictionaries when continuing in a subsequent invocation.
+ * Arrow column, so totals above 4294967295 are supported. Each batch is limited to 4294967295
+ * rows and 2147483647 components per vector column. Retain the last category dictionaries when
+ * continuing in a subsequent invocation.
  */
 export function prepareArrowBatchesForGPUAnalytics(
   source: Table,
   options: PrepareArrowTableForGPUAnalyticsOptions = {}
 ): Generator<PreparedArrowAnalyticsTable, void, unknown> {
   validateFloat64Policy(options.float64);
+  validateExtendedNumericTypes(options.extendedNumericTypes);
   validateTimeColumnOptions(source, options.timeColumns);
   validateColumnSelection(source, options.columns);
   validateRequirement(
@@ -249,6 +281,7 @@ export function prepareArrowBatchesForGPUAnalytics(
   const capturedOptions = {
     columns: options.columns && [...options.columns],
     float64: options.float64 && {...options.float64},
+    extendedNumericTypes: options.extendedNumericTypes,
     timeColumns:
       options.timeColumns &&
       Object.fromEntries(
@@ -339,6 +372,183 @@ function validateFloat64Policy(policy: ArrowAnalyticsFloat64Policy | undefined):
       `float64 rounding requires finite non-negative error budgets; received maximumAbsoluteError ${policy.maximumAbsoluteError}, maximumRelativeError ${policy.maximumRelativeError}`
     );
   }
+}
+
+function validateExtendedNumericTypes(value: boolean | undefined): void {
+  validateRequirement(
+    'prepareArrowTableForGPUAnalytics',
+    value === undefined || typeof value === 'boolean',
+    `extendedNumericTypes must be a boolean; received ${String(value)}`
+  );
+}
+
+function getNumericSourceType(type: DataType, decodeDictionary = false): DataType {
+  return decodeDictionary && DataType.isDictionary(type) ? type.dictionary : type;
+}
+
+function getPortableNumericType(type: DataType): Int32 | Uint32 | Float32 | undefined {
+  if (DataType.isInt(type) && type.bitWidth <= 32) {
+    return type.isSigned ? new Int32() : new Uint32();
+  }
+  if (
+    (DataType.isFloat(type) &&
+      (type.precision === Precision.HALF ||
+        type.precision === Precision.SINGLE ||
+        type.precision === Precision.DOUBLE)) ||
+    isWideNumericType(type)
+  ) {
+    return new Float32();
+  }
+  return undefined;
+}
+
+function getNumericValueConverter(
+  type: DataType,
+  policy: ArrowAnalyticsFloat64Policy | undefined,
+  report: ArrowAnalyticsColumnConversion
+): (value: unknown) => number | null {
+  const wide = isWideNumericType(type);
+  if (wide || (DataType.isFloat(type) && type.precision === Precision.DOUBLE)) {
+    validateRequirement(
+      'prepareArrowTableForGPUAnalytics',
+      policy !== undefined,
+      `${type} column "${report.name}" requires an explicit precision policy in float64`
+    );
+    return wide
+      ? value => narrowWideNumericValue(type, value, policy, report)
+      : value => convertFloat64(value as number | null, policy, report);
+  }
+  return value => value as number | null;
+}
+
+/** A batch child is one Data chunk. Look up only indices whose Arrow row is valid. */
+function getNumericValueReader(vector: Vector, name: string): (row: number) => unknown {
+  if (!DataType.isDictionary(vector.type)) return row => vector.get(row);
+  const {values, dictionary} = vector.data[0];
+  const dictionaryLength = dictionary?.length ?? 0;
+  const wideDictionaryLength = BigInt(dictionaryLength);
+  return row => {
+    if (!vector.isValid(row)) return null;
+    const index: number | bigint | undefined = values?.[row];
+    const inRange =
+      typeof index === 'bigint'
+        ? index >= 0n && index < wideDictionaryLength
+        : typeof index === 'number' &&
+          Number.isInteger(index) &&
+          index >= 0 &&
+          index < dictionaryLength;
+    if (!inRange) {
+      validateRequirement(
+        'prepareArrowTableForGPUAnalytics',
+        false,
+        `column "${name}" dictionary index at row ${row} must be in [0, ${dictionaryLength}); received ${index}`
+      );
+    }
+    return dictionary!.get(Number(index));
+  };
+}
+
+function prepareNumericVectors(
+  sourceType: FixedSizeList,
+  vectors: readonly Vector[],
+  policy: ArrowAnalyticsFloat64Policy | undefined,
+  report: ArrowAnalyticsColumnConversion
+): {type: FixedSizeList; chunks: Data[]} {
+  const operation = 'prepareArrowTableForGPUAnalytics';
+  const width = sourceType.listSize;
+  const sourceChild = sourceType.valueField;
+  const numericSource = getNumericSourceType(sourceChild.type, true);
+  const numericTarget = getPortableNumericType(numericSource);
+  validateRequirement(
+    operation,
+    numericTarget !== undefined,
+    `column "${report.name}" FixedSizeList components must be a supported Arrow numeric type; received ${sourceChild.type}`
+  );
+  const portable =
+    (DataType.isInt(sourceChild.type) && sourceChild.type.bitWidth === 32) ||
+    (DataType.isFloat(sourceChild.type) && sourceChild.type.precision === Precision.SINGLE);
+  const type = portable
+    ? sourceType
+    : new FixedSizeList(
+        width,
+        new Field(
+          sourceChild.name,
+          numericTarget,
+          sourceChild.nullable || DataType.isDictionary(sourceChild.type),
+          new Map(sourceChild.metadata)
+        )
+      );
+  const convert = getNumericValueConverter(numericSource, policy, report);
+  const chunks = vectors.map(vector => {
+    const parent = vector.data[0];
+    const componentCount = parent.length * width;
+    validateMaximumCount(
+      operation,
+      `column "${report.name}" components per batch`,
+      componentCount,
+      MAXIMUM_ARROW_ANALYTICS_VECTOR_COMPONENT_COUNT
+    );
+    const childData = parent.children[0];
+    const valueLength = childData.values?.length ?? 0;
+    const stride = childData.stride;
+    // A RecordBatch slice shortens the child view. An offset parent can also retain the
+    // original padded child, as supported by the published Arrow analytics uploader.
+    const paddedChild =
+      valueLength > childData.length * stride && valueLength !== componentCount * stride;
+    // Use the logical length as well so truncation cannot make an unsliced child look sliced.
+    const componentOffset =
+      paddedChild || childData.length > componentCount ? parent.offset * width : 0;
+    const valueOffset = paddedChild ? childData.offset * stride : 0;
+    const available = Math.max(
+      0,
+      Math.min(childData.length, Math.floor((valueLength - valueOffset) / stride)) - componentOffset
+    );
+    // Complete buffers take no row scan. Missing physical slots are allowed under null parents.
+    for (let row = Math.floor(available / width); row < parent.length; row++) {
+      if (parent.getValid(row)) {
+        validateRequirement(
+          operation,
+          false,
+          `column "${report.name}" has a valid row ${row} requiring ${(row + 1) * width} components; only ${available} available in the child buffer`
+        );
+      }
+    }
+    if (portable) return parent;
+
+    const buffers = childData.buffers;
+    if (valueOffset > 0) buffers[BufferType.DATA] = childData.values.subarray(valueOffset);
+    const source = new Vector([
+      valueOffset > 0
+        ? childData.clone(
+            childData.type,
+            childData.offset,
+            childData.length,
+            childData.nullCount,
+            buffers
+          )
+        : childData
+    ]);
+    const read = getNumericValueReader(source, report.name);
+    const values = new Array<number | null>(componentCount);
+    const nullBitmap = new Uint8Array(Math.ceil(parent.length / 8));
+    let nullCount = 0;
+    for (let row = 0; row < parent.length; row++) {
+      const start = row * width;
+      if (!parent.getValid(row)) {
+        // Hidden child payloads do not participate in validity or the precision budget.
+        values.fill(0, start, start + width);
+        nullCount++;
+        continue;
+      }
+      nullBitmap[row >>> 3] |= 1 << (row & 7);
+      for (let component = start; component < start + width; component++) {
+        values[component] = convert(read(componentOffset + component));
+      }
+    }
+    const child = vectorFromArray(values, numericTarget).data[0];
+    return makeData({type, child, length: parent.length, nullBitmap, nullCount});
+  });
+  return {type, chunks};
 }
 
 function validateTimeColumnOptions(
@@ -737,7 +947,8 @@ export type PreparedArrowAnalyticsMeasureColumn = {
 /**
  * Materialize each selected float measure once for GPUGroupStatistics columns or GPUKeyLookup
  * gather/aggregate inputs. Each column uses its own Arrow validity; key eligibility is separate.
- * Float64 conversion still requires the ordinary explicit precision policy. Output chunks are
+ * With extendedNumericTypes, floating-point dictionaries use the same measure rules as their
+ * decoded type. Float64 conversion still requires the explicit precision policy. Output chunks are
  * aligned to source record batches and can be uploaded without additional missing-value work.
  */
 export function prepareArrowMeasureColumnsForGPUAnalytics(
@@ -749,7 +960,9 @@ export function prepareArrowMeasureColumnsForGPUAnalytics(
     const field = source.schema.fields.find(candidate => candidate.name === name);
     validateRequirement(
       'prepareArrowMeasureColumnsForGPUAnalytics',
-      Boolean(field && DataType.isFloat(field.type)),
+      Boolean(
+        field && DataType.isFloat(getNumericSourceType(field.type, options.extendedNumericTypes))
+      ),
       `column "${name}" must be a float measure; received ${field?.type}`
     );
   }

@@ -11,7 +11,10 @@ import {
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import type {GPUPolygonStudyWindow} from '../../analysis-core/contracts/study-window';
+import {
+  resolveGPUStudyWindow,
+  type GPUPolygonStudyWindow
+} from '../../analysis-core/contracts/study-window';
 import {
   captureConstructionFields,
   snapshotConstructionSpatialContext
@@ -36,7 +39,7 @@ import {
   getStudyWindowWGSLOptions
 } from '../../analysis-core/kernels/study-window-wgsl';
 import {IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {createTranslationPointPatternNodes} from './translation-point-pattern';
+import {createWeightedPointPatternNodes} from './translation-point-pattern';
 import {validatePointProcessPositive, validatePointProcessView} from './point-process-utils';
 import {
   createAnnularPairCorrelationNode,
@@ -50,13 +53,13 @@ const MAXIMUM_RADIUS_COUNT = 256;
 /** Largest per-pair triangle-intersection budget, bounding the overlap loop in one invocation. */
 const MAXIMUM_OVERLAP_EDGE_PAIRS = 1048576;
 
-/** Intensity-reweighted reduced-sample K in a prepared polygon window. */
+/** Intensity-reweighted K in a prepared polygon window. */
 export type GPUInhomogeneousPointPatternProps = {
   id?: string;
   /** Planar only; longitude-latitude is rejected. Default planar. */
   spatialContext?: GPUSpatialContext;
   positions: GraphDataView<'float32x2'>;
-  /** Add the preparation to this graph before this consumer; holes/components are preserved. */
+  /** Prepared window in a compatible planar frame. Add it to this graph before this consumer. */
   studyWindow: GPUPolygonStudyWindow;
   /** Supplied positive intensities, or a leave-one-out Epanechnikov estimate. */
   suppliedIntensity?: GraphDataView<'float32'>;
@@ -64,8 +67,8 @@ export type GPUInhomogeneousPointPatternProps = {
   bandwidth?: number;
   /** Default exclude. Only applies to estimated intensity at event locations. */
   selfContribution?: 'include' | 'exclude';
-  /** Default border; translation uses the exact polygon intersection composition. */
-  edgeCorrection?: 'border' | 'translation';
+  /** Default border. Isotropic weights use the fraction of each event-centred circle inside the window. */
+  edgeCorrection?: 'border' | 'translation' | 'isotropic';
   /** Omit for annular K differences. Kernel options require translation correction. */
   pairCorrelation?: {
     kernel: 'epanechnikov';
@@ -87,21 +90,28 @@ export type GPUInhomogeneousPointPatternProps = {
     k: GraphDataView<'float32'>;
     /** Annular K difference by default, or the explicitly selected smoothed estimator. */
     pairCorrelation: GraphDataView<'float32'>;
-    /** 0 valid, 1 empty erosion, 2 invalid input, 3 overlap work exhausted, 4 unresolved overlap. */
+    /**
+     * 0 valid, 1 empty erosion, 2 invalid input, 3 overlap work exhausted,
+     * 4 unresolved edge correction, 5 unrepresentable isotropic pair correlation (K remains valid).
+     */
     status: GraphDataView<'uint32'>;
   };
 };
 
 /**
- * GPU polygon-window intensity estimation and inhomogeneous border K.
- * K(r) = sum_i I(boundary_i > r)/lambda_i * sum_{j != i,dij <= r} 1/lambda_j
- *        / sum_i I(boundary_i > r)/lambda_i.
+ * Reference-tier GPU polygon-window intensity estimation and inhomogeneous K.
+ * Border K(r) = sum_i I(boundary_i > r)/lambda_i * sum_{j != i,dij <= r} 1/lambda_j
+ *               / sum_i I(boundary_i > r)/lambda_i.
  * The estimate uses the Epanechnikov kernel divided by its analytic polygon-window mass at the
  * evaluation point. Supplied intensities bypass estimation. Zero/nonfinite included intensity
  * invalidates inference instead of silently dropping events. Exact all-pairs small-frame path,
  * O(n² radiusCount), at most 4096 events; estimated intensity is a plug-in estimate, not an
  * unbiased known-intensity estimator. Translation reuses GPU pair overlap weights across radii.
  * Polygon overlap uses oriented triangle composition; work/numeric limits return explicit status.
+ * Isotropic K reuses directed circle weights across radii and divides by window area, without
+ * renormalizing intensities. Distinct coincident rows use unit circle fractions.
+ * View contents are per-frame. View shapes, window handle, correction, bandwidth and pair settings
+ * are captured at construction.
  */
 export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
   readonly id: string;
@@ -156,8 +166,7 @@ export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
     validateCapacity(id, 'radii rows', radiusCount, 1, MAXIMUM_RADIUS_COUNT);
     validateRequirement(
       id,
-      props.studyWindow.kind === 'polygon' &&
-        props.studyWindow.spatialContext.coordinateSpace === 'planar',
+      resolveGPUStudyWindow(id, props.studyWindow, this.spatialContext) !== 'rectangle',
       'studyWindow must be a prepared planar polygon window'
     );
     validateRequirement(
@@ -169,8 +178,8 @@ export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
     validateRequirement(
       id,
       props.edgeCorrection === undefined ||
-        ['border', 'translation'].includes(props.edgeCorrection),
-      "edgeCorrection must be 'border' or 'translation'"
+        ['border', 'translation', 'isotropic'].includes(props.edgeCorrection),
+      "edgeCorrection must be 'border', 'translation' or 'isotropic'"
     );
     if (props.pairCorrelation) {
       validateRequirement(
@@ -235,8 +244,17 @@ export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
       ...(props.edgeCorrection === 'translation'
         ? [[props.output.k, props.output.pairCorrelation, props.output.status]]
         : [
-            {read: [props.output.intensity], write: [props.output.k, props.output.status]},
-            {read: [props.output.k], write: [props.output.pairCorrelation]}
+            {
+              read: props.edgeCorrection === 'isotropic' ? [] : [props.output.intensity],
+              write: [props.output.k, props.output.status]
+            },
+            {
+              read: [props.output.k],
+              write:
+                props.edgeCorrection === 'isotropic'
+                  ? [props.output.pairCorrelation, props.output.status]
+                  : [props.output.pairCorrelation]
+            }
           ])
     ]);
     validateGraphOutputsDisjointFromInputs(this.id, Object.values(props.output), [
@@ -268,17 +286,13 @@ export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
         Object.entries(props.output).map(([name, view]) => [`output.${name}`, view])
       )
     });
+    const weighted = props.edgeCorrection === 'translation' || props.edgeCorrection === 'isotropic';
+    const correction = props.edgeCorrection ?? 'border';
     for (const [name, byteLength] of [
       ['boundary distances', rows * 4],
-      ['border terms', props.edgeCorrection !== 'translation' ? rows * props.radii.length * 4 : 0],
-      [
-        'translation pairs',
-        props.edgeCorrection === 'translation' ? Math.max(2, rows * (rows - 1)) * 4 : 0
-      ],
-      [
-        'translation partials',
-        props.edgeCorrection === 'translation' ? rows * props.radii.length * 3 * 4 : 0
-      ]
+      ['border terms', weighted ? 0 : rows * props.radii.length * 4],
+      [`${correction} pairs`, weighted ? Math.max(2, rows * (rows - 1)) * 4 : 0],
+      [`${correction} partials`, weighted ? rows * props.radii.length * 3 * 4 : 0]
     ] as const)
       validateGPUStorageBindingByteLength(
         graph.device,
@@ -341,11 +355,11 @@ export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
   boundary[boundaryOffset + index] = boundaryDistance;`
     });
     const radiusValidation = createPointPatternRadiusValidation(graph, id, props.radii);
-    if (props.edgeCorrection === 'translation') {
+    if (weighted) {
       return [
         intensityNode,
         ...radiusValidation.nodes,
-        ...createTranslationPointPatternNodes(
+        ...createWeightedPointPatternNodes(
           graph,
           props,
           id,

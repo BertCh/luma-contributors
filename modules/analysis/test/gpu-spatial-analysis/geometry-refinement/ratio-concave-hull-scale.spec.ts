@@ -5,7 +5,7 @@ import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {GPURatioConcaveHull} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-ratio-concave-hull';
-import {getDelaunayMaximumTriangleCount} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {getDelaunayMaximumTriangleCount} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   createInputBuffer,

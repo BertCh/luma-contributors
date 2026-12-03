@@ -14,7 +14,7 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {validateCellDispatchBindings} from '../cell-indexing/cell-dispatch-validation';
+import {validateCellDispatchBindings} from '../../analysis-core/graph-support/cell-dispatch-validation';
 import {S2_GEOMETRY_WGSL} from '../cell-indexing/gpu-cell-geometry';
 import {S2_ANALYSIS_WGSL} from '../cell-topology/s2-analysis-wgsl';
 import {

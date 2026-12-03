@@ -18,11 +18,13 @@ import {
   validateGraphPorts,
   validateFiniteNumber,
   validateRequirement,
+  validateStatusFields,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY} from './pointcloud-limits';
 import {
   getPointCloudKernelNodes,
+  validatePointCloudLogicalViews,
   validatePointCloudPackedViews,
   validatePointCloudScratchBindings
 } from './pointcloud-kernel-nodes';
@@ -30,6 +32,10 @@ import {inferPointCloudNeighborCapacity} from './pointcloud-neighbor-capacity';
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  PARTITIONED_STATISTICAL_THRESHOLD_WGSL,
+  type GPUPointCloudStatisticalFilterPartitionedThreshold
+} from '../statistical-filter/partitioned-threshold-wgsl';
 
 /** One float32 row: the standard-deviation multiplier. */
 export const GPU_POINT_CLOUD_STATISTICAL_FILTER_PARAMETER_LENGTH = 1;
@@ -61,16 +67,20 @@ export type GPUPointCloudStatisticalFilterOutput = {
    * distances. There is no per-row status word: a row without neighbors (`meanDistances` is -1) is
    * an outlier by definition. If any supplied neighborhoodStatus reports invalid or unsupported
    * support, the global threshold is incomplete and every classification is suppressed to zero.
+   * A shared partition threshold also suppresses classification when its certificate is incomplete.
    * With reordered queryRows, scatter this mask through queryRows before passing it to SMRF.
    */
   validity: GraphDataView<'uint32'>;
-  /** Optional single uint32: 0 if supplied neighborhoodStatus flags invalid/unsupported support, 1 otherwise. Omitted input assumes complete support. */
+  /** Optional single uint32: 0 for incomplete local support or an unusable shared threshold, 1 otherwise. Omitted neighborhoodStatus assumes complete local support. */
   thresholdComplete?: GraphDataView<'uint32'>;
 };
 
 export type GPUPointCloudStatisticalFilterProps = {
   /** Per-frame multiplier; overrides standardDeviations. */
   parameters?: GraphDataView<'float32'>;
+  /** Apply a shared threshold to owned query rows. Exclusive with parameters and standardDeviations. */
+  partitionedThreshold?: GPUPointCloudStatisticalFilterPartitionedThreshold;
+  /** Use a distinct ID for each partition filter added to the same graph. */
   id?: string;
   squaredDistances: GraphDataView<'float32'>;
   counts: GraphDataView<'uint32'>;
@@ -85,6 +95,7 @@ export type GPUPointCloudStatisticalFilterProps = {
 
 const CONSTRUCTION_FIELDS = [
   'parameters',
+  'partitionedThreshold',
   'id',
   'squaredDistances',
   'counts',
@@ -112,8 +123,9 @@ type GPUPointCloudStatisticalFilterSnapshot = Readonly<
 >;
 
 /**
- * Per-frame: input contents and parameters (standardDeviations). Compile-time: capacity and
- * view shapes. Without parameters, standardDeviations retains its constructor-time behavior.
+ * Per-frame: input contents, including parameters or the partitionedThreshold words when supplied.
+ * Compile-time: capacity, view shapes and presence of partitionedThreshold. Without parameters,
+ * standardDeviations is a constructor-time setting on the resident route.
  *
  * Global mean-neighbor-distance outlier filter (PDAL `filters.outlier`, statistical).
  *
@@ -122,28 +134,95 @@ type GPUPointCloudStatisticalFilterSnapshot = Readonly<
  * distance before scaling and reduction, preserving constant populations exactly. Unsupported
  * queries are excluded from moments and suppress all classifications; thresholdComplete exposes
  * that global loss. Truncation alone preserves intentional nearest-K behavior.
+ * With partitionedThreshold, the caller supplies the same merged cutoff and certificate to every
+ * partition. Each computes its row means and applies the cutoff inclusively without local moments.
  * Capacity is 1–64 retained slots per query (GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY), across all routes.
  */
 export class GPUPointCloudStatisticalFilter implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUPointCloudStatisticalFilterSnapshot;
   constructor(inputProps: GPUPointCloudStatisticalFilterProps) {
-    this.id = inputProps.id ?? 'gpu-pointcloud-statistical-filter';
-    validateGraphPorts(this.id, inputProps, {
-      squaredDistances: {required: true, viewType: 'data', formats: ['float32']},
-      counts: {required: true, viewType: 'data', formats: ['uint32']},
-      neighborhoodStatus: {required: false, viewType: 'data', formats: ['uint32']},
-      parameters: {required: false, viewType: 'data', formats: ['float32']},
-      'output.meanDistances': {required: true, viewType: 'data', formats: ['float32']},
-      'output.validity': {required: true, viewType: 'data', formats: ['uint32']},
-      'output.thresholdComplete': {required: false, viewType: 'data', formats: ['uint32']}
-    });
     const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
-    validateRequirement(
+    this.id = captured.id ?? 'gpu-pointcloud-statistical-filter';
+    const output =
+      captured.output && typeof captured.output === 'object'
+        ? captureConstructionFields(captured.output, OUTPUT_FIELDS)
+        : undefined;
+    validateGraphPorts(
       this.id,
-      captured.output !== undefined && captured.output !== null,
-      'output must be given'
+      {...captured, output},
+      {
+        squaredDistances: {required: true, viewType: 'data', formats: ['float32']},
+        counts: {required: true, viewType: 'data', formats: ['uint32']},
+        neighborhoodStatus: {required: false, viewType: 'data', formats: ['uint32']},
+        parameters: {required: false, viewType: 'data', formats: ['float32']},
+        'output.meanDistances': {required: true, viewType: 'data', formats: ['float32']},
+        'output.validity': {required: true, viewType: 'data', formats: ['uint32']},
+        'output.thresholdComplete': {required: false, viewType: 'data', formats: ['uint32']}
+      }
     );
+    validateRequirement(this.id, output !== undefined, 'output must be given');
+    let partitionedThreshold: GPUPointCloudStatisticalFilterPartitionedThreshold | undefined;
+    if (captured.partitionedThreshold !== undefined) {
+      validateRequirement(
+        this.id,
+        captured.partitionedThreshold !== null && typeof captured.partitionedThreshold === 'object',
+        'partitionedThreshold must provide a threshold and status.complete'
+      );
+      validateRequirement(
+        this.id,
+        captured.parameters === undefined && captured.standardDeviations === undefined,
+        'partitionedThreshold requires parameters and standardDeviations to be omitted'
+      );
+      const shared = captureConstructionFields(captured.partitionedThreshold, [
+        'threshold',
+        'status'
+      ]);
+      validateRequirement(
+        this.id,
+        shared.status !== null && typeof shared.status === 'object',
+        'partitionedThreshold.status must provide one complete view'
+      );
+      validateStatusFields(
+        this.id,
+        shared.status,
+        ['complete'],
+        key =>
+          `partitionedThreshold.status.${String(key)} is unsupported. Only complete is accepted`
+      );
+      partitionedThreshold = Object.freeze({
+        threshold: shared.threshold,
+        status: captureConstructionFields(shared.status, ['complete'])
+      });
+      validateGraphPorts(
+        this.id,
+        {partitionedThreshold},
+        {
+          'partitionedThreshold.threshold': {
+            required: true,
+            viewType: 'data',
+            formats: ['float32']
+          },
+          'partitionedThreshold.status.complete': {
+            required: true,
+            viewType: 'data',
+            formats: ['uint32']
+          }
+        }
+      );
+      validateViewLength(
+        this.id,
+        'partitionedThreshold.threshold',
+        partitionedThreshold.threshold,
+        1
+      );
+      validateViewLength(
+        this.id,
+        'partitionedThreshold.status.complete',
+        partitionedThreshold.status.complete,
+        1
+      );
+    }
     const capacity =
       captured.capacity ??
       inferPointCloudNeighborCapacity(
@@ -153,17 +232,25 @@ export class GPUPointCloudStatisticalFilter implements GPUCommandNodeProducer {
       );
     this.props = Object.freeze({
       ...captured,
+      ...(partitionedThreshold ? {partitionedThreshold} : {}),
       capacity,
-      output: captureConstructionFields(captured.output, OUTPUT_FIELDS)
+      output
     });
     const props = this.props;
+    const sharedInputs = partitionedThreshold
+      ? {
+          'partitionedThreshold.threshold': partitionedThreshold.threshold,
+          'partitionedThreshold.status.complete': partitionedThreshold.status.complete
+        }
+      : {};
     validatePointCloudPackedViews(
       this.id,
       {
         squaredDistances: props.squaredDistances,
         counts: props.counts,
         neighborhoodStatus: props.neighborhoodStatus,
-        parameters: props.parameters
+        parameters: props.parameters,
+        ...sharedInputs
       },
       {
         meanDistances: props.output.meanDistances,
@@ -176,11 +263,15 @@ export class GPUPointCloudStatisticalFilter implements GPUCommandNodeProducer {
           outputs: {meanDistances: props.output.meanDistances}
         },
         {
-          inputs: {meanDistances: props.output.meanDistances},
+          inputs: {meanDistances: props.output.meanDistances, ...sharedInputs},
           outputs: {validity: props.output.validity}
-        }
+        },
+        ...(partitionedThreshold
+          ? [{inputs: sharedInputs, outputs: {thresholdComplete: props.output.thresholdComplete}}]
+          : [])
       ]
     );
+    if (partitionedThreshold) validatePointCloudLogicalViews(this.id, sharedInputs);
     const {
       output: {validity}
     } = props;
@@ -225,16 +316,8 @@ export class GPUPointCloudStatisticalFilter implements GPUCommandNodeProducer {
     const parameters = this.props.parameters;
     const neighborhoodStatus = this.props.neighborhoodStatus;
     const thresholdComplete = this.props.output.thresholdComplete;
-    if (!counts.length)
-      return thresholdComplete
-        ? getPointCloudKernelNodes(graph, {
-            id: `${this.id}-complete`,
-            length: 1,
-            inputs: {},
-            outputs: {thresholdComplete},
-            body: 'writeThresholdComplete(0u, 1u);'
-          })
-        : [];
+    const partitionedThreshold = this.props.partitionedThreshold;
+    const mergedComplete = partitionedThreshold?.status.complete;
     validateGraphChunkBindingRanges(graph, this.id, {
       squaredDistances,
       counts,
@@ -242,13 +325,32 @@ export class GPUPointCloudStatisticalFilter implements GPUCommandNodeProducer {
       validity: this.props.output.validity,
       parameters,
       neighborhoodStatus,
-      thresholdComplete
+      thresholdComplete,
+      partitionedThreshold: partitionedThreshold?.threshold,
+      mergedComplete
     });
+    if (!counts.length)
+      return thresholdComplete
+        ? getPointCloudKernelNodes(graph, {
+            id: `${this.id}-complete`,
+            length: 1,
+            inputs: partitionedThreshold
+              ? {
+                  threshold: partitionedThreshold.threshold,
+                  mergedComplete: partitionedThreshold.status.complete
+                }
+              : {},
+            outputs: {thresholdComplete},
+            ...(partitionedThreshold ? {declarations: PARTITIONED_STATISTICAL_THRESHOLD_WGSL} : {}),
+            body: partitionedThreshold
+              ? 'writeThresholdComplete(0u, u32(isPartitionedThresholdComplete()));'
+              : 'writeThresholdComplete(0u, 1u);'
+          })
+        : [];
     validatePointCloudScratchBindings(graph, this.id, {
       'statistical filter row scratch': counts.length * 4,
       'statistical filter scalars': 4
     });
-    const mask = this.props.output.validity;
     const nodes: GPUCommandNode<Parameters>[] = getPointCloudKernelNodes(graph, {
       id: `${this.id}-means`,
       length: counts.length,
@@ -262,6 +364,48 @@ var distanceSum = 0.0;
 for (var slot = 0u; slot < support; slot++) { distanceSum += sqrt_fp64(vec2f(readSquaredDistances(index * ${capacity}u + slot), 0.0)).x - distanceReference; }
 writeMeanDistances(index, distanceReference + distanceSum / f32(support));`
     });
+    const threshold =
+      partitionedThreshold?.threshold ??
+      createTransientView(graph, `${this.id}-threshold-value`, 'float32', 1);
+    if (!partitionedThreshold) {
+      this.addResidentThresholdNodes(graph, nodes, meanDistances, threshold);
+    }
+    let supportLoss: GraphDataView<'uint32'> | undefined;
+    if (neighborhoodStatus) {
+      const supportLossFlags = createTransientView(
+        graph,
+        `${this.id}-support-loss-flags`,
+        'uint32',
+        counts.length
+      );
+      supportLoss = createTransientView(graph, `${this.id}-support-loss`, 'uint32', 1);
+      nodes.push(
+        ...getPointCloudKernelNodes(graph, {
+          id: `${this.id}-support-flags`,
+          length: counts.length,
+          inputs: {neighborhoodStatus},
+          outputs: {supportLossFlags},
+          body: `writeSupportLossFlags(index, u32((readNeighborhoodStatus(index) & ${GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT}u) != 0u));`
+        }),
+        ...new GPUReduction({
+          id: `${this.id}-support-loss-total`,
+          input: supportLossFlags,
+          output: supportLoss,
+          operation: 'max'
+        }).getCommandNodes(graph)
+      );
+    }
+    nodes.push(...this.getClassificationNodes(graph, meanDistances, threshold, supportLoss));
+    return nodes;
+  }
+
+  private addResidentThresholdNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>,
+    nodes: GPUCommandNode<Parameters>[],
+    meanDistances: GraphDataView<'float32'>,
+    threshold: GraphDataView<'float32'>
+  ): void {
+    const {counts, parameters, neighborhoodStatus} = this.props;
     const validity = createTransientView(
       graph,
       `${this.id}-validity-flags`,
@@ -283,14 +427,7 @@ writeMeanDistances(index, distanceReference + distanceSum / f32(support));`
       counts.length
     );
     const variance = createTransientView(graph, `${this.id}-variance-value`, 'float32', 1);
-    const threshold = createTransientView(graph, `${this.id}-threshold-value`, 'float32', 1);
     const reference = createTransientView(graph, `${this.id}-reference-value`, 'float32', 1);
-    const supportLossFlags = neighborhoodStatus
-      ? createTransientView(graph, `${this.id}-support-loss-flags`, 'uint32', counts.length)
-      : undefined;
-    const supportLoss = neighborhoodStatus
-      ? createTransientView(graph, `${this.id}-support-loss`, 'uint32', 1)
-      : undefined;
     const sum = (name: string, input: GraphDataView<'float32'>, output: GraphDataView<'float32'>) =>
       new GPUReduction({id: `${this.id}-${name}`, input, output, operation: 'sum'}).getCommandNodes(
         graph
@@ -342,39 +479,56 @@ writeVarianceTerms(index, select(0.0, scaledDifference * scaledDifference, readV
         body: `writeThreshold(0u, readReference(0u) + readMean(0u) + ${parameters ? 'readParameters(0u)' : getWGSLFloatLiteral(this.props.standardDeviations ?? 2)} * sqrt(max(readVariance(0u), 0.0)));`
       })
     );
-    if (neighborhoodStatus && supportLossFlags && supportLoss)
-      nodes.push(
-        ...getPointCloudKernelNodes(graph, {
-          id: `${this.id}-support-flags`,
-          length: counts.length,
-          inputs: {neighborhoodStatus},
-          outputs: {supportLossFlags},
-          body: `writeSupportLossFlags(index, u32((readNeighborhoodStatus(index) & ${GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT}u) != 0u));`
-        }),
-        ...new GPUReduction({
-          id: `${this.id}-support-loss-total`,
-          input: supportLossFlags,
-          output: supportLoss,
-          operation: 'max'
-        }).getCommandNodes(graph)
-      );
+  }
+
+  private getClassificationNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>,
+    meanDistances: GraphDataView<'float32'>,
+    threshold: GraphDataView<'float32'>,
+    supportLoss?: GraphDataView<'uint32'>
+  ): GPUCommandNode<Parameters>[] {
+    const {
+      counts,
+      output: {thresholdComplete, validity: mask},
+      partitionedThreshold
+    } = this.props;
+    const mergedComplete = partitionedThreshold?.status.complete;
+    const declarations = mergedComplete ? PARTITIONED_STATISTICAL_THRESHOLD_WGSL : undefined;
+    const supportCondition = supportLoss ? ' && readSupportLoss(0u) == 0u' : '';
+    const nodes: GPUCommandNode<Parameters>[] = [];
     if (thresholdComplete)
       nodes.push(
         ...getPointCloudKernelNodes(graph, {
           id: `${this.id}-complete`,
           length: 1,
-          inputs: supportLoss ? {supportLoss} : {},
+          inputs: {
+            ...(supportLoss ? {supportLoss} : {}),
+            ...(mergedComplete ? {threshold, mergedComplete} : {})
+          },
           outputs: {thresholdComplete},
-          body: `writeThresholdComplete(0u, ${supportLoss ? 'u32(readSupportLoss(0u) == 0u)' : '1u'});`
+          declarations,
+          body: mergedComplete
+            ? `writeThresholdComplete(0u, u32(isPartitionedThresholdComplete()${supportCondition}));`
+            : `writeThresholdComplete(0u, ${supportLoss ? 'u32(readSupportLoss(0u) == 0u)' : '1u'});`
         })
       );
     nodes.push(
       ...getPointCloudKernelNodes(graph, {
         id: `${this.id}-classify`,
         length: counts.length,
-        inputs: {meanDistances, threshold, ...(supportLoss ? {supportLoss} : {})},
+        inputs: {
+          meanDistances,
+          threshold,
+          ...(supportLoss ? {supportLoss} : {}),
+          ...(mergedComplete ? {mergedComplete} : {})
+        },
         outputs: {mask},
-        body: `let value = readMeanDistances(index);
+        declarations,
+        body: mergedComplete
+          ? `let thresholdKey = statisticalDistanceKey(readThreshold(0u));
+let distanceKey = statisticalDistanceKey(readMeanDistances(index));
+writeMask(index, u32(isPartitionedThresholdComplete() && thresholdKey <= 0x7f7fffffu && distanceKey <= thresholdKey${supportCondition}));`
+          : `let value = readMeanDistances(index);
 writeMask(index, u32(value >= 0.0 && value <= readThreshold(0u) ${supportLoss ? '&& readSupportLoss(0u) == 0u' : ''}));`
       })
     );

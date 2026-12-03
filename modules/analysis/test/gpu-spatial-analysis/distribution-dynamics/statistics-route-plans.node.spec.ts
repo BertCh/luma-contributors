@@ -438,7 +438,7 @@ it('route planners reject unknown string options rather than selecting a default
       /full-rank or geographic-rank.*unknown/
     );
     expect(() => GPURankMarkov.getExecutionPlan({...rank, tieOrder: 'unknown' as never})).toThrow(
-      /giddy or row-id.*unknown/
+      /^rank-markov tieOrder must be giddy, row-id or average; received unknown$/
     );
   }));
 

@@ -27,7 +27,7 @@ import {
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateSpatialOutputViews} from './spatial-output-validation';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {getKeyGroupNodes, getKeyPairSortNodes} from '../spatial-weights/key-pair-grouping';
+import {getKeyGroupNodes, getKeyPairSortNodes} from '../../analysis-core/kernels/key-pair-grouping';
 import {
   createSpatialClusteringBorderNode,
   createSpatialClusteringBoxCountsNode,

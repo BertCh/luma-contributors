@@ -15,8 +15,8 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getCPUOperationFloat32Rows} from '../../analysis-core/operations/cpu-operation-rows';
-import {computeDelaunayTessellationOnCPU} from '../delaunay-tessellation/cpu-delaunay-tessellation-operation';
-import {getDelaunayMaximumTriangleCount} from '../delaunay-tessellation/gpu-delaunay-tessellation';
+import {computeDelaunayTessellationOnCPU} from '../../analysis-core/delaunay-tessellation/cpu-delaunay-tessellation-operation';
+import {getDelaunayMaximumTriangleCount} from '../../analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {
   GPURatioConcaveHullOperation,
   type RatioConcaveHullOperationProps

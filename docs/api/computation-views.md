@@ -413,6 +413,52 @@ unless it was removed with `removeRelations`.
 Effective mapping or domain-metadata changes emit a `mapping` event after the whole update, so
 surviving controllers refresh their selections immediately without requiring another pick.
 
+### Resident selection masks
+
+Import `GPUCrossfilterMaskBackend` and `LadderCoordinator` from
+`@luma-contributors/lenses/computation-views`. Construct the backend with fixed `keySpaces`
+counts and a `views` binding for each `(selectionId, viewId, keySpace)` the host requests. Each
+binding supplies a dedicated WebGPU graph with no commands and a caller-owned packed `uint32`
+output with one flag per destination key. The output, scalar columns and relation adjacency
+need live default buffer imports. Source and transfer masks may be graph-written transient
+views. Keep writable ranges disjoint from other bindings over the same native buffer, including
+ranges imported through separate wrappers. The backend compiles each used graph once. The
+coordinator borrows the backend. Destroy the backend before releasing its backing buffers.
+
+Pass the backend to `new LadderCoordinator({maskBackend})` and call
+`resolveMask(selectionId, keySpace, {viewId, keyCount})`. The coordinator excludes the client
+view's own source, applies clause client lists and picks the latest applicable clause under
+`single`. Omitting `viewId` uses the unscoped binding and includes clauses with client lists.
+Use `resolve` to materialize CPU keys.
+
+Bind each supported source and key space to its scalar field. Supported predicates are closed
+`range` and `all`. Ranges use packed `float32`, `sint32` or `uint32` columns. Finite float32
+endpoints round inward, and an interval with no representable float32 value contributes a zero
+mask. Subnormal comparisons follow the device's WGSL behavior. Integer endpoints must fit the
+bound format. An `all` clause selects every source row before transfer. Explicit `keys` clauses
+yield `unknown`. Packed views must fit the device's storage binding limit. Range dispatch is
+limited to 256 rows per workgroup times the device's maximum workgroups per dimension. The
+shared command-node budget bounds the total prepared view plans.
+
+For a different key space, supply a source mask and one directed `GPUTransferMask` per step
+of the chosen path, using index or CSR adjacency. The first transfer reads the bound source
+mask and each following transfer reads the exact preceding view. Use distinct node IDs within
+the view graph. Register the same semantic relation objects with the coordinator and supply
+inverse adjacency explicitly for a reverse step. The GPU adjacency must be complete for that
+direction. Its contents can change between submissions. Replacing a relation object or changing
+an intermediate extent requires a new binding.
+
+The backend combines clauses in the destination key space. A flag is one when any clause
+reaches the key for `union`, or when every clause reaches it for `intersect`. Different source
+rows can satisfy different clauses for the same destination key. Any positive transfer count
+is treated as one.
+
+`empty` means no clauses apply. `unknown` gives a reason an applicable request cannot be
+resolved. Both statuses leave the output untouched and skip GPU submission. `ok` returns the
+resident `mask.buffer` view and an increasing generation for the binding. An active selection
+can return an all-zero mask. Each success overwrites that binding's persistent view. Consume
+the mask in queue order. Resolution performs no readback or wait.
+
 ## Coverage contract
 
 `modules/lenses/test/computation-docs/lens-coverage.node.spec.ts` checks the docs, packs and

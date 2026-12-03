@@ -24,7 +24,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUPolygonGeometryFields} from '../../analysis-core/contracts/index';
 import {getGPUSegmentIntersectionMaximumVertexCount} from '../segment-intersection/index';
-import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
+import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 import {createSegmentTableNode} from '../segment-intersection/segment-table';
 import {
   getSegmentTableAccessorsWGSL,
@@ -42,8 +42,8 @@ import {
 import {
   validateGeometryReadWriteViews,
   validateGeometryScratchByteLengths
-} from '../geometry-edit/geometry-storage-validation';
-import {validateSegmentBVHScratch} from '../segment-intersection/segment-storage-validation';
+} from '../../analysis-core/graph-support/geometry-storage-validation';
+import {validateSegmentBVHScratch} from '../../analysis-core/graph-support/segment-storage-validation';
 import {validateGeographicDistributionViews} from '../geographic-distribution/geographic-distribution-validation';
 
 import {

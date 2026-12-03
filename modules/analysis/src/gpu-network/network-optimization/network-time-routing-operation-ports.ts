@@ -4,7 +4,8 @@
 
 import {
   captureConstructionFields,
-  captureConstructionFieldSubset
+  captureConstructionFieldSubset,
+  captureWritableStatusFields
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -12,6 +13,10 @@ import {
   type GPUContributorOperationOutput
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import type {NetworkTimeRoutingOperationProps} from './gpu-network-time-routing-operation';
+import {
+  snapshotNetworkTimeRoutingSchedule,
+  type NetworkTimeRoutingSchedule
+} from './network-time-routing-parameters';
 import {
   getNetworkOptimizationStatusOutputs,
   type NetworkOptimizationStatusValues
@@ -36,7 +41,6 @@ function snapshotRoutingStatus(
   id: string,
   status: NetworkOptimizationStatusValues
 ): Readonly<NetworkOptimizationStatusValues> {
-  const enumerableKeys = Object.keys(status);
   for (const key of Reflect.ownKeys(status)) {
     validateRequirement(
       id,
@@ -44,11 +48,14 @@ function snapshotRoutingStatus(
       `output.status.${String(key)} must be a supported field (${KNOWN_STATUS_OUTPUTS.join(', ')})`
     );
   }
-  const statusFields: Readonly<Record<string, string | undefined>> = status;
-  return captureConstructionFieldSubset(statusFields, [
-    ...enumerableKeys,
-    ...KNOWN_STATUS_OUTPUTS.filter(port => !enumerableKeys.includes(port))
-  ]);
+  return captureWritableStatusFields(
+    id,
+    status,
+    KNOWN_STATUS_OUTPUTS,
+    'output.status',
+    'resource-names',
+    'enumerable-first'
+  );
 }
 
 /** Construction-time props and the selected graph ports. @internal */
@@ -57,7 +64,9 @@ export type NetworkTimeRoutingOperationPorts = ReturnType<
 >;
 
 /** Capture and validate graph port names without applying either backend's limits. @internal */
-export function getNetworkTimeRoutingOperationPorts(inputProps: NetworkTimeRoutingOperationProps) {
+export function getNetworkTimeRoutingOperationPorts(
+  inputProps: NetworkTimeRoutingOperationProps & {schedule?: NetworkTimeRoutingSchedule}
+) {
   const inputId = inputProps.id;
   const id = inputId ?? 'network-time-routing';
   const inputOutput = inputProps.output;
@@ -87,7 +96,8 @@ export function getNetworkTimeRoutingOperationPorts(inputProps: NetworkTimeRouti
     'costModel',
     'samplesPerTransition',
     'waitingPolicy',
-    'maximumRelaxations'
+    'maximumRelaxations',
+    'schedule'
   ]);
   const capturedOutput = captureConstructionFieldSubset(inputOutput, [
     ...enumerableOutputs,
@@ -104,6 +114,10 @@ export function getNetworkTimeRoutingOperationPorts(inputProps: NetworkTimeRouti
   const props = Object.freeze({
     ...settings,
     id: inputId,
+    schedule:
+      settings.schedule === undefined
+        ? undefined
+        : snapshotNetworkTimeRoutingSchedule(id, settings.schedule),
     output: Object.freeze({
       ...output,
       ...(output.status === undefined

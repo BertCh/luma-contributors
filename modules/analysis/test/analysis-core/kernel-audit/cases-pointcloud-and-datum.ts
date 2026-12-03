@@ -3,7 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  createGPUParquetEncodedPageBatchInputBuffer,
+  planGPUParquetEncodedPageBatch
+} from '@luma.gl/graph/gpu-parse';
+
+import {
+  GPUAdaptiveS2PredicateFilter,
+  MAXIMUM_S2_PREDICATE_ROWS,
+  GPUA5CellAggregation,
   GPUDatumGridTransform,
+  GPUGeoParquetTable,
   GPUPointBuffer,
   GPU_POINT_BUFFER_PARAMETER_LENGTH
 } from '../../../src/geospatial-analysis/index';
@@ -18,16 +27,79 @@ import {
   GPUPointCloudNormalScale,
   GPUPointCloudFeatures,
   GPUPointCloudGround,
+  GPU_POINT_CLOUD_GEOID_PARAMETER_LENGTH,
+  GPU_POINT_CLOUD_GROUND_HEIGHT_MAXIMUM_DELAUNAY_SITE_COUNT,
+  GPU_POINT_CLOUD_GROUND_HEIGHT_MAXIMUM_NEAREST_SITE_COUNT,
+  GPUPointCloudGroundHeight,
   GPUPointCloudHeight,
   GPUPointCloudICP,
+  GPU_POINT_CLOUD_ICP_PARAMETER_LENGTH,
+  GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH,
+  GPU_POINT_CLOUD_MAXIMUM_WIDE_NEIGHBOR_CAPACITY,
+  GPU_POINT_CLOUD_NEIGHBORHOODS_PARAMETER_LENGTH,
   GPUPointCloudNeighborhoods,
+  GPUPointCloudNormalOrientation,
+  GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_ITERATIONS,
+  GPUPointCloudRasterize,
+  GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_AXIS_CELLS,
+  GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_POINT_COUNT,
+  GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_RADIUS_CELLS,
+  GPU_POINT_CLOUD_RASTERIZE_PARAMETER_LENGTH,
+  type GPUPointCloudRasterizeSettings,
   GPUPointCloudSMRF,
   GPUPointCloudStatisticalFilter,
   GPUPointCloudSurfaces,
+  GPUPointCloudVoxelCentroids,
+  GPU_POINT_CLOUD_VOXEL_CENTROIDS_MAXIMUM_POINT_COUNT,
+  GPU_POINT_CLOUD_VOXEL_CENTROIDS_PARAMETER_LENGTH,
   GPUPointCloudVoxelMerge,
   GPU_POINT_CLOUD_MAXIMUM_UNINDEXED_WORK
 } from '../../../src/pointcloud-analysis/index';
+import {createVectorView} from '../../utils/gpu-contributor-test-utils';
+import {
+  nativePolygonFixture,
+  pointFixture,
+  polygonFixture
+} from '../../geospatial/geoparquet-table/geoparquet-table-reference';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+
+function buildPointCloudRasterize(
+  context: KernelAuditContext,
+  settings: GPUPointCloudRasterizeSettings,
+  pointRows = 6,
+  useBorrowedParameters = false,
+  outputRows = settings.grid.width * settings.grid.height
+) {
+  const {graph, view, construct} = context;
+  graph.add(
+    construct(GPUPointCloudRasterize, {
+      ...settings,
+      positions: view('float32x3', pointRows),
+      values: view('float32', pointRows),
+      mask: view('uint32', pointRows),
+      ...(useBorrowedParameters
+        ? {parameters: view('float32', GPU_POINT_CLOUD_RASTERIZE_PARAMETER_LENGTH)}
+        : {}),
+      output: {
+        pointCount: view('uint32', outputRows),
+        minimum: view('float32', outputRows),
+        maximum: view('float32', outputRows),
+        mean: view('float32', outputRows),
+        standardDeviation: view('float32', outputRows),
+        idw: view('float32', outputRows),
+        validity: view('uint32', outputRows),
+        status: {complete: view('uint32', 1)}
+      }
+    })
+  );
+}
+
+const POINT_CLOUD_RASTERIZE_AUDIT_GRID = {
+  width: 8,
+  height: 6,
+  affine: [1, 0, -4, 0, -1, 3],
+  pixelInterpretation: 'area'
+} as const;
 
 /** Largest square raster whose float32 or uint32 cells fit one storage binding (5792 x 5792). */
 function getRasterGrid(context: KernelAuditContext) {
@@ -591,6 +663,41 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
     }
   },
   {
+    exportName: 'GPUPointCloudNormalOrientation',
+    name: 'capacity 64, Euclidean tree and both optional input statuses near the binding limit',
+    build: ({graph, view, construct, maximumRows}) => {
+      const rows = Math.floor((maximumRows(4) + 1) / (NEIGHBOR_CAPACITY + 1));
+      const statusWord = () => view('uint32', 1);
+      graph.add(
+        construct(GPUPointCloudNormalOrientation, {
+          normals: view('float32x3', rows),
+          neighbors: {
+            indices: view('uint32', rows * NEIGHBOR_CAPACITY),
+            counts: view('uint32', rows),
+            capacity: NEIGHBOR_CAPACITY,
+            status: view('uint32', rows)
+          },
+          euclideanTreeEdges: view('uint32x2', rows - 1),
+          featureStatus: view('uint32', rows),
+          maximumIterations: GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_ITERATIONS,
+          output: {
+            normals: view('float32x3', rows),
+            validity: view('uint32', rows),
+            componentRows: view('uint32', rows),
+            status: {
+              complete: statusWord(),
+              converged: statusWord(),
+              iterationCount: statusWord(),
+              iterationLimitReached: statusWord(),
+              candidateOverflow: statusWord(),
+              inputIncomplete: statusWord()
+            }
+          }
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPUPointCloudGround',
     name: 'thirty-two radii on a binding-limit square grid',
     build: context => {
@@ -669,6 +776,34 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
       );
     }
   },
+  {
+    exportName: 'GPUPointCloudICP',
+    name: 'trimmed point-to-point with full coarse search, target grid and live parameters',
+    build: context => {
+      const {graph, view} = context;
+      const sourceCount = 513;
+      const maximumIterations = 2;
+      graph.add(
+        context.construct(GPUPointCloudICP, {
+          source: view('float32x3', sourceCount),
+          target: view('float32x3', 16),
+          targetGrid: {origin: [-8, -8, -8], dimensions: [16, 16, 16], cellSize: 1},
+          parameters: view('float32', GPU_POINT_CLOUD_ICP_PARAMETER_LENGTH),
+          maximumDistance: 1,
+          maximumIterations,
+          overlapRatio: 0.75,
+          globalAlignment: true,
+          output: {
+            transform: view('float32', 16),
+            history: view('float32x3', maximumIterations),
+            inlierMask: view('uint32', sourceCount),
+            status: view('uint32', 1),
+            globalAlignment: {status: {approximation: view('uint32', 1)}}
+          }
+        })
+      );
+    }
+  },
   ...(['serial', 'cooperative'] as const).map(
     (strategy): KernelAuditCase => ({
       exportName: 'GPUPointCloudNeighborhoods',
@@ -720,6 +855,33 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
     })
   ),
   {
+    exportName: 'GPUPointCloudNeighborhoods',
+    name: 'cooperative-wide at 256 slots with borrowed grid and radius parameters',
+    build: context => {
+      const {graph, view, maximumRows} = context;
+      const capacity = GPU_POINT_CLOUD_MAXIMUM_WIDE_NEIGHBOR_CAPACITY;
+      const queries = maximumRows((2 * capacity + 1) * 4);
+      graph.add(
+        context.construct(GPUPointCloudNeighborhoods, {
+          positions: view('float32x3', queries),
+          queryRows: view('uint32', queries),
+          radius: 2,
+          capacity,
+          strategy: 'cooperative-wide',
+          grid: {origin: [-100, -100, -100], cellSize: 2, dimensions: [64, 64, 64]},
+          gridParameters: view('float32', GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH),
+          parameters: view('float32', GPU_POINT_CLOUD_NEIGHBORHOODS_PARAMETER_LENGTH),
+          output: {
+            indices: view('uint32', queries * capacity),
+            squaredDistances: view('float32', queries * capacity),
+            counts: view('uint32', queries),
+            status: view('uint32', queries)
+          }
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPUPointCloudSMRF',
     name: '64-cell window, 32-cell cut, mask and all outputs on binding-limit square',
     build: context => {
@@ -763,6 +925,31 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
           capacity: NEIGHBOR_CAPACITY,
           standardDeviations: 3,
           output: {meanDistances: view('float32', rows), validity: view('uint32', rows)}
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUPointCloudStatisticalFilter',
+    name: 'partitioned threshold and support status at capacity 64 and the binding limit',
+    build: context => {
+      const {graph, view, maximumRows} = context;
+      const rows = maximumRows(NEIGHBOR_CAPACITY * 4);
+      graph.add(
+        context.construct(GPUPointCloudStatisticalFilter, {
+          squaredDistances: view('float32', rows * NEIGHBOR_CAPACITY),
+          counts: view('uint32', rows),
+          capacity: NEIGHBOR_CAPACITY,
+          neighborhoodStatus: view('uint32', rows),
+          partitionedThreshold: {
+            threshold: view('float32', 1),
+            status: {complete: view('uint32', 1)}
+          },
+          output: {
+            meanDistances: view('float32', rows),
+            validity: view('uint32', rows),
+            thresholdComplete: view('uint32', 1)
+          }
         })
       );
     }
@@ -815,6 +1002,169 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
     })
   ),
   {
+    exportName: 'GPUPointCloudGroundHeight',
+    name: 'Delaunay site capacity with ground mask and geoid validity',
+    build: ({graph, view, construct, maximumRows}) => {
+      const siteCount = GPU_POINT_CLOUD_GROUND_HEIGHT_MAXIMUM_DELAUNAY_SITE_COUNT;
+      const queryCount = maximumRows(12);
+      graph.add(
+        construct(GPUPointCloudGroundHeight, {
+          method: 'delaunay',
+          positions: view('float32x3', queryCount),
+          groundPositions: view('float32x3', siteCount),
+          mask: view('uint32', siteCount),
+          geoid: {
+            direction: 'ellipsoidal-to-orthometric',
+            grid: {width: 2, height: 2, affine: [1, 0, 0, 0, -1, 1], pixelInterpretation: 'point'},
+            parameters: view('float32', GPU_POINT_CLOUD_GEOID_PARAMETER_LENGTH),
+            positions: view('float32x2', queryCount),
+            band: {
+              id: 'undulation',
+              format: 'float32',
+              storage: {kind: 'buffer', values: view('float32', 4)},
+              validity: view('uint32', 4)
+            }
+          },
+          output: {
+            heights: view('float32', queryCount),
+            validity: view('uint32', queryCount),
+            pointStatus: view('uint32', queryCount)
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUPointCloudGroundHeight',
+    name: 'nearest site capacity with ground mask and full tree visit budget',
+    build: ({graph, view, construct, maximumRows}) => {
+      const siteCount = GPU_POINT_CLOUD_GROUND_HEIGHT_MAXIMUM_NEAREST_SITE_COUNT;
+      const queryCount = maximumRows(12);
+      graph.add(
+        construct(GPUPointCloudGroundHeight, {
+          method: 'nearest',
+          positions: view('float32x3', queryCount),
+          groundPositions: view('float32x3', siteCount),
+          mask: view('uint32', siteCount),
+          maximumNodeVisits: 2 * siteCount - 1,
+          output: {
+            heights: view('float32', queryCount),
+            validity: view('uint32', queryCount),
+            pointStatus: view('uint32', queryCount)
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'radius mode with replay parameters, selected values, mask and all outputs',
+    build: context =>
+      buildPointCloudRasterize(context, {grid: POINT_CLOUD_RASTERIZE_AUDIT_GRID}, 6, true)
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'radius mode at maximum radius, points and grid cell count',
+    build: context =>
+      buildPointCloudRasterize(
+        context,
+        {
+          grid: {...POINT_CLOUD_RASTERIZE_AUDIT_GRID, width: 531, height: 2179},
+          radius: GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_RADIUS_CELLS
+        },
+        GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_POINT_COUNT
+      )
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'bin mode at maximum axis length and affine condition number',
+    build: context =>
+      buildPointCloudRasterize(context, {
+        grid: {
+          ...POINT_CLOUD_RASTERIZE_AUDIT_GRID,
+          width: GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_AXIS_CELLS,
+          height: 1,
+          affine: [1, 0, -4, 0, -1 / 32, 3]
+        },
+        mode: 'bin'
+      })
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'projected radius one above the cell limit',
+    build: context =>
+      buildPointCloudRasterize(context, {grid: POINT_CLOUD_RASTERIZE_AUDIT_GRID, radius: 17})
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'affine condition number above the maximum',
+    build: context =>
+      buildPointCloudRasterize(context, {
+        grid: {...POINT_CLOUD_RASTERIZE_AUDIT_GRID, affine: [1, 0, -4, 0, -1 / 64, 3]}
+      })
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'grid axis one above the maximum',
+    build: context =>
+      buildPointCloudRasterize(
+        context,
+        {grid: {...POINT_CLOUD_RASTERIZE_AUDIT_GRID, width: 131073, height: 1}},
+        6,
+        false,
+        1
+      )
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'grid cell count one above the maximum',
+    build: context =>
+      buildPointCloudRasterize(
+        context,
+        {grid: {...POINT_CLOUD_RASTERIZE_AUDIT_GRID, width: 50, height: 23141}},
+        6,
+        false,
+        1
+      )
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'point count one above the maximum',
+    build: context =>
+      buildPointCloudRasterize(
+        context,
+        {grid: POINT_CLOUD_RASTERIZE_AUDIT_GRID},
+        GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_POINT_COUNT + 1
+      )
+  },
+  {
+    exportName: 'GPUPointCloudVoxelCentroids',
+    name: 'binding-bounded mean tree with mask and dense voxel outputs',
+    build: context => {
+      const {graph, view, maximumRows} = context;
+      const pointCount = Math.min(
+        GPU_POINT_CLOUD_VOXEL_CENTROIDS_MAXIMUM_POINT_COUNT,
+        maximumRows(24)
+      );
+      const gridSize = [512, 512, 32] as const;
+      const voxelCount = gridSize[0] * gridSize[1] * gridSize[2];
+      graph.add(
+        context.construct(GPUPointCloudVoxelCentroids, {
+          positions: view('float32x3', pointCount),
+          mask: view('uint32', pointCount),
+          parameters: view('float32', GPU_POINT_CLOUD_VOXEL_CENTROIDS_PARAMETER_LENGTH),
+          gridSize,
+          output: {
+            counts: view('uint32', voxelCount),
+            centroids: view('float32x3', voxelCount),
+            representatives: view('uint32', voxelCount),
+            status: {complete: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPUPointCloudVoxelMerge',
     name: 'four parts with float32x4 attribute at the binding limit',
     build: context => {
@@ -825,6 +1175,7 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
         centroids: view('float32x3', voxels),
         representatives: view('uint32', voxels),
         sourceRowOffset,
+        status: {complete: view('uint32', 1)},
         attribute: {means: view('float32x4', voxels), counts: view('uint32', voxels)}
       });
       graph.add(
@@ -890,6 +1241,153 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
     })
   ),
   ...getPointCloudLimitCases(),
+  {
+    exportName: 'GPUAdaptiveS2PredicateFilter',
+    name: 'crossing at the maximum packed row count',
+    build: context => {
+      const {graph, view} = context;
+      const rowCount = MAXIMUM_S2_PREDICATE_ROWS;
+      graph.add(
+        new GPUAdaptiveS2PredicateFilter({
+          predicate: 'crossing',
+          first: view('float32x3', rowCount),
+          second: view('float32x3', rowCount),
+          third: view('float32x3', rowCount),
+          fourth: view('float32x3', rowCount),
+          output: view('sint32', rowCount)
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUAdaptiveS2PredicateFilter',
+    name: 'crossing row count above the maximum',
+    build: context => {
+      const {view} = context;
+      const rowCount = MAXIMUM_S2_PREDICATE_ROWS + 1;
+      context.construct(GPUAdaptiveS2PredicateFilter, {
+        predicate: 'crossing',
+        first: view('float32x3', rowCount),
+        second: view('float32x3', rowCount),
+        third: view('float32x3', rowCount),
+        fourth: view('float32x3', rowCount),
+        output: view('sint32', rowCount)
+      });
+    }
+  },
+  ...([40, 36] as const).map(
+    (bindingLimit): KernelAuditCase => ({
+      exportName: 'GPUAdaptiveS2PredicateFilter',
+      name:
+        bindingLimit === 40
+          ? 'aligned fourth binding at the device limit'
+          : 'aligned fourth binding above the device limit',
+      build: context => {
+        const {device, graph, view, buffer} = context;
+        const fourth = graph.createDataView(buffer(40), {
+          format: 'float32x3',
+          length: 3,
+          byteOffset: 4
+        });
+        const contributor = new GPUAdaptiveS2PredicateFilter({
+          predicate: 'crossing',
+          first: view('float32x3', 3),
+          second: view('float32x3', 3),
+          third: view('float32x3', 3),
+          fourth,
+          output: view('sint32', 3)
+        });
+        Object.assign(device.limits, {maxStorageBufferBindingSize: bindingLimit});
+        graph.add(contributor);
+      }
+    })
+  ),
+  ...(
+    [
+      ['nullable WKB', polygonFixture],
+      ['native XY', nativePolygonFixture]
+    ] as const
+  ).map(
+    ([encoding, makeFixture]): KernelAuditCase => ({
+      exportName: 'GPUGeoParquetTable',
+      name: `${encoding} polygon and ring offset publication`,
+      build: context => {
+        const {device, graph, view, construct} = context;
+        const {batch, geo, expected} = makeFixture();
+        const rowCount = expected.validity.length;
+        const pageBatch = planGPUParquetEncodedPageBatch(batch, {requireGPU: true});
+        const inputBuffer = createGPUParquetEncodedPageBatchInputBuffer(device, pageBatch);
+        graph.add(
+          construct(GPUGeoParquetTable, {
+            pageBatch,
+            inputBuffer,
+            geo,
+            rowCount,
+            output: {
+              geometry: {
+                kind: 'polygons',
+                positions: view('float32x2', 128),
+                featureOffsets: view('uint32', rowCount + 1),
+                polygonOffsets: view('uint32', 128),
+                ringOffsets: view('uint32', 128)
+              },
+              sourceFeatureRows: view('uint32', rowCount),
+              validity: view('uint32', rowCount),
+              status: {
+                complete: view('uint32', 1),
+                invalidCount: view('uint32', 1),
+                layoutInvalid: view('uint32', 1),
+                vertexCount: view('uint32', 1),
+                polygonCount: view('uint32', 1),
+                ringCount: view('uint32', 1)
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
+  {
+    exportName: 'GPUGeoParquetTable',
+    name: 'nullable WKB points with independently paged nullable INT32',
+    build: context => {
+      const {device, graph, view, construct} = context;
+      const {batch, geo, expected} = pointFixture();
+      const rowCount = expected.validity.length;
+      const pageBatch = planGPUParquetEncodedPageBatch(batch, {requireGPU: true});
+      const inputBuffer = createGPUParquetEncodedPageBatchInputBuffer(device, pageBatch);
+      graph.add(
+        construct(GPUGeoParquetTable, {
+          pageBatch,
+          inputBuffer,
+          geo,
+          rowCount,
+          output: {
+            geometry: {
+              kind: 'points',
+              positionCapacity: view('float32x2', 128),
+              featureOffsets: view('uint32', rowCount + 1)
+            },
+            sourceFeatureRows: view('uint32', rowCount),
+            validity: view('uint32', rowCount),
+            attributes: {
+              population: {
+                values: view('sint32', rowCount),
+                validity: view('uint32', rowCount),
+                complete: view('uint32', 1)
+              }
+            },
+            status: {
+              complete: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              layoutInvalid: view('uint32', 1),
+              vertexCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
   ...(['combined', 'horizontal', 'vertical'] as const).map(
     (operation): KernelAuditCase => ({
       exportName: 'GPUDatumGridTransform',
@@ -956,6 +1454,91 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
           sourceVerticalReference: 'source-reference',
           targetVerticalReference: 'target-reference',
           output: {positions: view('float32x3', points), status: view('uint32', points)}
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUDatumGridTransform',
+    name: 'paged epoch inverse with low words and aligned chunks',
+    build: context => {
+      const {graph, view, maximumRows} = context;
+      const rows = <Format extends 'float32x3' | 'uint32'>(name: string, format: Format) =>
+        createVectorView(name, format, [view(format, 1), view(format, maximumRows(12))]);
+      graph.add(
+        new GPUDatumGridTransform({
+          positions: rows('positions', 'float32x3'),
+          positionsLow: rows('positions-low', 'float32x3'),
+          samples: view('float32x3', 12),
+          mask: view('uint32', 12),
+          epochParameters: view('float32', 2),
+          grids: [
+            {
+              width: 2,
+              height: 2,
+              origin: [0, 0],
+              spacing: [1, 1],
+              sampleOffset: 0,
+              velocity: {sampleOffset: 4, referenceEpoch: 2010},
+              resident: true
+            },
+            {
+              width: 2,
+              height: 2,
+              origin: [1, 0],
+              spacing: [1, 1],
+              sampleOffset: 8,
+              resident: true
+            },
+            {
+              width: 2,
+              height: 2,
+              origin: [2, 0],
+              spacing: [1, 1],
+              sampleOffset: 0,
+              resident: false
+            }
+          ],
+          operation: 'combined',
+          direction: 'inverse',
+          sourceVerticalReference: 'source-reference',
+          targetVerticalReference: 'target-reference',
+          maximumIterations: 1024,
+          output: {
+            positions: rows('shifted-positions', 'float32x3'),
+            positionsLow: rows('shifted-positions-low', 'float32x3'),
+            status: rows('status', 'uint32')
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUA5CellAggregation',
+    name: 'full-width keys and all reductions at the packed row and cell limit',
+    build: ({graph, view, maximumRows}) => {
+      const rows = Math.min(1_048_576, maximumRows(8));
+      graph.add(
+        new GPUA5CellAggregation({
+          resolution: 29,
+          cells: view('uint32x2', rows),
+          mask: view('uint32', rows),
+          values: view('float32', rows),
+          cellCapacity: rows,
+          output: {
+            cells: view('uint32x2', rows),
+            rowCount: view('uint32', rows),
+            sum: view('float32', rows),
+            minimum: view('float32', rows),
+            maximum: view('float32', rows),
+            status: {
+              count: view('uint32', 1),
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              complete: view('uint32', 1)
+            }
+          }
         })
       );
     }

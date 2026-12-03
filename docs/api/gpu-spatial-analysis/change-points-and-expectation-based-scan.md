@@ -86,6 +86,61 @@ Parameter-buffer settings packed by `instance.getParameterValues`:
 
 {/* /parameters */}
 
+
+## `GPUBayesianChangeAccumulation`
+
+Accumulates evidence of disappearance and modification relative to a baseline. Match objects
+or regions across epochs before submitting them. Each object has one fixed hypothesis over
+the supplied horizon, and observations are assumed conditionally independent under each
+hypothesis. Model change onset, reversal and object association separately.
+
+Import `GPUBayesianChangeAccumulation` from `@luma-contributors/analysis/gpu-spatial-analysis`.
+Add it with `graph.add(new GPUBayesianChangeAccumulation({epochCount, priors, likelihoods, mask, output}))`.
+
+| Prop | Layout |
+| --- | --- |
+| `epochCount` | Number of chronological slots per object, from 0 to 256. Slot order determines chronology. |
+| `priors` | One packed `float32x3` row per object with weights for unchanged, disappearance and modification, in that order. Use finite weights in [0, 1] with at least one positive weight. They are normalized by the contributor. |
+| `likelihoods` | One packed `float32x3` row per object and epoch in the same hypothesis order. Components are the conditional probabilities of the observation. Use finite values in [0, 1]. The three values may sum to any value in [0, 3]. |
+| `mask` | Optional packed `uint32` per likelihood row. Zero skips the observation and its validation. Omit to observe every slot. |
+| `output` | Caller-owned packed posterior and validity rows, and three scalar status views. |
+
+Row `objectRow * epochCount + epoch` holds that observation and the posterior after that epoch.
+An occluded or unavailable observation carries the last accumulated evidence forward, using
+the normalized prior if no observations have contributed. Replay with updated view contents
+to fill missing slots or revise observations. Reconstruct the contributor if `epochCount`,
+view shapes or mask presence changes.
+
+`output.posterior` is `float32x4` in unchanged, disappearance, modification and combined
+change order. Combined change is disappearance plus modification. `output.validity` is
+`uint32`, with one for a defined posterior on that row. Both views have exactly
+`priors.length * epochCount` rows. A zero prior or zero likelihood rules out a hypothesis.
+Ruling out every supported hypothesis makes that epoch and every later epoch undefined.
+A malformed prior invalidates the whole object's series. A malformed observed likelihood
+invalidates its row and contributes no evidence to subsequent rows. Invalid posterior rows
+contain NaNs and have zero validity.
+
+| Status view | Meaning |
+| --- | --- |
+| `output.status.invalidCount` | Number of output rows with zero validity. |
+| `output.status.complete` | One when every output row is valid, including an empty batch. |
+| `output.status.approximation` | One on nonempty batches because the log evidence and float32 probabilities are rounded. |
+
+Each status view holds one `uint32`. Writable views of the same graph buffer must have
+disjoint logical ranges and disjoint aligned binding ranges when bound in the same dispatch.
+A batch supports at most 1,048,576 object–epoch rows, or 16 MiB for the largest packed output.
+Nonempty batches require eight storage bindings per shader stage, and empty batches require
+three. Device buffer and binding limits also apply.
+
+The operation sums negative log2 likelihoods with a segmented scan. Quantization rounds
+each log2 likelihood to increments of 2^-16. Its contribution to pairwise log2 odds error
+is at most `256 * 2^-16`, separate from the rounding in float32 arithmetic and transcendental
+functions. Exact zeros are tracked separately. The GPU may flush subnormal category weights
+to zero before adding them. For example, two scaled change weights of 2^-127 can produce
+zero even though their exact sum is the normal value 2^-126. Validity describes whether the
+model posterior is defined. Approximation flags the numerical limits of the result.
+
+{/* lens:GPUBayesianChangeAccumulation */}
 ## Pettitt test: `GPUPettittTest`
 
 `K = max_t |U_t|`, `U_t = sum_{i<=t} sum_{j>t} sign(x_i - x_j)`, over the finite series in exact integers. Outputs one row per cell: `statistic` (uint32), `changeSlice` (the first slice after the

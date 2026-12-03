@@ -41,13 +41,21 @@ export type NetworkTimeRoutingOperationProps = Pick<
   };
 };
 
+/** Graph-value names and schedule settings for bounded routing with waiting. */
+export type NetworkScheduledRoutingOperationProps = Omit<
+  NetworkTimeRoutingOperationProps,
+  'costModel' | 'samplesPerTransition' | 'waitingPolicy' | 'maximumRelaxations'
+> & {schedule: NonNullable<GPUNetworkTimeRoutingProps['schedule']>};
+
 /**
  * GPU operation form. Every property is compile-time; graph contents are per-frame.
  * Declarations require 1–256 states, 0–4096 transitions, 0–65536 sweeps per solve and
  * 2–256 samples per piecewise transition. Resolved state/transition rows must match declarations.
  */
 export class GPUNetworkTimeRoutingOperation extends GPUContributorOperation {
-  constructor(inputProps: NetworkTimeRoutingOperationProps) {
+  constructor(
+    inputProps: NetworkTimeRoutingOperationProps | NetworkScheduledRoutingOperationProps
+  ) {
     const {props, inputs, outputs} = getNetworkTimeRoutingOperationPorts(inputProps);
     const id = props.id ?? 'network-time-routing';
     validateGPUNetworkTimeRoutingDeclarations(id, props);
@@ -69,6 +77,7 @@ export class GPUNetworkTimeRoutingOperation extends GPUContributorOperation {
           costModel: props.costModel,
           samplesPerTransition: props.samplesPerTransition,
           waitingPolicy: props.waitingPolicy,
+          schedule: props.schedule,
           maximumRelaxations: props.maximumRelaxations,
           stateVertices,
           transitions,

@@ -21,7 +21,7 @@ import {
 import {
   getKeyPairSortNodes,
   getKeyGroupNodes
-} from '../../../src/gpu-spatial-analysis/spatial-weights/key-pair-grouping';
+} from '../../../src/analysis-core/kernels/key-pair-grouping';
 import {
   PAIR_HIGH,
   PAIR_LOW,

@@ -23,7 +23,7 @@ import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
 import {createWeightsLossNodes} from '../spatial-weights/spatial-weights-loss';
 import {getRowTileSumNodes, type RegressionTileLayout} from './regression-row-tiles';
 import {getCholeskyWGSL} from './spatial-regression-solve';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 
 export const RESTRICTED_REGIME_KERNEL_FAILURE_KEYS = [

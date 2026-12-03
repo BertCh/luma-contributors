@@ -13,6 +13,7 @@ import type {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {resolveGPUTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
+import {getTrackSearchSource} from '../trajectory-analysis/trajectory-metrics-kernels';
 import type {GPUTemporalContext} from '../../analysis-core/contracts/index';
 import {
   validateGPUStorageBindingByteLength,
@@ -33,7 +34,7 @@ export type GPUTrajectoryTrackRelativeTimesProps = {
   id?: string;
   /** Int64 word timestamps, `(low, high)` per row. */
   timestamps: GraphDataView<'uint32x2'>;
-  /** Track-to-row offsets with one terminal entry. */
+  /** Nondecreasing track-to-row offsets with one terminal entry. Clamped to the row count. */
   trackOffsets: GraphDataView<'uint32'>;
   /** Optional declaration of `timestamps`; must be `int64-words`. */
   temporalContext?: GPUTemporalContext;
@@ -46,6 +47,7 @@ export type GPUTrajectoryTrackRelativeTimesProps = {
  * exactly on the words, so a track is exact while it spans fewer than 2^24 ticks and has a relative
  * error below 2^-23 beyond. Its output is the float32 time column that time-ratio simplification
  * (`GPULineSimplification` `metric: 'time-ratio'`) and other float32 trajectory paths read.
+ * Each row finds its track by binary search. Output rows outside the offset ranges stay untouched.
  */
 export class GPUTrajectoryTrackRelativeTimes implements GPUCommandNodeProducer {
   readonly id: string;
@@ -92,21 +94,24 @@ export class GPUTrajectoryTrackRelativeTimes implements GPUCommandNodeProducer {
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-convert`,
         operation: OPERATION,
-        invocationCount: trackOffsets.length - 1,
+        invocationCount: rowCount,
         bindings: [
           {name: 'timestamps', view: timestamps, type: 'u32', access: 'read'},
           {name: 'trackOffsets', view: trackOffsets, type: 'u32', access: 'read'},
           {name: 'relative', view: output, type: 'f32', access: 'read_write'}
         ],
         declarations: `${TIME_WORDS_WGSL}
+${getTrackSearchSource(trackOffsets.length - 1)}
 fn timeWords(row: u32) -> vec2<u32> {
   return vec2<u32>(timestamps[timestampsOffset + 2u * row], timestamps[timestampsOffset + 2u * row + 1u]);
 }`,
-        body: `let begin = min(trackOffsets[trackOffsetsOffset + index], ${rowCount}u);
-  let end = min(trackOffsets[trackOffsetsOffset + index + 1u], ${rowCount}u);
-  for (var row = begin; row < end; row++) {
-    relative[relativeOffset + row] = timeWordsDifferenceToF32(timeWords(row), timeWords(begin));
-  }`
+        body: `let track = findTrack(index);
+  if (track == NO_TRACK) {
+    return;
+  }
+  // The found start is <= index; offsets past rowCount cannot own a dispatched row.
+  let first = trackOffsets[trackOffsetsOffset + track];
+  relative[relativeOffset + index] = timeWordsDifferenceToF32(timeWords(index), timeWords(first));`
       })
     ];
   }

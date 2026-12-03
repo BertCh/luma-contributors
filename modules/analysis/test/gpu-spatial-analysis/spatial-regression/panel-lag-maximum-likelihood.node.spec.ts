@@ -16,7 +16,7 @@ import {
 } from '../segment-intersection/wgsl-graph-executor';
 import {GPUSpatialPanelLagMaximumLikelihood} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-panel-lag-maximum-likelihood';
 import {PANEL_LAG_PROFILE_SCORE_WGSL} from '../../../src/gpu-spatial-analysis/spatial-regression/panel-lag-profile-score-wgsl';
-import {ROUNDED_DIFFERENCE_WGSL} from '../../../src/gpu-spatial-analysis/spatial-regression/rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../../src/analysis-core/kernels/rounded-difference-wgsl';
 import {IS_FINITE_BITS_WGSL} from '../../../src/analysis-core/kernels/wgsl-common';
 import {
   auditWGSLModule,

@@ -27,6 +27,43 @@ function folds({view}: KernelAuditContext) {
 export const COVERAGE_STATISTICS_CASES: KernelAuditCase[] = [
   {
     exportName: 'GPUMultiscaleGeographicallyWeightedRegression',
+    name: 'maximum-predictor-partial-response-and-interval-capture',
+    build({graph, view}) {
+      const rowCount = 64;
+      const predictorCount = 24;
+      const componentCount = predictorCount + 1;
+      graph.add(
+        new spatial.GPUMultiscaleGeographicallyWeightedRegression({
+          positions: view('float32x2', rowCount),
+          predictors: view('float32', rowCount * predictorCount),
+          predictorCount,
+          response: view('float32', rowCount),
+          mask: view('uint32', rowCount),
+          parameters: view('float32', componentCount + 1),
+          maximumIterations: 2,
+          bandwidthCandidates: view('float32', componentCount * 2),
+          bandwidthCandidateCount: 2,
+          bandwidthSelection: {criterion: 'AICc'},
+          bandwidthConfidenceInterval: {
+            parameters: view('float32', 1),
+            output: {
+              bounds: view('float32x2', componentCount),
+              validity: view('uint32', componentCount)
+            }
+          },
+          output: {
+            coefficients: view('float32', rowCount * componentCount),
+            fitted: view('float32', rowCount),
+            selectedBandwidths: view('float32', componentCount),
+            partialResponses: view('float32', rowCount * componentCount),
+            status: {codes: view('uint32', rowCount), iterationCount: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUMultiscaleGeographicallyWeightedRegression',
     name: 'maximum-full-backfit-inference',
     build({graph, view}) {
       graph.add(
@@ -59,6 +96,82 @@ export const COVERAGE_STATISTICS_CASES: KernelAuditCase[] = [
     }
   },
   {
+    exportName: 'GPUMultiscaleGeographicallyWeightedRegression',
+    name: 'finite-grid-bandwidth-interval-with-live-confidence-level',
+    build({graph, view}) {
+      const rowCount = 64;
+      const predictorCount = 24;
+      const columnCount = predictorCount + 1;
+      const bandwidthCandidateCount = 32;
+      graph.add(
+        new spatial.GPUMultiscaleGeographicallyWeightedRegression({
+          positions: view('float32x2', rowCount),
+          predictors: view('float32', rowCount * predictorCount),
+          predictorCount,
+          response: view('float32', rowCount),
+          parameters: view('float32', columnCount + 1),
+          maximumIterations: 1,
+          bandwidthCandidates: view('float32', columnCount * bandwidthCandidateCount),
+          bandwidthCandidateCount,
+          bandwidthSelection: {criterion: 'AICc'},
+          bandwidthConfidenceInterval: {
+            parameters: view('float32', 1),
+            output: {
+              bounds: view('float32x2', columnCount),
+              validity: view('uint32', columnCount)
+            }
+          },
+          output: {
+            coefficients: view('float32', rowCount * columnCount),
+            fitted: view('float32', rowCount),
+            status: {codes: view('uint32', rowCount), iterationCount: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUMultiscaleGeographicallyWeightedRegression',
+    name: 'golden-section-bandwidth-interval-with-default-confidence-level',
+    build({graph, view}) {
+      const rowCount = 64;
+      const predictorCount = 1;
+      const columnCount = predictorCount + 1;
+      graph.add(
+        new spatial.GPUMultiscaleGeographicallyWeightedRegression({
+          positions: view('float32x2', rowCount),
+          predictors: view('float32', rowCount * predictorCount),
+          predictorCount,
+          response: view('float32', rowCount),
+          parameters: view('float32', columnCount + 1),
+          maximumIterations: 1,
+          bandwidthCandidates: view('float32', columnCount * 2),
+          bandwidthCandidateCount: 2,
+          bandwidthSelection: {
+            criterion: 'AICc',
+            searchMethod: 'golden-section',
+            maximumSearchIterations: 64
+          },
+          bandwidthConfidenceInterval: {
+            output: {
+              bounds: view('float32x2', columnCount),
+              validity: view('uint32', columnCount)
+            }
+          },
+          output: {
+            coefficients: view('float32', rowCount * columnCount),
+            fitted: view('float32', rowCount),
+            status: {
+              codes: view('uint32', rowCount),
+              iterationCount: view('uint32', 1),
+              componentSearchIterationLimitReached: view('uint32', columnCount)
+            }
+          }
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPUSpatialPanelLagMaximumLikelihood',
     name: 'maximum-random-unit-hausman',
     build({graph, view, weights}) {
@@ -79,6 +192,86 @@ export const COVERAGE_STATISTICS_CASES: KernelAuditCase[] = [
             status: view('uint32', 1),
             fitted: view('float32', 1024),
             residuals: view('float32', 1024)
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUSpatialSyntheticControl',
+    name: 'maximum-synthetic-control-panel-and-iterations',
+    build({graph, view}) {
+      const {
+        maximumSyntheticUnitCount: unitCount,
+        maximumPeriodCount: periodCount,
+        maximumIterations
+      } = spatial.GPUSpatialSyntheticControl.limits;
+      graph.add(
+        new spatial.GPUSpatialSyntheticControl({
+          unitCount,
+          periodCount,
+          preTreatmentPeriodCount: periodCount - 1,
+          treatedUnitRow: unitCount - 1,
+          maximumIterations,
+          outcomes: view('float32', unitCount * periodCount),
+          parameters: view('float32', 1),
+          output: {
+            weights: view('float32', unitCount),
+            counterfactual: view('float32', periodCount),
+            effects: view('float32', periodCount),
+            fitErrors: view('float32x2', unitCount),
+            placeboStatistics: view('float32', unitCount),
+            pValue: view('float32', 1),
+            validity: view('uint32', unitCount),
+            status: {
+              complete: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationCount: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1),
+              unresolvedCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUSpatialSyntheticControl',
+    name: 'maximum-spillover-panel-with-weight-evidence',
+    build({graph, view, weights}) {
+      const {maximumDifferenceInDifferencesUnitCount: unitCount, maximumPeriodCount: periodCount} =
+        spatial.GPUSpatialSyntheticControl.limits;
+      graph.add(
+        new spatial.GPUSpatialSyntheticControl({
+          method: 'difference-in-differences',
+          unitCount,
+          periodCount,
+          preTreatmentPeriodCount: periodCount / 2,
+          outcomes: view('float32', unitCount * periodCount),
+          parameters: view('float32', 1),
+          treatment: view('uint32', unitCount),
+          clusterIds: view('uint32', unitCount),
+          spatialWeights: {
+            ...weights(unitCount, unitCount - 1),
+            status: {
+              complete: view('uint32', 1),
+              overflow: view('uint32', 1),
+              candidateOverflow: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              inputIncomplete: view('uint32', 1)
+            }
+          },
+          output: {
+            exposure: view('float32', unitCount),
+            coefficients: view('float32', 3),
+            standardErrors: view('float32', 3),
+            validity: view('uint32', 1),
+            clusterCount: view('uint32', 1),
+            status: {
+              complete: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              inputIncomplete: view('uint32', 1)
+            }
           }
         })
       );
@@ -375,6 +568,36 @@ export const COVERAGE_STATISTICS_CASES: KernelAuditCase[] = [
             rowTotals: view('uint32', 64),
             ignored: view('uint32', 1),
             steadyStates: view('float32', 64),
+            stateSparsity: view('uint32', 2),
+            status: {converged: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  })),
+  ...(['pairwise', 'sorted'] as const).map(rankingMethod => ({
+    exportName: 'GPURankMarkov',
+    name: `maximum-${rankingMethod}-average-ties-interpolation-diagnostics`,
+    build({graph, view}: KernelAuditContext) {
+      const rowCount = 32;
+      const periodCount = spatial.GPU_RANK_MARKOV_MAXIMUM_PERIOD_COUNT;
+      const stateCount = 2 * rowCount - 1;
+      graph.add(
+        new spatial.GPURankMarkov({
+          rankingMethod,
+          tieOrder: 'average',
+          missingPanel: 'interpolate',
+          values: view('float32', rowCount * periodCount),
+          periodCount,
+          mask: view('uint32', rowCount),
+          output: {
+            counts: view('uint32', stateCount ** 2),
+            probabilities: view('float32', stateCount ** 2),
+            ranks: view('uint32', rowCount * periodCount),
+            mobility: view('float32', periodCount - 1),
+            rowTotals: view('uint32', stateCount),
+            ignored: view('uint32', 1),
+            steadyStates: view('float32', stateCount),
             stateSparsity: view('uint32', 2),
             status: {converged: view('uint32', 1)}
           }

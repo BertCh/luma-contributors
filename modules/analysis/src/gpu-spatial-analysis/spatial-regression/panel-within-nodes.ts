@@ -18,7 +18,7 @@ import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition
 import {MULTIPLICATION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/multiplication-rounding-error-wgsl';
 import {getRegressionTileLayout} from './regression-row-tiles';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 const PANEL_CENTER_ARITHMETIC_WGSL = `${ROUNDED_DIFFERENCE_WGSL}
 ${ADDITION_ROUNDING_ERROR_WGSL}

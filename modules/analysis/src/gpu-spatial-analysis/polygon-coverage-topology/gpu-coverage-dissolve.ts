@@ -35,7 +35,7 @@ import {
   getKeyGroupNodes,
   getKeyPairSortNodes,
   KEY_PAIR_INVALID
-} from '../spatial-weights/key-pair-grouping';
+} from '../../analysis-core/kernels/key-pair-grouping';
 import {getBoundedKeyPairSortNodes} from '../areal-interpolation/bounded-key-pair-sort';
 import {
   GPUSegmentRingAssembly,

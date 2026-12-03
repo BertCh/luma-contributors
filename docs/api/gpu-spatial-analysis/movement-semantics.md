@@ -2,12 +2,13 @@
 
 Import from `@luma-contributors/analysis/gpu-spatial-analysis`.
 
-Staypoints, locations, triplegs and trips, mobility indicators on staypoints, and trajectory
-cleaning. Everything here reads the shared [`GPUTrajectoryGeometryPort`](./concepts.md) layout:
-`positions` (`float32x2`), `trackOffsets` and `timestamps` (`float32` relative or `uint32x2` Int64
-words, with an optional [`temporalContext`](./temporal-context.md)). Durations and the shared gap
-rule, `maximumGap`, are in the timestamps' unit: a step is a gap only if it is strictly longer than
-the limit, and 0 or absent means no limit.
+Staypoints, locations, triplegs, mobility indicators and trajectory cleaning use the shared
+[`GPUTrajectoryGeometryPort`](./concepts.md) layout with `positions` (`float32x2`),
+`trackOffsets` and `timestamps` (`float32` relative or `uint32x2` Int64 words, with an optional
+[`temporalContext`](./temporal-context.md)). Durations and `maximumGap` use the timestamp unit.
+A step is a gap if it is strictly longer than the limit. A value of 0 or an omitted limit allows
+any gap. The [scalable radiation model](#gpuscalableradiationflowmodel) works on zone centroids
+and population and outflow columns.
 
 The families follow, in order, trackintel (MIT), scikit-mobility 1.3.1 (BSD) and MovingPandas 0.23
 (BSD-3); fixtures from those packages check them. Parameters are per-frame packed float32
@@ -338,6 +339,59 @@ default to `timestampFormat: 'float32'`.
 
 {/* lens:GPUModalSplit */}
 
+
+## Zone-to-zone flow models
+
+### `GPUScalableRadiationFlowModel`
+
+Import `GPUScalableRadiationFlowModel` from `@luma-contributors/analysis/gpu-spatial-analysis`.
+Supply caller-owned packed views and add the model with `graph.add(model)`. The centroid view
+sets `zoneCount`, from 2 through 4,096. Positions default to planar Euclidean coordinates.
+With `spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}`,
+positions are longitude and latitude in degrees and the sphere radius cancels in distance ordering.
+
+| View | Format | Rows and contents |
+| --- | --- | --- |
+| `positions` | `float32x2` | One finite centroid per zone. |
+| `populations` | `float32` | One finite nonnegative population or opportunity weight per zone. |
+| `outflows` | `float32` | One finite nonnegative trip weight leaving each zone, excluding trips within that zone. |
+| `output.flows` | `float32` | Exactly `zoneCount ** 2` rows, at `origin * zoneCount + destination`. |
+| `output.status.invalidInput` | `uint32` | Optional, one validation flag per origin on every submission. |
+
+For origin population `m`, destination population `n` and intervening population `s`, the
+expected flow is `T * m * n / ((m + s) * (m + n + s))`, where `T` is the origin outflow.
+`s` counts zones strictly nearer than the destination and excludes the origin. Equally distant
+destinations share the same `s`. Other zones coincident with the origin form the distance-zero
+shell. [Simini et al. (2012), radiation model](https://www.nature.com/articles/nature10856)
+
+`normalization` defaults to `'none'`. `'finite-size'` multiplies by the total population divided
+by the population outside the origin. With distinct destination distances and positive origin
+and outside populations, the corrected row sums to its outflow up to rounding. Ties can change
+the row sum.
+
+The diagonal is always zero. Valid pairs with a zero population or zero origin outflow receive
+zero. A nonfinite centroid or invalid population sets every origin flag to 1. An invalid outflow
+sets its own origin flag to 1. A flagged origin has NaN off the diagonal, including when the
+optional flag view is omitted. Other origins receive flag 0. Buffer contents can change per
+submission. View layouts, spatial context and normalization are fixed at construction. Import
+each physical buffer once. Outputs use separate storage from inputs, and the two outputs may
+share one backing buffer with disjoint, binding-aligned ranges.
+
+Published `GPUSegmentedSort` sorts runs of up to 256 destinations. Stable rank merges combine
+runs. A parallel doubling scan accumulates populations and the GPU writes flows in original
+destination order. The merge work is bounded by `O(zoneCount² log² zoneCount)` and the prefix
+phase costs `O(zoneCount² log zoneCount)`. A tile holds up to 127 origins and reuses its scratch.
+At the cap the dense output occupies 64 MiB and scratch stays below 16 MiB. The final scatter
+requires seven storage bindings in one stage. The graph checks device binding, allocation and
+workgroup limits before declaring scratch.
+
+Float32 distance keys determine ties. The scaled planar distance avoids intermediate squaring
+overflow. Planar separations below the normal float32 range can become zero and distances beyond
+the finite range can compare as infinity. Earlier arithmetic can round an exact flow just above
+half the smallest positive float32 to zero.
+
+{/* lens:GPUScalableRadiationFlowModel */}
+
 ## Cleaning
 
 ### `GPUTrajectoryOutlierFlags`
@@ -465,10 +519,14 @@ Parameter-buffer settings packed by `getGPUTrajectoryThinningParameterValues`:
 
 ### `GPUTrajectoryTrackRelativeTimes`
 
-Int64 word timestamps to float32 ticks after each track's first row, exact while the track spans
-fewer than 2^24 ticks. Use its output as the float32 time column of the time-aware simplification
-(`GPULineSimplification`, `metric: 'time-ratio'`) to run TD-TR on word timestamps, and of any other
-float32 trajectory path.
+Convert packed signed Int64 word timestamps to float32 ticks after each track's first row.
+The contributor subtracts the timestamps on the words before converting. Offsets through
+2^24 ticks are exact. On longer spans, nearby timestamps can round to the same float32 tick.
+Supply nondecreasing `trackOffsets` with one terminal entry. Each row finds its track by binary
+search, skipping empty tracks. Offsets beyond the input are clamped to the row count, and rows
+outside the track ranges stay untouched. Feed the output to a trajectory operation that expects
+relative float32 times. [TD-TR](./operators-lines.md#time-ratio-timestamps) also accepts the word
+view directly and adds the conversion to its own graph.
 
 {/* lens:GPUTrajectoryTrackRelativeTimes */}
 

@@ -12,7 +12,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
-import type {KeyPairSort} from '../spatial-weights/key-pair-grouping';
+import type {KeyPairSort} from '../../analysis-core/kernels/key-pair-grouping';
 
 /**
  * {@link getKeyPairSortNodes} with the radix passes limited to the bits the keys actually use.

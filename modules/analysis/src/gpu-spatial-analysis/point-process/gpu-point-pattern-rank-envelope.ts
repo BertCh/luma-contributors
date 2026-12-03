@@ -6,9 +6,10 @@ import {createTransientView, GPUReduction, type GPUCommandGraph} from '@luma.gl/
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import type {GPUPointPatternEnvelopeProps} from './gpu-point-pattern-envelope';
+import {createPointPatternRankLengthNodes} from './point-pattern-rank-length';
 import {getPointPatternRejectionBudget} from './point-pattern-rejection-budget';
 
-/** Exchangeable two-sided extreme midrank test; all ranks include the observed curve. */
+/** Exchangeable two-sided midrank tests, with optional rank-length refinement. */
 export function createRankEnvelopeNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUPointPatternEnvelopeProps & {simulationCount: number},
@@ -27,23 +28,28 @@ export function createRankEnvelopeNodes<Parameters>(
   const invalidCount = createTransientView(graph, `${id}-rank-invalid-count`, 'uint32', 1);
   const interval =
     props.output.pValueInterval ?? createTransientView(graph, `${id}-p-interval`, 'float32', 2);
+  const lengthOrdering =
+    props.rankTieBreaker === 'extreme-rank-length'
+      ? createPointPatternRankLengthNodes(graph, props, id, ranks)
+      : undefined;
   return [
-    createWGSLKernelNode(graph, {
-      id: `${id}-extreme-ranks`,
-      operation: 'GPUPointPatternEnvelope',
-      variant: 'extreme-rank',
-      invocationCount: curves,
-      bindings: [
-        {name: 'observed', view: props.observed, type: 'f32', access: 'read'},
-        {name: 'simulations', view: props.simulations, type: 'f32', access: 'read'},
-        {name: 'ranks', view: ranks, type: 'f32', access: 'read_write'}
-      ],
-      declarations: `${IS_FINITE_FLOAT_WGSL}
+    ...(lengthOrdering?.nodes ?? [
+      createWGSLKernelNode(graph, {
+        id: `${id}-extreme-ranks`,
+        operation: 'GPUPointPatternEnvelope',
+        variant: 'extreme-rank',
+        invocationCount: curves,
+        bindings: [
+          {name: 'observed', view: props.observed, type: 'f32', access: 'read'},
+          {name: 'simulations', view: props.simulations, type: 'f32', access: 'read'},
+          {name: 'ranks', view: ranks, type: 'f32', access: 'read_write'}
+        ],
+        declarations: `${IS_FINITE_FLOAT_WGSL}
 fn value(curve: u32, radius: u32) -> f32 {
   if (curve == ${props.simulationCount}u) { return observed[observedOffset + radius]; }
   return simulations[simulationsOffset + curve * ${count}u + radius];
 }`,
-      body: `var extreme = ${curves}.0; var valid = true;
+        body: `var extreme = ${curves}.0; var valid = true;
 for (var radius = 0u; radius < ${count}u; radius++) {
   let current = value(index, radius); valid = valid && isFiniteFloat(current);
   var less = 0u; var greater = 0u; var equal = 0u;
@@ -54,7 +60,8 @@ for (var radius = 0u; radius < ${count}u; radius++) {
   extreme = min(extreme, f32(min(less,greater)) + 0.5 * f32(equal + 1u));
 }
 ranks[ranksOffset + index] = select(bitcast<f32>(0x7fc00000u | (index & 0u)), extreme, valid);`
-    }),
+      })
+    ]),
     createWGSLKernelNode(graph, {
       id: `${id}-rank-decisions`,
       operation: 'GPUPointPatternEnvelope',
@@ -71,8 +78,12 @@ ranks[ranksOffset + index] = select(bitcast<f32>(0x7fc00000u | (index & 0u)), ex
       body: `let rank=ranks[ranksOffset+index];
 let observedRank=ranks[ranksOffset+${props.simulationCount}u];
 var rejected=0u;
-for(var curve=0u;curve<${curves}u;curve++) {
+${
+  lengthOrdering
+    ? 'if (isFiniteFloat(rank)) { rejected = u32(rank) - 1u; }'
+    : `for(var curve=0u;curve<${curves}u;curve++) {
  rejected+=select(0u,1u,ranks[ranksOffset+curve]<rank);
+}`
 }
 strictFlags[strictFlagsOffset+index]=select(0u,1u,rank<observedRank);
 inclusiveFlags[inclusiveFlagsOffset+index]=select(0u,1u,rank<=observedRank);
@@ -109,7 +120,9 @@ candidates[candidatesOffset+index]=select(0.0,rank,isFiniteFloat(rank) && reject
       variant: 'extreme-rank-global-test',
       invocationCount: 1,
       bindings: [
-        {name: 'ranks', view: ranks, type: 'f32', access: 'read'},
+        lengthOrdering
+          ? {name: 'orderedKeys', view: lengthOrdering.orderedKeys, type: 'u32', access: 'read'}
+          : {name: 'ranks', view: ranks, type: 'f32', access: 'read'},
         {name: 'strictCount', view: strictCount, type: 'u32', access: 'read'},
         {name: 'inclusiveCount', view: inclusiveCount, type: 'u32', access: 'read'},
         {name: 'invalidCount', view: invalidCount, type: 'u32', access: 'read'},
@@ -117,7 +130,11 @@ candidates[candidatesOffset+index]=select(0.0,rank,isFiniteFloat(rank) && reject
         {name: 'status', view: props.output.status, type: 'u32', access: 'read_write'},
         {name: 'interval', view: interval, type: 'f32', access: 'read_write'}
       ],
-      body: `let observedRank = ranks[ranksOffset + ${props.simulationCount}u];
+      body: `let observedRank = ${
+        lengthOrdering
+          ? `0.5 * f32(orderedKeys[orderedKeysOffset + ${props.simulationCount * count}u] - ${props.simulationCount * lengthOrdering.rankStride}u)`
+          : `ranks[ranksOffset + ${props.simulationCount}u]`
+      };
 let less=strictCount[strictCountOffset];
 let inclusive=inclusiveCount[inclusiveCountOffset];
 let valid=invalidCount[invalidCountOffset]==0u;

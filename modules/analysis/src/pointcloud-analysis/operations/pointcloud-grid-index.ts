@@ -29,6 +29,10 @@ export type PointCloudGrid = {
   cellSize: number;
 };
 
+/** Finite XYZ, including both endpoints of the finite float32 range. */
+export const POINT_CLOUD_FINITE_POSITION_TEST =
+  'all((bitcast<vec3u>(position) & vec3u(0x7f800000u)) != vec3u(0x7f800000u))';
+
 /**
  * Throws unless a 3-D search grid is usable: origin coordinates finite after float32 conversion,
  * finite cell size, integer axis counts up to
@@ -147,7 +151,8 @@ export function createPointCloudGridIndex<Parameters>(
   grid: PointCloudGrid,
   raster = false,
   rowDirection: 'north' | 'south' = 'north',
-  gridParameters?: GraphDataView<'float32'>
+  gridParameters?: GraphDataView<'float32'>,
+  includeFullFiniteRange = false
 ) {
   validatePointCloudSearchGrid(id, 'grid', grid);
   validatePointCloudGridParameters(id, gridParameters);
@@ -182,10 +187,12 @@ export function createPointCloudGridIndex<Parameters>(
   const cell = south
     ? `vec3u(u32(floor(coordinate.x)),${grid.dimensions[1] - 1}u-u32(floor(coordinate.y)),u32(floor(coordinate.z)))`
     : 'vec3u(floor(coordinate))';
-  // Raster Z is elevation. Preserve the existing coordinate cutoff in 3-D searches.
+  // Raster Z is elevation. Keep the established cutoff for existing 3-D callers.
   const finitePosition = raster
     ? 'isFiniteValue(position.x)&&isFiniteValue(position.y)&&isFiniteValue(position.z)'
-    : 'all(abs(position)<=vec3f(3.402823e38))';
+    : includeFullFiniteRange
+      ? POINT_CLOUD_FINITE_POSITION_TEST
+      : 'all(abs(position)<=vec3f(3.402823e38))';
   const nodes = getPointCloudKernelNodes(graph, {
     id: `${id}-keys`,
     length: positions.length,

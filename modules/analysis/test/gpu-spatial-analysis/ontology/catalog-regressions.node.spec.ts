@@ -886,7 +886,7 @@ it('prefers rational probabilities over conflicting float probabilities (S2)', (
   ).toEqual([2]);
 });
 
-it('matches all three natural-break limits to planner admission at and above each maximum (S3)', () => {
+it('matches natural-break row limits to planner admission at and above each maximum (S3)', () => {
   const limits = getRouteOperator('GPUClassBreaks', 'dataframe-analysis').limits!;
   const routes = [
     {
@@ -898,6 +898,11 @@ it('matches all three natural-break limits to planner admission at and above eac
       name: 'source rows (natural-breaks exact recompute)',
       naturalBreaksMode: 'exact',
       naturalBreaksExactStorage: 'recompute'
+    },
+    {
+      name: 'source rows (natural-breaks exact divide-and-conquer)',
+      naturalBreaksMode: 'exact',
+      naturalBreaksExactStorage: 'divide-and-conquer'
     },
     {name: 'source rows (natural-breaks monotone)', naturalBreaksMode: 'monotone'}
   ] as const;

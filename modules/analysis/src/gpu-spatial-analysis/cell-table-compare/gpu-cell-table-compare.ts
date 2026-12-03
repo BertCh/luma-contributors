@@ -30,7 +30,7 @@ import {IS_FINITE_VALUE_WGSL, GET_NAN_WGSL} from '../../analysis-core/kernels/wg
 import {
   getCellDispatchBuffer,
   validateCellDispatchOutputs
-} from '../cell-indexing/cell-dispatch-validation';
+} from '../../analysis-core/graph-support/cell-dispatch-validation';
 import type {GPUCardinalityPort, GPUOverflowStatusPort} from '../../analysis-core/contracts/status';
 import {
   getCellTableViews,

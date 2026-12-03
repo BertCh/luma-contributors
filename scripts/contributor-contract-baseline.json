@@ -272,26 +272,14 @@
       {
         "id": "2221204bc5ebf45fb8cf16e807ebaaeb1f964316ed81ccaf5f00c11a041f6530:1",
         "description": "getExactNaturalBreaksNodes: kernel [\"\\u0000-exact-natural-breaks-backtrack\"] shader 5de80c0d0dbbf0ec6f5fdf921bc7c41f85eef0a3e9d37f612a44aa3fac89aa47",
-        "reason": "CORE-118 audit: Exact natural-breaks backtrack scans finite rows then class partitions. GPUClassBreaks constructor enforces NATURAL_BREAKS_MAXIMUM_EXACT_ROWS = 8192 (or NATURAL_BREAKS_MAXIMUM_MATERIALIZED_ROWS = 1024 for explicit materialization) and MAXIMUM_CLASS_COUNT = 64 for class partitions."
-      }
-    ],
-    "modules/analysis/src/dataframe-analysis/column-classification/gpu-class-breaks.ts": [
-      {
-        "id": "5a1413f1f6a2449b8761c85ebbdfeaeeea831464fb3cfccbb9e44167315cd46b:1",
-        "description": "GPUClassBreaks.getCommandNodes: kernel [\"\\u0000-prepare\"] shader bd9e95a2fefab0b2584dfc3d95347617a5578c5c612f44cded69518c96ae2be1",
-        "reason": "CORE-118 audit: All methods: prepare copies quantile targets; quantileCount is max(maximumClassCount - 1, 3), with constructor MAXIMUM_CLASS_COUNT = 64 (at most 63 target slots)."
-      },
-      {
-        "id": "ee146a57ed2b3858cc46eef0fa33728e204ef9be392ad8371de30e6b99552c84:1",
-        "description": "GPUClassBreaks.getCommandNodes: kernel [\"\\u0000-publish\"] shader bcad5c3869c271ea6b65cdc7c05cf6bf32500beb100951231411f585c1065d5a",
-        "reason": "CORE-118 audit: All methods: publish validates and copies class edges, at most 65 edges because constructor MAXIMUM_CLASS_COUNT = 64."
+        "reason": "CORE-118 audit: Exact natural-breaks backtrack scans finite rows then class partitions. GPUClassBreaks constructor enforces NATURAL_BREAKS_MAXIMUM_EXACT_ROWS = 8192 (or NATURAL_BREAKS_MAXIMUM_MATERIALIZED_ROWS = 1024 for explicit materialization) and CLASS_BREAKS_MAXIMUM_CLASS_COUNT = 64 for class partitions."
       }
     ],
     "modules/analysis/src/dataframe-analysis/column-classification/monotone-natural-breaks-nodes.ts": [
       {
         "id": "7df0a09c403c26d61a10ee103d9d646a28b6a109b186a94073d5513e12d865aa:1",
         "description": "getMonotoneNaturalBreaksNodes: kernel [\"\\u0000-monotone-natural-breaks-backtrack\"] shader 212176f7a99e614da6cbbc910295187964f1f9c2ee817021ed4eb06be58f5310",
-        "reason": "CORE-118 audit: Monotone natural-breaks backtrack visits class partitions only; GPUClassBreaks constructor enforces MAXIMUM_CLASS_COUNT = 64. No row scan in this kernel."
+        "reason": "CORE-118 audit: Monotone natural-breaks backtrack visits class partitions only; GPUClassBreaks constructor enforces CLASS_BREAKS_MAXIMUM_CLASS_COUNT = 64. No row scan in this kernel."
       }
     ],
     "modules/analysis/src/dataframe-analysis/column-classification/natural-breaks-nodes.ts": [
@@ -301,39 +289,29 @@
         "reason": "CORE-118 audit: Approximate coarse natural-breaks prefix scans bins, bounded by GPUClassBreaks constructor MAXIMUM_NATURAL_BREAKS_BIN_COUNT = 2048."
       },
       {
-        "id": "0774ca3678d3e4548c264c46854ec75574e8549974fd135b111efd64add2587a:1",
-        "description": "getRefinementNodes: kernel [\"\\u0000-backtrack\"] shader 0cbdc47a555ad62866ab3d4126d79460273f0becca63b3beaaf6abac382b541f",
-        "reason": "CORE-118 audit: Approximate refinement backtrack and extent clear visit class partitions and three class-sized arrays; GPUClassBreaks constructor enforces MAXIMUM_CLASS_COUNT = 64."
-      },
-      {
         "id": "8dbb1bac03ccce946773cc8e7bf0af55896f75eb5afa575332ce8c3a2b322966:1",
         "description": "getRefinementNodes.createSnapNode: kernel [\"\\u0000\"] shader 1ada1f8e9389fa78c236b82a83d5abb2d50dd48826effb18ee33eab869e6f9d6",
-        "reason": "CORE-118 audit: Approximate snap visits cuts and class edges; GPUClassBreaks constructor enforces MAXIMUM_CLASS_COUNT = 64."
+        "reason": "CORE-118 audit: Approximate snap visits cuts and class edges; GPUClassBreaks constructor enforces CLASS_BREAKS_MAXIMUM_CLASS_COUNT = 64."
       },
       {
         "id": "7433e1541e10a8560b9990fee3830af914f88c6837a42754e9a4ba31b048ddd1:1",
         "description": "getRefinementNodes: kernel [\"\\u0000-bulk-switch\"] shader 9eae081bc5b6ce89f8786b6d3c15399de4f9ac05aadcbbf4b5d2879c2181780a",
-        "reason": "CORE-118 audit: Approximate bulk switch copies class edges; GPUClassBreaks constructor enforces MAXIMUM_CLASS_COUNT = 64."
-      },
-      {
-        "id": "122cead6757e372fc1889da17a03f9adb1a17a2dce29953267f689865ba6bdda:1",
-        "description": "getRefinementNodes: kernel [\"\\u0000-bulk-backtrack\"] shader dc158478d7661238b08c29eefee82a30fdffa8425d4b9211e11eb38ab8e06639",
-        "reason": "CORE-118 audit: Approximate bulk backtrack visits coarse partitions. The bulk class count is clamped to bins, bounded by constructor MAXIMUM_NATURAL_BREAKS_BIN_COUNT = 2048; final output class capacity is MAXIMUM_CLASS_COUNT = 64."
+        "reason": "CORE-118 audit: Approximate bulk switch copies class edges; GPUClassBreaks constructor enforces CLASS_BREAKS_MAXIMUM_CLASS_COUNT = 64."
       },
       {
         "id": "32930ddc943abaed1eb72e9d26a27cd04babb047b2f31fdeeaac0c1916954aa4:1",
         "description": "getRefinementNodes: kernel [\"\\u0000-bulk-assemble\"] shader f29c8e14a655356948152cd4a27059adcb3233a0de3b69a1d9bf9a0ae5585bfb",
-        "reason": "CORE-118 audit: Approximate bulk assembly visits classes and partition parts. GPUClassBreaks constructor enforces MAXIMUM_CLASS_COUNT = 64 and MAXIMUM_NATURAL_BREAKS_BIN_COUNT = 2048; parts = min(1 + emptyCount, binCount) explicitly clamps the parts loop to the bin count."
+        "reason": "CORE-118 audit: Approximate bulk assembly visits classes and partition parts. GPUClassBreaks constructor enforces CLASS_BREAKS_MAXIMUM_CLASS_COUNT = 64 and MAXIMUM_NATURAL_BREAKS_BIN_COUNT = 2048; parts = min(1 + emptyCount, binCount) explicitly clamps the parts loop to the bin count."
       },
       {
         "id": "e6eac0cc5ba3b0da4f04bb7a6aa9da247b236965a9a7b4fb5160f063e2dc375e:1",
         "description": "getRefinementNodes: kernel [\"\\u0000-refine-\\u0000-advance\"] shader d8296611e7006beb237ebad11054733fcc3215d1caff43d4340d0e65907dbbfd",
-        "reason": "CORE-118 audit: Approximate refinement advance visits cut metadata across classes; GPUClassBreaks constructor enforces MAXIMUM_CLASS_COUNT = 64."
+        "reason": "CORE-118 audit: Approximate refinement advance visits cut metadata across classes; GPUClassBreaks constructor enforces CLASS_BREAKS_MAXIMUM_CLASS_COUNT = 64."
       },
       {
         "id": "b188e961c9f88009b894ef8a1be1805a2ed1f97e826f08a8739687267031f899:1",
         "description": "getRefinementNodes: kernel [\"\\u0000-finalize\"] shader a094b6564f673458b9617553d70b6f436cf7add8305ebee09bdd04d6620df028",
-        "reason": "CORE-118 audit: Approximate finalize visits class cuts; GPUClassBreaks constructor enforces MAXIMUM_CLASS_COUNT = 64."
+        "reason": "CORE-118 audit: Approximate finalize visits class cuts; GPUClassBreaks constructor enforces CLASS_BREAKS_MAXIMUM_CLASS_COUNT = 64."
       }
     ],
     "modules/analysis/src/dataframe-analysis/composite-indicators/gpu-composite-score.ts": [
@@ -393,13 +371,6 @@
         "id": "a2935548e809d9001a119d90c71ec641c8487df9a5dc55ea18fcf4553c729002:1",
         "description": "createTemporalReductionRangeNode: kernel [\"\\u0000\"] constants [\"BUCKET_COUNT:props . bucketCount\",\"ROW_COUNT:props . timestamps . length\"] shader 73545b07c2b4cf83ce998c5ddd8463a0be00d3ebc1b2d7a2c08a329dab20c262",
         "reason": "CORE-118 audit: Sorted time-range lookup uses two binary searches, each bounded by SORTED_TIME_RANGE_MAXIMUM_SEARCH_STEPS = 32 for SORTED_TIME_RANGE_MAXIMUM_ROW_COUNT = 4294967295 rows, validated at construction. These are logarithmic searches, not serial row scans. Word quotient division separately retains its fixed 64-bit division bound."
-      }
-    ],
-    "modules/analysis/src/dataframe-analysis/time-window-filter/time-window-sorted-nodes.ts": [
-      {
-        "id": "ddd86891c21e4c194f5ed741a12517c917e3da2b7b535b8e59f12713defda6d6:1",
-        "description": "createSortedTimeWindowRangeNode: kernel [\"\\u0000\"] constants [\"rows = = = 0 ? undefined : { ROW_COUNT : rows }\"] shader 425baf603bf710fdca78dc37a1eb6a97840ef0f61db4f70ae5900c2b82cf0673",
-        "reason": "CORE-118 audit: Sorted time-range lookup uses two binary searches, each bounded by SORTED_TIME_RANGE_MAXIMUM_SEARCH_STEPS = 32 for SORTED_TIME_RANGE_MAXIMUM_ROW_COUNT = 4294967295 rows, validated at construction. These are logarithmic searches, not serial row scans."
       }
     ],
     "modules/analysis/src/gpu-network/edge-bundling/edge-bundling-passes.ts": [

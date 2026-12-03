@@ -218,8 +218,9 @@ it.each(['warp-elevation', 'warp-sample'])('refuses reuse after scheduling %s fa
 
 it('F5 preserves both errors and retries a pending projection-parameter release', () => {
   const destroyFailure = new Error('projection buffer destroy failed');
-  const {device, graph, contributor, parameterId, releases, allocations} =
+  const {device, graph, contributor, parameterId, releases, affineReleases, allocations} =
     createDuplicateProjectionImport(destroyFailure);
+  const baseline = getGPUResourceCounts();
   const register = vi.fn(() => contributor.getCommandNodes(graph));
   const importMessage = `resource id "${parameterId}" is already in use`;
   try {
@@ -229,6 +230,9 @@ it('F5 preserves both errors and retries a pending projection-parameter release'
     expect(failure.errors).toEqual([failure.cause, destroyFailure]);
     expect(releases).toHaveLength(1);
     expect(releases[0]).toHaveBeenCalledTimes(1);
+    expect(affineReleases).toHaveLength(1);
+    expect(affineReleases[0]).toHaveBeenCalledTimes(1);
+    expect(getGPUResourceCounts()).toEqual({...baseline, buffers: baseline.buffers + 1});
 
     expect(register).toThrow(/destroy\(\) before retrying/);
     expect(releases).toHaveLength(1);
@@ -237,6 +241,8 @@ it('F5 preserves both errors and retries a pending projection-parameter release'
     contributor.destroy();
     contributor.destroy();
     expect(releases[0]).toHaveBeenCalledTimes(2);
+    expect(affineReleases[0]).toHaveBeenCalledTimes(1);
+    expect(getGPUResourceCounts()).toEqual(baseline);
     expect(register).toThrow(importMessage);
     expect(releases).toHaveLength(2);
     expect(releases[1]).toHaveBeenCalledTimes(1);
@@ -281,13 +287,14 @@ it('F1 round 3: destroy() retries a failed affine upload whose cleanup was refus
   }
 });
 
-it('round 4: a second destroy() frees an affine buffer whose cleanup was refused twice', () => {
+it('reports pending affine cleanup and frees the buffer on a second destroy()', () => {
   const {device, graph, contributor} = createProjectedReprojection();
   const baseline = getGPUResourceCounts();
   const failure = new Error('affine upload refused');
+  const retryFailure = new Error('cleanup refused again');
   const createBuffer = device.createBuffer.bind(device);
   let affineDestroy: ReturnType<typeof vi.spyOn> | undefined;
-  const allocations = vi.spyOn(device, 'createBuffer').mockImplementationOnce(props => {
+  const allocations = vi.spyOn(device, 'createBuffer').mockImplementation(props => {
     const buffer = createBuffer(props);
     vi.spyOn(buffer, 'write').mockImplementation(() => {
       throw failure;
@@ -299,16 +306,22 @@ it('round 4: a second destroy() frees an affine buffer whose cleanup was refused
         throw new Error('cleanup refused');
       })
       .mockImplementationOnce(() => {
-        throw new Error('cleanup refused again');
+        throw retryFailure;
       })
       .mockImplementation(realDestroy);
     return buffer;
   });
   try {
-    expect(() => contributor.getCommandNodes(graph)).toThrow(failure);
-    contributor.destroy();
+    expect(() => graph.add(contributor)).toThrow(failure);
+    expect(() => graph.add(contributor)).toThrow(/destroy\(\) before retrying/);
+    expect(allocations).toHaveBeenCalledTimes(1);
+    expect(getGPUResourceCounts()).toEqual({...baseline, buffers: baseline.buffers + 1});
+    const destroy = vi.fn(() => contributor.destroy());
+    expect(destroy).toThrow('warp parameter buffer cleanup is pending for 1 buffer');
+    expect(destroy.mock.results[0].value).toMatchObject({errors: [retryFailure]});
     expect(affineDestroy).toHaveBeenCalledTimes(2);
     expect(getGPUResourceLeaks(baseline).buffers).toBe(1);
+    expect(() => contributor.getCommandNodes(graph)).toThrow(/destroy\(\) before retrying/);
     contributor.destroy();
     expect(affineDestroy).toHaveBeenCalledTimes(3);
     expect(getGPUResourceLeaks(baseline)).toEqual({buffers: 0, textures: 0});
@@ -316,5 +329,110 @@ it('round 4: a second destroy() frees an affine buffer whose cleanup was refused
     allocations.mockRestore();
     contributor.destroy();
     device.destroy();
+  }
+});
+
+it.each([
+  'initial cleanup',
+  'retry'
+] as const)('retains the terminal affine cleanup error raised by a backend hook during %s', stage => {
+  const {device, graph, contributor} = createProjectedReprojection();
+  const uploadFailure = new Error('affine write failed');
+  const backendFailure = new Error('affine backend destruction failed');
+  const createBuffer = device.createBuffer.bind(device);
+  const releaseHandle = vi.fn(() => {
+    throw backendFailure;
+  });
+  const allocations = vi.spyOn(device, 'createBuffer').mockImplementationOnce(props => {
+    const buffer = createBuffer(props);
+    vi.spyOn(buffer, 'write').mockImplementation(() => {
+      throw uploadFailure;
+    });
+    // Let luma.gl run Resource.destroy(), including its transition to the destroyed state.
+    vi.spyOn(buffer as unknown as {destroyHandle(): void}, 'destroyHandle').mockImplementation(
+      releaseHandle
+    );
+    if (stage === 'retry') {
+      vi.spyOn(buffer, 'destroy').mockImplementationOnce(() => {
+        throw new Error('affine cleanup initially refused');
+      });
+    }
+    return buffer;
+  });
+  try {
+    const register = vi.fn(() => graph.add(contributor));
+    expect(register).toThrow(uploadFailure);
+    expect(register.mock.results[0].value).toBe(uploadFailure);
+    const buffer = allocations.mock.results[0].value;
+    expect(buffer.destroyed).toBe(stage === 'initial cleanup');
+    const destroy = vi.fn(() => contributor.destroy());
+    for (const attempt of [0, 1]) {
+      expect(destroy).toThrow(
+        'warp parameter buffer cleanup failed permanently (1 terminal, 0 live pending)'
+      );
+      const failure = destroy.mock.results[attempt].value as AggregateError;
+      const [resourceFailure] = failure.errors as AggregateError[];
+      expect(resourceFailure.errors[0]).toBe(backendFailure);
+    }
+    expect(buffer.destroyed).toBe(true);
+    expect(releaseHandle).toHaveBeenCalledTimes(1);
+    expect(register).toThrow('warp parameter buffer cleanup failed permanently');
+    expect(allocations).toHaveBeenCalledTimes(1);
+  } finally {
+    allocations.mockRestore();
+    device.destroy();
+  }
+});
+
+it('counts a pending owned affine buffer and a queued projection buffer together', () => {
+  const {device, graph, contributor} = createProjectedReprojection();
+  const baseline = getGPUResourceCounts();
+  const uploadFailure = new Error('projection write failed');
+  const affineFailure = new Error('affine cleanup refused');
+  const projectionFailure = new Error('projection cleanup refused');
+  const createBuffer = device.createBuffer.bind(device);
+  let projectionCleanupAttempts = 0;
+  let allowCleanup = false;
+  const allocations = vi.spyOn(device, 'createBuffer').mockImplementation(props => {
+    const buffer = createBuffer(props);
+    const isProjection = buffer.id === 'warp-projection-parameters';
+    if (isProjection) {
+      vi.spyOn(buffer, 'write').mockImplementation(() => {
+        throw uploadFailure;
+      });
+    }
+    const destroy = buffer.destroy.bind(buffer);
+    vi.spyOn(buffer, 'destroy').mockImplementation(() => {
+      if (isProjection) projectionCleanupAttempts++;
+      if (!allowCleanup) throw isProjection ? projectionFailure : affineFailure;
+      destroy();
+    });
+    return buffer;
+  });
+  try {
+    const register = vi.fn(() => graph.add(contributor));
+    expect(register).toThrow('warp projection parameter allocation and cleanup failed');
+    const failure = register.mock.results[0].value as AggregateError;
+    expect(failure.cause).toBe(uploadFailure);
+    const cleanupFailure = failure.errors[1] as AggregateError;
+    expect(cleanupFailure.message).toContain('cleanup is pending for 2 buffer');
+    expect(cleanupFailure.errors).toEqual([affineFailure, projectionFailure]);
+    // The upload rollback tries once, and the contributor's cleanup sweeps the queue once.
+    expect(projectionCleanupAttempts).toBe(2);
+    expect(getGPUResourceCounts()).toEqual({...baseline, buffers: baseline.buffers + 2});
+    expect(register).toThrow(/destroy\(\) before retrying/);
+    expect(allocations).toHaveBeenCalledTimes(2);
+    allowCleanup = true;
+    contributor.destroy();
+    expect(projectionCleanupAttempts).toBe(3);
+    expect(getGPUResourceCounts()).toEqual(baseline);
+  } finally {
+    allowCleanup = true;
+    allocations.mockRestore();
+    try {
+      contributor.destroy();
+    } finally {
+      device.destroy();
+    }
   }
 });

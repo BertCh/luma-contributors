@@ -18,6 +18,14 @@ import {
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
 import {getCPUTrajectoryDistance} from '../../analysis-core/operations/cpu-trajectory-distance';
+import {
+  getMGWRBandwidthConfidenceBounds,
+  type MGWRBandwidthEvaluation
+} from './mgwr-bandwidth-confidence-intervals/mgwr-bandwidth-confidence-interval-on-cpu';
+import {
+  DEFAULT_MGWR_BANDWIDTH_CONFIDENCE_LEVEL,
+  validateMGWRBandwidthConfidenceIntervalSelection
+} from './mgwr-bandwidth-confidence-intervals/mgwr-bandwidth-confidence-interval-parameters';
 import {validateMultiscaleBandwidthSelection} from './mgwr-bandwidth-selection';
 import {selectGoldenSectionBandwidthWithStatus} from './gwr-golden-section-nodes';
 import {
@@ -27,6 +35,8 @@ import {
 import {fitCPURegressionWithQR} from './cpu-regression-linear-algebra';
 import {GPU_ITERATIVE_REGRESSION_STATUS} from './gpu-generalized-geographically-weighted-regression';
 import {
+  captureMGWRBandwidthConfidenceIntervalOperation,
+  captureMGWRFitOperationOutput,
   GPUMultiscaleGeographicallyWeightedRegressionOperation,
   type MultiscaleGeographicallyWeightedRegressionOperationProps
 } from './gpu-multiscale-geographically-weighted-regression-operation';
@@ -44,6 +54,8 @@ export type CPUMultiscaleGeographicallyWeightedRegressionInput = {
   parameters: Float32Array;
   mask?: Uint32Array;
   bandwidthCandidates?: Float32Array;
+  /** One float32 confidence level in (0, 1] when computeBandwidthConfidenceInterval is enabled. */
+  bandwidthConfidenceIntervalParameters?: Float32Array;
   noiseVariance?: Float32Array;
 };
 /** Fixed-bandwidth backfit settings; an index changes traversal only on the GPU. */
@@ -57,7 +69,11 @@ export type CPUMultiscaleGeographicallyWeightedRegressionOptions = Pick<
   | 'gaussianCutoff'
   | 'bandwidthCandidateCount'
   | 'bandwidthSelection'
-> & {inference?: {varianceConvention?: 'residual-df' | 'smoother-df'}};
+> & {
+  computeBandwidthConfidenceInterval?: boolean;
+  computePartialResponses?: boolean;
+  inference?: {varianceConvention?: 'residual-df' | 'smoother-df'};
+};
 /** Same row layouts and iterative statuses as the contributor, including optional full inference. */
 export type CPUMultiscaleGeographicallyWeightedRegressionResult = {
   coefficients: Float32Array;
@@ -67,7 +83,10 @@ export type CPUMultiscaleGeographicallyWeightedRegressionResult = {
   /** One flag per design column; any component search exhausted its budget during this run. */
   componentSearchIterationLimitReached: Uint32Array;
   selectedBandwidths: Float32Array;
+  partialResponses?: Float32Array;
   conditionalStandardErrors: Float32Array;
+  /** Two bounds and one validity flag per design column, intercept first. */
+  bandwidthConfidenceInterval?: {bounds: Float32Array; validity: Uint32Array};
   inference?: {
     standardErrors: Float32Array;
     effectiveParameters: Float32Array;
@@ -139,6 +158,8 @@ function validateOptions(
  *   full-model trace(S) is the sum of the coupled component operator traces (Li and Fotheringham
  *   2020), as reported by inference.summary[0]. Golden-section uses GWR's float32 score tolerance
  *   and also probes the upper endpoint to retain a feasible bandwidth when interiors are invalid.
+ * - Optional bandwidth confidence intervals rank the float64 search scores over the latest
+ *   sweep's candidates, so membership can differ near an AICc tie or the requested weight threshold.
  * - Shader-only predictor, row, candidate and backfit iteration caps are dropped. maximumIterations
  *   bounds completed sweeps (default 32), as on GPU; finite limit iterates have code 3 and publish
  *   coefficients and fitted values. Conditional and full inference require convergence.
@@ -155,7 +176,7 @@ function validateOptions(
  * - No getGPU parameter packer exists for this contributor; parameters retain its documented
  *   [contribution tolerance, intercept bandwidth, predictor bandwidths...] layout.
  *
- * @throws If positions, predictors, mask, parameters, bandwidthCandidates or noiseVariance lengths disagree.
+ * @throws If input array lengths disagree with the declared shapes.
  */
 export function computeMultiscaleGeographicallyWeightedRegressionOnCPU(
   input: CPUMultiscaleGeographicallyWeightedRegressionInput,
@@ -185,6 +206,24 @@ export function computeMultiscaleGeographicallyWeightedRegressionOnCPU(
     );
   if (!input.bandwidthCandidates && options.bandwidthCandidateCount !== undefined)
     throw new Error(`${id} bandwidthCandidateCount requires bandwidthCandidates`);
+  if (options.computeBandwidthConfidenceInterval) {
+    validateMGWRBandwidthConfidenceIntervalSelection(
+      id,
+      Boolean(input.bandwidthCandidates),
+      options.bandwidthSelection?.criterion
+    );
+    if (input.bandwidthConfidenceIntervalParameters !== undefined)
+      validateCapacity(
+        id,
+        'bandwidthConfidenceIntervalParameters.length',
+        input.bandwidthConfidenceIntervalParameters.length,
+        1,
+        1
+      );
+  }
+  const lastEvaluations = options.computeBandwidthConfidenceInterval
+    ? Array.from({length: width}, (): MGWRBandwidthEvaluation[] => [])
+    : undefined;
   const included = Array.from(
     {length: count},
     (_, row) =>
@@ -228,6 +267,9 @@ export function computeMultiscaleGeographicallyWeightedRegressionOnCPU(
       globalResponseOrigin -
       means.reduce((sum, mean, column) => sum + mean * initial[column + 1], 0);
   const current = Array.from({length: count}, () => initial.slice());
+  const partialResponses = options.computePartialResponses
+    ? new Float64Array(count * width).fill(NaN)
+    : undefined;
   const responseDerivatives = options.inference
     ? Array.from({length: width}, () =>
         Array.from({length: count}, () => new Array<number>(count).fill(0))
@@ -261,6 +303,9 @@ export function computeMultiscaleGeographicallyWeightedRegressionOnCPU(
           if (other !== column) value -= predictor(row, other) * current[row][other];
         return value;
       });
+      if (partialResponses) {
+        for (const row of usedRows) partialResponses[row * width + column] = partial[row];
+      }
       const fitScalar = (focus: number, bandwidth: number, leaveOneOut: boolean) => {
         if (!(bandwidth > 0) || !Number.isFinite(bandwidth)) return NaN;
         let numerator = 0;
@@ -277,7 +322,7 @@ export function computeMultiscaleGeographicallyWeightedRegressionOnCPU(
       };
       if (input.bandwidthCandidates) {
         const usesAICcCriterion = options.bandwidthSelection?.criterion === 'AICc';
-        const evaluate = (bandwidth: number) => {
+        const scoreBandwidth = (bandwidth: number) => {
           let residualSquares = 0;
           let trace = 0;
           for (const focus of usedRows) {
@@ -307,6 +352,15 @@ export function computeMultiscaleGeographicallyWeightedRegressionOnCPU(
                 (usedRows.length * (usedRows.length + trace)) / degrees
             : NaN;
         };
+        const evaluations = lastEvaluations?.[column];
+        if (evaluations) evaluations.length = 0;
+        const evaluate = evaluations
+          ? (bandwidth: number) => {
+              const score = scoreBandwidth(bandwidth);
+              evaluations.push({bandwidth, score});
+              return score;
+            }
+          : scoreBandwidth;
         if (options.bandwidthSelection?.searchMethod === 'golden-section') {
           const selection = selectGoldenSectionBandwidthWithStatus(
             input.bandwidthCandidates[column * 2],
@@ -425,6 +479,37 @@ export function computeMultiscaleGeographicallyWeightedRegressionOnCPU(
     selectedBandwidths: Float32Array.from(bandwidths),
     conditionalStandardErrors: new Float32Array(count * width).fill(NaN)
   };
+  if (partialResponses) {
+    const usable =
+      code === GPU_ITERATIVE_REGRESSION_STATUS.CONVERGED ||
+      code === GPU_ITERATIVE_REGRESSION_STATUS.ITERATION_LIMIT;
+    result.partialResponses = usable
+      ? Float32Array.from(partialResponses)
+      : new Float32Array(partialResponses.length).fill(NaN);
+  }
+  if (lastEvaluations) {
+    const bounds = new Float32Array(width * 2).fill(NaN);
+    const validity = new Uint32Array(width);
+    if (
+      code === GPU_ITERATIVE_REGRESSION_STATUS.CONVERGED ||
+      code === GPU_ITERATIVE_REGRESSION_STATUS.ITERATION_LIMIT
+    ) {
+      const confidenceLevel =
+        input.bandwidthConfidenceIntervalParameters?.[0] ?? DEFAULT_MGWR_BANDWIDTH_CONFIDENCE_LEVEL;
+      for (const [column, evaluations] of lastEvaluations.entries()) {
+        const interval = getMGWRBandwidthConfidenceBounds(
+          evaluations,
+          confidenceLevel,
+          bandwidths[column]
+        );
+        if (interval) {
+          bounds.set(interval, column * 2);
+          validity[column] = 1;
+        }
+      }
+    }
+    result.bandwidthConfidenceInterval = {bounds, validity};
+  }
   if (
     code === GPU_ITERATIVE_REGRESSION_STATUS.CONVERGED ||
     code === GPU_ITERATIVE_REGRESSION_STATUS.ITERATION_LIMIT
@@ -523,16 +608,21 @@ export function computeMultiscaleGeographicallyWeightedRegressionOnCPU(
 /** CPU MGWR, including full inference, without shader size/work caps; the sweep budget is retained. */
 export class CPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUCPUOperation {
   constructor(props: MultiscaleGeographicallyWeightedRegressionOperationProps) {
+    const id = props.id ?? 'multiscale-geographically-weighted-regression';
+    const {bandwidthConfidenceInterval, ...fitProps} = props;
     props = {
-      ...props,
+      ...fitProps,
       maximumIterations: props.maximumIterations ?? 32,
       bandwidthSelection: props.bandwidthSelection ? {...props.bandwidthSelection} : undefined,
-      output: {...props.output, status: {...props.output.status}},
+      bandwidthConfidenceInterval: captureMGWRBandwidthConfidenceIntervalOperation(
+        id,
+        bandwidthConfidenceInterval
+      ),
+      output: captureMGWRFitOperationOutput(props.output),
       inference: props.inference
         ? {...props.inference, output: {...props.inference.output}}
         : undefined
     };
-    const id = props.id ?? 'multiscale-geographically-weighted-regression';
     validateOptions(id, props);
     validateCapacity(id, 'rowCount', props.rowCount);
     validateRequirement(
@@ -569,14 +659,24 @@ export class CPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
             bandwidthCandidates: props.bandwidthCandidates
               ? getCPUOperationFloat32Rows(id, inputs, 'bandwidthCandidates')
               : undefined,
+            bandwidthConfidenceIntervalParameters:
+              props.bandwidthConfidenceInterval?.parameters !== undefined
+                ? getCPUOperationFloat32Rows(id, inputs, 'bandwidthConfidenceParameters')
+                : undefined,
             noiseVariance: props.noiseVariance
               ? getCPUOperationFloat32Rows(id, inputs, 'noiseVariance')
               : undefined
           },
-          props
+          {
+            ...props,
+            computeBandwidthConfidenceInterval: Boolean(props.bandwidthConfidenceInterval),
+            computePartialResponses: props.output.partialResponses !== undefined
+          }
         );
         const values = {
           ...result,
+          bandwidthConfidenceBounds: result.bandwidthConfidenceInterval?.bounds,
+          bandwidthConfidenceValidity: result.bandwidthConfidenceInterval?.validity,
           inferenceStandardErrors: result.inference?.standardErrors,
           inferenceEffectiveParameters: result.inference?.effectiveParameters,
           inferenceSummary: result.inference?.summary,

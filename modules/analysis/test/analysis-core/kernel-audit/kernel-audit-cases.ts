@@ -77,8 +77,10 @@ import {SPLAT_CONTRIBUTION_CASES} from './cases-splat-contribution';
 import {SPLAT_DENSITY_CASES} from './cases-splat-density';
 import {SPLAT_DEPTH_CASES} from './cases-splat-depth';
 import {SPLAT_DSM_CASES} from './cases-splat-dsm';
+import {SPLAT_FEATURE_LIFTING_CASES} from './cases-splat-feature-lifting';
 import {SPLAT_FRAME_CASES} from './cases-splat-frame';
 import {SPLAT_LIDAR_CASES} from './cases-splat-lidar';
+import {SPLAT_MEASUREMENT_CASES} from './cases-splat-measurement';
 import {SPLAT_MERGE_CASES} from './cases-splat-merge';
 import {SPLAT_MESH_CASES} from './cases-splat-mesh';
 import {SPLAT_NORMALS_CASES} from './cases-splat-normals';
@@ -176,8 +178,10 @@ export const KERNEL_AUDIT_CASES: Readonly<Record<string, readonly KernelAuditCas
   'splat-density': SPLAT_DENSITY_CASES,
   'splat-depth': SPLAT_DEPTH_CASES,
   'splat-dsm': SPLAT_DSM_CASES,
+  'splat-feature-lifting': SPLAT_FEATURE_LIFTING_CASES,
   'splat-frame': SPLAT_FRAME_CASES,
   'splat-lidar': SPLAT_LIDAR_CASES,
+  'splat-measurement': SPLAT_MEASUREMENT_CASES,
   'splat-merge': SPLAT_MERGE_CASES,
   'splat-mesh': SPLAT_MESH_CASES,
   'splat-normals': SPLAT_NORMALS_CASES,

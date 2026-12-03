@@ -6,7 +6,10 @@ import {
   getPackedFloat32Values,
   getPackedUint32Values
 } from '../../analysis-core/kernels/packed-readback';
-import {GPU_DATUM_GRID_TRANSFORM_STATUS} from './gpu-datum-grid-transform';
+import {
+  GPU_DATUM_GRID_TILE_NOT_RESIDENT,
+  GPU_DATUM_GRID_TRANSFORM_STATUS
+} from './gpu-datum-grid-transform';
 
 type FloatReadback = Float32Array | Uint8Array | ArrayBuffer;
 type StatusReadback = Uint32Array | Uint8Array | ArrayBuffer;
@@ -96,6 +99,7 @@ export function decodeGPUDatumGridTransformStatus(input: StatusReadback) {
     invalidInput: (code & GPU_DATUM_GRID_TRANSFORM_STATUS.invalid) !== 0,
     noCoverage: (code & GPU_DATUM_GRID_TRANSFORM_STATUS.noCoverage) !== 0,
     nodata: (code & GPU_DATUM_GRID_TRANSFORM_STATUS.nodata) !== 0,
-    iterationLimitReached: (code & GPU_DATUM_GRID_TRANSFORM_STATUS.inverseExhausted) !== 0
+    iterationLimitReached: (code & GPU_DATUM_GRID_TRANSFORM_STATUS.inverseExhausted) !== 0,
+    ...((code & GPU_DATUM_GRID_TILE_NOT_RESIDENT) !== 0 ? {tileNotResident: true as const} : {})
   };
 }

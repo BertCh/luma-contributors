@@ -22,7 +22,7 @@ import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
 import {GPU_ORDINARY_LEAST_SQUARES_SUMMARY_LENGTH} from './ordinary-least-squares-parameters';
 import {getOrdinarySURScratchLength} from './ordinary-sur-nodes';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 /** Complete Kelejian-Prucha SUR composition plan; this route does not request Gram probes. */
 export function getSpatialSURAllocationLengths(

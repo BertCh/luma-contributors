@@ -5,6 +5,22 @@
 export {GPUNetworkFlow, GPU_NETWORK_FLOW_WORD} from './gpu-network-flow';
 export type {GPUNetworkFlowProps, GPUNetworkFlowOutput} from './gpu-network-flow';
 export type {GPUNetworkFlowPathOutput, CPUNetworkFlowPaths} from './network-flow-paths';
+export type {GPUNetworkFlowPathDecompositionOptions} from './network-flow-path-decomposition-parameters';
+export {
+  CPUNetworkCirculationOperation,
+  GPUNetworkCirculation,
+  GPUNetworkCirculationOperation,
+  computeNetworkCirculationOnCPU
+} from './network-circulation/index';
+export type {
+  GPUNetworkCirculationOutput,
+  GPUNetworkCirculationProps,
+  GPUNetworkCirculationStatus,
+  NetworkCirculationCPUInputs,
+  NetworkCirculationCPUOptions,
+  NetworkCirculationCPUResult,
+  NetworkCirculationOperationProps
+} from './network-circulation/index';
 export {GPUNetworkLouvain, getGPUNetworkLouvainParameterValues} from './gpu-network-louvain';
 export type {
   GPUNetworkLouvainProps,
@@ -19,6 +35,11 @@ export type {
   GPUNetworkTimeRoutingProps,
   GPUNetworkTimeRoutingOutput
 } from './gpu-network-time-routing';
+export type {
+  CPUNetworkScheduledRoutingInput,
+  NetworkScheduledRoutingOperationProps,
+  NetworkTimeRoutingSchedule
+} from './time-routing-schedule/index';
 export {GPUNetworkPointRouting} from './gpu-network-point-routing';
 export type {GPUNetworkPointRoutingProps} from './gpu-network-point-routing';
 export {GPUNetworkFacilityOptimization} from './gpu-network-facility-optimization';
@@ -26,6 +47,15 @@ export type {
   GPUNetworkFacilityOptimizationProps,
   GPUNetworkFacilityOptimizationOutput
 } from './gpu-network-facility-optimization';
+export {
+  GPUCapacitatedPMedian,
+  GPU_CAPACITATED_P_MEDIAN_LIMITS,
+  GPU_CAPACITATED_P_MEDIAN_MISSING
+} from './capacitated-p-median/index';
+export type {
+  GPUCapacitatedPMedianOutput,
+  GPUCapacitatedPMedianProps
+} from './capacitated-p-median/index';
 export {GPUNetworkRationalAccess} from './gpu-network-rational-access';
 export type {
   GPUNetworkRationalAccessProps,

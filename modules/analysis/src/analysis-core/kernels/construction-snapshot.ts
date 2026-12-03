@@ -3,7 +3,7 @@
 
 import type {GPUSpatialContext, GPUSpatialFrame} from '../contracts/spatial-context';
 import {Buffer} from '@luma.gl/core';
-import {GraphBufferHandle, GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
 import {type AnalysisValidationIdentity, validateRequirement} from './analysis-validation-error';
 
 const constructionSpatialContextSnapshots = new WeakSet<GPUSpatialContext>();
@@ -99,14 +99,53 @@ function getDataProperty(value: object, key: string): unknown {
 }
 
 /** Own data value at `key` without invoking an accessor (array elements included). */
-function getOwnDataValue(value: object, key: string): unknown {
+function getOwnDataValue(value: object, key: PropertyKey): unknown {
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
   return descriptor && 'value' in descriptor ? descriptor.value : undefined;
 }
 
-/** A luma `Buffer` or a graph buffer handle (imported or transient graph storage). */
-function isGPUStorage(value: unknown): boolean {
-  return value instanceof Buffer || value instanceof GraphBufferHandle;
+/** Finds a public class prototype across package conditions without reading `value.constructor`. */
+function hasResourcePrototype(value: object, name: string): boolean {
+  for (
+    let prototype = Object.getPrototypeOf(value) as object | null;
+    prototype !== null;
+    prototype = Object.getPrototypeOf(prototype) as object | null
+  ) {
+    const resourceConstructor = getOwnDataValue(prototype, 'constructor');
+    if (
+      typeof resourceConstructor === 'function' &&
+      getOwnDataValue(resourceConstructor, 'name') === name &&
+      getOwnDataValue(resourceConstructor, 'prototype') === prototype
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Tests registry ownership via the published, non-owning view factory. */
+function isRegisteredGraphBuffer(value: object): boolean {
+  const graph = getOwnDataValue(value, 'graph');
+  if (
+    !graph ||
+    typeof graph !== 'object' ||
+    typeof getOwnDataValue(value, 'id') !== 'string' ||
+    typeof getOwnDataValue(value, 'byteLength') !== 'number' ||
+    !(graph instanceof GPUCommandGraph || hasResourcePrototype(graph, 'GPUCommandGraph'))
+  ) {
+    return false;
+  }
+  try {
+    // luma.gl 10.0 has no public membership query. The zero-row range needs no allocation and
+    // the factory checks that the registry contains this exact handle before creating the view.
+    GPUCommandGraph.prototype.createDataView.call(graph, value as GraphDataView['buffer'], {
+      format: 'uint32',
+      length: 0
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -114,23 +153,57 @@ function isGPUStorage(value: unknown): boolean {
  * a dropped destination (lead rule of 2026-12-02): a luma `Buffer` instance, a published
  * `GraphDataView` or `GraphVectorView` instance, or a view-shaped object whose `buffer` data
  * property is a luma `Buffer` or graph buffer handle (with `byteOffset` and `format` present), or a
- * non-empty vector-shaped object whose own `data` entries are such views. Everything else is
+ * nonempty vector with a declared row count whose `data` entries are such views. Everything else is
  * metadata: a CPU attachment whose `buffer` is an `ArrayBuffer`, a JSON-like record with `format`,
  * `data` and `chunks`, labels, numbers. Decided from property descriptors only: no getter is
  * invoked, including array element getters.
  */
 export function isGPUStatusDestination(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Buffer) return true;
   if (value instanceof GraphDataView || value instanceof GraphVectorView) return true;
-  if (isViewShapeOnGPUStorage(value)) return true;
-  const data = getOwnDataValue(value, 'data');
-  if (!Array.isArray(data) || data.length === 0) return false;
-  for (let index = 0; index < data.length; index++) {
+  return isLumaBuffer(value) || isViewOnGPUStorage(value) || isVectorOnGPUStorage(value);
+}
+
+function isLumaBuffer(value: object): boolean {
+  if (value instanceof Buffer) return true;
+  // Core has no shared ESM/CommonJS brand. Identify the foreign Buffer base by its public
+  // prototype and static API, without asking the candidate for its toStringTag or byteLength.
+  for (
+    let prototype = Object.getPrototypeOf(value) as object | null;
+    prototype !== null;
+    prototype = Object.getPrototypeOf(prototype) as object | null
+  ) {
+    const bufferConstructor = getOwnDataValue(prototype, 'constructor');
+    if (
+      typeof bufferConstructor === 'function' &&
+      getOwnDataValue(bufferConstructor, 'prototype') === prototype &&
+      getOwnDataValue(bufferConstructor, 'STORAGE') === Buffer.STORAGE &&
+      getOwnDataValue(bufferConstructor, 'COPY_DST') === Buffer.COPY_DST &&
+      typeof getOwnDataValue(prototype, 'clone') === 'function' &&
+      typeof Object.getOwnPropertyDescriptor(prototype, Symbol.toStringTag)?.get === 'function'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isVectorOnGPUStorage(value: object): boolean {
+  // The public GPUVectorLike contract requires a row count and chunks. Format and aggregate
+  // layout may be inferred from those chunks. A provenance list need not declare either.
+  const length = getDataProperty(value, 'length');
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0) return false;
+  const data = getDataProperty(value, 'data');
+  if (!Array.isArray(data)) return false;
+  const chunkCount = getOwnDataValue(data, 'length');
+  // An empty foreign vector has neither a shared brand nor storage to look up. Treat it as
+  // metadata rather than matching an empty manifest by its constructor name or layout.
+  if (typeof chunkCount !== 'number' || chunkCount === 0) return false;
+  for (let index = 0; index < chunkCount; index++) {
     const chunk = getOwnDataValue(data, String(index));
     if (
       !(chunk instanceof GraphDataView) &&
-      !(chunk && typeof chunk === 'object' && isViewShapeOnGPUStorage(chunk))
+      !(chunk && typeof chunk === 'object' && isViewOnGPUStorage(chunk))
     ) {
       return false;
     }
@@ -138,11 +211,14 @@ export function isGPUStatusDestination(value: unknown): boolean {
   return true;
 }
 
-function isViewShapeOnGPUStorage(value: object): boolean {
+function isViewOnGPUStorage(value: object): boolean {
+  const buffer = getDataProperty(value, 'buffer');
   return (
-    isGPUStorage(getDataProperty(value, 'buffer')) &&
+    buffer !== null &&
+    typeof buffer === 'object' &&
     inspectProperty(value, 'byteOffset').kind !== 'absent' &&
-    inspectProperty(value, 'format').kind !== 'absent'
+    inspectProperty(value, 'format').kind !== 'absent' &&
+    (isLumaBuffer(buffer) || isRegisteredGraphBuffer(buffer))
   );
 }
 
@@ -263,11 +339,22 @@ export function captureWritableStatusFields<
   status: Status,
   supportedFields: Keys & (number extends Keys['length'] ? never : unknown),
   path = 'output.status',
-  destinations: WritableStatusDestinations = 'views'
+  destinations: WritableStatusDestinations = 'views',
+  readOrder: 'supported-order' | 'enumerable-first' = 'supported-order'
 ): Readonly<Pick<Status, Keys[number]>> {
   validateWritableStatusFields(id, status, supportedFields, path, destinations);
   const valuesBefore = listResolvableStatusValues(status);
-  const captured = copyConstructionFields(status, supportedFields);
+  let fieldsToRead: readonly (keyof Status)[] = supportedFields;
+  if (readOrder === 'enumerable-first') {
+    const enumerableFields = Object.keys(status).filter((key): key is Keys[number] =>
+      supportedFields.some(field => field === key)
+    );
+    fieldsToRead = [
+      ...enumerableFields,
+      ...supportedFields.filter(field => !enumerableFields.includes(field))
+    ];
+  }
+  const captured = copyConstructionFields(status, fieldsToRead);
   // A supported getter runs during the capture and could add or remove a field (for example
   // `this.complete = view`, or install a supported `requiredCount` after it was found absent).
   // Reject an added or removed field only when its data value is a GPU destination; a memo such

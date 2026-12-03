@@ -22,6 +22,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import MarkdownIt from 'markdown-it';
 import semver from 'semver';
 import typescript from 'typescript';
+import {checkPackedStatusDestinations} from '../modules/analysis/test/analysis-core/status-destination-packed-consumer.mjs';
 import {checkPackedArchiveFiles} from './packed-file-inventory.mjs';
 import {getIsolatedNodeHeapArguments} from './verification-policy.mjs';
 
@@ -39,7 +40,8 @@ const EXPECTED_ANALYSIS_EXPORT_KEYS = [
   './pointcloud-analysis',
   './splat-analysis',
   './geospatial-analysis',
-  './analysis-core'
+  './analysis-core',
+  './testing/inverse-problem'
 ];
 
 function validatePublicEntryInventory(manifest) {
@@ -168,7 +170,9 @@ function checkLicenseInventory(installedPackage, packageDirectory, manifest) {
   );
   const sourceDirectory = join(packageDirectory, 'src');
   const sources = collectSourceFiles(sourceDirectory).filter(
-    source => !source.startsWith(`${join(sourceDirectory, 'testing')}${sep}`)
+    source =>
+      !source.startsWith(`${join(sourceDirectory, 'testing')}${sep}`) ||
+      source.startsWith(`${join(sourceDirectory, 'testing', 'inverse-problem')}${sep}`)
   );
   if (!sources.length) throw new Error('zero build source files checked for notices');
   for (const source of sources) {
@@ -543,6 +547,8 @@ async function checkCrossFormatContracts(manifest) {
   const requiredRecords = require(`${manifest.name}/computation-record`);
   const importedSpatial = await import(`${manifest.name}/gpu-spatial-analysis`);
   const requiredSpatial = require(`${manifest.name}/gpu-spatial-analysis`);
+  const importedRaster = await import(`${manifest.name}/raster-analysis`);
+  const requiredRaster = require(`${manifest.name}/raster-analysis`);
   const importedGraph = await import('@luma.gl/graph/gpu-core');
   const requiredGraph = require('@luma.gl/graph/gpu-core');
   const importedData = await import('@luma.gl/graph/gpu-data');
@@ -715,6 +721,76 @@ async function checkCrossFormatContracts(manifest) {
 
       // The operation comes from producer; graph planning and compilation use the other condition.
       operationDevice = createDevice(consumerDevice);
+      const tiledGraph = new consumerGraph.GPUCommandGraph(operationDevice);
+      const tiledRaster = producer === imported ? importedRaster : requiredRaster;
+      const tileView = (id, format) =>
+        consumerGraph.createTransientView(
+          tiledGraph,
+          id,
+          format,
+          1,
+          Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
+        );
+      assert.doesNotThrow(() => {
+        tiledGraph.add(
+          new tiledRaster.GPUTiledInference({
+            grid: {width: 1, height: 1, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'area'},
+            input: [
+              {
+                id: 'source',
+                format: 'float32',
+                storage: {kind: 'buffer', values: tileView('source', 'float32')}
+              }
+            ],
+            tileWidth: 1,
+            tileHeight: 1,
+            halo: 0,
+            maximumTileBatchByteLength: 16,
+            model: {
+              receptiveFieldRadius: 0,
+              predictionChannelCount: 1,
+              maximumCommandNodeCount: 1,
+              addTileToGraph(tileGraph, tile) {
+                for (const view of [tile.input, tile.prediction]) {
+                  assert.ok(view instanceof consumerGraph.GraphDataView);
+                  assert.ok(!(view instanceof graphEntry.GraphDataView));
+                }
+                tileGraph.add(
+                  consumerGraph.createGPUCopyCommandNode({
+                    id: `${tile.id}-identity`,
+                    resources: [
+                      {buffer: tile.input, usage: 'copy-source'},
+                      {buffer: tile.prediction, usage: 'copy-destination'}
+                    ],
+                    compile: () => ({
+                      encode: ({commandEncoder, getBuffer}) =>
+                        commandEncoder.copyBufferToBuffer({
+                          sourceBuffer: getBuffer(tile.input),
+                          sourceOffset: tile.input.byteOffset,
+                          destinationBuffer: getBuffer(tile.prediction),
+                          destinationOffset: tile.prediction.byteOffset,
+                          size: 4
+                        })
+                    })
+                  })
+                );
+              }
+            },
+            output: {
+              values: tileView('values', 'float32'),
+              weightSum: tileView('weight-sum', 'float32'),
+              validity: tileView('validity', 'uint32'),
+              status: {
+                tileCount: tileView('tile-count', 'uint32'),
+                batchCount: tileView('batch-count', 'uint32'),
+                budgetLimitedBatchCount: tileView('budget-limited-batch-count', 'uint32'),
+                complete: tileView('complete', 'uint32'),
+                approximation: tileView('approximation', 'uint32')
+              }
+            }
+          })
+        );
+      }, `${label}: tiled inference declaration`);
       const inputWords = Float32Array.of(7, 3, 11);
       const outputWords = Uint32Array.of(17, 19, 23, 29);
       const wordByteLength = Uint32Array.BYTES_PER_ELEMENT;
@@ -935,11 +1011,13 @@ function main() {
       ${checkExportEntries.toString()}
       ${runDocumentedComputation.toString()}
       ${checkCrossFormatContracts.toString()}
+      ${checkPackedStatusDestinations.toString()}
       const packageDirectory = process.argv[2];
       const manifest = JSON.parse(readFileSync(join(packageDirectory, 'package.json'), 'utf8'));
       await checkExportEntries(packageDirectory, manifest);
       await runDocumentedComputation(manifest);
       await checkCrossFormatContracts(manifest);
+      await checkPackedStatusDestinations(manifest.name);
     `
     );
     process.stdout.write(

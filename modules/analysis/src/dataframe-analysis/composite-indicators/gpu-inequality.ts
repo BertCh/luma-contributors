@@ -61,7 +61,7 @@ const OPERATION = 'GPUInequality';
 const MAXIMUM_ROW_COUNT = 0x80000000;
 /** Two 32-bit published sorts, including their hierarchical histogram scans; conservatively bounded at 2^31 keys. */
 const SORT_COMMAND_NODE_ALLOWANCE = 2048;
-/** Four Lorenz summary levels plus carries, terms, two bidirectional gap reductions and publication. */
+/** Two Lorenz directions, each at most four summary levels, plus terms, gap reductions and publication. */
 const STATISTICS_COMMAND_NODE_ALLOWANCE = 128;
 
 /** Smallest number of Lorenz knots. */
@@ -166,7 +166,8 @@ export type GPUInequalityProps = {
  * - Palma: `(1 - L(1 - top)) / L(bottom)` for the per-frame cuts (0.1 and 0.4 by default), where
  *   `L(p)` is the Lorenz curve of the rows sorted by value. The curve is linear inside each row
  *   (a row's income is spread over its population share), so cuts that fall inside a row take a
- *   fractional share of it. NaN when `L(bottom)` is 0.
+ *   fractional share of it. The upper income share is accumulated from the richest end for
+ *   precision at small cuts. NaN when `L(bottom)` is 0.
  * - Lorenz knots: `L(k / (K - 1))` for `k = 0 .. K - 1` with the same linear interpolation, so
  *   `L(0) = 0` and `L(1) = 1`.
  * - Global summary: pooled Theil T computed directly from all included rows, and the decomposition
@@ -177,12 +178,13 @@ export type GPUInequalityProps = {
  * Algorithm: stable value and zone sorts give each zone a value-ordered segment. The default
  * parallel route builds segmented population/income prefixes from bounded 256-row Lorenz walks,
  * hierarchical tail summaries and reverse carries. Row terms use shared fixed-order segment
- * reductions; Lorenz knots and Palma cuts binary-search the cumulative population. No float
- * atomics are used. Float64-oracle tolerances are scaled by `max(1, abs(expected))`: 1e-4 for
+ * reductions; Lorenz knots and Palma cuts binary-search the cumulative population. When Palma is
+ * requested, a reversed segmented prefix supplies the upper cut. No float atomics are used.
+ * Float64-oracle tolerances are scaled by `max(1, abs(expected))`: 1e-4 for
  * means, 2e-4 for Gini/Hoover/Lorenz, 5e-4 for Theil/Atkinson/Palma and 1e-3 for global summaries.
  * The parallel route changes the float32 summation order within these tolerances.
- * `mode: 'reference'` retains the original two serial walks for the other indices, bounded by
- * the published sort maximum of 2^31 rows. Prefer the CPU twin for that reference route.
+ * `mode: 'reference'` uses serial walks per zone, bounded by the published sort maximum of 2^31
+ * rows. Palma's upper cut walks from the last row to the cut. Prefer the CPU twin for this route.
  * Every scalar row scratch binding and aligned caller binding must fit the device.
  */
 export class GPUInequality implements GPUCommandNodeProducer {
@@ -490,7 +492,8 @@ ${INEQUALITY_HELPERS_WGSL}`;
           stats,
           counts,
           lorenz,
-          knotCount: lorenzKnotCount
+          knotCount: lorenzKnotCount,
+          withPalma: Boolean(output.palma)
         })
       );
     } else {
@@ -511,7 +514,7 @@ ${INEQUALITY_HELPERS_WGSL}`;
           ],
           invocationCount: zoneCount,
           declarations,
-          body: getInequalityZoneStatsBody(weightExpression)
+          body: getInequalityZoneStatsBody(weightExpression, Boolean(output.palma))
         })
       );
     }

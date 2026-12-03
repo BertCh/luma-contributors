@@ -479,6 +479,7 @@ external analytical table validity maps are not implicitly attached to a bare nu
 | [`@luma-contributors/analysis/splat-analysis`](/docs/api/splat-analysis) | Image products, geometry extraction, scene analysis, and ray queries over Gaussian splats. |
 | [`@luma-contributors/analysis/computation-record`](/docs/api/computation-record) | Recorded executions of a computation as plain data, for the lens views. |
 | [`@luma-contributors/analysis/analysis-core`](/docs/api/gpu-spatial-analysis/concepts) | Shared kernels and contracts used by the analysis entries. |
+| [`@luma-contributors/analysis/testing/inverse-problem`](/docs/api/analysis-core/fitting-kernels#inverse-problem-testing) | Test parameter recovery, gradients and adjoints with caller-supplied operators. |
 
 See the [analysis catalog](/docs/api/analysis-catalog) for every contributor
 at a glance and the [cross-reference](/docs/api/gpu-spatial-analysis-cross-reference)

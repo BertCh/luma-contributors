@@ -234,28 +234,61 @@ export type GPUParameterBufferProps<Format extends GPUParameterFormat> = {
 /**
  * Backing buffers whose construction-failure cleanup threw, keyed by device. The constructor
  * cannot hand them to the caller, so the next parameter buffer construction or destruction on the
- * same device retries their destruction instead of leaking them.
+ * same device retries their destruction while the resource wrapper is still live.
  */
-const PARAMETER_BUFFERS_PENDING_DESTRUCTION = new WeakMap<Device, Set<Buffer>>();
+const PARAMETER_BUFFERS_PENDING_DESTRUCTION = new WeakMap<
+  Device,
+  Map<Buffer, GPUParameterBufferCleanupFailure>
+>();
+
+/** @internal Cleanup evidence for one failed construction, updated by subsequent device sweeps. */
+export type GPUParameterBufferCleanupFailure = {
+  state: 'pending' | 'terminal' | 'released';
+  error: unknown;
+};
+
+const PARAMETER_BUFFER_CLEANUP_FAILURES = new WeakMap<object, GPUParameterBufferCleanupFailure>();
+
+/** @internal Looks up the failure associated with the exact props object passed to construction. */
+export function getGPUParameterBufferCleanupFailure<Format extends GPUParameterFormat>(
+  props: GPUParameterBufferProps<Format>
+): Readonly<GPUParameterBufferCleanupFailure> | undefined {
+  return PARAMETER_BUFFER_CLEANUP_FAILURES.get(props);
+}
 
 /**
  * @internal Retries destruction of buffers left on `device` by failed parameter-buffer
- * constructions. Never throws; a buffer whose destruction still fails stays pending. Contributors
- * whose parameter allocation failed call it from their own `destroy()`, because they never
- * received the failed `GPUParameterBuffer`.
+ * constructions. Returns errors for buffers still live after this attempt. When luma.gl marks a
+ * buffer destroyed despite a backend error, the construction record retains the terminal error
+ * and the buffer leaves the retry queue.
  */
-export function destroyPendingGPUParameterBuffers(device: Device): void {
+export function destroyPendingGPUParameterBuffers(device: Device): unknown[] {
   const pending = PARAMETER_BUFFERS_PENDING_DESTRUCTION.get(device);
-  if (!pending) return;
-  for (const buffer of [...pending]) {
+  if (!pending) return [];
+  const errors: unknown[] = [];
+  for (const [buffer, failure] of [...pending]) {
+    if (buffer.destroyed) {
+      failure.state = 'terminal';
+      pending.delete(buffer);
+      continue;
+    }
     try {
       buffer.destroy();
+      failure.state = 'released';
+      failure.error = undefined;
       pending.delete(buffer);
-    } catch {
-      /* Keep it for the next retry; a lost device may still refuse cleanup. */
+    } catch (error) {
+      failure.error = error;
+      if (buffer.destroyed) {
+        failure.state = 'terminal';
+        pending.delete(buffer);
+      } else {
+        errors.push(error);
+      }
     }
   }
   if (pending.size === 0) PARAMETER_BUFFERS_PENDING_DESTRUCTION.delete(device);
+  return errors;
 }
 
 /**
@@ -277,6 +310,7 @@ export class GPUParameterBuffer<Format extends GPUParameterFormat = GPUParameter
   readonly buffer: Buffer;
 
   constructor(device: Device, props: GPUParameterBufferProps<Format>) {
+    PARAMETER_BUFFER_CLEANUP_FAILURES.delete(props);
     this.id = props.id;
     this.format = props.format;
     this.length = props.length;
@@ -306,11 +340,19 @@ export class GPUParameterBuffer<Format extends GPUParameterFormat = GPUParameter
       // Preserve the upload error even if device-loss cleanup also fails.
       try {
         this.buffer.destroy();
-      } catch {
-        // The original upload error is authoritative. Retry the cleanup later on this device.
-        const pending = PARAMETER_BUFFERS_PENDING_DESTRUCTION.get(device) ?? new Set<Buffer>();
-        pending.add(this.buffer);
-        PARAMETER_BUFFERS_PENDING_DESTRUCTION.set(device, pending);
+      } catch (cleanupError) {
+        const failure: GPUParameterBufferCleanupFailure = {
+          state: this.buffer.destroyed ? 'terminal' : 'pending',
+          error: cleanupError
+        };
+        PARAMETER_BUFFER_CLEANUP_FAILURES.set(props, failure);
+        if (failure.state === 'pending') {
+          const pending =
+            PARAMETER_BUFFERS_PENDING_DESTRUCTION.get(device) ??
+            new Map<Buffer, GPUParameterBufferCleanupFailure>();
+          pending.set(this.buffer, failure);
+          PARAMETER_BUFFERS_PENDING_DESTRUCTION.set(device, pending);
+        }
       }
       throw error;
     }

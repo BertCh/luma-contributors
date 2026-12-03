@@ -40,7 +40,7 @@ import {
   KEY_PAIR_INVALID,
   KEY_PAIR_SORT_WORDS_PER_ITEM,
   type KeyGroups
-} from './key-pair-grouping';
+} from '../../analysis-core/kernels/key-pair-grouping';
 import {
   validateGPUSpatialWeightsProducerStatus,
   describeGPUSpatialWeights,

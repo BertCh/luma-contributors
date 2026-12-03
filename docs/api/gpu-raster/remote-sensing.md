@@ -2,6 +2,100 @@
 
 These contributors are exported by `@luma-contributors/analysis/raster-analysis`. `GPURasterTexture`, `GPURasterRegistration` and `GPURasterRegionGraph` accept `grid: GPURasterMetadata`; image indexing uses its width and height, and registration shifts remain in column/row pixels. They produce native WebGPU graph nodes with caller-owned output views. They never read observations to the CPU or submit work themselves. Scalars use packed `float32`/`uint32` views; lengths, grid dimensions and model options are graph topology. Observation values and QA buffers can change between executions. Float outputs with no defined answer are NaN, accompanied by counts or status words.
 
+## `GPURasterMosaic`
+
+Use `GPURasterReprojection` or `GPURasterTileReprojection` to resample each scene to the same
+target grid before calling `graph.add(new GPURasterMosaic(props))`. For tiled scenes,
+`GPURasterTileReprojection` assembles tiles on their source lattice and samples the assembly
+onto the destination grid. Preserve the resulting affine, row order and validity in the mosaic inputs.
+
+Pass the same ordered set of continuous bands for every source. Supply a nonzero clear `mask`
+where a scene can contribute and zero for cloud or shadow. A source contributes only inside
+its half-open `pixelBounds` and where every calibrated band is finite and valid.
+
+| `rule.kind` | Selection |
+| --- | --- |
+| `first-valid` | First eligible source in input order. |
+| `highest-quality` | Largest finite, valid calibrated score from each source's `quality` band. |
+| `closest-date` | Closest finite source date to `targetDate`, comparing the exact encoded float32 ticks in the same epoch and unit. |
+| `median` | Componentwise median across eligible sources. An even count uses the average of the middle pair. |
+
+Ranking ties go to the lowest source index. The crisp seam map in `output.sourceIndex` is
+preserved through feathering. For a median it identifies the first eligible source equal to
+either middle first-band value. Cells without an eligible source have `output.validity` zero,
+NaN in every output band and source index `GPU_RASTER_MOSAIC_NO_SOURCE` (`0xffffffff`).
+In closest-date mode, `rule.dates` holds one packed date per source and `rule.temporalContext`
+declares the shared epoch and unit.
+
+Pack the live settings with `getGPURasterMosaicParameterValues(grid, sourceCount, settings)`.
+The float32 view has `GPU_RASTER_MOSAIC_PARAMETER_LENGTH` words. Omitted footprint bounds cover
+the entire grid, and zero `featherWidth` disables blending. A positive width enables blending
+where an eligible source edge is within that distance of the pixel center. The operation
+normalizes all eligible sources' clamped distance ramps and falls back to the crisp value when
+their sum is zero. Supply an `edgeDistance` band for irregular footprints or holes. Invalid or
+negative supplied distances have zero weight. Widths and distances are in target-grid pixels.
+
+To balance scenes, set `balance: true` and provide `output.balance`. The reference defaults to
+source zero. For each source and band the fit uses direct clear, valid overlap with that reference.
+The operation accumulates anchored, power-of-two-scaled float32 moments in fixed-order tiles and
+evaluates residuals for the published correction. Each fit row `sourceIndex * bandCount + bandIndex`
+has two consecutive float32 coefficients (gain, offset), a uint32 overlap count, a float32 RMS
+residual and a uint32 status. The reference's identity fit reports its own valid pixel count.
+
+| Fit status | Meaning |
+| --- | --- |
+| `0` | Successful fit or the identity reference. |
+| `1` | Fewer valid overlap pixels than `minimumOverlapCount` (default 2). |
+| `2` | Predictor scatter is zero at float32 precision. |
+| `3` | Unrepresentable gain, offset, overlap correction or RMS, or an invalid reference or overlap threshold written directly to the parameter view. A nonzero gain that rounds to zero is unrepresentable. |
+
+Refused fits publish identity coefficients and a NaN residual while retaining the overlap count.
+The mosaic applies corrections before selection and blending. A correction outside finite float32
+range excludes the whole source observation at that pixel. The affine, source and band counts and
+order, rule kind, date context, balancing mode and optional bindings are fixed on construction.
+Replay can change borrowed buffer and texture contents, including the packed settings.
+The caller owns all input and output views. The graph owns scratch. Output band, validity and
+source-index views can have extra capacity, and their trailing words stay untouched.
+
+The operation accepts 1–16 sources and 1–16 continuous bands per source, up to 16,777,216 cells,
+and at most 4,294,967,295 packed source-band cells before device limits. The fitted-reduction
+dispatch also needs a uint32 index after padding to 64-lane tiles. Scratch and aligned views
+are subject to the device's storage and allocation limits. Calibrated and texture-band conversion
+uses published 8-by-8 passes subject to device dispatch limits.
+
+### Numerical limits
+
+- Very small relative feather weights can round or flush to zero before multiplication by
+  a band value. A finite contribution can therefore be lost across an extreme dynamic range.
+- Near-cancelling radiometric corrections can lose low bits. Separate and fused multiply-add
+  evaluation can differ across backends. For gain `1 + 2^-23`, offset `-2^46` and a source-only
+  pixel value of `2^46 - 2^23`, the corrected value can be `-1` or `0`.
+  Float32 significands can also lose fit sensitivity across very large ranges.
+
+{/* lens:GPURasterMosaic */}
+
+{/* parameters: GPURasterMosaic generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterMosaic` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterMosaic`.
+
+- Packer: `getGPURasterMosaicParameterValues(grid, sourceCount, settings?)`, writes `GPU_RASTER_MOSAIC_PARAMETER_LENGTH` `float32` values.
+  - `grid` (`Pick<GPURasterMetadata, 'width' | 'height'>`)
+  - `sourceCount` (`number`)
+
+Parameter-buffer settings packed by `getGPURasterMosaicParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `featherWidth` (optional) | `number` | Target-grid pixels. Zero disables feathering. Default 0. |
+| `targetDate` (optional) | `number` | Target date in ticks relative to the acquisition dates' epoch. Default 0. |
+| `minimumOverlapCount` (optional) | `number` | Valid common pixels required per nonreference fit, in [2, 16777216]. Default 2. |
+| `referenceSourceIndex` (optional) | `number` | Zero-based index of the scene that defines the radiometric scale. Default 0. |
+| `pixelBounds` (optional) | `readonly (readonly [number, number, number, number])[]` | Half-open [left, top, right, bottom] per source. Unspecified entries cover the whole grid. |
+
+{/* /parameters */}
+
 ## Conservative remapping (RS03)
 
 `GPURasterConservativeRemapping` takes axis-aligned Cartesian source and destination grids, each with positive spacing and a lower-left corner origin. Source values are row-major. The GPU generates rectangular overlap areas in bounded graph scratch and accumulates them per destination cell. Each destination may examine at most `MAXIMUM_CONSERVATIVE_CANDIDATE_CELLS` (256) source candidates. Unsupported ratios fail at construction.
@@ -17,6 +111,94 @@ Construction captures both grids, the normalization and weight modes, and the vi
 - `extensive`: treat values as source-cell totals and redistribute the fraction of each source cell's area.
 
 `output.values`, `output.coveredArea` and `output.status` have one row per destination cell. Status is 0 for a finite result, 1 for no valid overlap, or 2 for nonfinite arithmetic. A dynamic `mask` buffer and nonfinite input values exclude observations from both numerator and covered area. By default geometry weights are graph-owned scratch rebuilt each execution. To retain them, supply `preparedWeights: {indices, areas}` with packed uint32/float32 views, each of length `destination.width * destination.height * stride`, where `stride = (ceil(destination.spacing[0]/source.spacing[0])+1) * (ceil(destination.spacing[1]/source.spacing[1])+1)`. `weightMode: 'prepare'` writes them and applies the current values. After that graph submission completes, import the same caller-owned buffers into another graph and use `weightMode: 'reuse'`: this emits only the sparse accumulation kernel. Both grids, ordering, stride and area units must remain identical; rebuild after geometry changes. Observation values, finite filtering and masks are reread on every application, so QA changes do not invalidate geometry weights. No hidden cache, preparation submission or CPU readback occurs. Curvilinear grids, spherical areas and geographic reprojection are outside this operator.
+
+
+For per-cell source corners, use [curvilinear conservative remapping](#gpurastercurvilinearconservativeremapping).
+
+## `GPURasterCurvilinearConservativeRemapping`
+
+Import `GPURasterCurvilinearConservativeRemapping` from
+`@luma-contributors/analysis/raster-analysis` and add it with `graph.add(producer)`. It maps
+a row-major scalar field on curvilinear quadrilaterals to a rectilinear Cartesian grid.
+Provide four cyclic `float32x2` corners per source cell. Either winding works, including for
+concave simple quadrilaterals of positive area. Convert a world corner `(x, y)` to
+`((x - originX) / spacingX, (y - originY) / spacingY)` before packing it. Destination
+`origin` is the lower-left cell edge and both spacings are positive. The destination affine
+defines the coordinate frame and output row order, increasing y by row. Each normalized
+corner coordinate must be finite and within ±4,194,304. Use local windows where float32
+coordinates cannot resolve source edges. Supply disjoint source interiors for union coverage.
+
+`spatialContext` defaults to native planar coordinates. An explicit context must use a
+native planar area metric. Supply a one-word `float32` `parameters` view with the positive
+normal physical area of a destination cell. Pack it with
+`getGPURasterCurvilinearConservativeRemappingParameterValues(destination)`. Writing a new
+parameter updates the scale of `output.coveredArea` on replay. Corners and bounds stay in the
+same destination cell frame.
+
+The GPU indexes source bounds, splits each candidate quad along an interior diagonal, and
+clips the two triangles to the destination cell. Exact orientation over represented
+coordinates classifies the diagonal and rejects boundary-only contact. Determinants are accumulated
+exactly over the represented clipped vertices. Clipping intersections, rounded areas and
+application use float32. This implements the first-order area-weight formula of
+[Jones (1999)](https://journals.ametsoc.org/view/journals/mwre/127/9/1520-0493_1999_127_2204_fasocr_2.0.co_2.xml)
+for constant source-cell values and straight planar edges. Spherical area, CRS conversion and
+higher-order reconstruction are outside its scope.
+
+- `destination-area` divides the overlap-weighted sum by the full destination cell area.
+- `covered-area` divides the overlap-weighted sum by valid covered area.
+- `extensive` redistributes a source total by the fraction of that source cell that overlaps.
+
+Nonfinite values and zero `mask` words contribute to neither the numerator nor covered area.
+The three output views have one row per destination cell. `output.coveredArea` is in squared
+destination coordinate units. Decode `output.status` with `GPU_RASTER_CURVILINEAR_REMAP_STATUS`.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Finite value and covered area. |
+| 1 | No valid overlap. Value is NaN and covered area is zero. |
+| 2 | Arithmetic outside the supported range. Value is NaN and covered area is retained when it is safely representable. |
+| 3 | Candidate or BVH visit budget exhausted. Value and covered area are NaN. |
+| 4 | Invalid source geometry. Preparation withholds all destination values and covered areas. |
+
+Exact predicates accept normal float32 coordinates and zero. Unsupported determinant exponents
+and unrepresentable positive-overlap metrics can produce status 2. Potentially subnormal
+products or intermediate signed-sum overflow can produce status 2 even when the final result
+would fit.
+
+`maximumCandidates` defaults to 16 and accepts 1–256. It caps the positive overlaps and sets
+the weight stride per destination. `maximumNodeVisits` defaults to 4,096 and accepts
+1–4,096. Broad or spatially disordered cells can exhaust it even when few cells overlap.
+The source cell count and each destination axis are capped at 1,048,576. The destination
+cell count times the stride is capped at 2^30 rows, subject to device binding limits.
+
+By default the graph prepares weights in scratch each execution. For retention, bind
+caller-owned `preparedWeights.indices` (`uint32`) and `preparedWeights.areas`
+(`float32x2`) with destination cell count times stride rows, and `preparedWeights.status`
+(`uint32x2`) with destination cell count rows. Each area row is
+`[overlap / destinationArea, overlap / sourceArea]`. Each status row is
+`[livePrefixLength, geometryCode]`. Only the prefix of each destination's weights is readable.
+After the prepare graph completes, import those same buffers with `weightMode: 'reuse'` and
+the same source row order, normalized grid geometry and stride. Reuse needs no corners.
+Values, mask, normalization and the physical area scale can differ. Prepare again whenever
+geometry in the destination cell frame changes.
+
+{/* lens:GPURasterCurvilinearConservativeRemapping */}
+
+{/* parameters: GPURasterCurvilinearConservativeRemapping generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterCurvilinearConservativeRemapping` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterCurvilinearConservativeRemapping`.
+
+- Packer: `getGPURasterCurvilinearConservativeRemappingParameterValues(destination)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPURasterCurvilinearConservativeRemappingParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `spacing` | `readonly [number, number]` | - |
+
+{/* /parameters */}
 
 ## GLCM texture (RS04)
 
@@ -42,6 +224,95 @@ row, radius 1 and offset `[1, 0]`, so each cell's window contains that one direc
 Range `[0, 77]` with 11 levels has boundaries at exact multiples of 7. Samples `[56, 63]`
 land on boundaries and enter bins `[8, 9]`. In the same two-cell setup, their single directed
 pair gives contrast `(9 - 8)^2 = 1` in both cells' windows.
+
+## `GPURasterStructureTensor`
+
+Import `GPURasterStructureTensor` from `@luma-contributors/analysis/raster-analysis`. Pass one
+scalar `input` band backed by a packed buffer or sampled texture, its `grid`, packed `parameters`,
+and caller-owned `output` views. Submit it with `graph.add(new GPURasterStructureTensor(props))`.
+Use `getGPURasterStructureTensorParameterValues(settings, grid)` with a six-word float32
+`GPUParameterBuffer`. The packer writes the four coefficients of the inverse transpose of the
+affine's linear basis, followed by `harrisK` (default 0.05) and `minimumResponse` (default 0).
+Repack for the active affine when replaying. The grid shape, band metadata, stencil, integration
+scale, boundary mode, corner window and response, and view shapes are fixed at construction.
+
+The default `gradientOperator: 'sobel'` uses raw weights, so a unit interior pixel ramp yields a
+derivative of eight. `'central-difference'` yields one. Paired taps subtract native samples before
+multiplying by the band's scale. The additive calibration offset cancels. Integer nodata comparison
+and sample subtraction use the native integer domain. The inverse transpose transforms the two
+pixel derivatives into a world-space gradient before its outer product. Rotation, shear, unequal
+pixel sizes and reversed axes are supported in native planar units.
+
+Gaussian integration is separable with radius `floor(4 * integrationSigma + 0.5)`. The default
+sigma is one pixel and zero gives pointwise products. `'reflect'` repeats the edge sample at
+reflection and `'nearest'` clamps. A valid center needs both derivatives, including every nonzero
+stencil tap. Unusable neighbor gradients contribute no weight. One normalization after both
+Gaussian passes gives a shared two-dimensional masked denominator.
+
+| Dense output | Format | Meaning |
+| --- | --- | --- |
+| `tensor` | `float32x3` | Packed `[Axx, Axy, Ayy]` in the world x/y basis. |
+| `eigenvalues` | `float32x2` | `[largest, smallest]`. The smallest is the Shi–Tomasi response. |
+| `coherence` | `float32` | Eigenvalue gap divided by the trace, or zero for a zero tensor. |
+| `orientation` | `float32` | Principal gradient axis in radians from world +x toward +y, modulo π. |
+| `harrisResponse` | `float32` | Determinant of the tensor minus `harrisK * trace²`. |
+| `validity` | `uint32` | One for a usable cell. Zero accompanies NaNs in the dense float views. |
+
+All dense views retain the input affine and row order and have one row per cell. Use a separate
+buffer for every writable view, disjoint from the inputs. Orientation lies in [−π/2, π/2], with +π/2
+for a vertical axis and zero for an exactly isotropic tensor. A zero integration radius uses the
+rank-one identities for a zero determinant and smallest eigenvalue. Constant valid fields publish
+finite zeros. The encoded affine basis must remain finite and nonsingular. An invalid basis
+invalidates every cell and clears corner status. Dense results outside the float32 range are invalid.
+
+With `output.corners`, select `'harris'` (default) or `'shi-tomasi'` as `cornerResponse`. A peak
+must exceed `minimumResponse` and win within a clipped square of radius `cornerSuppressionRadius`
+(default 1). For ties within the window, the earlier row-major cell wins. The compact `uint32` ID
+list contains zero-based cell indices in row-major order. Its three one-row `uint32` status views
+report `requiredCount` before truncation, `count` clamped to the list capacity, and `overflow` when
+any peaks were dropped. Capacity zero still reports all three status words. The list tail is unspecified.
+
+Grid axes range from 1 to 65,535 with at most 2³⁰ cells. The largest scratch binding uses 16 bytes
+per cell, so a 128 MiB binding allows at most 8,388,608 cells. Gaussian sigma is 0–8, giving a maximum
+radius of 32 pixels. Corner suppression radius is an integer from 0 to 8 pixels and corner capacity
+ranges from zero to the cell count. `harrisK` is in [0, 1] and `minimumResponse` must be finite in
+float32. An unsmoothed outer product outside float32 range invalidates every output that assigns it
+positive Gaussian weight, even when the exact Gaussian average fits. Integrated Harris determinants
+within the radius-dependent float32 rounding bound are treated as zero. Subnormal results follow the
+device's float32 behavior.
+
+On fully valid identity-affine inputs, compare the default Sobel route to scikit-image with
+`order='rc'`, the same boundary mode and sigma, and calibrated physical intensities supplied as a
+floating-point array. scikit-image rescales integer arrays before taking derivatives. Its
+`[Arr, Arc, Acc]` maps to `[Ayy, Axy, Axx]`. For border comparisons, evaluate the Harris and
+Shi–Tomasi formulas on the tensor produced with the same boundary mode.
+
+{/* lens:GPURasterStructureTensor */}
+
+### `GPURasterStructureTensorOperation`
+
+Add the operation to a `GPUGraph` with logical names for a packed buffer band's `values`,
+optional input `validity`, `parameters`, and each output view. Set `output.corners.capacity`
+when binding a corner list. Dense layout, corner order and status meanings match the direct
+contributor. Use the direct contributor for texture-backed bands.
+
+{/* parameters: GPURasterStructureTensor generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterStructureTensor` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterStructureTensor`.
+
+- Packer: `getGPURasterStructureTensorParameterValues(settings, grid)`, writes `GPU_RASTER_STRUCTURE_TENSOR_PARAMETER_LENGTH` (6) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPURasterStructureTensorParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `harrisK` (optional) | `number` | Harris penalty in [0, 1]. Defaults to 0.05. |
+| `minimumResponse` (optional) | `number` | Exclusive lower bound in the selected response's units. Defaults to 0. |
+
+{/* /parameters */}
 
 ## Temporal stacks (RS06)
 
@@ -138,6 +409,211 @@ Masked refinement evaluates local shifts at spacing `1 / upsampleFactor` using *
 Window apodization and nonrigid alignment are not provided. The ambiguity diagnostic is an explicit peak rule, not a statistical confidence probability. Accuracy depends on image bandwidth, noise and repeated texture; refinement spacing alone is not a universal error guarantee.
 
 Frequency-domain low/high/band-pass, Gaussian and paired-notch raster filtering is documented in [GPURasterSpectralFilter](./spectral-filter.md).
+
+## `GPURasterDenseDisplacement`
+
+Add `GPURasterDenseDisplacement` to a command graph with `graph.add(producer)`. Supply the common
+`grid`, calibrated single-band buffer rasters `reference` and `moving`, and caller-owned `output`
+views. The rasters must already share the input lattice. Each reference cell at `(row, column)`
+maps to `(row + deltaRow, column + deltaColumn)` in the moving raster. Raster rows and the affine
+follow the input grid. Use nonoverlapping output ranges in buffers separate from the inputs.
+`output.confidence` and `output.validity` also need separate physical buffers. Band samples and
+optional validity masks can change on replay.
+
+Input bands accept packed `float32`, `uint32` or `sint32` values, optional validity masks and native
+nodata. Calibration subtracts a shared intensity offset while preserving differences between band
+offsets. Equal-scale integer pairs can subtract a shared raw origin before conversion to float32.
+
+Each raster output has `grid.width * grid.height` row-major rows. Status views have one row each.
+
+| Output | Format | Meaning |
+| --- | --- | --- |
+| `pixelDisplacement` | `float32x2` | `[deltaRow, deltaColumn]` in input-grid pixels. |
+| `worldDisplacement` | `float32x2` | `[a * deltaColumn + b * deltaRow, d * deltaColumn + e * deltaRow]` for affine `[a, b, c, d, e, f]`. |
+| `confidence` | `float32` | Smaller eigenvalue of the normalized local gradient normal matrix at the published flow, in squared calibrated intensity per squared pixel. Values above the float32 maximum saturate there. |
+| `validity` | `uint32` | One when the frame is within range, the reference center and warped moving sample are valid, and affine displacement is finite. |
+| `status.iterationCount` | `uint32` | Executed warps summed across levels, including rounds that detect convergence. |
+| `status.converged` | `uint32` | One when the frame is within range and all processed levels met the update criterion. |
+| `status.iterationLimitReached` | `uint32` | One when any processed level used its entire budget without meeting the update criterion. |
+
+The grid affine must be invertible before and after packing its linear coefficients as float32.
+The world output is a delta in the grid's coordinate units and includes negative row axes,
+rotation and shear. Invalid cells publish NaN vectors and zero confidence. Finite textureless
+cells have zero or near-zero confidence and their motion may be underconstrained. Confidence
+measures local texture strength and its scale changes with band calibration.
+
+- `radius` defaults to 7 and accepts integers from 1 to 15. Uniform integration uses width
+  `2 * radius + 1`. Set `gaussian` to use sigma `(2 * radius + 1) / 4` and truncate at four
+  sigma. Integration mirrors the raster edge and normalizes by usable support.
+- `prefilter` defaults to false. It applies a componentwise 3×3 median with clamped neighbors
+  before each warp.
+- `maximumPyramidLevels` accepts integers from 1 to 10 and defaults to 10, including the
+  original grid. The pyramid stops halving when either side is at most 32. The published
+  `GPURasterGaussianBlur` smooths with sigma 2/3 and radius 3. Bilinear cell-center resizing
+  halves each axis and rounds its length up. Flow expands with endpoint-aligned nearest
+  sampling and scales each displacement component by its fine-to-coarse axis ratio.
+- `maximumIterations` accepts integers from 0 to 64 and defaults to 10 per level. A zero budget
+  publishes zero motion with finest-level diagnostics and an exhaustion flag. Budget-limited
+  estimates remain available with their status.
+- `parameters` is an optional packed five-word float32 `GPUParameterBuffer` view in the order
+  `[tolerance, a, b, d, e]`. Initialize and update it with
+  `getGPURasterDenseDisplacementParameterValues({tolerance, affine})`. Pass the active raster
+  affine on replay if the grid's affine changes, including a change to pixel size. The packer
+  defaults to the identity affine. Without a parameter view the contributor uses the
+  construction grid affine. Tolerance defaults to 0.01 level pixels and accepts values in
+  [0, 1]. A level stops when no cell changes either component by more than the tolerance.
+  Raw finite tolerance words are clamped to the range and nonfinite words select the default.
+
+The moving image is warped by bilinear interpolation with edge clamping. Missing corners
+invalidate a sample when their interpolation weights are positive. Invalid gradients or
+products are omitted from integration. The solver equilibrates the two axes and removes the
+fitted dominant component for nearly parallel gradients before applying the absolute iLK
+determinant cutoff. Local power-of-two scaling protects moment products. Confidence uses its own
+gradient support, independent of the photometric right-hand side. Motion components are bounded
+by the corresponding axis span at each level. Brightness changes, repeated patterns, occlusion
+and large displacements can produce wrong estimates even when the update criterion is met.
+
+### Known limits
+
+The raster supports 2 to 16,384 cells per side and up to 4,194,304 cells total, subject to device
+resource limits. Moment scratch uses 28 bytes per cell in each moment buffer. On a multilevel
+pyramid a finite centered calibrated sample with magnitude above 2^127 in either input invalidates
+the whole frame to guard the Gaussian tap sums. All validity and confidence words are zero,
+both displacement vectors contain NaNs and convergence is zero. The iteration count and budget
+flag describe the executed warps.
+
+A common gradient exponent can erase the smaller eigenvalue when axis magnitudes differ greatly,
+even when it is representable. For example, confidence can round to zero beside a 2^120 impulse
+where the exact smaller eigenvalue is 1/36. Nonfinite affine arithmetic produces invalid output,
+including cancellation cases where individual products overflow and the exact sum fits float32.
+
+The headless tests compare GPU results with an independent float64 implementation on known
+translations, spatially varying rotation and flat texture. The pinned scikit-image 0.24.0
+float64 rotation fixture uses a 0.004-pixel tolerance. Whole-sample mirroring in the upstream
+Gaussian blur gives a difference below 0.00157 pixels at the eight sampled cells.
+
+{/* lens:GPURasterDenseDisplacement */}
+
+{/* parameters: GPURasterDenseDisplacement generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterDenseDisplacement` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterDenseDisplacement`.
+
+- Packer: `getGPURasterDenseDisplacementParameterValues({
+  tolerance = DENSE_DISPLACEMENT_DEFAULT_TOLERANCE,
+  affine = [1, 0, 0, 0, 1, 0]
+}?)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPURasterDenseDisplacementParameterValues({
+  tolerance = DENSE_DISPLACEMENT_DEFAULT_TOLERANCE,
+  affine = [1, 0, 0, 0, 1, 0]
+}?)`:
+
+| Field | Type | Description |
+|---|---|---|
+| `tolerance` (optional) | `number` | - |
+| `affine` (optional) | `readonly [number, number, number, number, number, number]` | - |
+
+{/* /parameters */}
+
+## `GPURasterSimilarityRegistration`
+
+Construct `GPURasterSimilarityRegistration` with the common reference `grid`, calibrated
+`reference` and `moving` float32 buffer bands, named `tiles`, and caller-owned `output` views.
+Add it with `graph.add(producer)`. Supply exact-length, 32-bit-aligned packed views. The graph
+borrows the views and allocates its own transient scratch. Reuse one graph import per physical
+buffer with disjoint writable ranges. Tile rows follow the supplied ID order. Tile bounds can
+overlap and are expressed in reference pixel indices.
+
+| Output | Format and rows | Meaning |
+| --- | --- | --- |
+| `transform` | `float32x4`, 1 | Scale, clockwise rotation in row-down radians in [−π, π), and post-rotation column and row shifts in pixels. |
+| `affine` | `float32`, 6 | Moving pixel-to-world coefficients in `GPURasterMetadata.affine` order, using the original moving pixel coordinates and area/point convention. |
+| `confidence` | `float32`, 1 | Winning refined spatial phase peak in [0, 1]. |
+| `validity` | `uint32`, 1 | One for a usable global estimate. |
+| `tiles.displacement` | `float32x2`, one per tile | Additional column and row shift in reference pixels. |
+| `tiles.confidence` | `float32`, one per tile | Accepted tile phase peak in [0, 1]. |
+| `tiles.overlap` | `uint32`, one per tile | Number of paired valid cells after the proposed local shift, or zero if no shift was proposed. |
+| `tiles.residualError` | `float32`, one per tile | Sum of absolute calibrated differences divided by total paired absolute calibrated intensity, in [0, 1]. |
+| `tiles.validity` | `uint32`, one per tile | One when the tile has sufficient phase confidence and nonwrapped paired support. |
+| `status.approximation` | `uint32`, 1 | One when a sampled global fit is published. |
+| `status.unresolvedCount` | `uint32`, 1 | Number of tiles without an accepted displacement. |
+
+An indexed moving pixel center `p` maps to `C + scale * R(rotation) * (p - C) + shift` in the
+reference, where `C = ((width - 1) / 2, (height - 1) / 2)`. The output affine composes that map
+with the reference affine and adjusts the origin for the half-pixel offset of area grids. The
+input affine must remain finite and nonsingular after float32 packing. Publication also checks the
+rounded output affine and clears global validity if it is singular or nonfinite. Retain the relative
+`transform` for subpixel precision at large world origins.
+
+The pipeline windows the rasters with a raised cosine that has a positive floor, in normalized
+raster coordinates. Published `GPUFFT2D` supplies the spectra for a high-pass-weighted 128 × 256
+log-polar annulus covering a half turn. Periodic `GPURasterRegistration` fits the polar shift
+and then the translation after each candidate derotation. If the direct fit has insufficient
+support or confidence, a half-resolution fit provides scale, rotation and a translation seed.
+Full-resolution phase refinement on reconstructed low-pass bands supplies the final translation
+and peak. Each half-resolution cell requires four valid input samples.
+
+For each spatial phase result, four wrap-equivalent shifts compete on nonwrapped support from
+the original moving footprint under the composed transform. The score uses matched horizontal and
+vertical intensity differences, with a centered intensity correlation when differences have zero
+energy. A candidate needs paired support, variation and distinguishable positive correlation.
+The higher spatial phase peak selects the orientation. Peaks within 0.1% leave it unresolved.
+Tile crops are normalized locally for the phase fit. Residual evaluation samples the calibrated
+moving band after the composed global and local shift, using only paired support inside the tile.
+The largest magnitude of those paired samples and their moving interpolation corners stabilizes
+the ratio. Blank footprints are unresolved. A tile can align with a strong peak and retain a
+large residual from illumination, interpolation, or scene differences.
+
+The canonicalizer excludes pixels with zero validity, raw nodata, or nonfinite samples and fills
+missing phase samples with the neutral centered value. Failed global or tile estimates write NaN
+to their floating outputs. Each execution rewrites support, validity and status. Use
+`getGPURasterSimilarityRegistrationParameterValues` to fill the optional three-word `parameters`
+view on replay. The defaults are global peak ≥ 0.12, tile peak ≥ 0.2 and paired-valid fraction ≥ 0.5.
+The confidence thresholds are in [0, 1] and the overlap fraction is in (0, 1].
+
+Grid sides must be powers of two from 32 to 512. Tile sides must be powers of two from 16 to their
+corresponding raster side, with 1–16 named tiles. Device buffer, FFT and graph limits also apply.
+Supported moving-to-reference scales are 0.5–2. Estimates within half a radial refinement step
+beyond those bounds are clamped to the endpoint. Repeated or rotationally symmetric texture,
+limited shared texture, large gaps and severe cropping can make a fit unreliable or unresolved.
+The phase peak reports normalized alignment evidence.
+
+The independent NumPy oracle in `modules/analysis/test/gpu-raster/similarity-registration/`
+fits fine shifts with a zero-padded inverse FFT and scores nonwrapped support. The GPU suite
+covers known rotation and scale, pure translation, half-turn ambiguity, tile displacement and
+radiometric change, masks and calibrated nodata, scale endpoints, coarse recovery, and
+float32 affine validity. See [Reddy and Chatterji](https://pubmed.ncbi.nlm.nih.gov/18285214/)
+and [scikit-image's log-polar registration example](https://scikit-image.org/docs/stable/auto_examples/registration/plot_register_rotation.html).
+
+{/* lens:GPURasterSimilarityRegistration */}
+
+{/* parameters: GPURasterSimilarityRegistration generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterSimilarityRegistration` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSimilarityRegistration`.
+
+- Packer: `getGPURasterSimilarityRegistrationParameterValues({
+  minimumGlobalConfidence = 0.12,
+  minimumTileConfidence = 0.2,
+  minimumOverlapFraction = 0.5
+}?)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPURasterSimilarityRegistrationParameterValues({
+  minimumGlobalConfidence = 0.12,
+  minimumTileConfidence = 0.2,
+  minimumOverlapFraction = 0.5
+}?)`:
+
+| Field | Type | Description |
+|---|---|---|
+| `minimumGlobalConfidence` (optional) | `number` | Minimum winning spatial phase peak, in [0, 1]. Defaults to 0.12. |
+| `minimumTileConfidence` (optional) | `number` | Minimum tile phase peak, in [0, 1]. Defaults to 0.2. |
+| `minimumOverlapFraction` (optional) | `number` | Minimum paired-valid fraction of full raster or tile area, in (0, 1]. Defaults to 0.5. |
+
+{/* /parameters */}
 
 ## Region adjacency and merging (RS08)
 
@@ -236,7 +712,96 @@ of the projected-gradient mapping with `tolerance` times the gradient infinity n
 actual starting coefficients: zero for nonnegative fitting, and uniform `1 / endmemberCount`
 for simplex fitting. It does not use a floor of one or the gradient of a different initial fit. `abundances` is pixel-major; `residual` is the sum of squared errors over valid bands in the original input units squared; `iterationCounts` is zero for direct QR. Status is 0 for solved, 1 for insufficient bands, 2 for rank/nonfinite failure, or 4 for exhausted iteration budget. Exhausted constrained fits retain feasible abundances and residuals. There is no condition-number certificate or automatic regularization; nearly collinear endmembers may fail QR or exhaust constrained iterations.
 
+### GPURasterEndmemberDiscovery
+
+Pass 2–128 candidate cells with 1–32 bands and request 2–4 endmembers. The request must fit the cell count and can exceed the band count by at most one. Supply pixel-major `float32` spectra. A zero in the optional pixel-band `uint32` mask or a nonfinite band excludes the whole cell. Signed finite observations are allowed.
+
+The full-band N-FINDR variant selects a Philox-seeded anchor and greedily adds vertices. Each round tests every vertex substitution and applies the one with the greatest squared-volume improvement. It compares log Gram determinants and screens a relative Cholesky pivot ratio of `1e-6`. If the first vertex gives a poorly conditioned score, the search tries the other vertices of the same simplex. Convergence means no substitution improves the squared volume by more than `tolerance`. The iteration budget is 0–32, with 16 by default. Zero rounds publish the initial simplex and report budget exhaustion. The search is local, so any usable result sets `status.approximation` to one.
+
+The largest absolute usable spectral value scales all edges, including when it comes from a constant band. A nonzero relative edge component below `2^-63` can lose its square in float32. Large common offsets can therefore cause zero validity even when a nondegenerate simplex exists.
+
+`output.endmembers` holds `endmemberCount * bandCount` values in endmember-major order. `output.sourceCellRows` gives one original pixel row per signature. `output.validity` is a `uint32` scalar. An invalid result writes NaNs and `0xffffffff` row IDs. `output.status` contains five one-row `uint32` views: `iterationCount`, `converged`, `iterationLimitReached`, `invalidCount`, and `approximation`. A completed round counts even if it only checks convergence. `invalidCount` counts excluded input cells. A valid result can feed a supplied-endmember solver subject to that solver's spectral requirements.
+
+{/* parameters: GPURasterEndmemberDiscovery generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPURasterEndmemberDiscovery` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterEndmemberDiscovery`.
+
+- Packer: `getGPUSpectralUnmixingParameterValues(settings?)`, writes `GPU_SPECTRAL_UNMIXING_PARAMETER_LENGTH` (2) `uint32` values.
+  - Input port: `parameters`.
+
+Parameter-buffer settings packed by `getGPUSpectralUnmixingParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `seed` (optional) | `number` | Unsigned 32-bit seed, default 0. ISRA has a deterministic nonrandom start. |
+| `tolerance` (optional) | `number` | Relative stopping threshold, default 1e-5. The comparison is solver-specific. |
+
+{/* /parameters */}
+
+### GPURasterSpectralISRA
+
+Supply pixel-major spectra and endmember-major reference signatures with 1–256 bands and 1–8 endmembers. The number of bands must be at least the number of endmembers. Binding and uint32 index limits bound the number of cells. The optional pixel-band mask and nonfinite observations or signature coefficients omit that band from the pixel's fit. A negative value in a remaining observation or signature invalidates the cell. Each pixel requires at least `endmemberCount` usable bands and a nonzero design. Rank deficiency can make a fit nonunique.
+
+ISRA applies simultaneous multiplicative updates `a ← a ⊙ (Eᵀx) / (EᵀEa)` to fit nonnegative coefficients. The normalized start is one for each supported coefficient, with a zero start for dark pixels. The stop test compares the projected-gradient mapping with `tolerance` times the largest normalized `Eᵀx` entry. The budget is 0–512, with 128 by default. A zero budget publishes the initial fit. The seed word is ignored.
+
+`output.abundances` is pixel-major. `output.residual` contains the sum of squared reconstruction errors over active bands, in the original spectral units squared. A nonzero normalized residual component below `2^-63` invalidates the fit because the square can flush to zero. Outputs also include `validity`, `iterationCount`, `converged`, and `iterationLimitReached`, each with one `uint32` entry per cell. Invalid cells publish NaN abundances and residual and zero validity.
+
+{/* parameters: GPURasterSpectralISRA generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPURasterSpectralISRA` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSpectralISRA`.
+
+- Packer: `getGPUSpectralUnmixingParameterValues(settings?)`, writes `GPU_SPECTRAL_UNMIXING_PARAMETER_LENGTH` (2) `uint32` values.
+  - Input port: `parameters`.
+  - This consumer reads only `tolerance`; other settings in the shared layout are ignored.
+
+Parameter-buffer settings packed by `getGPUSpectralUnmixingParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `tolerance` (optional) | `number` | Relative stopping threshold, default 1e-5. The comparison is solver-specific. |
+
+{/* /parameters */}
+
+### GPURasterSpectralNMF
+
+Fit a rank of 1–8 with up to 128 cells and 32 bands. Rank must fit both the cell and band counts. A zero in the pixel-band mask, a negative observation or a nonfinite value excludes the entire cell. At least `endmemberCount` usable cells are required.
+
+The Euclidean Lee–Seung update alternates between abundances from the old basis and basis from the new abundances. Philox initializes both factors. The stop test compares absolute objective change with `tolerance` times the input energy. A zero-energy tile has zero factors. The sweep budget is 0–128, with 64 by default. Zero sweeps publish the seeded initialization. Factor order and scale depend on the seed, and coefficients need not sum to one.
+
+`output.endmembers` uses endmember-major order and original spectral units. `output.abundances` is pixel-major. `output.residual` is one float32 squared Frobenius error over usable cells in the original spectral units squared. Factors and residual must be finite in original float32 units at initialization and after each sweep. An overflowing seed residual stops the fit even when a later result could be representable. `output.validity` is one `uint32` per cell. Excluded rows get NaN abundances and zero validity. A failed whole-tile fit also writes NaN endmembers and residual. The scalar `output.status` views are `iterationCount`, `converged`, `iterationLimitReached`, and `invalidCount`.
+
+{/* parameters: GPURasterSpectralNMF generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPURasterSpectralNMF` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSpectralNMF`.
+
+- Packer: `getGPUSpectralUnmixingParameterValues(settings?)`, writes `GPU_SPECTRAL_UNMIXING_PARAMETER_LENGTH` (2) `uint32` values.
+  - Input port: `parameters`.
+
+Parameter-buffer settings packed by `getGPUSpectralUnmixingParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `seed` (optional) | `number` | Unsigned 32-bit seed, default 0. ISRA has a deterministic nonrandom start. |
+| `tolerance` (optional) | `number` | Relative stopping threshold, default 1e-5. The comparison is solver-specific. |
+
+{/* /parameters */}
+
+### Spectral fit execution
+
+For all three methods, use a caller-owned `GPUParameterBuffer` with format `uint32` and length `GPU_SPECTRAL_UNMIXING_PARAMETER_LENGTH`. `getGPUSpectralUnmixingParameterValues` packs a uint32 `seed` (default 0) and a relative `tolerance` in `[1e-7, 1]` (default `1e-5`). Counts, the budget, view shapes and optional mask presence are fixed at construction. Buffer contents can change on replay. Supply packed caller-owned outputs and add the contributor with `graph.add(contributor)`. Simultaneously bound views must satisfy the raster binding rules. Usable budget exits retain the latest result and set `iterationLimitReached`. The operation rewrites live output prefixes and status words on each submission. No spatial coordinate conversion is required.
+
 ## Seasonal decomposition, breaks and monitoring (RS11)
+
+For multiple retrospective breaks on irregular dates, use
+[`GPURasterBFASTBreakpoints`](./raster-change-monitoring.md#gpurasterbfastbreakpoints).
+For fixed-history MOSUM monitoring with optional intercept-only p-values, use
+[`GPURasterBFASTMonitor`](./raster-change-monitoring.md#gpurasterbfastmonitor).
 
 `GPURasterSeasonalBreak` preserves the harmonic default: intercept, normalized linear time, one cosine and sine with `period > 2` slices, comparing no break against one level jump at each eligible acquisition boundary. `seasonality: 'dummy'` instead fits phase indicators 1 through `period-1`, with phase zero as reference and integer periods 3–12. Every acquisition keeps its original regular-time slot. Each break side requires `minimumSegmentLength >= 3` elapsed slots **and** supported training observations.
 
@@ -280,7 +845,7 @@ The focused remote-sensing specs check independent analytic conservation, exact 
 | Four region tiles with local label maps | Whole-domain/scikit-image hierarchical partition and seam edges; repeated source-region identities across horizontal seams. |
 | 128² raster with 64 regions | Every adjacency entry, stable source mapping and bounded convergence. |
 
-These are tested workload sizes, not hardware-independent throughput promises. Region means scan the raster per region; seasonal fitting scans eligible dates per pixel; local GLCM uses private levels-squared storage. Automatic equivalence discovery uses the separate cross-tile component API. Curvilinear/spherical remapping, nonrigid registration, endmember discovery, and full multi-break BFAST inference remain separate models; bounded dummy-season decomposition and fixed-history monitoring are available above. Direct ESMF 8.9.1 Cartesian parity is verified for the documented bounded normalization modes. Direct OTB execution is unavailable on this native Apple Silicon host. RS10 additionally compares every abundance against the published OTB 9.1.1 UCLS golden image, as detailed below; supplied-index formulas and constrained-unmixing checks use pinned Spyndex and SciPy.
+These are tested workload sizes, not hardware-independent throughput promises. Region means scan the raster per region; seasonal fitting scans eligible dates per pixel; local GLCM uses private levels-squared storage. Automatic equivalence discovery uses the separate cross-tile component API. Curvilinear remapping here uses planar straight-sided cells. Spherical conservative overlap and nonrigid registration remain separate models. The time-series contributors include bounded retrospective break search and fixed-history monitoring. Direct ESMF 8.9.1 Cartesian parity is verified for the documented bounded normalization modes. Direct OTB execution is unavailable on this native Apple Silicon host. The supplied-endmember UCLS route compares every abundance against the published OTB 9.1.1 golden image. Supplied-index formulas and constrained least-squares checks use pinned Spyndex and SciPy. Separate simplex and factor-update fixtures cover `GPURasterEndmemberDiscovery`, `GPURasterSpectralISRA`, and `GPURasterSpectralNMF`.
 
 ### Published OTB unmixing reference
 
@@ -354,3 +919,164 @@ Construct `GPURasterSeasonalBreak` using the [Fitting and monitoring contracts](
 ### Measured execution phases
 
 The opt-in raster phase harness (`modules/analysis/test/gpu-raster/remote-sensing/raster-performance-README.md`) measures small and larger RS02–RS04/RS06–RS11 workloads, including both mean and Savitzky–Golay temporal operations. It separates preparation, upload, compilation, first execution, resident repetitions, changed-input repetitions and readback; GPU timestamp runs are recorded separately when available. Graph physical transient bytes are measured from compiled allocations. Independent CPU and analytic checks validate initial, repeated and updated outputs. These bounded structured workloads do not certify every option or worst-case performance. The recorded native run retains all twenty measured cases, raw samples and source hashes. Earlier RS01/RS05 measurements remain in the tranche-one record.
+
+## `GPURasterPansharpen`
+
+Align and resample the multispectral bands to the panchromatic (PAN) grid before construction.
+The fused bands use that affine and preserve storage row order. Supply two to four uniquely
+named multispectral bands in output order and, for metrics, reference bands on the same grid
+with the same IDs in the same order. Packed buffer bands and single raster texture views are
+supported. Native nodata and zero validity exclude samples before calibration. Offset integer
+radiometry is centered in the native representation before converting to float32.
+
+Use `getGPURasterPansharpenParameterValues` with the ordered band IDs to write six float32
+values to a caller-owned `GPUParameterBuffer`. Pass its graph view as `parameters` and register
+the contributor with `graph.add`. Supply a packed grid-sized float32 view per fused band and
+one separate packed grid-sized uint32 `output.validity` view. Give each output view its own physical buffer and keep output buffers separate from
+inputs. Import each physical backing buffer once. Reuse the graph when raster contents, masks, band weights, gain or resolution ratio
+change. Method, box size, grid and bindings are set at construction.
+
+The simulated intensity `I` is the weighted mean of calibrated multispectral bands. The
+`bandWeights` settings name a nonnegative weight for every band ID, with at least one positive
+weight. The default gives all bands equal weight. The packer scales all weights by a common
+power of two. For each multispectral band value `M` and PAN value `P`:
+
+| Method | Fusion |
+| --- | --- |
+| `brovey` | `M × (P / I)`. Preserves the valid input spectrum when the weighted numerator is zero or within four float32 epsilons times the sum of absolute weighted terms. |
+| `fast-ihs` | `M + (P − I)`, generalized additive intensity substitution. |
+| `gram-schmidt` | Mode 1. Matches PAN mean and standard deviation to the simulated intensity, then injects the matched PAN minus intensity with gain `cov(M,I) / var(I)`. A fixed reduction tree builds the moments over jointly valid cells. Zero PAN or intensity variance preserves the input spectrum. |
+| `hpf` | `M + injectionGain × (P − boxMean(P))`. A clipped odd box includes in-bounds valid PAN values only. Constant PAN gives exactly zero detail. The box side defaults to 3 and the gain defaults to 1. |
+
+Fusion requires a valid PAN center and every multispectral band. An invalid or nonrepresentable
+fused spectrum writes NaN in every band and clears the shared validity. A one-row uint32
+`output.status.validCount` counts valid fused cells, including preserved spectra.
+
+Supply `reference` and `output.metrics` together. Metrics use only complete valid pairs.
+`rmse` uses a population divisor. ERGAS is
+`100 × resolutionRatio × sqrt(mean((RMSE_band / mean(reference_band))²))`. The ratio is
+the native fine PAN pixel spacing divided by the native coarse multispectral pixel spacing,
+for example 0.25 for 1 m PAN and 4 m multispectral. An exactly matched zero-mean band contributes
+zero, and an unmatched zero-mean band makes ERGAS undefined. `meanSpectralAngle` (SAM) averages
+angles in degrees over pairs with two nonzero spectra.
+
+`uiqi` averages each band's luminance and centered covariance agreement over nonempty sliding
+8 × 8 windows at stride one. An axis shorter than eight cells uses the full axis extent.
+`meanUiqi` averages the band scores. The optional four-band `q4` uses quaternion covariance
+along with contrast and mean-vector norm factors. It averages nonempty 32 × 32 nonoverlapping
+blocks anchored in the top left, with clipped right and bottom edge blocks. Windows and blocks
+carry equal weight regardless of how many valid pairs they contain. Coincident zero denominators
+in the luminance or contrast terms use a neutral factor of one. Empty support and unrepresentable
+arithmetic yield NaN for the affected score.
+
+| Output | Format and shape |
+| --- | --- |
+| `output.metrics.rmse`, `output.metrics.uiqi` | One float32 per band, in input band order. |
+| `output.metrics.meanUiqi`, `output.metrics.meanSpectralAngle`, `output.metrics.ergas`, `output.metrics.q4` | One float32 per metric. Q4 is optional and requires four bands. |
+| `output.metrics.status.validCount` | One uint32 counting complete valid fused and reference pairs. |
+| `output.metrics.status.spectralAngleValidCount` | One uint32 counting valid pairs with two nonzero spectra. |
+
+The grid may hold up to 16,777,216 cells. Device storage binding, backing allocation and
+raster conversion dispatch limits can lower that bound. The metric publication pass uses
+seven storage bindings, or eight with Q4. The HPF box side is an odd integer from 1 through
+17. Stage any degradation and resampling before running a reduced-resolution evaluation.
+
+Brovey invalidates the spectrum if its PAN-to-intensity ratio overflows float32, even when
+the fused values would fit. With positive PAN variance, Gram–Schmidt invalidates the supported
+spectra if nonzero intensity contrast yields a centered sum of squares below the normal
+float32 range.
+
+The GPU fixtures compare all four fusion methods and the quality metrics with a float64
+oracle. They cover matched degradation, a known Brovey ratio, constant and masked scenes,
+and the extreme-magnitude limits.
+
+- Tu et al. (2001), fast IHS and Brovey, equations (34)–(36). [Image fusion with saturation compensation](https://doi.org/10.1117/1.1355956)
+- Laben and Brower (2000), Gram–Schmidt PAN simulation and matching. [US6011875A](https://patents.google.com/patent/US6011875A/en)
+- Chavez, Sides and Anderson (1991), high-pass filtering. [USGS publication](https://pubs.usgs.gov/publication/70016614)
+- Wald (2000), fine-to-coarse resolution ratio and normalized synthesis error. [ERGAS](https://hal.science/hal-00395027)
+- Wang and Bovik (2002), scalar universal image quality index. [UIQI](https://www.ece.uwaterloo.ca/~z70wang/publications/uqi.html)
+- Alparone et al. (2004), quaternion quality index, equation (13). [Q4](https://doi.org/10.1109/LGRS.2004.836784)
+
+{/* lens:GPURasterPansharpen */}
+
+{/* parameters: GPURasterPansharpen generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterPansharpen` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterPansharpen`.
+
+- Packer: `getGPURasterPansharpenParameterValues(bandIds, settings?)`, writes `GPU_RASTER_PANSHARPEN_PARAMETER_LENGTH` (6) `float32` values.
+  - `bandIds` (`readonly string[]`)
+
+Parameter-buffer settings packed by `getGPURasterPansharpenParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `bandWeights` (optional) | `Readonly<Record<string, number>>` | Nonnegative weights keyed by multispectral band ID. Supply every band exactly once and at least one positive weight. Defaults to equal weights. Used by Brovey, fast IHS and GS. |
+| `injectionGain` (optional) | `number` | Nonnegative finite multiplier for the high-pass residual. Defaults to 1. |
+| `resolutionRatio` (optional) | `number` | Fine PAN ground sample distance divided by native coarse MS ground sample distance, in (0, 1]. For example, use 0.25 for 1 m PAN and 4 m MS. Defaults to 1. |
+
+{/* /parameters */}
+
+## `GPURasterCloudMask`
+
+Import `GPURasterCloudMask`, `planRasterCloudMaskWeights` and `packRasterCloudMaskWeights` from
+`@luma-contributors/analysis/raster-analysis`. Supply aligned packed float32 bands in
+`input: [red, green, nearInfrared]` order and a common affine `grid`. Use 10–50 m ground sampling
+for V2 or 5–50 m for V3 and V4. The contributor preserves the source affine basis, row order and
+pixel interpretation. Omit `outputBounds` for the full raster, or pass half-open column and row
+bounds `[left, top, right, bottom]`. The resulting `window.inputGrid` and `window.outputGrid`
+identify the required input coverage and output window. [OmniCloudMask model card](https://huggingface.co/NickWright/OmniCloudMask)
+
+Select `modelVersion` 2, 3 or 4. V2 and V3 use the fastai Dynamic U-Net decoder. V4 uses the
+segmentation-models-pytorch U-Net decoder. Supply a RegNetY-004 or EdgeNeXt-Small checkpoint
+from that version, or supply both distinct encoders to average their logits in each tile.
+`planRasterCloudMaskWeights({modelVersion, encoder})` gives the packed shard lengths and layer
+offsets. `packRasterCloudMaskWeights({modelVersion, encoder, safetensors})` takes the official
+Safetensors state dictionary and folds evaluation batch normalization into float32 weights
+and biases. Upload the returned shards as storage buffers and import them into the command
+graph in shard order. Use the same `maximumWeightBufferByteLength` when planning, packing and
+binding a model if you override the 32 MiB default. The caller supplies the checkpoints.
+Supported V2–V4 weights are MIT licensed. [Official checkpoint list](https://github.com/DPIRD-DMA/OmniCloudMask/blob/main/omnicloudmask/model_download_links.csv) · [Per-file model-weight licences](https://huggingface.co/NickWright/OmniCloudMask/blob/main/LICENSES.md)
+
+Each tile normalizes each band using the mean and population standard deviation of its finite,
+valid calibrated samples. Missing samples and constant bands contribute zero to the model.
+A pixel is eligible if any input band is valid. A raw sample of zero is treated as missing by
+default. Use `noDataValue: NaN` to retain finite zeros with static metadata, or use the optional
+four-word calibration view with its raw nodata enable flag cleared.
+
+Set `tileWidth`, `tileHeight`, `halo` and `maximumTileBatchByteLength`. Effective tile axes must
+be at least 32 pixels. Requested axes are capped at 2,048 and device storage binding, backing
+buffer, dispatch and tile byte limits can lower the usable sizes. The tile byte budget covers
+the reusable tile workspace and mosaic correction. Weights and resident input and output buffers
+consume additional device memory. The tile stride per axis is the requested size minus twice
+`halo`. The final tile shifts inward to meet the raster edge. At an
+internal edge, the shared tiler applies `min(1, (distance + 1) / (halo + 1))` along each axis.
+Logits from eligible tiles are blended before softmax. The overlap taper can change class
+labels compared with OmniCloudMask on the same tile lattice. Tile-local normalization and
+global network context can change predictions over the full scene.
+`output.status.approximation` is one for a multi-tile lattice.
+
+| Output view | Layout and meaning |
+| --- | --- |
+| `output.probabilities` | Four channel-major float32 softmax planes in clear, thick cloud, thin cloud and cloud shadow order. Valid cells sum to one within float32 rounding. |
+| `output.labels` | One uint32 per cell containing the winning class index. The first class wins ties. |
+| `output.validity` | One uint32 per cell, set to one when an eligible tile contributes finite predictions. |
+| `output.weightSum` | One float32 per cell summing eligible tile weights. |
+| `output.status` | One uint32 per field for `complete`, `approximation`, `tileCount`, `batchCount` and `budgetLimitedBatchCount`. |
+
+Missing cells have label `0xffffffff`, NaN probabilities and zero validity and weight.
+Failed convolutions and nonfinite EdgeNeXt covariance moments or scores exclude the affected
+tile. Extreme finite query and key values can overflow the float32 covariance products.
+EdgeNeXt uses a float32 approximation to Gaussian-CDF GELU.
+
+Add the contributor using `graph.add(new GPURasterCloudMask(props))`. The
+`estimatedCommandNodeCount` includes the final softmax when present. Use `graphPartitionCount`
+to size a multiple-graph submission. Set `graphPartition.index` and import the same correction,
+mosaic and status storage across partitions. Submit partitions in order and replay from
+partition zero. A partial checkpoint exposes blended logits at cells with positive
+`output.weightSum`.
+`output.status.complete` becomes one at the final checkpoint after softmax publishes the
+probabilities. The caller owns all public buffers.
+
+{/* lens:GPURasterCloudMask */}

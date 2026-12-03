@@ -24,7 +24,6 @@ import type {CompiledProjection, ProjectionShader} from '@luma.gl/graph/gpu-proj
 import {
   captureGraphCommandNodes,
   validateFiniteNumber,
-  validateMaximumCount,
   validateRequirement,
   validateGraphViewsBelongToGraph
 } from '../analysis-core/kernels/gpu-contributor-utils';
@@ -35,7 +34,11 @@ import type {GPUVerticalDatumMetadata} from '../analysis-core/contracts/vertical
 import {validateRasterWritableDispatches} from './raster-grid/raster-view-validation';
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
 
-export {snapshotRasterGrid} from './raster-grid/raster-construction-snapshot';
+export {
+  RASTER_GRID_MAXIMUM_CELL_COUNT,
+  snapshotRasterGrid,
+  validateRasterGrid
+} from '../analysis-core/graph-support/raster-grid-metadata';
 
 /** Native nearest-label inputs must retain identity calibration. @internal */
 export function validateRasterLabelBand(
@@ -138,9 +141,6 @@ validity[validityOffset+index]=u32(${band.validity ? 'sourceValidity[sourceValid
 /** WGSL helper shared by raster and terrain kernels. @internal */
 export const RASTER_WGSL_HELPERS = /* wgsl */ IS_FINITE_VALUE_WGSL;
 
-/** Maximum total grid cells addressable by uint32 raster indices. @internal */
-export const RASTER_GRID_MAXIMUM_CELL_COUNT = 4294967295;
-
 /** Validates runtime string settings before selecting a route or packing. @internal */
 export function validateRasterOption(
   id: string,
@@ -228,33 +228,6 @@ export function getRasterReprojectionShader(
     'inverseProjection.getShader() must declare its uint32 parameter storage binding'
   );
   return {...shader, source: shader.source.replace(declaration, '')};
-}
-
-/**
- * Throws unless the grid width and height are positive integers whose product fits in uint32 and
- * the affine is finite.
- *
- * @returns The pixel count.
- * @internal
- */
-export function validateRasterGrid(id: string, grid: GPURasterMetadata): number {
-  const {width, height, affine} = grid;
-  validateRequirement(
-    id,
-    Number.isSafeInteger(width) && Number.isSafeInteger(height) && width >= 1 && height >= 1,
-    'grid dimensions must be positive integers'
-  );
-  const cellCount = width * height;
-  validateMaximumCount(
-    id,
-    `grid cell count (${cellCount})`,
-    cellCount,
-    RASTER_GRID_MAXIMUM_CELL_COUNT
-  );
-  if (affine.length !== 6 || !affine.every(Number.isFinite)) {
-    throw new Error(`${id} grid affine must be six finite values`);
-  }
-  return width * height;
 }
 
 /**

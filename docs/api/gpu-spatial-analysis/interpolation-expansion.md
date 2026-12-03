@@ -9,9 +9,10 @@ Constructors capture compile-time options, including nested covariance, loading 
 | Contributor | Contract | Explicit capacity |
 | --- | --- | --- |
 | `GPUVariogramModelFit` | Spherical, exponential, Gaussian and Matérn 3/2 and 5/2 empirical-bin fitting, pair/unweighted/Cressie weights | 5 model candidates, 3–1024 ladder points, 0–64 refinement iterations |
-| `GPULocalKriging` | Simple, ordinary, universal/custom drift, external drift and multivariate LMC co-kriging; spherical, exponential, Gaussian and Matérn (smoothness 1/2, 3/2, 5/2) covariances in a runtime parameter buffer | 32 nearest observations, 8 drift columns, 64 weighted quadrature points; 4 variables and 4 PSD structures |
+| `GPULocalKriging` | Simple, ordinary, universal/custom drift, external drift and multivariate LMC co-kriging; spherical, exponential, Gaussian and Matérn (smoothness 1/2, 3/2, 5/2) covariances in a runtime parameter buffer | 32 private or 48 tiled neighbors, 8 drift columns, 64 weighted quadrature points; 4 variables and 4 PSD structures |
 | `GPUSpaceTimeKriging` | Local simple or ordinary space-time kriging, five covariance families, metric/octant/staged neighbor search, per-frame parameters | 32 retained neighbors, 8 per octant, 64 staged candidates; O(queries · samples) scan |
 | `GPULocalRBF` | Eight SciPy kernels, scalar/per-sample smoothing, resident fixed-width or CSR neighborhoods | 32 nearest observations, polynomial degree −1 through 2 subject to kernel constraints |
+| `GPUGlobalRBF` | One planar radial-basis fit with Gaussian, inverse multiquadric or inverse quadratic kernels and optional smoothing | 1024 allocated observations and 128 PCG iterations |
 | `GPUConditionalGaussianSimulation` | Exact joint conditional Gaussian realizations with known mean | 4096 observation and query rows combined; dense factor and realization batch must fit device storage bindings |
 | `GPUNaturalNeighbor` | Sibson stolen-Voronoi-area interpolation | 64 local sites and 64 polygon vertices; indexed Delaunay cavities over up to 2²⁴ sites |
 
@@ -51,6 +52,15 @@ wider than `1e-5`; finite candidates remain available. GPU can stop once the bra
 Range candidates execute in parallel. Refinement uses one 64-lane workgroup per model to reduce bin statistics and residuals, with ordered golden-section steps and Cressie rounds. Floating accumulation order differs from the CPU helper and the earlier serial refinement; compare numerical tolerances and statuses rather than bit identity. The refinement adds fixed workgroup storage without increasing the candidate-search buffer or combining input batches.
 
 ## Kriging modes and support
+
+The construction option `solver` defaults to `'private'` for up to 32 neighbors. Use `'tiled'`
+for up to 48 neighbors. The tiled route uses one workgroup per query and reuses one pipeline
+across query batches. The largest system with 48 neighbors and eight drift columns uses
+13,024 workgroup bytes, including per-variable rounding. It allows up to eight effective
+storage bindings, including the covariance parameters unless packed with the observations.
+Both solvers use the same symmetric scaling and pivot tests. Tiled elimination applies row
+swaps and updates to the RHS in workgroup memory, so floating-point results can differ in
+their last digits. Output shapes, candidate ordering and per-query diagnostics apply to both.
 
 Supply sample `positions: float32x2` and `observations: float32x4` rows `[value, measurementErrorVariance, variableIndex, validity]`. Float validity includes an observation exactly when `validity > 0`: zero, negative values and NaN omit it. This is distinct from integer masks used by raster IDW/kriging, where any nonzero integer includes a sample. Nonfinite positions/value/error, negative errors, or missing sample drift are omitted. A query with no usable neighbors is invalid. `supports` stores query-major quadrature points. `float32x2` uses equal weights; `float32x4` stores `[x, y, weight, reserved]`. Nonnegative weights are normalized per query; negative, nonfinite, or zero-total weights invalidate that query. `supportCount` defaults to one and is at most 64. Neighborhoods use distance from the weighted support centroid, breaking equal-distance ties by original row order. The grid and solve use the same centroid calculation: float32 sums of `point * weight` divided by the accumulated weight, with no rescaling. Weighted coordinates or weight totals that leave the normal float32 range (very large or very small weights, or far coordinates) can move or lose the centroid, and a centroid rounded one float32 step from an exact sample can fall outside a very small `searchRadius`.
 
@@ -170,9 +180,80 @@ parameter at the edge of its ladder. Gneiting `α`, `γ` and `τ` are fixed opti
 
 ## GPULocalRBF: local radial-basis interpolation
 
+The construction option `sampleIndex` defaults to `'auto'`. With no supplied neighborhoods it
+scans up to 4,096 samples and uses a shared GPU grid above that threshold. `'brute-force'`
+forces a scan. `'grid'` requests the index for nonempty unsupplied workloads. Nonfinite
+positions or values, and negative or nonfinite per-sample smoothing, exclude a sample before
+indexing. The grid handles queries in tiles of up to 1,024 and retains rows in WGSL Euclidean
+distance and original sample-row order. Uncertified extents or ties at the selection boundary
+trigger an exact per-query scan. Both unsupplied routes cap the product of sample and query
+counts at 2³² across all query chunks. Supplied fixed-width and CSR candidate routes retain
+their existing layout and status semantics. Explicit `'grid'` requires omitting supplied candidates.
+
 `GPULocalRBF` accepts scalar values, sample positions and query positions. Nonfinite samples are omitted. `epsilon` multiplies radial distance; `smoothing` adds a nonnegative kernel diagonal; optional `sampleSmoothing` supplies one diagonal per sample and replaces the scalar. Kernels are thin-plate-spline, cubic, Gaussian, linear, quintic, multiquadric, inverse-multiquadric and inverse-quadratic. Polynomial degree is −1, 0, 1, 2: thin-plate/cubic require at least 1; quintic requires 2; linear/multiquadric require at least 0. Gaussian and inverse kernels default to −1; set degree 0 to match SciPy's default constant polynomial.
 
-Use `neighborhoodWeights: search.outputWeights` as above to retain search completeness. Optional legacy `neighborhoods: uint32` restricts candidate indices. Fixed rows use `neighborhoodCapacity` slots and `0xffffffff` padding; `neighborhoodOffsets` instead accepts resident CSR directly from `GPUNeighborSearch`. Each row contains distinct sample indices. The kernel reorders candidates by distance and original row index and retains at most 32. Without candidate inputs it scans all samples. The augmented indefinite system uses partial-pivot elimination, with centered/scaled polynomial coordinates. Zero-smoothing duplicate data and rank-deficient polynomial designs fail explicitly. Outside-hull extrapolation is allowed; `searchRadius` and `neighborCount` delimit the local model. `output.values` is `[prediction, pivot ratio, retained count, 0]`; statuses are 0 success, 1 insufficient neighborhood or invalid CSR offsets, 2 singular/numerically unreliable solve, 3 incomplete supplied candidates. CSR offsets must be nondecreasing and within the logical neighbor view for each query. For both operators, reported producer overflow takes precedence and sets status 3. Per-query scratch is bounded and there is no global quadratic matrix.
+Use `neighborhoodWeights: search.outputWeights` as above to retain search completeness. Optional legacy `neighborhoods: uint32` restricts candidate indices. Fixed rows use `neighborhoodCapacity` slots and `0xffffffff` padding; `neighborhoodOffsets` instead accepts resident CSR directly from `GPUNeighborSearch`. Each row contains distinct sample indices. The kernel reorders candidates by distance and original row index and retains at most 32. The augmented indefinite system uses partial-pivot elimination, with centered/scaled polynomial coordinates. Zero-smoothing duplicate data and rank-deficient polynomial designs fail explicitly. Outside-hull extrapolation is allowed; `searchRadius` and `neighborCount` delimit the local model. `output.values` is `[prediction, pivot ratio, retained count, 0]`; statuses are 0 success, 1 insufficient neighborhood or invalid CSR offsets, 2 singular/numerically unreliable solve, 3 incomplete supplied candidates. CSR offsets must be nondecreasing and within the logical neighbor view for each query. For both operators, reported producer overflow takes precedence and sets status 3. Per-query scratch is bounded and there is no global quadratic matrix.
+
+## GPUGlobalRBF: global radial-basis interpolation
+
+Use `graph.add(new GPUGlobalRBF(props))` from
+`@luma-contributors/analysis/gpu-spatial-analysis` to fit one planar scalar model. The GPU
+assembles the dense kernel matrix in CSR form and uses the published `GPUJacobiPCG` to solve
+`(K + smoothing I) coefficients = values`. Every submission starts with zero coefficients.
+Queries evaluate the fitted basis sum. Gaussian, inverse multiquadric and inverse quadratic
+multiply Euclidean distance by `epsilon` and use a polynomial-free model.
+
+Pass packed `positions` and `queries` as `float32x2` graph views. `values` (`float32`) and the
+optional `mask` (`uint32`) match the sample count. A zero mask or a nonfinite position or
+observation excludes that sample. Caller-owned `output.values` (`float32`) and `output.validity`
+(`uint32`) cover the query count. The operation leaves any extra rows untouched. A nonfinite
+query or an unavailable prediction writes NaN and validity zero.
+
+Pack `[epsilon, smoothing]` using `getGPUGlobalRBFParameterValues` and pass the imported
+`GPUParameterBuffer` view as `parameters`. Buffer contents may change per submission.
+`epsilon` defaults to 1 and must be at least 2⁻¹²⁶. `smoothing` is nonnegative and defaults
+to zero. Unregularized interpolation needs distinct usable sites and a well-conditioned
+float32 system. Positive smoothing adds diagonal regularization. The kernel defaults to
+Gaussian. The kernel, row counts, port layout, `maximumIterations` (1–128, default 64)
+and `toleranceSquared` (default 1e-12) are set at construction.
+
+All four `output.status` views are one-row `uint32`.
+
+| Status view | Meaning |
+| --- | --- |
+| `code` | 0 for a usable fit, including iteration exhaustion. 1 for no usable samples. 2 for invalid live parameters. 3 for solver breakdown or a nonfinite residual. |
+| `complete`, `converged` | For code 0, both are 1 if PCG's recursively updated squared residual met the stopping threshold. A residual independently recomputed from stored coefficients can differ. |
+| `iterationLimitReached` | 1 for a usable fit that exhausted its budget. Predictions use the last iterate. |
+
+Nonzero codes clear all three flags and withhold predictions. Query validity is independent of
+convergence. With an inverse kernel, a basis term that rounds to zero against any usable center
+invalidates that query, even if multiplying the exact term by its coefficient could yield a
+representable result. Inverse-kernel entries of the training matrix can round to zero at extreme
+separations. Fit status refers to the assembled float32 system.
+
+The fit accepts 1–1,024 allocated sample rows and uses quadratic scratch, including up to 4 MiB
+each for CSR values and column indices. Prediction evaluates up to one basis per sample per query.
+Device storage binding limits apply to the input, output and scratch views.
+
+{/* lens:GPUGlobalRBF */}
+
+{/* parameters: GPUGlobalRBF generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUGlobalRBF` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGlobalRBF`.
+
+- Packer: `getGPUGlobalRBFParameterValues(options?, id?)`, writes `GPU_GLOBAL_RBF_PARAMETER_LENGTH` (2) `float32` values.
+  - `id` (`string`)
+
+Parameter-buffer settings packed by `getGPUGlobalRBFParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `epsilon` (optional) | `number` | Multiplier of native planar separation. Default 1. |
+| `smoothing` (optional) | `number` | Nonnegative diagonal regularizer for every usable sample. Default 0. |
+
+{/* /parameters */}
 
 ## GPUConditionalGaussianSimulation: conditional Gaussian simulation
 

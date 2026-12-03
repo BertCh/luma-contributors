@@ -4,6 +4,13 @@
 
 import * as spatial from '../../../src/gpu-spatial-analysis/index';
 import * as network from '../../../src/gpu-network/index';
+import {makeRoadOutput} from '../../gpu-raster/road-extraction/road-extraction-test-ports';
+import * as raster from '../../../src/raster-analysis/index';
+import {GPUParameterBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {
+  getSyntheticMobileSAMWeights,
+  SYNTHETIC_MOBILE_SAM_CONFIGURATION
+} from '../../gpu-raster/segment-anything/mobile-sam-test-data';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
@@ -295,4 +302,162 @@ add('addClusterAndOutlineRecipe', 'alpha outlines,holes disconnectedarea,8groups
     outline: {kind: 'alpha', maximumCircumradius: 10}
   });
 });
+add(
+  'addInstanceSegmentationRecipe',
+  'maximum tiles and prompt slots, with detector status',
+  context => {
+    const {device, graph, view} = context;
+    const cellCount = raster.GPU_RASTER_MASK_POLYGONS_MAXIMUM_CELL_COUNT;
+    const axis = Math.sqrt(cellCount);
+    const pointCount = raster.MOBILE_SAM_MAXIMUM_POINTS;
+    const uint = (name: string) => view('uint32', 1, name);
+    const imageBand = (id: string): GPURasterBufferBand<'float32'> => ({
+      id,
+      format: 'float32',
+      storage: {kind: 'buffer', values: view('float32', cellCount)},
+      validity: view('uint32', cellCount)
+    });
+    const polygonParameters = new GPUParameterBuffer(device, {
+      id: 'instance-polygon-parameters',
+      format: 'float32',
+      length: raster.GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH
+    });
+    const weights = Object.fromEntries(
+      Object.entries(getSyntheticMobileSAMWeights().groups).map(([name, data]) => [
+        name,
+        view('float32', data.length, name)
+      ])
+    );
+    const tiles = Array.from(
+      {length: raster.MAXIMUM_INSTANCE_SEGMENTATION_TILE_COUNT},
+      (): raster.GPUInstanceSegmentationTile => ({
+        columnOffset: 0,
+        rowOffset: 0,
+        width: axis,
+        height: axis,
+        image: [imageBand('red'), imageBand('green'), imageBand('blue')],
+        prompts: [
+          {
+            box: view('float32', 4),
+            points: {
+              count: pointCount,
+              coordinates: view('float32', pointCount * 2),
+              labels: view('uint32', pointCount)
+            }
+          }
+        ],
+        detections: {
+          boxes: view('float32x4', 1),
+          status: {
+            count: uint('detector-count'),
+            requiredCount: uint('detector-required-count'),
+            overflow: uint('detector-overflow'),
+            candidateOverflow: uint('detector-candidate-overflow'),
+            complete: uint('detector-complete')
+          }
+        }
+      })
+    );
+    const promptCount = raster.MAXIMUM_INSTANCE_SEGMENTATION_PROMPT_COUNT;
+    context.declare(raster.addInstanceSegmentationRecipe, graph, {
+      grid: {
+        width: axis,
+        height: axis,
+        affine: [1, 0, 0, 0, -1, axis],
+        pixelInterpretation: 'area'
+      },
+      localOrigin: [1, 1],
+      tiles,
+      weights,
+      configuration: SYNTHETIC_MOBILE_SAM_CONFIGURATION,
+      parameters: view('float32', raster.INSTANCE_SEGMENTATION_PARAMETER_LENGTH),
+      polygonParameters,
+      maximumIterations: raster.MAXIMUM_DEDUPLICATION_ITERATIONS,
+      output: {
+        labels: view('uint32', cellCount),
+        lineage: {
+          instanceIds: view('uint32', promptCount),
+          scores: view('float32', promptCount),
+          validity: view('uint32', promptCount),
+          ownership: view('uint32', promptCount)
+        },
+        polygons: {
+          positions: view('float32x2', cellCount * 5),
+          ringOffsets: view('uint32', cellCount + 1),
+          polygonOffsets: view('uint32', cellCount + 1),
+          polygonClassValue: view('uint32', cellCount),
+          polygonArea: view('float32', cellCount),
+          sourceFeatureRows: view('uint32', cellCount),
+          scores: view('float32', cellCount),
+          status: {
+            count: uint('polygon-count'),
+            requiredCount: uint('required-polygon-count'),
+            ringCount: uint('ring-count'),
+            requiredRingCount: uint('required-ring-count'),
+            vertexCount: uint('vertex-count'),
+            requiredVertexCount: uint('required-vertex-count'),
+            overflow: uint('polygon-overflow'),
+            complete: uint('polygon-complete')
+          }
+        },
+        status: {
+          complete: uint('recipe-complete'),
+          labeling: {complete: uint('labels-complete'), invalidCount: uint('invalid-prompts')},
+          deduplication: {
+            candidateOverflow: uint('deduplication-candidate-overflow'),
+            iterationCount: uint('deduplication-iteration-count'),
+            converged: uint('deduplication-converged'),
+            iterationLimitReached: uint('deduplication-iteration-limit-reached'),
+            complete: uint('deduplication-complete'),
+            invalidCount: uint('deduplication-invalid-count')
+          }
+        }
+      }
+    });
+  }
+);
+function declareRoadExtraction(context: KernelAuditContext, sideLength: number, maximum: boolean) {
+  const {graph, view} = context;
+  const grid = {...GRID, width: sideLength, height: sideLength};
+  const cellCount = grid.width * grid.height;
+  return raster.addRoadExtractionRecipe(graph, {
+    grid,
+    input: {
+      id: 'road-probability',
+      format: 'float32',
+      storage: {kind: 'buffer', values: view('float32', cellCount)},
+      validity: view('uint32', cellCount)
+    },
+    thresholds: view('float32', 2),
+    parameters: view('float32', raster.getGPURasterSkeletonNetworkParameterValues({grid}).length),
+    closingRadius: maximum ? raster.GPU_ROAD_EXTRACTION_MAXIMUM_CLOSING_RADIUS : 1,
+    maximumHysteresisIterations: maximum
+      ? raster.GPU_ROAD_EXTRACTION_MAXIMUM_HYSTERESIS_ITERATIONS
+      : 8,
+    maximumThinningIterations: maximum ? 1024 : 4,
+    maximumIterations: maximum ? 64 : 4,
+    output: makeRoadOutput((name, format, length) => view(format, length, name), {
+      nodeCapacity: cellCount,
+      edgeCapacity: 4 * cellCount,
+      vertexCapacity: 8 * cellCount
+    })
+  });
+}
+
+add('addRoadExtractionRecipe', 'maximum raster, capacities and iteration budgets', context => {
+  declareRoadExtraction(context, 512, true);
+});
+add(
+  'addRoadExtractionRecipe',
+  'live road rows and source certificate through cost matrix',
+  context => {
+    const {outputs} = declareRoadExtraction(context, 4, false);
+    const {graph, view} = context;
+    network.addRoadExtractionCostMatrix(graph, outputs.routing, {
+      startNodes: view('uint32', 1),
+      maximumIterations: 8,
+      output: {costs: view('float32', 16), status: {sourceComplete: view('uint32', 1)}}
+    });
+  }
+);
 export const EXPANSION_RECIPE_CASES: readonly KernelAuditCase[] = cases;

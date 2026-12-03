@@ -652,10 +652,11 @@ it('W5-06 publishes the conditional robust score and HAC contracts', () => {
   expect(restricted?.limitation).toContain('rows is response.length, including masked rows');
 });
 
-it('B5 checks explicit class-breaks storage admission below, at and above both enforced bounds', () => {
+it('B5 checks explicit class-breaks storage admission below, at and above the enforced bounds', () => {
   for (const [storage, maximum] of [
     ['materialized', 1024],
-    ['recompute', 8192]
+    ['recompute', 8192],
+    ['divide-and-conquer', 16384]
   ] as const) {
     const current = fixture();
     try {

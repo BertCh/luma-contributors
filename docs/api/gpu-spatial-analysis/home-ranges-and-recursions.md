@@ -27,9 +27,8 @@ predicts every second fix from its two neighbours with variance
 term is the location error of the predicted fix itself, which the three-term bridge variance of
 `BBMM` and `move` leaves out. With a location error above 0 the estimate is therefore lower than
 theirs (15.6 against 28.5 on a simulated walk of true variance 15 and location error 20); with no
-location error the two are the same. The windowed estimate is a sliding-window variance; the
-behavioural change point step of the dynamic Brownian bridge is not implemented.
-
+location error the two are the same. The windowed estimate fits a single variance per window.
+Use `estimateDynamicBrownianMotionVariance` for the change-point fit below.
 Both estimators include the exact lower bound of zero motion variance. For diagnostics,
 `estimateBrownianMotionVarianceWithStatus` returns `{motionVariance, status: {lowerBoundReached}}`;
 the flag is true when the estimate is zero. `estimateWindowedBrownianMotionVarianceWithStatus`
@@ -102,6 +101,52 @@ Kepler's `trajectory-brownian-bridge` and `trajectory-isopleths` bindings accept
 padding gives a valid float32 extent. With no bridge segment the requested grid is all zero;
 the isopleth selects no cells. Both summaries retain `gridWidth`, `gridHeight` and numeric
 `empty` (1 for zero positive density, otherwise 0), independently of the published `cellCount`.
+
+### Dynamic Brownian motion variance
+
+Import `estimateDynamicBrownianMotionVariance` from
+`@luma-contributors/analysis/gpu-spatial-analysis`. It fits one planar track on the CPU in
+binary64. Supply equal-length `x`, `y` and `times` columns with finite coordinates and strictly
+increasing times. Optional `locationError` is a nonnegative finite standard deviation, given
+as a scalar or one value per fix. Use an odd `windowSize` from 7 through 127 (default 31).
+Use an odd `margin` from 3 through `floor((windowSize - 1) / 2)`. The default is the largest
+admissible odd margin up to 11.
+
+For each full window, the estimator compares a pooled fit with fits that allow one change
+point. It predicts every other fix from its neighbors and considers splits at shared bridge
+endpoints, so the pooled and split fits score the same residuals. The location error in each
+likelihood comes from the two endpoints. A split wins when twice its log-likelihood gain
+exceeds `log(windowSize)`. Tied winning splits keep the earlier fix.
+[Kranstauber et al. (2012)](https://doi.org/10.1111/j.1365-2656.2012.01955.x)
+[Reference BIC calculation](https://github.com/cran/move/blob/master/R/brownianmotionvariancedyn.R#L89-L109)
+
+`windowChangePointRows[windowStart]` holds the selected fix row, or `0xffffffff` when the
+window has no selected split. Invalid input, a singular pooled or admissible split fit, or a
+nonfinite fit or score makes that window indeterminate and increments `status.invalidCount`.
+Where the optimizer forms its initial variance estimate, the sum of squared residuals divided
+individually by twice their bridge weights must fit in binary64, even when the mean would fit.
+A track shorter than `windowSize` has no full windows.
+
+Each window contributes only to the segments between its margin boundaries. A segment gets
+`validity = 1` and the mean of its covering estimates when it has the maximum coverage
+available on the track and all covering fits are usable. Other `motionVariances` entries are
+`NaN`. Variance is in squared coordinate units per time unit. For utilization, pack each
+contiguous valid segment run as a separate track with its endpoint fixes and one unused
+variance at the terminal fix. This keeps durations of rejected segments out of normalization.
+
+```ts
+import {estimateDynamicBrownianMotionVariance} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+const track = {
+  x: [0, 1, 0, 1, 0, 4, 0, 4, 0],
+  y: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+  times: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+};
+const fit = estimateDynamicBrownianMotionVariance(track, {windowSize: 9, margin: 3});
+// Segments 2 through 5 are valid in this fixture, with a split at fix 4.
+const motionVariances = new Float32Array(5); // Fixes 2 through 6, with one terminal slot.
+motionVariances.set(fit.motionVariances.subarray(2, 6));
+```
 
 {/* lens:GPUBrownianBridgeUtilization */}
 

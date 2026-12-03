@@ -12,6 +12,7 @@ import type {
   GPUIterationStatusPort,
   GPUInvalidStatusPort
 } from '../../analysis-core/contracts/status';
+import {getGraphViewBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {
   validateCapacity,
   validateCommandNodeBudget,
@@ -20,13 +21,25 @@ import {
   validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPU_COREGIONALIZATION_MAXIMUM_BIN_COUNT,
   validateCoregionalizationFitOptions,
   type CoregionalizationFitOptions
 } from './coregionalization-parameters';
 import {getCoregionalizationFitNodes} from './coregionalization-fit-nodes';
+
+/** @internal Fields written by the contributor and declared by both graph operations. */
+export const COREGIONALIZATION_FIT_STATUS_FIELDS = [
+  'validity',
+  'iterationCount',
+  'converged',
+  'iterationLimitReached',
+  'invalidCount'
+] as const;
 
 /** Named scalar diagnostics; validity is zero for unusable bins or numerical failure. */
 export type GPUCoregionalizationFitStatus = Required<
@@ -37,7 +50,7 @@ export type GPUCoregionalizationFitStatus = Required<
 /** Fixed output: structure-major, row-major square matrices and square loading factors. */
 export type GPUCoregionalizationFitOutput = {
   matrices: GraphDataView<'float32'>;
-  /** L with B = L L^T; pass each structure's square factor to local kriging's supplied LMC. */
+  /** L with B = L L^T. Fits up to four variables and structures can feed local co-kriging. */
   loadings: GraphDataView<'float32'>;
   /** [pair-weighted Frobenius squared residual / total weight, relative change, usable bins, total weight]. */
   diagnostics: GraphDataView<'float32x4'>;
@@ -59,10 +72,12 @@ export type GPUCoregionalizationFitProps = CoregionalizationFitOptions & {
 /**
  * Goulard–Voltz block weighted least squares with a PSD projection after each structure update.
  * Reference tier: one invocation forms sufficient statistics from at most 256 lag matrices;
- * each gated sweep solves at most four symmetric systems of order at most four. Prefer
- * CPUCoregionalizationFitOperation for these small fits when the bins are on the CPU.
+ * each gated sweep projects at most four matrices of order at most four by default. The opt-in
+ * 'extended' layout projects up to eight matrices of order at most eight. Prefer
+ * CPUCoregionalizationFitOperation when the bins are on the CPU.
+ * Extended projections certify remaining coupling relative to each pair of diagonal entries.
  *
- * Compile-time: variableCount, structureCount, maximumIterations (default 128), view shapes.
+ * Compile-time: layout, variableCount, structureCount, maximumIterations (default 128), view shapes.
  * Per-frame: all view contents, including the covariance structures and tolerance in parameters.
  * No coordinates are read. Nonpositive/nonfinite lags, zero pair counts, or a nonfinite entry
  * skip the complete bin. A zero-energy structure or invalid parameters gives validity 0 and NaN
@@ -81,6 +96,7 @@ export class GPUCoregionalizationFit implements GPUCommandNodeProducer {
   constructor(props: GPUCoregionalizationFitProps) {
     const snapshot = captureConstructionFields(props, [
       'id',
+      'layout',
       'variableCount',
       'structureCount',
       'maximumIterations',
@@ -90,27 +106,36 @@ export class GPUCoregionalizationFit implements GPUCommandNodeProducer {
       'parameters',
       'output'
     ]);
+    const id = snapshot.id ?? 'coregionalization-fit';
     const output = captureConstructionFields(snapshot.output, [
       'matrices',
       'loadings',
       'diagnostics',
       'status'
     ]);
+    validateRequirement(
+      id,
+      output.status !== null && typeof output.status === 'object',
+      'output.status must contain all five status views'
+    );
+    const status = captureWritableStatusFields(
+      id,
+      output.status,
+      COREGIONALIZATION_FIT_STATUS_FIELDS
+    );
+    for (const field of COREGIONALIZATION_FIT_STATUS_FIELDS) {
+      validateRequirement(
+        id,
+        status[field] != null,
+        `output.status.${field} must be a uint32 view`
+      );
+    }
     props = Object.freeze({
       ...snapshot,
-      output: Object.freeze({
-        ...output,
-        status: captureConstructionFields(output.status, [
-          'validity',
-          'iterationCount',
-          'converged',
-          'iterationLimitReached',
-          'invalidCount'
-        ])
-      })
+      output: Object.freeze({...output, status})
     });
     this.props = props;
-    this.id = props.id ?? 'coregionalization-fit';
+    this.id = id;
     this.maximumIterations = props.maximumIterations ?? 128;
     validateCoregionalizationFitOptions(this.id, props, true);
     validateCapacity(
@@ -178,7 +203,7 @@ export class GPUCoregionalizationFit implements GPUCommandNodeProducer {
     ];
     validateRequirement(
       this.id,
-      new Set(outputs.map(view => view.buffer)).size === outputs.length,
+      new Set(outputs.map(getGraphViewBufferIdentity)).size === outputs.length,
       'output views must use distinct buffers'
     );
     validateGraphOutputsDisjointFromInputs(this.id, outputs, [

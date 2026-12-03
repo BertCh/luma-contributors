@@ -3,12 +3,15 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  GPUSplatRelight,
   GPUSplatSolarExposure,
   GPU_SPLAT_MAXIMUM_CELL_SPLATS,
   GPU_SPLAT_MAXIMUM_RAY_CELLS,
   GPU_SPLAT_MAXIMUM_RAY_COUNT,
   GPU_SPLAT_MAXIMUM_RAY_SCENE_ROWS,
   GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH,
+  GPU_SPLAT_RELIGHT_MAXIMUM_ROWS,
+  GPU_SPLAT_RELIGHT_PARAMETER_LENGTH,
   GPU_SPLAT_SOLAR_EXPOSURE_MAXIMUM_DIRECTIONS,
   GPU_SPLAT_SOLAR_EXPOSURE_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/splat-analysis';
@@ -118,6 +121,51 @@ export const SPLAT_SOLAR_CASES: KernelAuditCase[] = [
         targets: GPU_SPLAT_MAXIMUM_RAY_COUNT,
         dimensions: [31, 601, 1801]
       })
+  },
+  {
+    exportName: 'GPUSplatRelight',
+    name: 'material at the row cap with both visibility ports and all status inputs',
+    build: ({graph, construct, view}) => {
+      const rowCount = GPU_SPLAT_RELIGHT_MAXIMUM_ROWS;
+      const inputStatus = () => ({
+        candidateOverflow: view('uint32', 1),
+        complete: view('uint32', 1),
+        approximation: view('uint32', 1),
+        invalidCount: view('uint32', 1)
+      });
+      graph.add(
+        construct(GPUSplatRelight, {
+          positions: view('float32x3', rowCount),
+          normals: view('float32x3', rowCount),
+          albedo: view('float32x4', rowCount),
+          roughness: view('float32', rowCount),
+          metallic: view('float32', rowCount),
+          mask: view('uint32', rowCount),
+          normalStatus: inputStatus(),
+          solarExposure: {
+            exposures: view('float32', rowCount),
+            validity: view('uint32', rowCount),
+            status: inputStatus()
+          },
+          skyView: {
+            skyViewFactors: view('float32', rowCount),
+            validity: view('uint32', rowCount),
+            status: inputStatus()
+          },
+          parameters: view('float32', GPU_SPLAT_RELIGHT_PARAMETER_LENGTH),
+          output: {
+            colors: view('float32x4', rowCount),
+            validity: view('uint32', rowCount),
+            status: {
+              approximation: view('uint32', 1),
+              candidateOverflow: view('uint32', 1),
+              inputIncomplete: view('uint32', 1),
+              invalidCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
   },
   {
     exportName,

@@ -40,7 +40,8 @@ const write = (name: string, view: GraphDataView, type: 'u32' | 'f32'): WGSLKern
 });
 
 /**
- * Inclusive population and income coordinates in value-sorted zone segments. Each invocation
+ * Inclusive population and income coordinates in value-sorted zone segments. `reverse` visits the
+ * input rows from the end and stores coordinates in that same iteration order. Each invocation
  * walks at most 256 rows; recursive tail summaries and reverse carries propagate zone prefixes.
  * Every level uses the same summary/carry sources with runtime lengths and binding offsets.
  * This domain helper keeps two float32 planes (each fits the existing scalar-row binding bound).
@@ -55,14 +56,16 @@ export function createInequalityLorenzPrefixNodes<Parameters>(
     values: GraphDataView<'float32'>;
     weights?: GraphDataView<'float32'>;
     zoneCount: number;
+    reverse?: boolean;
   }
 ): {
   weights: GraphDataView<'float32'>;
   incomes: GraphDataView<'float32'>;
   nodes: GPUCommandNode<Parameters>[];
 } {
-  const {id, sortedZones, sortedRows, values, weights, zoneCount} = props;
+  const {id, sortedZones, sortedRows, values, weights, zoneCount, reverse = false} = props;
   const rowCount = sortedRows.length;
+  const rowCountParameter = `getChunkParameter(${GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET}u)`;
   const nodes: GPUCommandNode<Parameters>[] = [];
   const scalar = (name: string, length: number) =>
     createTransientView(graph, `${id}-${name}`, 'float32', length);
@@ -103,10 +106,11 @@ export function createInequalityLorenzPrefixNodes<Parameters>(
   var population = 0.0;
   var income = 0.0;
   for (var position = firstRow; position < endRow; position++) {
-    let zone = zoneKeys[zoneKeysOffset + position];
+    let sourcePosition = ${reverse ? `${rowCountParameter} - 1u - position` : 'position'};
+    let zone = zoneKeys[zoneKeysOffset + sourcePosition];
     if (zone != previousZone) { population = 0.0; income = 0.0; }
     if (zone < getChunkParameter(${GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET + 1}u)) {
-      let row = sortedRows[sortedRowsOffset + position];
+      let row = sortedRows[sortedRowsOffset + sourcePosition];
       let weight = ${weights ? 'weights[weightsOffset + row]' : '1.0'};
       population += weight;
       income += weight * values[valuesOffset + row];
@@ -182,6 +186,7 @@ export function createInequalityLorenzPrefixNodes<Parameters>(
         operation: 'GPUInequality',
         variant: level.pairs ? 'lorenz-summary-carry' : 'lorenz-row-carry',
         invocationCount: level.length,
+        parameterValues: reverse && !level.pairs ? [rowCount] : undefined,
         bindings: [
           read('zoneKeys', level.keys, 'u32'),
           read('parentKeys', parentKeys, 'u32'),
@@ -194,7 +199,8 @@ export function createInequalityLorenzPrefixNodes<Parameters>(
               ])
         ],
         body: `let block = index / ${INEQUALITY_PREFIX_TILE_ROWS}u;
-  if (block > 0u && zoneKeys[zoneKeysOffset + index] == parentKeys[parentKeysOffset + block - 1u]) {
+  let keyPosition = ${reverse && !level.pairs ? `${rowCountParameter} - 1u - index` : 'index'};
+  if (block > 0u && zoneKeys[zoneKeysOffset + keyPosition] == parentKeys[parentKeysOffset + block - 1u]) {
     let population = parentPairs[parentPairsOffset + 2u * (block - 1u)];
     let income = parentPairs[parentPairsOffset + 2u * (block - 1u) + 1u];
     ${

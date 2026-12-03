@@ -16,7 +16,7 @@ import {
   getWGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getOffsetRangeSearchSource} from '../../raster-analysis/polygon-rasterization/polygon-rasterization-parameters';
-import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
+import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 import {SEGMENT_PREDICATES_WGSL} from '../segment-intersection/segment-intersection-wgsl';
 
 /** Independently certify the straight edges of the rounded caller-visible geometry. */

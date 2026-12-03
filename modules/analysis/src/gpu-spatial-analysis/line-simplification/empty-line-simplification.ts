@@ -29,11 +29,16 @@ import {
 } from './gpu-line-simplification';
 import type {LineSimplificationOperationProps} from './gpu-line-simplification-operation';
 import {LINE_SIMPLIFICATION_STATUS_FIELDS} from './line-simplification-snapshot';
+import {resolveGPUTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
 
 /** Publishes empty-work results for zero vertex rows or zero lines. */
 export function createEmptyLineSimplification(
   props: LineSimplificationOperationProps,
-  getView: (port: string, format?: GPUGraphVectorFormat) => GraphDataView
+  getView: {
+    (port: string): GraphDataView;
+    (port: string, format: GPUGraphVectorFormat): GraphDataView;
+    (port: string, formats: readonly GPUGraphVectorFormat[]): GraphDataView;
+  }
 ): GPUGraphPrimitive {
   const id = props.id ?? 'line-simplification';
   const method = props.method ?? 'douglas-peucker';
@@ -106,13 +111,20 @@ export function createEmptyLineSimplification(
   const inputs: GraphDataView[] = [positions, offsets];
   if (props.computeImportance === false) inputs.push(importance);
   if (props.timestamps !== undefined) {
-    const timestamps = getView('timestamps', 'float32');
-    validateSinglePackedView(timestamps, ['float32'], `${id} timestamps`);
+    const timestamps = getView('timestamps', ['float32', 'uint32x2']);
+    validateSinglePackedView(timestamps, ['float32', 'uint32x2'], `${id} timestamps`);
     validateRequirement(
       id,
       timestamps.length === props.rowCount,
       `timestamps length must equal rowCount ${props.rowCount}; received ${timestamps.length}`
     );
+    if (metric === 'time-ratio' && props.computeImportance !== false) {
+      resolveGPUTrajectoryTemporalContext(
+        `${id} temporalContext`,
+        timestamps,
+        props.temporalContext
+      );
+    }
     inputs.push(timestamps);
   }
   if (props.parameters !== undefined) {

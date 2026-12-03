@@ -16,7 +16,7 @@ import {
   GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT,
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT,
   validateAngularTolerance
-} from '../global-coordinates/spherical-limits';
+} from '../../analysis-core/contracts/spherical-limits';
 import {
   GPU_S2_CAP_COVERING_MINIMUM_TOLERANCE,
   GPU_S2_CAP_COVERING_MAXIMUM_TOLERANCE
@@ -32,7 +32,7 @@ import {
   getCoveringCellDistance,
   getCoveringDot,
   negateCoveringVector
-} from './cpu-s2-covering-geometry';
+} from '../../geospatial-analysis/s2-adaptive/cpu-s2-covering-geometry';
 
 /** CPU geometry; an explicit frontierCapacity applies the GPU refinement bound. */
 export type CPUS2CapCoveringOptions = Omit<

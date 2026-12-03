@@ -11,7 +11,8 @@ import {GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY} from './pointcloud-limits';
 export function inferPointCloudNeighborCapacity(
   id: string,
   queryCount: number,
-  slotCount: number
+  slotCount: number,
+  maximumCapacity: number = GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY
 ): number {
   validateRequirement(
     id,
@@ -24,7 +25,7 @@ export function inferPointCloudNeighborCapacity(
     `capacity inferred from ${slotCount} slots / ${queryCount} query rows`,
     capacity,
     1,
-    GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY
+    maximumCapacity
   );
   return capacity;
 }

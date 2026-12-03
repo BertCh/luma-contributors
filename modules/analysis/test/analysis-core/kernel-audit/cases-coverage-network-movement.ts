@@ -3,6 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  GPUNetworkCirculation,
+  GPUCapacitatedPMedian,
   GPUNetworkFlow,
   GPUNetworkLouvain,
   GPUNetworkPointRouting,
@@ -79,6 +81,71 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
             cut: view('uint32', 128),
             summary: view('uint32', 8),
             exactCost: view('uint32x2', 1)
+          }
+        })
+      )
+  },
+  {
+    exportName: 'GPUNetworkFlow',
+    name: 'parallel path decomposition above reference limits with all path status ports',
+    build: ({graph, view}) =>
+      graph.add(
+        new GPUNetworkFlow({
+          nodeCount: 130,
+          solver: 'parallel',
+          maximumAugmentations: 2,
+          maximumRelaxationRounds: 8,
+          pathDecomposition: {maximumIterations: 2, maximumSearchDepth: 5},
+          edges: view('uint32x2', 1025),
+          capacities: view('uint32', 1025),
+          costs: view('uint32', 1025),
+          parameters: view('uint32', 3),
+          output: {
+            flow: view('uint32', 1025),
+            cut: view('uint32', 130),
+            summary: view('uint32', 8),
+            exactCost: view('uint32x2', 1),
+            paths: {
+              edgeRows: view('uint32', 1025 * 129),
+              lengths: view('uint32', 1025),
+              volumes: view('uint32', 1025),
+              status: {
+                count: view('uint32', 1),
+                requiredCount: view('uint32', 1),
+                overflow: view('uint32', 1),
+                invalidCount: view('uint32', 1),
+                converged: view('uint32', 1),
+                iterationLimitReached: view('uint32', 1),
+                iterationCount: view('uint32', 1)
+              }
+            }
+          }
+        })
+      )
+  },
+  {
+    exportName: 'GPUNetworkCirculation',
+    name: 'maximum original edges and iterations with signed costs and lower bounds',
+    build: ({graph, view}) =>
+      graph.add(
+        new GPUNetworkCirculation({
+          nodeCount: 128,
+          edges: view('uint32x2', 1024),
+          capacities: view('uint32', 1024),
+          costs: view('sint32', 1024),
+          lowerBounds: view('uint32', 1024),
+          maximumIterations: 256,
+          output: {
+            flow: view('uint32', 1024),
+            exactCost: view('uint32x2', 1),
+            validity: view('uint32', 1),
+            status: {
+              complete: view('uint32', 1),
+              converged: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              iterationCount: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1)
+            }
           }
         })
       )
@@ -306,6 +373,44 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
         })
       )
   },
+  ...(['time-windows', 'transit-timetable'] as const).map(
+    (kind): KernelAuditCase => ({
+      exportName: 'GPUNetworkTimeRouting',
+      name: `256 states,4096 transitions,65536 sweeps,${kind},all destinations`,
+      build: ({graph, view}) =>
+        graph.add(
+          new GPUNetworkTimeRouting({
+            schedule: {
+              kind,
+              temporalContext: {
+                unit: 'second',
+                encoding: 'float32-relative',
+                epoch: 0n,
+                axis: {kind: 'irregular'}
+              },
+              maximumIterations: 65536
+            },
+            stateVertices: view('uint32', 256),
+            transitions: view('uint32x2', 4096),
+            costs: view('float32x2', kind === 'time-windows' ? 8192 : 4096),
+            endpoints: view('uint32', 2),
+            departure: view('float32', 1),
+            output: {
+              arrivals: view('float32', 256),
+              elapsedTimes: view('float32', 256),
+              predecessorTransitions: view('uint32', 256),
+              summary: view('uint32', 4),
+              status: {
+                invalidCount: view('uint32', 1),
+                converged: view('uint32', 1),
+                iterationCount: view('uint32', 1),
+                iterationLimitReached: view('uint32', 1)
+              }
+            }
+          })
+        )
+    })
+  ),
   ...(['backup-coverage', 'p-dispersion', 'capacitated-p-median'] as const).map(
     (operation): KernelAuditCase => ({
       exportName: 'GPUNetworkFacilityOptimization',
@@ -327,6 +432,51 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
               assignments: view('uint32', demandCount),
               objective: view('float32', 1),
               summary: view('uint32', 4)
+            }
+          })
+        );
+      }
+    })
+  ),
+  ...([false, true] as const).map(
+    (fixed): KernelAuditCase => ({
+      exportName: 'GPUCapacitatedPMedian',
+      name: fixed
+        ? '59 demand rows,8 fixed sites from 16 candidates with cost and unsplit witnesses'
+        : '59 demand rows,16 candidate facilities,32 joint rounds with cost and unsplit witnesses',
+      build: ({graph, view}) => {
+        const demandCount = 59;
+        const facilityCount = 16;
+        const pairCount = demandCount * facilityCount;
+        const word = () => view('uint32', 1);
+        graph.add(
+          new GPUCapacitatedPMedian({
+            selectCount: 8,
+            costs: view('uint32', pairCount),
+            demand: view('uint32', demandCount),
+            capacities: view('uint32', facilityCount),
+            fixedFacilities: fixed ? view('uint32', facilityCount) : undefined,
+            unsplitAssignments: view('uint32', demandCount),
+            costsComplete: word(),
+            costLimit: view('float32', 1),
+            maximumIterations: 32,
+            transport: {maximumIterations: 256},
+            output: {
+              selectedFacilities: view('uint32', facilityCount),
+              allocation: view('uint32', pairCount),
+              objective: word(),
+              lowerBound: word(),
+              optimalityGap: word(),
+              unsplit: {objective: word(), optimalityGap: word()},
+              status: {
+                complete: word(),
+                invalidCount: word(),
+                iterationCount: word(),
+                converged: word(),
+                iterationLimitReached: word(),
+                approximation: word(),
+                inputIncomplete: word()
+              }
             }
           })
         );

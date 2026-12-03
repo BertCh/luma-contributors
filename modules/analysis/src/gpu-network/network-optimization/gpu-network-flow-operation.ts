@@ -6,7 +6,10 @@ import {
   getNetworkOptimizationStatusOutputs,
   type NetworkOptimizationStatusValues
 } from './network-optimization-status';
-import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import {
+  GPUContributorOperation,
+  type GPUContributorOperationProps
+} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   GPUNetworkFlow,
   validateNetworkFlowOptions,
@@ -18,6 +21,10 @@ import {
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateNetworkFlowPathShape, snapshotNetworkFlowPaths} from './network-flow-paths';
+import {
+  resolveNetworkFlowPathDecomposition,
+  snapshotNetworkFlowPathDecomposition
+} from './network-flow-path-decomposition-parameters';
 
 /** Shared operation properties, with graph value names replacing packed views. */
 export type NetworkFlowOperationProps = Pick<
@@ -30,11 +37,12 @@ export type NetworkFlowOperationProps = Pick<
   | 'maximumAugmentations'
   | 'maximumRelaxationRounds'
   | 'maximumRelabels'
+  | 'pathDecomposition'
 > & {
   /** Number of original directed edges; zero declares an empty edge-flow output. */
   edgeCount: number;
-  /** Number of fixed-width path rows when output.paths is supplied (1..1024).
-   * Decomposition requires nodeCount <= 128 and edgeCount <= 1024, including super arcs. */
+  /** Number of fixed-width path rows. The reference route accepts 1..1024; the parallel
+   * route is bounded by pathCapacity * (nodeCount - 1) and the graph's device binding limit. */
   pathCapacity?: number;
   edges: string;
   capacities: string;
@@ -60,6 +68,7 @@ export type NetworkFlowOperationProps = Pick<
         invalidCount: string;
         converged: string;
         iterationLimitReached: string;
+        iterationCount?: string;
       };
     };
     status?: NetworkOptimizationStatusValues;
@@ -79,6 +88,7 @@ export function snapshotNetworkFlowOperationProps(props: NetworkFlowOperationPro
     'maximumAugmentations',
     'maximumRelaxationRounds',
     'maximumRelabels',
+    'pathDecomposition',
     'edges',
     'capacities',
     'costs',
@@ -97,11 +107,19 @@ export function snapshotNetworkFlowOperationProps(props: NetworkFlowOperationPro
   const status: Readonly<Record<string, string | undefined>> | undefined = output.status;
   return Object.freeze({
     ...snapshot,
+    pathDecomposition: snapshotNetworkFlowPathDecomposition(
+      snapshot.id ?? 'network-flow',
+      snapshot.pathDecomposition
+    ),
     topology:
       snapshot.topology && captureConstructionFields(snapshot.topology, ['offsets', 'neighbors']),
     output: Object.freeze({
       ...output,
-      paths: snapshotNetworkFlowPaths(output.paths, snapshot.id ?? 'network-flow'),
+      paths: snapshotNetworkFlowPaths(
+        output.paths,
+        snapshot.id ?? 'network-flow',
+        'resource-names'
+      ),
       status:
         status &&
         captureConstructionFieldSubset(
@@ -120,98 +138,78 @@ export function snapshotNetworkFlowOperationProps(props: NetworkFlowOperationPro
   });
 }
 
+/** Shared logical ports with backend-specific decomposition budget limits. @internal */
+export function getNetworkFlowOperationPorts(
+  props: NetworkFlowOperationProps,
+  execution: 'cpu' | 'gpu'
+): Pick<GPUContributorOperationProps, 'id' | 'inputs' | 'outputs'> {
+  const id = props.id ?? 'network-flow';
+  validateNetworkFlowOptions(id, props, props.edgeCount, props.costs !== undefined);
+  validateRequirement(
+    id,
+    Boolean(props.output.paths) === (props.pathCapacity !== undefined),
+    'pathCapacity and output.paths must be supplied together'
+  );
+  const pathSchedule = resolveNetworkFlowPathDecomposition(
+    id,
+    props.nodeCount,
+    props.edgeCount,
+    props.pathCapacity,
+    props.pathDecomposition,
+    execution
+  );
+  if (props.pathCapacity !== undefined && !pathSchedule) {
+    validateNetworkFlowPathShape(id, props.nodeCount, props.edgeCount, props.pathCapacity);
+  }
+  const {output, pathCapacity} = props;
+  const {paths} = output;
+  const word = (value: string, length = 1) => ({value, format: 'uint32' as const, length});
+  return {
+    id,
+    inputs: {
+      edges: props.edges,
+      capacities: props.capacities,
+      parameters: props.parameters,
+      ...(props.costs === undefined ? {} : {costs: props.costs}),
+      ...(props.topology
+        ? {topologyOffsets: props.topology.offsets, topologyNeighbors: props.topology.neighbors}
+        : {})
+    },
+    outputs: {
+      flow: word(output.flow, props.edgeCount),
+      cut: word(output.cut, props.nodeCount),
+      summary: word(output.summary, 8),
+      ...(paths && pathCapacity !== undefined
+        ? {
+            pathEdgeRows: word(paths.edgeRows, pathCapacity * (props.nodeCount - 1)),
+            pathLengths: word(paths.lengths, pathCapacity),
+            pathVolumes: word(paths.volumes, pathCapacity),
+            pathCount: word(paths.status.count),
+            pathRequiredCount: word(paths.status.requiredCount),
+            pathOverflow: word(paths.status.overflow),
+            pathInvalidCount: word(paths.status.invalidCount),
+            pathConverged: word(paths.status.converged),
+            pathIterationLimitReached: word(paths.status.iterationLimitReached),
+            ...(paths.status.iterationCount === undefined
+              ? {}
+              : {pathIterationCount: word(paths.status.iterationCount)})
+          }
+        : {}),
+      ...getNetworkOptimizationStatusOutputs(id, output.status),
+      ...(output.exactCost === undefined
+        ? {}
+        : {exactCost: {value: output.exactCost, format: 'uint32x2' as const, length: 1}})
+    }
+  };
+}
+
 /** GPU flow operation. */
 export class GPUNetworkFlowOperation extends GPUContributorOperation {
   constructor(props: NetworkFlowOperationProps) {
     props = snapshotNetworkFlowOperationProps(props);
-    validateNetworkFlowOptions(
-      props.id ?? 'network-flow',
-      props,
-      props.edgeCount,
-      props.costs !== undefined
-    );
-    validateRequirement(
-      props.id ?? 'network-flow',
-      Boolean(props.output.paths) === (props.pathCapacity !== undefined),
-      'pathCapacity and output.paths must be supplied together'
-    );
-    if (props.pathCapacity !== undefined)
-      validateNetworkFlowPathShape(
-        props.id ?? 'network-flow',
-        props.nodeCount,
-        props.edgeCount,
-        props.pathCapacity
-      );
     super({
-      id: props.id ?? 'network-flow',
+      ...getNetworkFlowOperationPorts(props, 'gpu'),
       emptyOutputPorts: ['flow'],
-      inputs: {
-        edges: props.edges,
-        capacities: props.capacities,
-        parameters: props.parameters,
-        ...(props.costs === undefined ? {} : {costs: props.costs}),
-        ...(props.topology
-          ? {topologyOffsets: props.topology.offsets, topologyNeighbors: props.topology.neighbors}
-          : {})
-      },
-      outputs: {
-        flow: {value: props.output.flow, format: 'uint32', length: props.edgeCount},
-        cut: {value: props.output.cut, format: 'uint32', length: props.nodeCount},
-        summary: {value: props.output.summary, format: 'uint32', length: 8},
-        ...(props.output.paths
-          ? {
-              pathEdgeRows: {
-                value: props.output.paths.edgeRows,
-                format: 'uint32' as const,
-                length: props.pathCapacity! * (props.nodeCount - 1)
-              },
-              pathLengths: {
-                value: props.output.paths.lengths,
-                format: 'uint32' as const,
-                length: props.pathCapacity!
-              },
-              pathVolumes: {
-                value: props.output.paths.volumes,
-                format: 'uint32' as const,
-                length: props.pathCapacity!
-              },
-              pathCount: {
-                value: props.output.paths.status.count,
-                format: 'uint32' as const,
-                length: 1
-              },
-              pathRequiredCount: {
-                value: props.output.paths.status.requiredCount,
-                format: 'uint32' as const,
-                length: 1
-              },
-              pathOverflow: {
-                value: props.output.paths.status.overflow,
-                format: 'uint32' as const,
-                length: 1
-              },
-              pathInvalidCount: {
-                value: props.output.paths.status.invalidCount,
-                format: 'uint32' as const,
-                length: 1
-              },
-              pathConverged: {
-                value: props.output.paths.status.converged,
-                format: 'uint32' as const,
-                length: 1
-              },
-              pathIterationLimitReached: {
-                value: props.output.paths.status.iterationLimitReached,
-                format: 'uint32' as const,
-                length: 1
-              }
-            }
-          : {}),
-        ...getNetworkOptimizationStatusOutputs(props.id ?? 'network-flow', props.output.status),
-        ...(props.output.exactCost === undefined
-          ? {}
-          : {exactCost: {value: props.output.exactCost, format: 'uint32x2' as const, length: 1}})
-      },
       createContributor: getView =>
         new GPUNetworkFlow({
           ...props,
@@ -240,7 +238,11 @@ export class GPUNetworkFlowOperation extends GPUContributorOperation {
                     overflow: getView<'uint32'>('pathOverflow'),
                     invalidCount: getView<'uint32'>('pathInvalidCount'),
                     converged: getView<'uint32'>('pathConverged'),
-                    iterationLimitReached: getView<'uint32'>('pathIterationLimitReached')
+                    iterationLimitReached: getView<'uint32'>('pathIterationLimitReached'),
+                    iterationCount:
+                      props.output.paths.status.iterationCount === undefined
+                        ? undefined
+                        : getView<'uint32'>('pathIterationCount')
                   }
                 }
               : undefined,

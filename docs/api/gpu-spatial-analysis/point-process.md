@@ -14,8 +14,8 @@ does not change an existing instance.
 
 | Contributor | New behavior | Bound and status |
 | --- | --- | --- |
-| `GPUInhomogeneousPointPattern` | Supplied/estimated intensity; polygon border or translation K; annular or Epanechnikov pair correlation | 4096 events, 256 radii; status: 0 valid, 1 empty erosion, 2 invalid input, 3 overlap work exhausted, 4 unresolved overlap |
-| `GPUPointPatternEnvelope` | Generic resident simulation-curve pointwise envelopes plus maximum-deviation, DCLF or global extreme-rank tests | 4096 simulations and 4096 ordinates; status 1 rejects invalid curves or inputs used by the selected statistic |
+| `GPUInhomogeneousPointPattern` | Supplied or estimated intensity, polygon border, translation or isotropic K, and annular pair correlation with optional Epanechnikov smoothing for translation | 4096 events, 256 radii. Status codes are 0 valid, 1 empty erosion, 2 invalid input, 3 overlap work exhausted, 4 unresolved edge correction, and 5 valid isotropic K with unrepresentable pair correlation. |
+| `GPUPointPatternEnvelope` | Resident simulation curves with pointwise envelopes, maximum-deviation or DCLF tests, and global extreme-rank tests with optional extreme-rank-length refinement | 4096 simulations and 4096 ordinates, subject to the extreme-rank comparison limit. Status 1 rejects invalid curves or inputs used by the selected statistic. |
 | `GPUNetworkKernelDensity` | Branch-length quadrature-normalized shortest-path intensity | At most 65,536 queries, 65,536 events, and 16,777,216 distances. `output.validity` is 1 for a usable query and 0 for an invalid or suppressed query. An event with no positive quadrature support invalidates every query. |
 | `GPUNetworkInhomogeneousK` | Supplied-intensity network K with optional Ang geometry correction and three normalization conventions | 1024 events, 256 radii, explicit pair budget; per-radius invalidity bitmask |
 | `GPUOPTICS` | Exact reachability ordering, core distances, predecessors and DBSCAN/xi extraction | 4096 events with the exhaustive reachability step, 1,048,576 with `neighborIndex: 'grid'` (the default above 4096), where xi extraction is limited to 65,536; minimumSamples up to 256, explicit maximumIterations; visited count, completion flag and excluded-invalid-row count |
@@ -51,7 +51,7 @@ K(r) = sum_{i in E(r)} (1/lambda_i) * sum_{j != i, dij <= r} (1/lambda_j)
        / sum_{i in E(r)} (1/lambda_i)
 ```
 
-No eligible focus at a valid radius gives NaN and status 1. Both edge corrections require positive, finite, strictly increasing radii. The GPU validates the whole sequence on each submission. A malformed sequence gives status 2 and NaN for both K and pair correlation at every ordinate. The default `edgeCorrection: 'border'` uses this reduced-sample estimator. When the top-level `pairCorrelation` option is omitted, the output of that name is the difference of consecutive K values divided by annulus area. Erosion can make this difference negative. A valid annulus with equal K values gives zero even when its area underflows float32.
+No eligible focus at a valid radius gives NaN and status 1. All edge corrections require positive, finite, strictly increasing radii. The GPU validates the whole sequence on each submission. A malformed sequence gives status 2 and NaN for both K and pair correlation at every ordinate. The default `edgeCorrection: 'border'` uses this reduced-sample estimator. When the top-level `pairCorrelation` option is omitted, the output of that name is the difference of consecutive K values divided by annulus area. Erosion can make this difference negative. A valid annulus with equal K values gives zero even when its area underflows float32.
 
 Set `edgeCorrection: 'translation'` to use the overlap area `A(h) = area(W intersect (W + h))` of the prepared polygon with its translated copy:
 
@@ -93,6 +93,41 @@ Overlap is computed entirely on the GPU by signed fan composition: intersect eac
 
 With `n` events, `R` radii and `E` polygon edges, worst-case work is `O(n²E²+n²R)`. Pair geometry is evaluated once and reused by parallel event/radius reductions. Resident scratch is approximately `8*n*(n-1)/2 + 12*n*R + 4*n` bytes, plus the prepared window. The largest pair buffer at 4096 events is 67,092,480 bytes; no out-of-core or subquadratic scaling is claimed. Re-encoding recomputes pairs from current GPU inputs. Native WebGPU verification includes 4096 events on a 64-by-64 lattice, four local radii and a 0.2-unit pcf half-width: 36.4 ms first execution and 7.6/9.6 ms warm encode/submit/queue-completion measurements on the verification host, with a 67,092,480-byte pair table. These are host wall-clock smoke measurements, not isolated GPU timestamps or worst-case dense-radius throughput. Updating every resident intensity from 1 to 2 recomputes K and pcf to one quarter of their previous values. A separate 104-edge, 25-hole fixture agrees with pinned Shapely 2.1.2 polygon intersections. Existing `GPURipley` continues to supply homogeneous polygon border/isotropic corrections.
 
+
+### Inhomogeneous isotropic K
+
+Set `edgeCorrection: 'isotropic'` to weight each ordered pair of distinct included events at
+separation `d <= r` by `1 / (area(W) * lambda_i * lambda_j * fraction(i, d))`. Here
+`fraction(i, d)` is the share of the circumference centred on event `i` inside the study window.
+The reverse direction can have a different fraction. Distinct coincident events use fraction one.
+The estimator uses the supplied or estimated intensities directly. Event and window spatial
+contexts must be compatible. Oriented edges represent concavities, holes and disconnected
+components. Boundary membership follows the prepared window's infinitesimal
+`(x - epsilon², y - epsilon)` rule.
+
+The unordered-pair table stores each pair's first eligible radius and its combined weight. A
+bounded search uses exact squared distances from the original coordinates at ambiguous radius
+cutoffs. The arc integral uses rounded separations. At 4096 events the pair table uses 67,092,480
+bytes. At 256 radii the partials use 12,582,912 additional bytes, plus event and window buffers.
+The same `maximumPairCount` and storage binding limits apply. For `n` events, `E` edges and `R`
+radii, worst-case work is `O(n² (E + R + log(R + 1)))`.
+
+Float32 integration can lose precision at very small covered angles. An unresolved arc, a
+nonpositive fraction, or a pair weight outside the positive float32 range gives status 4 and NaN
+for K and pair correlation at affected radii. This includes subnormal weights flushed to zero.
+Empty support, invalid included-event intensity, invalid radii and nonfinite totals give status 2.
+A single valid event gives zero K at every valid radius.
+
+Annular pair correlation divides the consecutive K increment by
+`π * (r - previousRadius) * (r + previousRadius)`. Status 5 preserves valid K and reports NaN for
+pair correlation when the quotient is unrepresentable or a nonzero increment produces a quotient
+that flushes to zero. The next annulus can use that K value. Kernel smoothing and
+`maximumOverlapEdgePairs` apply to translation correction.
+
+The finite-window isotropic sum is evaluated at every supplied positive radius, including radii
+at and above half the window diameter. The polygon route in `spatstat.explore::Kinhom` withholds
+its isotropic result at that threshold. [spatstat.explore implementation](https://github.com/spatstat/spatstat.explore/blob/main/R/Kinhom.R#L335-L346)
+
 ## Simulation curves and global tests
 
 The graph-value forms are `GPUPointPatternEnvelopeOperation` and
@@ -130,6 +165,24 @@ Extreme-rank inference assigns one invocation per curve to compare its rank with
 Published `GPUReduction` stages sum the tail/invalid flags and select the largest admissible
 midrank; the final statistics/status publication does constant work. The existing quadratic
 comparison limit still applies. This path adds reduction nodes and scratch to the command graph.
+
+### Extreme-rank-length refinement
+
+Set `statistic: 'extreme-rank'` and `rankTieBreaker: 'extreme-rank-length'` on the contributor,
+either operation form or the pure CPU function. Each ordinate contributes one two-sided midrank
+per curve. Sort each curve's ranks in ascending order and compare the complete vectors
+lexicographically. At the first difference, the smaller rank makes the curve more extreme.
+Identical vectors remain tied. Omit `rankTieBreaker` to use the default minimum-midrank test.
+[Myllymäki et al., section 6.1](https://arxiv.org/html/1307.0239#S6.SS1)
+
+The optional `pValueInterval` holds the strictly more extreme and at-least-as-extreme fractions
+under this ordering, with the observed curve included in the denominator. `statistics[1]` holds
+the inclusive fraction and `statistics[0]` displays the observed curve's minimum midrank. The
+simultaneous envelope spans curves whose inclusive fraction exceeds `significanceLevel`, retaining
+an entire tie group whenever rejecting it would exceed the rejection budget. The extreme-rank
+level must lie in `(0, 1)` and defaults to `0.05`. Both operation forms validate it at construction.
+Nonfinite ordinates invalidate the whole test. The GPU comparison cap and the CPU packed length
+bound above apply to the refinement as well. [GET, appendix A.2](https://www.jstatsoft.org/article/view/v111i03)
 
 ## Network intensity
 
@@ -207,7 +260,78 @@ For unequal inclusion probabilities, supply positive integer `inclusionTickets`.
 Use `decodeGPUSpatialBalancedSampleStatus(readback, allocationRow)` to read selected `count`,
 `complete`, `invalidInput` and random-draw `iterationLimitReached` for one allocation row.
 
-This is a specified hierarchical systematic probability design, **not a claim of bitwise or distributional equivalence to spsurvey GRTS**. The separate `GPUContinuousSpatialSample` below supplies continuous line/area frames, legacy exclusions, minimum spacing and independent replacement waves. Neither design supplies general design-based variance estimation.
+The finite-frame design uses hierarchical systematic selection. Its reserve order adapts the
+base-four traversal used by spsurvey GRTS. The separate `GPUContinuousSpatialSample` below
+supplies continuous line and area frames, legacy exclusions, minimum spacing and independent
+replacement waves. [spsurvey reverse hierarchical ordering](https://usepa.github.io/spsurvey/articles/technical.html#reverse-hierarchical-ordering)
+
+### Ordered reserves and response-dependent sampling
+
+Pass `replacement.oversampleCounts` in allocation order. When their sum is positive, bind
+`output.oversampleFrameIds` with exactly that many rows. Each stratum draws a pool of
+`sampleCount + oversampleCount` sites. Apply the ticket divisibility and maximum ticket mass
+rules to the combined count. Construction limits the GPU frame to 4,096 rows and 256 strata.
+Each stratum's pool must fit its frame. Draw and role selection each have a 128-attempt GPU limit.
+
+Within a stratum with reserves, rotate the pool's ascending hierarchy order by an independent
+uniform phase. Reverse the base-four digits of the padded ranks and keep each scaled rank's
+first visit. The first `sampleCount` sites are the planned base sites. The following sites form
+the ordered reserve segment. To apply field availability, bind `replacement.mask` with one
+`uint32` per frame row. A nonzero word makes the site available. Keep available base sites in
+order, then fill the remaining slots with available reserves in their published order. The
+reserve output keeps its original contents, including unavailable or used reserves.
+
+Each selected segment has `sampleCount` slots. Optional `output.sourceRows` maps selected
+sites back to the input frame. The two-word status records the selected count followed by code
+0 for full, 1 for invalid input, 2 for random-draw exhaustion or 3 for response shortfall.
+`decodeGPUSpatialBalancedSampleStatus` reports a shortfall with `complete: false`. Valid sites
+form a prefix. Missing IDs and source rows are `0xffffffff`. Missing probabilities and weights
+are NaN. Invalid draws clear reserve IDs. Response shortfalls preserve the ordered reserve list.
+
+Without a missing planned base site, `output.inclusionProbabilities` gives the nominal base
+probability, `sampleCount / stratumFrameCount` for equal selection or
+`siteTickets * sampleCount / stratumTicketTotal` with tickets. `output.designWeights` gives
+its reciprocal. The separate optional `output.poolInclusionProbabilities` and
+`output.poolDesignWeights` describe the combined draw for live output rows. If any planned
+base site is unavailable, the sampler publishes NaN for the base probabilities and weights of the
+entire realized stratum. Supply independently justified realized-sample inclusion probabilities
+when estimating variance after response-dependent selection.
+
+The named graph operations accept reserve counts and an optional named mask. For the standalone
+CPU function, pass `replacement.oversampleCounts` in options and `mask` in the input arrays.
+
+
+## `GPUSpatialSampleLocalVariance`
+
+Estimate the design variance of a Horvitz–Thompson total from the observed sites in one finite
+planar stratum. Supply packed `positions`, matching finite response `values` and the realized
+sample's `inclusionProbabilities`. Probabilities must be positive normal float32 values at most
+one. For an ordinary probability sample, use its design probabilities. After response-dependent
+replacement, supply analysis probabilities appropriate to the realized design. For independent
+strata, estimate the variance separately for each stratum and sum the estimates.
+
+Each neighborhood starts with its center and the three nearest sampled sites. The native
+planar Euclidean metric uses the same units on both axes. Distance ties at the working precision
+break by input row after the center. Union forward and reverse membership. Apply a linear
+distance-rank taper divided by the neighbor's inclusion probability, normalize each row, and
+make the least-squares correction that gives unit row and column sums on the same support.
+Sum the weighted squared deviations of `response / inclusionProbability` from each local mean.
+The result uses signed corrected weights and has no additional Bessel divisor. [Stevens and Olsen (2003)](https://doi.org/10.1002/env.606)
+
+Bind one float32 word for `output.variance` and one uint32 word each for `output.validity`
+and `output.status.invalidCount`. The GPU supports 1–32 sites. A census returns zero and a
+noncensus needs at least four sites. Each unusable position, response or probability row counts
+once, including weighted-response overflow. Invalid input, insufficient sites, a failed weight
+solve, a nonfinite result or a materially negative estimate yields NaN variance and zero
+validity. Negative roundoff within 64 float32 epsilons of the sum of absolute contrast terms
+clamps to zero. Small positive estimates can underflow to zero on GPU.
+
+Graph replay can change input contents while retaining the view layout. The named forms are
+`GPUSpatialSampleLocalVarianceOperation` and `CPUSpatialSampleLocalVarianceOperation`.
+`computeSpatialSampleLocalVarianceOnCPU` accepts host-resident arrays and uses float64
+intermediates. The CPU forms support larger strata with cubic dense-solve cost.
+
+{/* lens:GPUSpatialSampleLocalVariance */}
 
 ## Bounded performance evidence
 
@@ -236,7 +360,12 @@ DCLF fixtures call `dclf.test` on supplied binomial-CSR K curves using a common 
 
 Branch, cycle and disconnected network fixtures directly compare `linearKinhom` for Ang/none and all three normalization choices. Spatstat's histogram bin endpoint convention can differ at a pair distance; reference thresholds avoid those equalities, while separate exact-metric fixtures enforce this API's inclusive `<=` convention. KDE fixtures use spatstat shortest paths and independent R adaptive integration over each continuous edge, then check 64-subinterval midpoint quadrature and event-mass conservation. This radial normalization is a separately specified kernel contract; it does not claim parity with spatstat's equal-split diffusion estimator.
 
-The survey design is a mathematically specified alternative to GRTS: exhaustive start enumeration proves exact first-order inclusion for equal and integer-unequal designs, and GPU empirical checks assess geographic balance and weighted total recovery. It intentionally does not reproduce spsurvey's traversal distribution or claim identical draws. Continuous-frame and replacement requirements use the separate random-shift design below.
+Exhaustive start enumeration verifies first-order inclusion for the finite-frame equal and
+integer-ticket designs. GPU checks cover geographic balance and weighted total recovery. The
+reserve fixtures exercise hierarchy ties, response shortfalls, replay and nominal base versus
+pool probabilities. Independent projection fixtures check the local variance estimate for
+realized finite strata. The continuous random-shift design below provides independent complete
+replacement waves.
 
 ## Executable point-process examples
 

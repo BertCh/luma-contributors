@@ -240,7 +240,23 @@ it('publishes certificates and inherited failures across entry points through th
     queryGPUAnalysisOperators({status: 'inputIncomplete'})
       .map(entry => entry.exportName)
       .sort()
-  ).toEqual(producers);
+  ).toEqual(
+    [
+      ...producers,
+      'GPUCapacitatedPMedian',
+      'GPUGraphSignalFilter',
+      'GPUObjectLineage',
+      'GPUPointCloudNormalOrientation',
+      'GPUPredictionReconciliation',
+      'GPURasterZonalDistribution',
+      'GPURedcapSSDRegions',
+      'GPUSpatialSyntheticControl',
+      'GPUSplatFeatureLifting',
+      'GPUSplatRelight',
+      'GPUTileSeamReconciliation',
+      'computeS2CoveringMinimizationOnCPU'
+    ].sort()
+  );
   expect(queryGPUAnalysisOperators({status: 'complete'}).map(entry => entry.exportName)).toEqual(
     expect.arrayContaining(producers)
   );

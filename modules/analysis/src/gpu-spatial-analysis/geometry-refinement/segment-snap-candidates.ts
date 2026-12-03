@@ -14,7 +14,7 @@ import {
 import {GPUParameterBuffer} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {getBoundsReductionNodes} from '../hilbert-keys/bounds-reduction';
+import {getBoundsReductionNodes} from '../../analysis-core/graph-support/bounds-reduction';
 
 /** A fixed grid keeps build scratch independent of the number of line queries. */
 export const SEGMENT_SNAP_GRID_WIDTH = 256;

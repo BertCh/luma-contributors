@@ -427,6 +427,14 @@ returns the published timing report for `createGPUComputationMetrics` and frees 
 Without timestamps `timestamped` is false and `readTimings()` resolves to `undefined`, so a record
 states no timing rather than zero.
 
+The helper owns the query set through encoder creation, encoding, submission and encoder
+disposal. If any of these operations throws, the helper attempts to release the query set before
+propagating the error. If the query set remains live, the next timed submission on the same
+device retries its release before allocating a replacement. When more than one operation fails,
+the `AggregateError` exposes the first error as `cause` and lists failures in order in `errors`.
+An encoder disposal error can occur after the device has received the commands. Once the helper
+returns, call either `readTimings()` or `destroy()` to release the query set.
+
 A metrics sidecar captured on a device with `timestamp-query` therefore holds device- and
 run-specific timings, and a re-capture is not byte-identical. The varying fields are, per node of
 `nodes`, `gpuBegin` and `gpuEnd` (relative to the earliest begin of the report, in the sidecar's

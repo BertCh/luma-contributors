@@ -30,7 +30,7 @@ import type {GPUCompactPairPort} from '../../analysis-core/contracts/index';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGeographicDistributionViews} from '../geographic-distribution/geographic-distribution-validation';
-import {validateGeometryReadWriteViews} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryReadWriteViews} from '../../analysis-core/graph-support/geometry-storage-validation';
 
 const OPERATION = 'GPUPairGather';
 const NO_FEATURE = 0xffffffff;

@@ -385,8 +385,17 @@ const EXISTING_OPERATION_REFERENCES = [
 // Independent, entry-qualified expectations: these are the public analysis-core producers and the
 // specific sections that document their contracts, rather than a count or a packer mention.
 const ANALYSIS_CORE_REFERENCES = [
+  ['GPUActiveSet', './analysis-core/active-sets.md#gpuactiveset'],
+  ['GPUActiveSetPropagation', './analysis-core/active-sets.md#gpuactivesetpropagation'],
+  ['GPUCertifiedDecision', './analysis-core/certified-decision.md#gpucertifieddecision'],
   ['GPUCounterRandomStream', './analysis-core/fitting-kernels.md#gpucounterrandomstream'],
+  ['GPUEnsembleKalmanFilter', './analysis-core/ensemble-kalman-filter.md#gpuensemblekalmanfilter'],
+  ['GPUAdaptiveTimeStep', './analysis-core/fitting-kernels.md#gpuadaptivetimestep'],
+  ['GPUScenarioEnsemble', './analysis-core/fitting-kernels.md#gpuscenarioensemble'],
   ['GPUDenseNetwork', './analysis-core/fitting-kernels.md#gpudensenetwork'],
+  ['GPUMultilevelMonteCarlo', './analysis-core/fitting-kernels.md#gpumultilevelmontecarlo'],
+  ['GPUEnsembleCMAES', './analysis-core/fitting-kernels.md#gpuensemblecmaes'],
+  ['GPUEnsembleCMAESBatch', './analysis-core/fitting-kernels.md#gpuensemblecmaesbatch'],
   ['GPUNeuralKernelSet', './analysis-core/neural-kernels.md#gpuneuralkernelset'],
   ['GPUNeuralActivation', './analysis-core/neural-kernels.md#gpuneuralactivation'],
   ['GPUNeuralConvolution', './analysis-core/neural-kernels.md#gpuneuralconvolution'],

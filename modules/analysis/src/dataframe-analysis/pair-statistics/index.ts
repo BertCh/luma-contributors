@@ -213,6 +213,7 @@ export type {
   CPUCoregionalizationFitResult
 } from './cpu-coregionalization-fit-operation';
 export {
+  getCPUCoregionalizationFitParameterValues,
   getGPUCoregionalizationFitParameterValues,
   COREGIONALIZATION_DEFAULT_TOLERANCE,
   GPU_COREGIONALIZATION_MAXIMUM_VARIABLE_COUNT,

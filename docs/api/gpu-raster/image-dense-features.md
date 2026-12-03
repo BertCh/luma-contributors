@@ -105,3 +105,115 @@ and model. Supply graph value names for each image band's `values` and any `vali
 each float32 shard in `weights.buffers`, and each requested output, including
 `output.patchEmbeddings` and `output.status.complete`. The operation declares their packed
 lengths and formats from the grid and model.
+
+## `GPUImageObjectDetection`
+
+Import `GPUImageObjectDetection` from `@luma-contributors/analysis/raster-analysis` and add
+it with `graph.add(new GPUImageObjectDetection(props))`. It uses the RF-DETR Nano or Small
+windowed DINOv2 ViT-S/16 backbone, one P4 feature map and a two-stage deformable decoder to
+publish scored object boxes in the raster's native planar frame. Supply the corresponding
+Apache-2.0 Nano or Small checkpoint. Those are the two supported models.
+[RF-DETR paper](https://arxiv.org/abs/2511.09554) · [Model licensing](https://github.com/roboflow/rf-detr#license)
+
+| Prop or setting | Contract |
+| --- | --- |
+| `device` | WebGPU device of the target command graph. |
+| `grid` | 384 × 384 for Nano or 512 × 512 for Small, with an invertible float32 affine and area or point pixel interpretation. |
+| `image` | Three unpadded, row-major float32 buffer bands in RGB order and in `[0, 1]`. Use optional uint32 band validity to mark missing pixels. The model applies ImageNet normalization. |
+| `spatialContext` | Optional native planar context. Recognized geographic declarations are rejected. Available raster authority identifiers must agree with each other and with any declared frame CRS. |
+| `model` | `'nano'` by default. Use `'small'` for the three-layer decoder. |
+| `classCount` | 1–256 checkpoint logit columns, including reserved columns. Defaults to 91. |
+| `weights` | Ordered, caller-owned float32 weight shards. The layout ceiling defaults to 32 MiB per shard. |
+| `parameters` | Seven float32 words packed by `getGPUImageObjectDetectionParameterValues(grid, scoreThreshold)`. The numeric threshold is in `[0, 1]`, defaults to 0.5 and precedes the six affine coefficients. |
+| `output` | Four caller-owned detection buffers of equal capacity, 1–300 rows, and five one-word status views. |
+
+Resize or resample upstream and supply the affine of the actual inference tile. Replay can
+change RGB, validity, packed weights, threshold and affine contents. The constructor fixes
+the model topology, grid dimensions, pixel interpretation and view layout. Bindings and
+scratch, including tiled decoder attention summaries, must fit the WebGPU device limits.
+
+### Detection rows and composition
+
+The model ranks the top 300 query/class pairs in descending float32 sigmoid score order,
+using query ID then class ID for ties. A query with a nonfinite logit contributes zero
+eligible pairs. It keeps pairs with a score strictly greater than the threshold and a
+numerically usable box intersecting the tile. Clipped-away boxes in the ranked prefix
+leave gaps before stable compaction. Multiple classes can share a query. The operator
+clips to pixel edges, shifts point-grid edge coordinates by half a cell, then transforms
+all four corners through the affine and encloses them in a planar axis-aligned box.
+
+| Output | Packed layout |
+| --- | --- |
+| `boxes` | `float32x4` rows in minimum X, minimum Y, maximum X, maximum Y order. |
+| `scores` | Float32 sigmoid scores in descending order. |
+| `classIds`, `queryIds` | Uint32 checkpoint class columns and zero-based decoder query IDs. |
+| `status.count` | Live row count shared by all four output columns. |
+| `status.requiredCount` | Number of survivors after clipping and score filtering, before caller capacity. |
+| `status.overflow` | One when caller capacity drops one or more surviving rows. |
+| `status.invalidCount` | Number of final query rows with unusable numerics during publication. |
+| `status.complete` | One for a usable frame with no invalid final query rows and no capacity loss. |
+
+Only `[0, status.count)` is live. Invalid RGB, failed neural stages or invalid frame
+parameters produce zero live rows and `complete = 0`. A valid empty frame has
+`complete = 1`. Resolve class IDs through the checkpoint's category mapping. To suppress
+overlap with [`GPUInstanceDeduplication`](./raster-patches.md#gpuinstancededuplication),
+resolve the count, check completeness and create exact-length box, score and class subviews
+within its coordinate and area bounds. A device-only handoff requires a consumer that
+accepts the live count and completeness views.
+
+### Weight layout and qualification
+
+Use `getImageObjectDetectionWeightLayout({model, classCount, maximumBufferBytes})`.
+Allocate each entry in `bufferLengths` in float32 words. Supply the same shard budget to the
+contributor and place each tensor in `buffers[tensor.buffer]` at word offset `tensor.offset`.
+Offsets are aligned to 256 bytes.
+
+- Prefix the DINOv2 tensor keys described above with `backbone.`. Use the checkpoint's
+  detection-tuned projection and native position table. Flatten the patch projection in
+  RGB, kernel row, kernel column order. Concatenate attention projections and biases in
+  Q, K, V order and map LayerScale parameters to `ls1.gamma` and `ls2.gamma`.
+- Pack pointwise projector and affine matrices in `[input, output]` order. The six spatial
+  projector kernels use `[output, input, kernel row, kernel column]`. Map the P4 projector's
+  `stages.0.0` C2f weights to `projector` and its `stages.0.1` normalization to `projector.norm`.
+- Use group zero for encoder proposal weights and the first 300 rows of
+  `refpoint_embed.weight` and `query_feat.weight`. Split each decoder self-attention
+  `in_proj_weight` and `in_proj_bias` into its named query, key and value tensors.
+
+Four nonoverlapping backbone windows each get a CLS token. Blocks 3, 6 and 9, counted from
+zero, attend across windows. Normalized taps after stages 3, 6, 9 and 12 are unwindowed and
+concatenated. The encoder ranks patch-centre anchors. Nano uses two decoder layers and Small
+uses three, with eight self-attention heads and sixteen deformable attention heads per layer.
+The decoder uses fixed initial references across layers. Its final box regression uses the
+learned query features. Proposal ties use ascending patch row ID. Upstream Top-K may order
+ties differently. Synthetic fixtures cover GPU execution and publication. Parity with real
+Nano and Small checkpoints against the original PyTorch forward pass remains unverified.
+
+{/* lens:GPUImageObjectDetection */}
+
+{/* parameters: GPUImageObjectDetection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUImageObjectDetection` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUImageObjectDetection`.
+
+- Packer: `getGPUImageObjectDetectionParameterValues(grid, scoreThreshold?)`, writes the `float32` parameter view.
+  - `scoreThreshold` (`unknown`)
+
+Parameter-buffer settings packed by `getGPUImageObjectDetectionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `affine` | `readonly [number, number, number, number, number, number]` | Pixel-to-world matrix: x = a * column + b * row + c, y = d * column + e * row + f. |
+| `width` | `number` | - |
+| `height` | `number` | - |
+| `pixelInterpretation` | `'point' \| 'area'` | Area pixels are addressed at their centers; point pixels already identify their centers. |
+| `coordinateReferenceSystem` (optional) | `GPURasterCoordinateReferenceSystem` | - |
+
+{/* /parameters */}
+
+## `GPUImageObjectDetectionOperation`
+
+Use `GPUImageObjectDetectionOperation` in a published `GPUGraph`. Supply graph value names
+for each RGB band, any validity view, each weight shard, the seven packed parameter words and
+the detection and status outputs. Its `outputCapacity` sets all four detection lengths.
+The model, grid, class count and status semantics are the same as for the command contributor.

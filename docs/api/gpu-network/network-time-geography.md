@@ -106,7 +106,7 @@ at departure 100 becomes `[60, 0.5]` at departure 0 and preserves travel time 60
 For piecewise arrival samples `(departure, arrival)`, subtract
 `origin` from **both** columns. Shift the window's first departure by the same origin; its step
 is unchanged. Choose an origin that preserves nonnegative departures and admissible FIFO samples.
-The standalone GPU `GPUNetworkTimeRouting` uses elapsed labels to choose predecessors and
+For FIFO costs, GPU `GPUNetworkTimeRouting` uses elapsed labels to choose predecessors and
 publishes rounded absolute arrivals in a separate pass. The percentile graph consumes elapsed
 labels directly. At departure `2^24`, a unit-cost edge contributes travel time `1` even though
 the absolute arrival rounds to the departure in float32.

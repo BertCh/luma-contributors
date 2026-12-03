@@ -38,7 +38,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {validateGeometryScratchByteLengths} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryScratchByteLengths} from '../../analysis-core/graph-support/geometry-storage-validation';
 
 import {validateGeometryFloat32Setting} from './float32-setting-validation';
 

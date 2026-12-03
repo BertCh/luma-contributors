@@ -299,7 +299,7 @@ it.each([
       return;
     }
     expect(result.status, output).toBe(0);
-    expect(output).toContain('verified 12 packed entry points');
+    expect(output).toContain('verified 13 packed entry points');
     expect(output).toContain(
       'native cross-format vectors, recording and lowering passed (both directions)'
     );

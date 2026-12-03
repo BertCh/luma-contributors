@@ -19,7 +19,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-common';
 import {getRegressionTileLayout, getRowTileSumNodes} from './regression-row-tiles';
 import {validateRegressionAllocations} from './spatial-likelihood-allocations';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 /** Reevaluate cancellation-sized Moran variances as a squared norm; ordinary reports are untouched.
  * B=S+cI-c11', S=(W+W')/2, c an observed symmetric link. With M1=0,

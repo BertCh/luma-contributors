@@ -5,7 +5,7 @@
 Import from `@luma-contributors/analysis/analysis-core`. Preparation is a host step before upload;
 it retains source record-batch order, row offsets, null validity and field metadata. Use
 `sourceBatches` to map a batch-local row to `sourceRowIndexOffset + localRow`; retain
-`sourceRowCount` even for time-only tables, whose scalar `table` has no columns.
+`sourceRowCount` even for time-only tables, whose prepared `table` has no columns.
 
 | Source Arrow type | Prepared representation | Precision and validity |
 | --- | --- | --- |
@@ -14,6 +14,8 @@ it retains source record-batch order, row offsets, null validity and field metad
 | Boolean / integers through 32 bits | Uint32 / Int32 | Exact widening; nulls remain null. |
 | Utf8 / LargeUtf8 | Dictionary with Uint32 codes and Utf8 labels | Lossless label preparation; nulls remain null, not category zero. LargeUtf8's 64-bit source offsets are not numeric values to narrow. |
 | Float64 / wide integers / supported wide Decimal | Float32 | Explicit precision policy required, as described below. |
+| Numeric dictionary (`extendedNumericTypes: true`) | Int32, Uint32 or Float32 | Decode values using each batch's dictionary. A null index or a null dictionary value yields a null. |
+| Numeric `FixedSizeList` (`extendedNumericTypes: true`) | Width 2–4 with Int32, Uint32 or Float32 components | Preserve the parent null and each component null in visible rows. |
 | Timestamp | Separate low/high Uint32 words and Uint32 validity | Exact ticks in the Timestamp type's unit. Retain words, validity and chunk boundaries. |
 | DateDay / DateMillisecond | Separate low/high Uint32 words and Uint32 validity | Both normalize to milliseconds; a DateDay value of 2 becomes 172800000 millisecond ticks. |
 | Explicitly declared Int64 time | Separate low/high Uint32 words and Uint32 validity | Exact ticks in the unit declared through `timeColumns`. |
@@ -43,13 +45,14 @@ definition and must agree with later batches. See the
 [paired-key example](./gpu-dataframe-analysis.md#gpukeylookup) for shared codes, chunk boundaries,
 source-aligned eligibility and exact integer keys.
 
-`prepareArrowMeasureColumnsForGPUAnalytics` admits Float16, Float32 and Float64 source fields only;
-integer fields are rejected even if a precision policy could narrow them. Float16 widens exactly,
-Float32 retains its stored values, and Float64 needs the explicit precision policy below. Measures
-retain the source field's units and record-batch boundaries. Each measure has independent validity:
-null lanes become NaN and real zeros remain zero. Keep these masks separate from key eligibility
-and from each other. The [nullable-measure example](./gpu-dataframe-analysis.md#gpugroupstatistics)
-shows COUNT(*) = 3, COUNT(x) = 2 and separate means 1 and 8 without intersecting the masks.
+`prepareArrowMeasureColumnsForGPUAnalytics` accepts Float16, Float32 and Float64 measures.
+With `extendedNumericTypes: true`, it also accepts dictionary columns whose decoded values have
+one of these float types. Integer measures are unsupported. Float16 widens exactly, Float32 retains
+its stored values, and Float64 needs the explicit precision policy below. Measures retain the
+source field's units and record-batch boundaries. Each measure has independent validity. Null lanes
+become NaN and real zeros remain zero. Keep these masks separate from key eligibility and from each
+other. The [nullable-measure example](./gpu-dataframe-analysis.md#gpugroupstatistics) shows
+COUNT(*) = 3, COUNT(x) = 2 and separate means 1 and 8 without intersecting the masks.
 
 ```ts
 import * as arrow from 'apache-arrow';
@@ -89,6 +92,49 @@ budget and preserves the sign of zero. An absolute error below half `Number.MIN_
 zero while its relative error is still `1`. Nulls and record-batch topology are preserved.
 The standalone `convertWideNumericValue` / `convertWideNumericVector` helpers convert through JavaScript numbers;
 they do not establish an exact Float32 precision policy for Decimal values.
+
+### Numeric dictionaries and fixed-size vectors
+
+Set `extendedNumericTypes: true` in `PrepareArrowTableForGPUAnalyticsOptions` to prepare numeric
+dictionaries and numeric `FixedSizeList` columns. The option defaults to `false` and also applies
+to `prepareArrowBatchesForGPUAnalytics`.
+
+Numeric dictionaries decode one value per row using the dictionary of that source batch.
+Preparation checks signed and unsigned 64-bit indices against the dictionary length before
+converting them to JavaScript lookup positions. Decoded numeric fields and dictionary-encoded
+list components are declared nullable across batches. `prepared.dictionaries` holds the codebooks
+for string categories only.
+
+Fixed-size lists with widths 2 through 4 prepare as packed vectors. Portable Int32, Uint32 and
+Float32 lists borrow their Arrow buffers. Conversion supports Arrow slices and offset parents
+with padded children. Each non-null parent row requires a complete physical component range.
+The prepared Arrow table preserves parent nulls and the nulls of components in visible rows.
+On upload, row validity is zero if the parent or any component is null.
+
+The same `float64` precision policy applies to Float64, Int64, Uint64 and supported wide Decimal
+values in dictionaries and list components. Unreferenced dictionary values and components of
+null parent rows are skipped when computing conversion errors.
+
+Each batch supports at most 2,147,483,647 components per vector column. A combined prepared Arrow
+table supports at most 4,294,967,295 rows and 4,294,967,295 flattened components per vector column.
+Use `prepareArrowBatchesForGPUAnalytics` for larger combined totals. Uploads are subject to device
+limits.
+
+```ts
+import type {Table} from 'apache-arrow';
+import type {Device} from '@luma.gl/core';
+import {makeGPUAnalyticsTableFromArrowTable} from '@luma.gl/graph/arrow';
+import {prepareArrowTableForGPUAnalytics} from '@luma-contributors/analysis/analysis-core';
+
+declare const source: Table; // Arrow batches with numeric dictionaries or fixed-size lists
+declare const device: Device;
+
+const prepared = prepareArrowTableForGPUAnalytics(source, {extendedNumericTypes: true});
+const uploaded = makeGPUAnalyticsTableFromArrowTable(device, prepared.table);
+// Use uploaded.table and uploaded.validity together. After the graph is destroyed:
+uploaded.table.destroy();
+for (const validity of Object.values(uploaded.validity)) validity?.destroy();
+```
 
 ### Nullable Arrow time: keep words and validity together
 

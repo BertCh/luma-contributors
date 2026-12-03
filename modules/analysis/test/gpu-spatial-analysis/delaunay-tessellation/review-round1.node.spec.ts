@@ -6,7 +6,7 @@ import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {
   GPUDelaunayTessellation,
   type GPUDelaunayTessellationProps
-} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   getWGSLKernelNodeRecord,

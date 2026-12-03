@@ -15,7 +15,7 @@ import {
   type GPUPolygonTriangulationOutput,
   validatePolygonTriangulationScratch
 } from './gpu-polygon-triangulation';
-import {ADAPTIVE_INCIRCLE_WGSL} from '../delaunay-tessellation/gpu-delaunay-tessellation';
+import {ADAPTIVE_INCIRCLE_WGSL} from '../../analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {

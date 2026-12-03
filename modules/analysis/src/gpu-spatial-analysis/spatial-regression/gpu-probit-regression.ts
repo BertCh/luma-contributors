@@ -36,7 +36,7 @@ import {
   getGPUSpatialWeightsViews
 } from '../spatial-weights/spatial-weights';
 import {getCholeskyWGSL, getPivotLimitedCholeskyWGSL} from './spatial-regression-solve';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {
   getRegressionTileLayout,
   getRowTileSumDispatchShapes,

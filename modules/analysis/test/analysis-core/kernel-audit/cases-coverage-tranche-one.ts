@@ -416,4 +416,55 @@ for (const cellSizeMode of ['geographic', 'web-mercator'] as const) {
     }
   );
 }
+add(
+  'GPURasterFractionalCategoricalStatistics',
+  'geographic,125 dictionary tuple tiles with short final tile,georeference and every status port',
+  context => {
+    const zoneCount = 63;
+    const categoryCapacity = 16;
+    const classCount = zoneCount * categoryCapacity;
+    const tupleTileSize = 512;
+    const tuples = coverage(context, 125 * tupleTileSize - 1, zoneCount);
+    context.graph.add(
+      new GPURasterFractionalCategoricalStatistics({
+        grid: GEOGRAPHIC_GRID,
+        cellSizeMode: 'geographic',
+        parameters: context.view('float32', GPU_RASTER_FRACTIONAL_COVERAGE_PARAMETER_LENGTH),
+        input: {
+          id: 'categories',
+          format: 'uint32',
+          storage: {kind: 'buffer', values: context.view('uint32', 16384)},
+          validity: context.view('uint32', 16384),
+          noDataValue: 0xffffffff
+        },
+        zoneCount,
+        categoryCapacity,
+        zoneDictionary: context.view('uint32', zoneCount),
+        tupleTileSize,
+        coverage: {
+          ...tuples,
+          status: {
+            ...tuples.status,
+            candidateOverflow: context.view('uint32', 1),
+            complete: context.view('uint32', 1)
+          }
+        },
+        output: {
+          coverageSums: context.view('float32', classCount),
+          classAreas: context.view('float32', classCount),
+          proportions: context.view('float32', classCount),
+          coveredArea: context.view('float32', zoneCount),
+          validArea: context.view('float32', zoneCount),
+          missingArea: context.view('float32', zoneCount),
+          majority: context.view('uint32', zoneCount),
+          minority: context.view('uint32', zoneCount),
+          validity: context.view('uint32', zoneCount),
+          sourceZoneIds: context.view('uint32', zoneCount),
+          denseZoneRows: context.view('uint32', zoneCount),
+          status: {invalidCount: context.view('uint32', 1)}
+        }
+      })
+    );
+  }
+);
 export const COVERAGE_TRANCHE_ONE_CASES: readonly KernelAuditCase[] = cases;

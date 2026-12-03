@@ -3,7 +3,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {GPUDelaunayTessellation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {GPUDelaunayTessellation} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {createOutputOracleFixture} from '../cell-topology/output-oracle-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 

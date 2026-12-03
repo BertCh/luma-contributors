@@ -29,7 +29,7 @@ import {requireTestDevice} from '../../utils/require-test-device';
 import {createTopologyOutput} from './topology-output';
 import fixtures from '../../oracles/fixtures/geometry-advanced.json';
 import postgisFixtures from '../../oracles/fixtures/geometry-subdivision-postgis.json';
-import {getDelaunayMaximumTriangleCount} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {getDelaunayMaximumTriangleCount} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {
   GPUOffsetCurve,
   getGPUOffsetCurveRowsPerVertex

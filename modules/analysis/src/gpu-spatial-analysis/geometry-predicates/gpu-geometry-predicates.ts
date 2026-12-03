@@ -58,9 +58,9 @@ import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph
 import {
   getGeometrySortScratchByteLengths,
   validateGeometryScratchByteLengths
-} from '../geometry-edit/geometry-storage-validation';
+} from '../../analysis-core/graph-support/geometry-storage-validation';
 
-import {validateSegmentIntersectionScratch} from '../segment-intersection/segment-storage-validation';
+import {validateSegmentIntersectionScratch} from '../../analysis-core/graph-support/segment-storage-validation';
 
 const OPERATION = 'GPUGeometryPredicates';
 

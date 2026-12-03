@@ -34,9 +34,11 @@ import {DENSE_SOLVE_MAXIMUM_CAPACITY} from './dense-solve-wgsl';
  * The CPU float64 reference is in `test/utils/symmetric-eigen-wgsl.spec.ts`.
  *
  * @param capacity Largest matrix size.
+ * @param eigenvectors Include the eigenvector output. Eigenvalue-only callers omit the vector
+ * array and use the same rotations and ascending eigenvalue order.
  * @internal
  */
-export function getSymmetricEigenWGSL(capacity: number): string {
+export function getSymmetricEigenWGSL(capacity: number, eigenvectors = true): string {
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > DENSE_SOLVE_MAXIMUM_CAPACITY) {
     throw new Error(
       `getSymmetricEigenWGSL capacity must be an integer in [1, ${DENSE_SOLVE_MAXIMUM_CAPACITY}], got ${capacity}`
@@ -53,7 +55,7 @@ struct SymmetricEigen_${n} {
 
 fn getSymmetricEigen_${n}(
   matrix: ptr<function, array<f32, ${n * n}>>,
-  vectors: ptr<function, array<f32, ${n * n}>>,
+  ${eigenvectors ? `vectors: ptr<function, array<f32, ${n * n}>>,` : ''}
   size: u32,
   maximumSweeps: u32,
   tolerance: f32
@@ -78,8 +80,12 @@ fn getSymmetricEigen_${n}(
   for (var row = 0u; row < count; row++) {
     for (var column = 0u; column <= row; column++) {
       (*matrix)[column * ${n}u + row] = (*matrix)[row * ${n}u + column];
-      (*vectors)[row * ${n}u + column] = select(0.0, 1.0, row == column);
-      (*vectors)[column * ${n}u + row] = select(0.0, 1.0, row == column);
+      ${
+        eigenvectors
+          ? `(*vectors)[row * ${n}u + column] = select(0.0, 1.0, row == column);
+      (*vectors)[column * ${n}u + row] = select(0.0, 1.0, row == column);`
+          : ''
+      }
     }
   }
   // The stopping test runs on entries scaled by the power of two that brings the largest input
@@ -147,11 +153,15 @@ fn getSymmetricEigen_${n}(
         }
         (*matrix)[lower * ${n}u + upper] = 0.0;
         (*matrix)[upper * ${n}u + lower] = 0.0;
-        for (var k = 0u; k < count; k++) {
+        ${
+          eigenvectors
+            ? `for (var k = 0u; k < count; k++) {
           let lowerValue = (*vectors)[k * ${n}u + lower];
           let upperValue = (*vectors)[k * ${n}u + upper];
           (*vectors)[k * ${n}u + lower] = cosine * lowerValue - sine * upperValue;
           (*vectors)[k * ${n}u + upper] = sine * lowerValue + cosine * upperValue;
+        }`
+            : ''
         }
       }
     }
@@ -171,10 +181,14 @@ fn getSymmetricEigen_${n}(
       let held = result.values[index];
       result.values[index] = result.values[smallest];
       result.values[smallest] = held;
-      for (var k = 0u; k < count; k++) {
+      ${
+        eigenvectors
+          ? `for (var k = 0u; k < count; k++) {
         let component = (*vectors)[k * ${n}u + index];
         (*vectors)[k * ${n}u + index] = (*vectors)[k * ${n}u + smallest];
         (*vectors)[k * ${n}u + smallest] = component;
+      }`
+          : ''
       }
     }
   }

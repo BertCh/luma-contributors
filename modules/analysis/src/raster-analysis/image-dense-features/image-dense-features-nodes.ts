@@ -13,20 +13,28 @@ import {
   createWGSLKernelNode,
   getWGSLKernelBinding,
   validateGPUStorageBindingByteLength,
+  validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
-  validateRequirement
+  validateRequirement,
+  validateSinglePackedView,
+  validateViewLength
 } from '@luma-contributors/analysis/analysis-core';
 import {DEPTH_WORD_BYTES} from '../monocular-depth/monocular-depth-parameters';
 import type {resolveImageDenseFeaturesProps} from './gpu-image-dense-features';
 import {
   IMAGE_DENSE_FEATURES_WORKGROUP_SIZE,
+  type ImageDenseFeaturesScratch,
   type ImageDenseFeaturesStorage
 } from './image-dense-features-plan';
 
 export function createImageDenseFeaturesNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   plan: ReturnType<typeof resolveImageDenseFeaturesProps>,
-  observe?: (stage: string, view: GraphDataView<'float32'>) => readonly GPUCommandNode<Parameters>[]
+  observe?: (
+    stage: string,
+    view: GraphDataView<'float32'>
+  ) => readonly GPUCommandNode<Parameters>[],
+  allocateScratch?: (storage: ImageDenseFeaturesScratch) => GraphDataView
 ): readonly GPUCommandNode<Parameters>[] {
   const {id, device, steps, views, buffers, largestStorageBindingByteLength} = plan;
   validateRequirement(id, graph.device === device, 'device must match the target graph device');
@@ -41,11 +49,28 @@ export function createImageDenseFeaturesNodes<Parameters>(
   );
 
   const scratch = new Map(
-    plan.scratch.map(storage => [
-      storage,
-      createTransientView(graph, `${id}-${storage.name}-storage`, storage.format, storage.length)
-    ])
+    plan.scratch.map(storage => {
+      const view = allocateScratch
+        ? allocateScratch(storage)
+        : createTransientView(
+            graph,
+            `${id}-${storage.name}-storage`,
+            storage.format,
+            storage.length
+          );
+      if (allocateScratch) {
+        const path = `scratch.${storage.name}`;
+        validateSinglePackedView(view, [storage.format], `${id} ${path}`, id);
+        validateViewLength(id, path, view, storage.length);
+      }
+      return [storage, view] as const;
+    })
   );
+  if (allocateScratch) {
+    const scratchViews = Array.from(scratch.values());
+    validateGraphViewsBelongToGraph(id, graph, scratchViews);
+    validateGraphOutputsDisjointFromInputs(id, scratchViews, [...Object.values(views), ...buffers]);
+  }
   const tensors = new Map<string, GraphDataView<'float32'>>();
   const external: Record<string, GraphDataView | undefined> = views;
   const resolve = (storage: ImageDenseFeaturesStorage): GraphDataView => {

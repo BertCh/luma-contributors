@@ -27,7 +27,7 @@ import {HASH_UINT32_WGSL} from '../../analysis-core/kernels/hash-uint32';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGeographicDistributionViews} from '../geographic-distribution/geographic-distribution-validation';
-import {validateGeometryReadWriteViews} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryReadWriteViews} from '../../analysis-core/graph-support/geometry-storage-validation';
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
 import {
   getGPUSpatialWeightsChunkDispatches,

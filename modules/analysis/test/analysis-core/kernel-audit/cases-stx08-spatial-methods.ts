@@ -8,6 +8,9 @@ import {
   GPUCategoryPairCounts,
   GPUGeographicalDetector,
   GPUConstrainedSingleLinkageRegions,
+  GPURedcapSSDRegions,
+  GPU_REDCAP_SSD_MAXIMUM_ROWS,
+  GPU_REDCAP_SSD_PARAMETER_LENGTH,
   GPUSpatialEntropy,
   GPU_CATEGORY_PAIR_COUNTS_MAXIMUM_CATEGORY_COUNT,
   GPU_CONTIGUITY_ORDER_CORRELOGRAM_COLUMNS,
@@ -106,6 +109,44 @@ export const STX08_SPATIAL_METHODS_AUDIT_CASES: readonly KernelAuditCase[] = [
       );
     }
   },
+  ...(['single', 'average', 'complete', 'ward'] as const).map(
+    (linkage): KernelAuditCase => ({
+      exportName: 'GPURedcapSSDRegions',
+      name: `${linkage} linkage, maximum rows and columns, all outputs`,
+      build: ({graph, view, weights}) => {
+        const rows = GPU_REDCAP_SSD_MAXIMUM_ROWS;
+        const columnCount = GPU_MINIMUM_SPANNING_TREE_MAXIMUM_COLUMNS;
+        graph.add(
+          new GPURedcapSSDRegions({
+            weights: {
+              ...weights(rows, rows - 1),
+              status: {
+                overflow: view('uint32', 1),
+                candidateOverflow: view('uint32', 1),
+                complete: view('uint32', 1)
+              }
+            },
+            values: view('float32', rows * columnCount),
+            columnCount,
+            linkage,
+            constraint: linkage === 'complete' ? 'first-order' : 'full-order',
+            parameters: view('uint32', GPU_REDCAP_SSD_PARAMETER_LENGTH),
+            output: {
+              labels: view('uint32', rows),
+              regionCount: view('uint32', 1),
+              objective: view('float32', 1),
+              status: {
+                complete: view('uint32', 1),
+                inputIncomplete: view('uint32', 1),
+                invalidCount: view('uint32', 1),
+                unresolvedCount: view('uint32', 1)
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
   {
     exportName: 'GPUCategoryPairCounts',
     name: `${GPU_CATEGORY_PAIR_COUNTS_MAXIMUM_CATEGORY_COUNT} categories, 1000 rows`,

@@ -6,7 +6,10 @@ import {
   getPackedUint32Values,
   type GPUPackedReadbackValues
 } from '../../analysis-core/kernels/packed-readback';
-import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getGPURasterFixedPointValues} from './gpu-raster-streaming-accumulator';
 
 /** Cyclic Jacobi sweeps before giving up; binary64 converges well within this for 256 x 256. */
@@ -21,7 +24,7 @@ const MAXIMUM_JACOBI_NORM_EXPONENT = 450;
 export type GPURasterSnapshotEOFDecomposition = {
   /** Singular values `sqrt(eigenvalue)` of the weighted anomaly matrix, largest first; upload these. */
   singularValues: Float32Array;
-  /** Temporal eigenvalues `s^2 / (sliceCount - 1)`, the explained variance of each mode. */
+  /** Explained variance per mode. The sample route divides `s^2` by `max(sliceCount - 1, 1)`. */
   explainedVariance: Float64Array;
   /** Explained variance over the trace of the covariance. */
   explainedVarianceRatio: Float64Array;
@@ -64,13 +67,21 @@ export function getGPURasterSnapshotCovarianceMatrix(
  *
  * @param covariance Row-major `sliceCount x sliceCount` symmetric matrix (not modified).
  * @param modeCount Number of leading modes to return.
+ * @param normalization Use `'normalized-quadrature'` when covariance used a dateAxis.
  */
 export function getGPURasterSnapshotEOFDecomposition(
   covariance: ArrayLike<number>,
   sliceCount: number,
-  modeCount: number
+  modeCount: number,
+  normalization: 'sample' | 'normalized-quadrature' = 'sample'
 ): GPURasterSnapshotEOFDecomposition {
-  validateCapacity('getGPURasterSnapshotEOFDecomposition', 'modeCount', modeCount, 1, sliceCount);
+  const id = 'getGPURasterSnapshotEOFDecomposition';
+  validateCapacity(id, 'modeCount', modeCount, 1, sliceCount);
+  validateRequirement(
+    id,
+    normalization === 'sample' || normalization === 'normalized-quadrature',
+    "normalization must be 'sample' or 'normalized-quadrature'"
+  );
   const size = sliceCount;
   const matrix = Float64Array.from(covariance);
   let maximumMagnitude = 0;
@@ -142,8 +153,8 @@ export function getGPURasterSnapshotEOFDecomposition(
   const explainedVarianceRatio = new Float64Array(modeCount);
   const temporalModes = new Float32Array(modeCount * size);
   const singularValueScale = Math.sqrt(matrixScale);
-  const sampleDivisor = Math.max(sliceCount - 1, 1);
-  const varianceDivisor = sampleDivisor / matrixScale;
+  const divisor = normalization === 'normalized-quadrature' ? 1 : Math.max(sliceCount - 1, 1);
+  const varianceDivisor = divisor / matrixScale;
   let trace = 0;
   for (let diagonal = 0; diagonal < size; diagonal++)
     trace += Math.max(matrix[diagonal * size + diagonal], 0);
@@ -157,7 +168,7 @@ export function getGPURasterSnapshotEOFDecomposition(
     } else {
       const originalEigenvalue = Math.max(preservedDiagonal, 0);
       singularValues[mode] = Math.sqrt(originalEigenvalue);
-      explainedVariance[mode] = originalEigenvalue / sampleDivisor;
+      explainedVariance[mode] = originalEigenvalue / divisor;
     }
     explainedVarianceRatio[mode] = trace > 0 ? eigenvalue / trace : 0;
     let largest = 0;

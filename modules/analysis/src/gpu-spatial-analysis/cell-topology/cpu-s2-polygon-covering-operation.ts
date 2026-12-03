@@ -21,7 +21,7 @@ import {
   GPU_SPHERICAL_MAXIMUM_ARRANGEMENT_TOLERANCE,
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT,
   validateAngularTolerance
-} from '../global-coordinates/spherical-limits';
+} from '../../analysis-core/contracts/spherical-limits';
 import {
   GPUS2PolygonCoveringOperation,
   type S2PolygonCoveringOperationProps
@@ -36,7 +36,7 @@ import {
   negateCoveringVector,
   getCoveringCellGeometry,
   isPointOnCoveringArc
-} from './cpu-s2-covering-geometry';
+} from '../../geospatial-analysis/s2-adaptive/cpu-s2-covering-geometry';
 
 /** Float32 xyz vertices and uint32 offsets; rings need not consume the entire positions array. */
 export type CPUS2PolygonCoveringInput = {positions: Float32Array; ringOffsets: Uint32Array};

@@ -948,6 +948,140 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'estimatedRecipeCommandNodeCount = inner plan.estimatedCommandNodeCount + tiles.length assembly commands + (certificateCount > 0 ? 1 + certificateCount : 0) certificate commands. The returned readonly recipe estimate includes assembly and certificate work; the inner contributor estimate covers only region-graph work.'
     ]
   },
+  '@luma-contributors/analysis/raster-analysis:addRoadExtractionRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterReconstruction',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterSkeletonNetwork',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Eight-neighbour reconstruction feeds optional published square morphology, skeleton network extraction and GPU assembly of routing CSR and noding geometry.',
+    contractNotes: [
+      'export function addRoadExtractionRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPURoadExtractionRecipeProps ): GPURoadExtractionRecipeResult'
+    ]
+  },
+  '@luma-contributors/analysis/gpu-network:addRoadExtractionCostMatrix': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/gpu-network',
+        exportName: 'GPUNetworkCostMatrix',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'The live routing port feeds the noded cost matrix route. A GPU pass combines its source status with the road extraction certificate.',
+    contractNotes: [
+      'export function addRoadExtractionCostMatrix<Parameters>( graph: GPUCommandGraph<Parameters>, routing: GPURoadExtractionRoutingPort, props: GPURoadExtractionCostMatrixProps ): void'
+    ]
+  },
+  '@luma-contributors/analysis/raster-analysis:addInstanceSegmentationRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPUImageSegmentAnything',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPUInstanceDeduplication',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterMaskPolygons',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
+    contractNotes: [
+      'export function addInstanceSegmentationRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUInstanceSegmentationRecipeProps ): GPUInstanceSegmentationRecipeResult',
+      'Encodes each tile once and decodes one mask per declared slot. Mask-mode deduplication precedes polygonization of the common-grid label mosaic. Detector packing, mosaic painting and lineage publication are inline glue.'
+    ]
+  },
+  '@luma-contributors/analysis/raster-analysis:addPromptExtractionImageRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPUImageSegmentAnything',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Encodes the image with MobileSAM and writes the reusable embedding and completeness word to persistent caller views.',
+    contractNotes: ['Runs the encode stage once per image to populate the persistent cache.']
+  },
+  '@luma-contributors/analysis/raster-analysis:addPromptExtractionRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPUImageSegmentAnything',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterMaskPolygons',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Runs MobileSAM decode, thresholds the selected logits on the source grid, and polygonizes foreground with GPURasterMaskPolygons.',
+    contractNotes: [
+      'Reuse the encoded image and its completeness word. Rewrite packed prompt words to replay a fixed prompt shape.'
+    ]
+  },
+  '@luma-contributors/analysis/gpu-terrain:addMeanRadiantTemperatureRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUTerrainHorizon',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUSolarIrradiance',
+        appliesWhen: "solar.source === 'solar-irradiance'"
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUSolarShadowMask',
+        appliesWhen: "solar.source === 'solar-shadow-mask'"
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUTerrainCastShadow',
+        appliesWhen: "solar.source === 'terrain-cast-shadow'"
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUMeanRadiantTemperature',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Computes horizon support and one solar route, then combines the resident fields into mean radiant temperature.'
+  },
+  '@luma-contributors/analysis/gpu-terrain:addViewshedCoverageMasksRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUTerrainViewshed',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Declares a terrain viewshed per candidate, then packs the visible targets into candidate-major uint32 masks.',
+    contractNotes: [
+      'Candidate viewsheds share an ordered scratch view. Each packing pass writes only its own candidate row.'
+    ]
+  },
   '@luma-contributors/analysis/gpu-spatial-analysis:addStopValueCubeRecipe': {
     recipeStages: [
       {

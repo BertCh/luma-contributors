@@ -23,7 +23,7 @@ import {
   normalizeCoveringVector,
   negateCoveringVector,
   type CPUCoveringVector
-} from '../cell-topology/cpu-s2-covering-geometry';
+} from '../../geospatial-analysis/s2-adaptive/cpu-s2-covering-geometry';
 import {validateUnitVector} from './assert-unit-vector';
 import {
   GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT,
@@ -31,7 +31,7 @@ import {
   GPU_SPHERICAL_MINIMUM_TOLERANCE,
   GPU_SPHERICAL_MAXIMUM_ARRANGEMENT_TOLERANCE,
   validateAngularTolerance
-} from './spherical-limits';
+} from '../../analysis-core/contracts/spherical-limits';
 import {
   GPU_SPHERICAL_ARC_OVERLAY_STATUS_INVALID,
   GPU_SPHERICAL_ARC_OVERLAY_STATUS_CAPACITY,

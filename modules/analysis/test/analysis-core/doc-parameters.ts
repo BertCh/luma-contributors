@@ -74,6 +74,9 @@ type SharedParameterPacker =
 
 const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParameterPacker[]>> = {
   GPURipleyEnvelope: {parameters: ['getGPURipleyParameterValues']},
+  GPUSpatialPanelErrorRandomEffectsMaximumLikelihood: {
+    parameters: ['getGPUSpatialPanelErrorRandomEffectsParameterValues']
+  },
   GPUFlowAggregation: {
     'timeWindow.window': [
       'getGPUTimeWindowFilterParameterValues',
@@ -81,6 +84,11 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
     ]
   },
   GPURasterJoin: {parameters: ['getGPUPolygonRasterizationParameterValues']},
+  GPURasterEndmemberDiscovery: {parameters: ['getGPUSpectralUnmixingParameterValues']},
+  GPURasterSpectralISRA: {
+    parameters: [{name: 'getGPUSpectralUnmixingParameterValues', fields: ['tolerance']}]
+  },
+  GPURasterSpectralNMF: {parameters: ['getGPUSpectralUnmixingParameterValues']},
   GPURasterEOFProjection: {parameters: ['getGPURasterSnapshotCovarianceParameterValues']},
   GPURasterRollingMean: {parameters: ['getGPURasterStreamingAccumulatorParameterValues']},
   GPURasterClimateAnomaly: {
@@ -91,15 +99,22 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
     parameters: [{name: 'getGPUDotDensityParameterValues', fields: ['seed']}]
   },
   GPUSpaceTimeRelativeRisk: {parameters: ['getGPUSpaceTimeKernelDensityParameterValues']},
+  GPURedcapSSDRegions: {parameters: ['getGPURedcapSSDParameterValues']},
+  GPUColocationQuotientInference: {parameters: ['getGPUCategoricalInferenceParameterValues']},
+  GPULocalCategoryConfiguration: {parameters: ['getGPUCategoricalInferenceParameterValues']},
   GPUQuantileLISA: {parameters: ['getGPUPermutationParameterValues']},
   GPULidarNoiseModel: {parameters: ['getGPULidarNoiseParameterValues']},
   GPUPointCloudHeight: {gridParameters: ['getGPUPointCloudGridParameterValues']},
+  GPUPointCloudGroundHeight: {'geoid.parameters': ['getGPUPointCloudGeoidParameterValues']},
   GPUPointCloudSurfaces: {gridParameters: ['getGPUPointCloudGridParameterValues']},
   GPUPointCloudNeighborhoods: {gridParameters: ['getGPUPointCloudGridParameterValues']},
   GPUPointCloudNormalScale: {gridParameters: ['getGPUPointCloudGridParameterValues']},
   GPUPointCloudGround: {gridParameters: ['getGPUPointCloudGridParameterValues']},
   GPULISAMarkov: {parameters: ['getGPUSpatialAutocorrelationParameterValues']},
   GPUKnoxTest: {parameters: ['getGPUSpaceTimeParameterValues']},
+  GPUSpatialSyntheticControl: {
+    parameters: ['getGPUSpatialDifferenceInDifferencesParameterValues']
+  },
   GPUMantelTest: {parameters: ['getGPUSpaceTimeParameterValues']},
   GPUJacquezTest: {parameters: ['getGPUSpaceTimeParameterValues']},
   GPULocalKnox: {parameters: ['getGPUSpaceTimeParameterValues']},
@@ -136,6 +151,31 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
     randomParameters: ['getGPUSpaceTimeDiggleRandomParameterValues']
   },
   GPUConformalPredictionIntervals: {parameters: ['getGPUConformalPredictionParameterValues']},
+  GPUSegregationChange: {parameters: ['getGPUSegregationParameterValues']},
+  GPUSplatTrainingStep: {optimizerParameters: ['getGPUAdamStepParameterValues']},
+  GPUVegetationStandModel: {
+    speciesParameters: ['getGPUVegetationStandSpeciesParameterValues']
+  },
+  GPUSensitivityIndices: {
+    parameters: ['getGPUSensitivitySobolParameterValues', 'getGPUSensitivityMorrisParameterValues']
+  },
+  GPUMeshDifferentialOperators: {
+    'geodesic.parameters': ['getGPUMeshDifferentialParameterValues']
+  },
+  GPUAnalysisAwareCodecSelection: {
+    parameters: [
+      {
+        name: 'getGPUAnalysisAwareCodecParameterValues',
+        call: 'getGPUAnalysisAwareCodecParameterValues({tolerance})',
+        fieldDescriptions: {
+          tolerance:
+            'Inclusive finite nonnegative tolerance. Classification requires a packed value in `[0, 1]`.'
+        },
+        fields: ['tolerance']
+      }
+    ]
+  },
+  GPUDatumGridTransform: {epochParameters: ['getGPUDatumGridEpochParameterValues']},
   GPUTerrainCumulativeViewshed: {parameters: ['getGPUTerrainLineOfSightParameterValues']}
 };
 
@@ -394,6 +434,16 @@ function collectEntryClassParameters(
           if (!temporalLength || !length) throw new Error('missing public neighbor layouts');
           packer.length = `${length.text.replace(/\)$/, '; without `timeRadius`)')} or ${describeLengthConstant(checker, temporalLength).replace(/\)$/, '; with `timeRadius` and `timeBounds`)')}`;
         }
+        if (name === 'getGPUTransportMorphParameterValues') {
+          const rasterLength = exports.get('GPU_TRANSPORT_MORPH_RASTER_PARAMETER_LENGTH');
+          if (!rasterLength || !length) throw new Error('missing public transport morph layouts');
+          packer.length = `${length.text.replace(/\)$/, '; points)')} or ${describeLengthConstant(checker, rasterLength).replace(/\)$/, '; with `grid`)')}`;
+          packer.identifiers = [
+            name,
+            ...(length.ownConstant ? [length.ownConstant] : []),
+            rasterLength.name
+          ];
+        }
         if (name === 'getGPUTerrainHorizonParameterValues') {
           const baseLength = exports.get('GPU_TERRAIN_HORIZON_PARAMETER_LENGTH');
           const anisotropicLength = exports.get('GPU_TERRAIN_HORIZON_ANISOTROPIC_PARAMETER_LENGTH');
@@ -537,6 +587,10 @@ function getSettingsParameterIndex(
       isSettingsObject(checker, checker.getTypeAtLocation(parameter))
     );
   };
+  // The compressed raster affine packer takes two positional descriptors.
+  if (declaration.name?.getText() === 'getGPURasterBlockCompressedStatisticsParameterValues') {
+    return -1;
+  }
   const settingsName =
     declaration.name?.getText() === 'getGPUImageSkylineParameterValues' ? 'options' : 'settings';
   const namedSettings = declaration.parameters.findIndex(

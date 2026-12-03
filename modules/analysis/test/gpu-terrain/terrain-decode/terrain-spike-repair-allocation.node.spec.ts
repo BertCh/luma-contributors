@@ -7,6 +7,7 @@ import {expect, it, vi, type MockInstance} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUTerrainSpikeRepair} from '../../../src/gpu-terrain/terrain-decode/gpu-terrain-spike-repair';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
+import {getGPUResourceCounts} from '../../../src/testing/gpu-resource-counts';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 it('A-18 declares graph-owned scratch and releases it on compilation failure and disposal', () => {
@@ -28,6 +29,7 @@ it('A-18 declares graph-owned scratch and releases it on compilation failure and
     vi.spyOn(output, 'destroy'),
     vi.spyOn(validity, 'destroy')
   ];
+  const baseline = getGPUResourceCounts();
   const declareRepair = () => {
     const graph = new GPUCommandGraph(device);
     const declarations = vi.spyOn(graph, 'createTransientBuffer');
@@ -86,6 +88,7 @@ it('A-18 declares graph-owned scratch and releases it on compilation failure and
     expect(destructions).toHaveLength(2);
     for (const destruction of destructions) expect(destruction).toHaveBeenCalledTimes(1);
     failed.contributor.destroy();
+    expect(getGPUResourceCounts()).toEqual(baseline);
 
     // A failed compile freezes its definition. Re-import the same buffers into a fresh graph.
     // Repeat after successful disposal to exercise redeclaration with the same resource IDs.
@@ -106,6 +109,7 @@ it('A-18 declares graph-owned scratch and releases it on compilation failure and
       compiled.destroy();
       for (const destruction of destructions) expect(destruction).toHaveBeenCalledTimes(1);
       for (const destruction of callerDestructions) expect(destruction).not.toHaveBeenCalled();
+      expect(getGPUResourceCounts()).toEqual(baseline);
     }
   } finally {
     allocation.mockRestore();

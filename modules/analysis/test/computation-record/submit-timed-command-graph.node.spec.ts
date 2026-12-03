@@ -5,6 +5,7 @@ import type {Device} from '@luma.gl/core';
 import {expect, test, vi} from 'vitest';
 import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {submitGPUCommandGraphWithTimings} from '../../src/computation-record/index';
+import {createNullWebGPUDevice} from '../../src/testing/gpu-contributor-test-utils';
 
 test('DPC-127: the timestamp query set is destroyed when encoder creation throws', () => {
   let destroyCount = 0;
@@ -24,6 +25,129 @@ test('DPC-127: the timestamp query set is destroyed when encoder creation throws
     'encoder creation failed'
   );
   expect(destroyCount).toBe(1);
+});
+
+test.each([
+  'inside finish',
+  'after submit'
+] as const)('LUMA-117: releases the timestamp query set when encoder teardown throws %s', stage => {
+  const resourceDevice = createNullWebGPUDevice();
+  const querySet = resourceDevice.createQuerySet({type: 'timestamp', count: 2});
+  const failure = new Error('encoder teardown failed');
+  const commandBuffer = {};
+  const submit = vi.fn();
+  const destroyEncoder = vi.fn().mockImplementationOnce(() => {
+    throw failure;
+  });
+  const device = {
+    features: new Set(['timestamp-query']),
+    createQuerySet: () => querySet,
+    createCommandEncoder: () => ({
+      finish: () => {
+        // WebGPU destroys the encoder before returning the command buffer to the caller.
+        if (stage === 'inside finish') destroyEncoder();
+        return commandBuffer;
+      },
+      destroy: destroyEncoder
+    }),
+    submit
+  } as unknown as Device;
+  const compiled = {
+    stats: {nodeOrder: ['first']},
+    encode: () => ({canReadGPUTimings: true})
+  } as unknown as CompiledGPUCommandGraph;
+  try {
+    const run = vi.fn(() =>
+      submitGPUCommandGraphWithTimings(device, compiled, {parameters: undefined})
+    );
+    expect(run).toThrow(failure);
+    expect(run.mock.results[0].value).toBe(failure);
+    if (stage === 'inside finish') {
+      expect(submit).not.toHaveBeenCalled();
+      expect(destroyEncoder).toHaveBeenCalledTimes(2);
+    } else {
+      expect(submit).toHaveBeenCalledExactlyOnceWith(commandBuffer);
+      expect(destroyEncoder).toHaveBeenCalledTimes(1);
+    }
+    expect(querySet.destroyed).toBe(true);
+  } finally {
+    if (!querySet.destroyed) querySet.destroy();
+    resourceDevice.destroy();
+  }
+});
+
+test.each([
+  'encoder creation',
+  'encoding'
+] as const)('preserves the %s error and releases a query set whose first teardown was refused', stage => {
+  const resourceDevice = createNullWebGPUDevice();
+  const querySet = resourceDevice.createQuerySet({type: 'timestamp', count: 2});
+  const replacement = resourceDevice.createQuerySet({type: 'timestamp', count: 2});
+  const primaryFailure = new Error(`${stage} failed`);
+  const encoderCleanupFailure = new Error('encoder cleanup failed');
+  const queryCleanupFailure = new Error('query set cleanup temporarily refused');
+  const release = vi.spyOn(querySet, 'destroy').mockImplementationOnce(() => {
+    throw queryCleanupFailure;
+  });
+  const createQuerySet = vi
+    .fn(() => {
+      expect(querySet.destroyed).toBe(true);
+      return replacement;
+    })
+    .mockReturnValueOnce(querySet);
+  const destroyEncoder = vi.fn();
+  const createCommandEncoder = vi.fn(() => ({finish: () => ({}), destroy: destroyEncoder}));
+  const encode = vi.fn(() => ({canReadGPUTimings: false}));
+  if (stage === 'encoder creation') {
+    createCommandEncoder.mockImplementationOnce(() => {
+      throw primaryFailure;
+    });
+  } else {
+    encode.mockImplementationOnce(() => {
+      throw primaryFailure;
+    });
+    destroyEncoder.mockImplementationOnce(() => {
+      throw encoderCleanupFailure;
+    });
+  }
+  const device = {
+    features: new Set(['timestamp-query']),
+    createQuerySet,
+    createCommandEncoder,
+    submit: vi.fn()
+  } as unknown as Device;
+  const compiled = {
+    stats: {nodeOrder: ['first']},
+    encode
+  } as unknown as CompiledGPUCommandGraph;
+  try {
+    const run = vi.fn(() =>
+      submitGPUCommandGraphWithTimings(device, compiled, {parameters: undefined})
+    );
+    expect(run).toThrow(AggregateError);
+    const failure = run.mock.results[0].value as AggregateError;
+    expect(failure.cause).toBe(primaryFailure);
+    const expectedErrors =
+      stage === 'encoder creation'
+        ? [primaryFailure, queryCleanupFailure]
+        : [primaryFailure, encoderCleanupFailure, queryCleanupFailure];
+    expect(failure.errors).toHaveLength(expectedErrors.length);
+    for (const [index, error] of expectedErrors.entries()) {
+      expect(failure.errors[index]).toBe(error);
+    }
+    expect(querySet.destroyed).toBe(false);
+    expect(release).toHaveBeenCalledTimes(1);
+
+    run().destroy();
+    expect(querySet.destroyed).toBe(true);
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(createQuerySet).toHaveBeenCalledTimes(2);
+    expect(replacement.destroyed).toBe(true);
+  } finally {
+    if (!querySet.destroyed) querySet.destroy();
+    if (!replacement.destroyed) replacement.destroy();
+    resourceDevice.destroy();
+  }
 });
 
 test.each([

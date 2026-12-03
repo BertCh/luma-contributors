@@ -41,7 +41,7 @@ import {
 } from './line-geometry-output';
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {validateGeometryScratchByteLengths} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryScratchByteLengths} from '../../analysis-core/graph-support/geometry-storage-validation';
 
 const OPERATION = 'GPULineSegmentize';
 

@@ -115,12 +115,20 @@ values usually belong in a renderer or shader module instead.
 
 - [Bounded remote-sensing contributors](./remote-sensing.md)
 
+- [Raster cloud masking](./remote-sensing.md#gpurastercloudmask)
+
 - [Monocular depth](./monocular-depth.md)
+- [Multiview depth](./multiview-depth.md)
 
 - [Promptable image segmentation](./segment-anything.md)
+- [SAM 2.1 promptable image segmentation](./segment-anything-2.md)
+- [Promptable video segmentation](./segment-anything.md#gpuvideosegmentanything)
+- [Tiled instance segmentation](./segment-anything.md#addinstancesegmentationrecipe)
 - [Sparse image feature matching](./image-feature-match.md)
 - [Monocular metric image geometry](./image-geometry.md)
+- [Image height above ground](./image-geometry.md#gpuimageheightsurface)
 - [Dense image features](./image-dense-features.md)
+- [Raster model tensor I/O](./model-tensor.md)
 - [Image skyline detection](./image-skyline.md)
 - [Sky segmentation and guided filtering](./sky-segmentation.md)
 
@@ -143,6 +151,7 @@ values usually belong in a renderer or shader module instead.
 - [Physarum transport network](./physarum-network.md)
 
 - [Raster optical flow](./optical-flow.md)
+- [BootsTAPIR video point tracking](./video-point-tracking.md)
 - [Flow-map and particle diagnostics](./flow-map-and-particle-diagnostics.md)
 
 ## Quick start

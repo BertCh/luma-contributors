@@ -25,7 +25,7 @@ import {
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateOutlineOutputPasses} from '../outline-geometry/validate-outline-output-passes';
-import {validateGeometryReadWriteViews} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryReadWriteViews} from '../../analysis-core/graph-support/geometry-storage-validation';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateOverlayScratchByteLengths,
@@ -46,7 +46,7 @@ import {
   GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT,
   GPU_SPHERICAL_OVERLAY_MINIMUM_COSINE,
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT
-} from './spherical-limits';
+} from '../../analysis-core/contracts/spherical-limits';
 
 /** Value of `output.complement` when the result is the polygon region itself. */
 export const GPU_SPHERICAL_POLYGON_OVERLAY_COMPLEMENT_NONE = 0;

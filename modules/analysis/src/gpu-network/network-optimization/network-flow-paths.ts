@@ -11,7 +11,11 @@ import type {
   GPUIterationStatusPort,
   GPUOverflowStatusPort
 } from '../../analysis-core/contracts/status';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields,
+  type WritableStatusDestinations
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement,
@@ -22,13 +26,26 @@ import {
   NETWORK_FLOW_REFERENCE_MAXIMUM_NODE_COUNT,
   NETWORK_FLOW_REFERENCE_MAXIMUM_EDGE_COUNT
 } from './network-flow-limits';
+import type {NetworkFlowPathDecompositionSchedule} from './network-flow-path-decomposition-parameters';
+
+const REQUIRED_PATH_STATUS = [
+  'count',
+  'requiredCount',
+  'overflow',
+  'invalidCount',
+  'converged',
+  'iterationLimitReached'
+] as const;
 
 /** Bounded source-to-sink decomposition of the final feasible flow, not the augmentation history.
  * Each row has nodeCount - 1 edge slots, padded with 0xffffffff; lengths holds used-slot counts.
- * volumes holds one integral volume per path. Capacity is volumes.length (1..1024).
- * Cyclic circulation is omitted. Status propagates the solver's validity and iteration limit;
- * status.count counts published paths, requiredCount counts paths before capacity truncation,
- * and overflow reports dropped paths.
+ * volumes holds one integral volume per path. Capacity is volumes.length.
+ * Cyclic circulation is omitted. Status propagates solver validity and iteration limits.
+ * status.count counts published paths, requiredCount counts extracted paths before capacity
+ * truncation, and overflow reports dropped paths. When decomposition exhausts a budget,
+ * requiredCount is a lower bound; converged is zero and iterationLimitReached is one.
+ * Invalid solves set invalidCount and clear both iteration flags. An overflow can coexist
+ * with convergence; convergence here certifies the computation independent of output capacity.
  */
 export type GPUNetworkFlowPathOutput = {
   edgeRows: GraphDataView<'uint32'>;
@@ -37,20 +54,23 @@ export type GPUNetworkFlowPathOutput = {
   status: {
     count: GraphDataView<'uint32'>;
     requiredCount: GraphDataView<'uint32'>;
+    /** Optional count of committed extractions, equal to requiredCount even after overflow. */
+    iterationCount?: GraphDataView<'uint32'>;
   } & Required<GPUOverflowStatusPort> &
     Required<GPUInvalidStatusPort> &
     Required<Pick<GPUIterationStatusPort, 'converged' | 'iterationLimitReached'>>;
 };
 
-/** CPU rows matching GPUNetworkFlowPathOutput. */
+/** CPU rows matching GPUNetworkFlowPathOutput. The named operation can also publish requiredCount
+ * as iterationCount. */
 export type CPUNetworkFlowPaths = {
   edgeRows: Uint32Array;
   lengths: Uint32Array;
   volumes: Uint32Array;
-  status: Record<keyof GPUNetworkFlowPathOutput['status'], Uint32Array>;
+  status: Record<(typeof REQUIRED_PATH_STATUS)[number], Uint32Array>;
 };
 
-/** The decomposition is a bounded reference pass even when the flow solver is parallel. @internal */
+/** Validate the reference decomposer's fixed limits, independently of the flow solver. @internal */
 export function validateNetworkFlowPathShape(
   id: string,
   nodeCount: number,
@@ -79,7 +99,13 @@ export function getNetworkFlowPathViews(
   paths?: GPUNetworkFlowPathOutput
 ): GraphDataView<'uint32'>[] {
   return paths
-    ? [paths.edgeRows, paths.lengths, paths.volumes, ...Object.values(paths.status)]
+    ? [
+        paths.edgeRows,
+        paths.lengths,
+        paths.volumes,
+        ...REQUIRED_PATH_STATUS.map(name => paths.status[name]),
+        ...(paths.status.iterationCount ? [paths.status.iterationCount] : [])
+      ]
     : [];
 }
 
@@ -96,9 +122,10 @@ export function snapshotNetworkFlowPaths<
       invalidCount: unknown;
       converged: unknown;
       iterationLimitReached: unknown;
+      iterationCount?: unknown;
     };
   }
->(paths?: Paths, id = 'network-flow') {
+>(paths?: Paths, id = 'network-flow', destinations: WritableStatusDestinations = 'views') {
   if (!paths) return undefined;
   validateRequirement(id, typeof paths === 'object', 'output.paths must be an object');
   const snapshot = captureConstructionFields(paths, ['edgeRows', 'lengths', 'volumes', 'status']);
@@ -109,14 +136,13 @@ export function snapshotNetworkFlowPaths<
   );
   const output = Object.freeze({
     ...snapshot,
-    status: captureConstructionFields(snapshot.status, [
-      'count',
-      'requiredCount',
-      'overflow',
-      'invalidCount',
-      'converged',
-      'iterationLimitReached'
-    ])
+    status: captureWritableStatusFields(
+      id,
+      snapshot.status,
+      [...REQUIRED_PATH_STATUS, 'iterationCount'] as const,
+      'output.paths.status',
+      destinations
+    )
   });
   validateNetworkFlowPathFields(id, output);
   return output;
@@ -151,14 +177,7 @@ export function validateNetworkFlowPathFields(
       paths[name] !== undefined && paths[name] !== null,
       `output.paths.${name} is required`
     );
-  for (const name of [
-    'count',
-    'requiredCount',
-    'overflow',
-    'invalidCount',
-    'converged',
-    'iterationLimitReached'
-  ] as const)
+  for (const name of REQUIRED_PATH_STATUS)
     validateRequirement(
       id,
       paths.status?.[name] !== undefined && paths.status?.[name] !== null,
@@ -171,11 +190,12 @@ export function validateNetworkFlowPaths(
   id: string,
   nodeCount: number,
   edgeCount: number,
-  paths?: GPUNetworkFlowPathOutput
+  paths?: GPUNetworkFlowPathOutput,
+  schedule?: NetworkFlowPathDecompositionSchedule
 ): void {
   if (!paths) return;
   validateNetworkFlowPathFields(id, paths);
-  validateNetworkFlowPathShape(id, nodeCount, edgeCount, paths.volumes.length);
+  if (!schedule) validateNetworkFlowPathShape(id, nodeCount, edgeCount, paths.volumes.length);
   const lengths = {
     edgeRows: paths.volumes.length * (nodeCount - 1),
     lengths: paths.volumes.length,
@@ -195,9 +215,22 @@ export function validateNetworkFlowPaths(
     validateSinglePackedView(view, ['uint32'], id);
     validateRequirement(id, view.length === length, `${path} must hold ${length} rows`);
   }
+  if (paths.status.iterationCount !== undefined) {
+    validateSinglePackedView(
+      paths.status.iterationCount,
+      ['uint32'],
+      {id, contributor: 'GPUNetworkFlow'},
+      'output.paths.status.iterationCount'
+    );
+    validateRequirement(
+      id,
+      paths.status.iterationCount.length === 1,
+      'output.paths.status.iterationCount must hold 1 row'
+    );
+  }
 }
 
-/** Decompose a validated solver result. BFS visits outgoing edges in ascending input row order.
+/** Decompose a validated solver result using the selected reference or parallel-route tie rule.
  * @internal */
 export function computeNetworkFlowPaths(
   nodeCount: number,
@@ -205,7 +238,8 @@ export function computeNetworkFlowPaths(
   flow: Uint32Array,
   parameters: Uint32Array,
   summary: Uint32Array,
-  pathCapacity: number
+  pathCapacity: number,
+  schedule?: NetworkFlowPathDecompositionSchedule
 ): CPUNetworkFlowPaths {
   const stride = nodeCount - 1;
   const edgeRows = new Uint32Array(pathCapacity * stride).fill(0xffffffff);
@@ -214,22 +248,46 @@ export function computeNetworkFlowPaths(
   const remaining = flow.slice();
   let requiredCount = 0;
   let remainingValue = summary[2];
+  let valid = summary[0] !== 0;
   const [source, sink] = parameters;
-  while (summary[0] && remainingValue > 0) {
+  while (
+    valid &&
+    remainingValue > 0 &&
+    (schedule === undefined || requiredCount < schedule.maximumIterations)
+  ) {
     const parents = new Int32Array(nodeCount).fill(-1);
     parents[source] = -2;
-    const queue = [source];
-    for (let head = 0; head < queue.length && parents[sink] === -1; head++) {
-      for (let edge = 0; edge < remaining.length; edge++) {
-        const target = edges[edge * 2 + 1];
-        if (edges[edge * 2] === queue[head] && remaining[edge] > 0 && parents[target] === -1) {
-          parents[target] = edge;
-          queue.push(target);
+    if (schedule) {
+      const outcome = findParallelDecompositionParents(
+        edges,
+        remaining,
+        source,
+        sink,
+        parents,
+        schedule.maximumSearchDepth
+      );
+      if (outcome !== 'found') {
+        valid = outcome === 'depth-limit';
+        break;
+      }
+    } else {
+      const queue = [source];
+      for (let head = 0; head < queue.length && parents[sink] === -1; head++) {
+        for (let edge = 0; edge < remaining.length; edge++) {
+          const destination = edges[edge * 2 + 1];
+          if (
+            edges[edge * 2] === queue[head] &&
+            remaining[edge] > 0 &&
+            parents[destination] === -1
+          ) {
+            parents[destination] = edge;
+            queue.push(destination);
+          }
         }
       }
+      // Feasibility guarantees a source-to-sink path while any net flow remains.
+      if (parents[sink] < 0) throw new Error('computeNetworkFlowPaths: flow is not feasible');
     }
-    // Feasibility guarantees a source-to-sink path while any net flow remains.
-    if (parents[sink] < 0) throw new Error('computeNetworkFlowPaths: flow is not feasible');
     const path: number[] = [];
     let volume = remainingValue;
     for (let vertex = sink; vertex !== source; vertex = edges[parents[vertex] * 2]) {
@@ -247,6 +305,7 @@ export function computeNetworkFlowPaths(
     remainingValue -= volume;
     requiredCount++;
   }
+  const converged = summary[1] && remainingValue === 0;
   return {
     edgeRows,
     lengths,
@@ -255,11 +314,53 @@ export function computeNetworkFlowPaths(
       count: Uint32Array.of(Math.min(requiredCount, pathCapacity)),
       requiredCount: Uint32Array.of(requiredCount),
       overflow: Uint32Array.of(Number(requiredCount > pathCapacity)),
-      invalidCount: Uint32Array.of(1 - summary[0]),
-      converged: Uint32Array.of(summary[0] * summary[1]),
-      iterationLimitReached: Uint32Array.of(summary[0] * (1 - summary[1]))
+      invalidCount: Uint32Array.of(Number(!valid)),
+      converged: Uint32Array.of(Number(valid && converged)),
+      iterationLimitReached: Uint32Array.of(Number(valid && !converged))
     }
   };
+}
+
+/** FIFO determines hop distance only. A second walk picks input-row minima at each depth. */
+function findParallelDecompositionParents(
+  edges: Uint32Array,
+  remaining: Uint32Array,
+  source: number,
+  sink: number,
+  parents: Int32Array,
+  maximumSearchDepth: number
+): 'found' | 'depth-limit' | 'frontier-empty' {
+  const outgoing: number[][] = Array.from({length: parents.length}, () => []);
+  for (let edge = 0; edge < remaining.length; edge++) {
+    if (remaining[edge] > 0) outgoing[edges[2 * edge]].push(edge);
+  }
+  const distances = new Int32Array(parents.length).fill(-1);
+  distances[source] = 0;
+  const queue = [source];
+  for (let head = 0; head < queue.length && distances[sink] < 0; head++) {
+    const vertex = queue[head];
+    if (distances[vertex] === maximumSearchDepth) return 'depth-limit';
+    for (const edge of outgoing[vertex]) {
+      const destination = edges[2 * edge + 1];
+      if (distances[destination] >= 0) continue;
+      distances[destination] = distances[vertex] + 1;
+      queue.push(destination);
+    }
+  }
+  if (distances[sink] < 0) return 'frontier-empty';
+  for (let edge = 0; edge < remaining.length; edge++) {
+    if (remaining[edge] === 0) continue;
+    const origin = edges[2 * edge];
+    const destination = edges[2 * edge + 1];
+    if (
+      parents[destination] === -1 &&
+      distances[origin] >= 0 &&
+      distances[destination] === distances[origin] + 1
+    ) {
+      parents[destination] = edge;
+    }
+  }
+  return 'found';
 }
 
 /** Two passes keep each kernel within eight storage bindings. @internal */
@@ -365,9 +466,9 @@ for (var path = 0u; path < edgeLimit && remainingValue > 0u; path++) {
       bindings: [
         {name: 'required', view: requiredCount, type: 'u32', access: 'read'},
         {name: 'summary', view: summary, type: 'u32', access: 'read'},
-        ...Object.entries(paths.status).map(([name, view]) => ({
+        ...REQUIRED_PATH_STATUS.map(name => ({
           name,
-          view,
+          view: paths.status[name],
           type: 'u32' as const,
           access: 'read_write' as const
         }))
@@ -381,4 +482,24 @@ converged[convergedOffset] = summary[summaryOffset] * summary[summaryOffset + 1u
 iterationLimitReached[iterationLimitReachedOffset] = summary[summaryOffset] * (1u - summary[summaryOffset + 1u]);`
     })
   ];
+}
+
+/** @internal */
+export function createNetworkFlowPathIterationCountNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  requiredCount: GraphDataView<'uint32'>,
+  iterationCount: GraphDataView<'uint32'>
+) {
+  return createWGSLKernelNode(graph, {
+    id: `${id}-path-iteration-count`,
+    operation: 'GPUNetworkFlow',
+    variant: 'path-iteration-count',
+    invocationCount: 1,
+    bindings: [
+      {name: 'requiredCount', view: requiredCount, type: 'u32', access: 'read'},
+      {name: 'iterationCount', view: iterationCount, type: 'u32', access: 'read_write'}
+    ],
+    body: 'iterationCount[iterationCountOffset] = requiredCount[requiredCountOffset];'
+  });
 }

@@ -3,9 +3,18 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  GPU_RASTER_EMBEDDING_ANOMALY_PARAMETER_LENGTH,
+  GPURasterEmbeddingAnomaly,
+  MAXIMUM_RASTER_EMBEDDING_ANOMALY_LABEL_COUNT,
   GPURasterEmbeddingChange,
+  GPURasterEmbeddingChangeClassifier,
+  getGPURasterEmbeddingChangeClassifierLayout,
   GPURasterEmbeddingCovariance,
   GPURasterEmbeddingDequantize,
+  GPURasterEmbeddingHead,
+  getGPURasterEmbeddingHeadLayout,
+  MAXIMUM_RASTER_EMBEDDING_HEAD_ITERATIONS,
+  MAXIMUM_RASTER_EMBEDDING_HEAD_LABEL_COUNT,
   GPURasterEmbeddingQuantize,
   GPURasterEmbeddingKMeans,
   GPURasterEmbeddingKNearestClassifier,
@@ -14,14 +23,85 @@ import {
   GPURasterEmbeddingProjection,
   GPURasterEmbeddingPyramidLevel,
   GPURasterEmbeddingSimilarity,
+  GPURasterEmbeddingTrajectory,
+  GPU_RASTER_EMBEDDING_TRAJECTORY_PARAMETER_LENGTH,
+  MAXIMUM_RASTER_EMBEDDING_TRAJECTORY_YEAR_COUNT,
   GPURasterEmbeddingZoneMean
 } from '@luma-contributors/analysis/raster-analysis';
 import {GPURasterFalseDiscoveryRateMask} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {GPU_ADAM_STEP_PARAMETER_LENGTH} from '@luma-contributors/analysis/analysis-core';
+import {createVectorView} from '../../utils/gpu-contributor-test-utils';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
 const DIMENSIONS = 128;
+function makeEmbeddingChangeOutputs({view}: KernelAuditContext, pixelCount: number) {
+  return {
+    changeProbability: view('float32', pixelCount),
+    labels: view('uint32', pixelCount),
+    validity: view('uint32', pixelCount),
+    status: {complete: view('uint32', 1), approximation: view('uint32', 1)}
+  };
+}
+
+function addCosineEmbeddingChange(
+  context: KernelAuditContext,
+  pixelCount: number,
+  dimensions: number
+): void {
+  const {graph, view, construct} = context;
+  graph.add(
+    construct(GPURasterEmbeddingChangeClassifier, {
+      pixelCount,
+      dimensions,
+      before: view('float32', pixelCount * dimensions),
+      after: view('float32', pixelCount * dimensions),
+      beforeMask: view('uint32', pixelCount),
+      afterMask: view('uint32', pixelCount),
+      model: {kind: 'cosine-otsu'},
+      output: {...makeEmbeddingChangeOutputs(context, pixelCount), threshold: view('float32', 1)}
+    })
+  );
+}
 /** Pixels whose 128-band float32 vectors fill one 128 MiB storage binding exactly. */
 const pixelsAtBindingLimit = ({maximumRows}: KernelAuditContext) => maximumRows(DIMENSIONS * 4);
+
+function embeddingTrajectory(
+  {graph, view, construct}: KernelAuditContext,
+  yearCount: number,
+  dimensions: number
+): void {
+  const chunkLengths = [2, 1, 3];
+  const pixelCount = 6;
+  const rows = <Format extends 'float32' | 'uint32'>(
+    name: string,
+    format: Format,
+    components = 1
+  ) =>
+    createVectorView(
+      name,
+      format,
+      chunkLengths.map((length, index) => view(format, length * components, `${name}-${index}`))
+    );
+  graph.add(
+    construct(GPURasterEmbeddingTrajectory, {
+      pixelCount,
+      yearCount,
+      dimensions,
+      vectors: rows('vectors', 'float32', yearCount * dimensions),
+      mask: rows('mask', 'uint32', yearCount),
+      parameters: view('uint32', GPU_RASTER_EMBEDDING_TRAJECTORY_PARAMETER_LENGTH),
+      output: {
+        similarity: rows('similarity', 'float32', yearCount),
+        similarityValidity: rows('similarity-validity', 'uint32', yearCount),
+        netAngle: rows('net-angle', 'float32'),
+        largestStepYearIndex: rows('largest-step-year', 'uint32'),
+        largestStepAngle: rows('largest-step-angle', 'float32'),
+        cumulativeAngle: rows('cumulative-angle', 'float32'),
+        validity: rows('validity', 'uint32')
+      }
+    })
+  );
+}
 
 function dequantize(context: KernelAuditContext, withOptional: boolean): void {
   const {graph, view} = context;
@@ -361,6 +441,128 @@ export const RTS_01_03_EMBEDDING_FDR_AUDIT_CASES: readonly KernelAuditCase[] = [
     }
   },
   {
+    exportName: 'GPURasterEmbeddingTrajectory',
+    name: 'emb03-maximum-years-and-dimensions',
+    build: context =>
+      embeddingTrajectory(context, MAXIMUM_RASTER_EMBEDDING_TRAJECTORY_YEAR_COUNT, 1024)
+  },
+  {
+    exportName: 'GPURasterEmbeddingTrajectory',
+    name: 'emb03-years-above-maximum',
+    build: context =>
+      embeddingTrajectory(context, MAXIMUM_RASTER_EMBEDDING_TRAJECTORY_YEAR_COUNT + 1, 1024)
+  },
+  {
+    exportName: 'GPURasterEmbeddingTrajectory',
+    name: 'emb03-dimensions-above-maximum',
+    build: context =>
+      embeddingTrajectory(context, MAXIMUM_RASTER_EMBEDDING_TRAJECTORY_YEAR_COUNT, 1025)
+  },
+  {
+    exportName: 'GPURasterEmbeddingChangeClassifier',
+    name: 'fit maximum pixels and training rows with fitted parameters and zones',
+    build: context => {
+      const {graph, view, construct} = context;
+      const pixelCount = 1048576;
+      const dimensions = 1;
+      const zoneCount = 65536;
+      const classNames = ['unchanged', 'change'];
+      const {parameterCount} = getGPURasterEmbeddingChangeClassifierLayout(
+        dimensions,
+        classNames.length
+      );
+      graph.add(
+        construct(GPURasterEmbeddingChangeClassifier, {
+          pixelCount,
+          dimensions,
+          before: view('float32', pixelCount),
+          after: view('float32', pixelCount),
+          beforeMask: view('uint32', pixelCount),
+          afterMask: view('uint32', pixelCount),
+          model: {
+            kind: 'fit',
+            classNames,
+            pixelRows: view('uint32', 4096),
+            labels: view('uint32', 4096)
+          },
+          zones: {zoneRaster: view('uint32', pixelCount), zoneCount},
+          output: {
+            ...makeEmbeddingChangeOutputs(context, pixelCount),
+            fittedParameters: view('float32', parameterCount),
+            zones: {mean: view('float32', zoneCount), validCount: view('uint32', zoneCount)}
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterEmbeddingChangeClassifier',
+    name: 'weights maximum dimensions and hidden width',
+    build: context => {
+      const {graph, view, construct} = context;
+      const pixelCount = 16384;
+      const dimensions = 256;
+      const hiddenWidth = 32;
+      const classNames = Array.from({length: 16}, (_, index) => `class ${index}`);
+      const {parameterCount} = getGPURasterEmbeddingChangeClassifierLayout(
+        dimensions,
+        classNames.length,
+        hiddenWidth
+      );
+      graph.add(
+        construct(GPURasterEmbeddingChangeClassifier, {
+          pixelCount,
+          dimensions,
+          before: view('float32', pixelCount * dimensions),
+          after: view('float32', pixelCount * dimensions),
+          beforeMask: view('uint32', pixelCount),
+          afterMask: view('uint32', pixelCount),
+          model: {
+            kind: 'weights',
+            classNames,
+            hiddenWidth,
+            parameters: view('float32', parameterCount)
+          },
+          output: makeEmbeddingChangeOutputs(context, pixelCount)
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterEmbeddingChangeClassifier',
+    name: 'cosine maximum pixels at packed binding limit with threshold',
+    build: context => addCosineEmbeddingChange(context, 65536, 512)
+  },
+  {
+    exportName: 'GPURasterEmbeddingChangeClassifier',
+    name: 'cosine input exceeds packed binding limit',
+    build: context => addCosineEmbeddingChange(context, 65536, 513)
+  },
+  {
+    exportName: 'GPURasterEmbeddingChangeClassifier',
+    name: 'learned total scratch exceeds budget',
+    build: context => {
+      const {graph, view, construct} = context;
+      const pixelCount = 131072;
+      const dimensions = 128;
+      const classNames = ['unchanged', 'change'];
+      const {parameterCount} = getGPURasterEmbeddingChangeClassifierLayout(
+        dimensions,
+        classNames.length
+      );
+      graph.add(
+        construct(GPURasterEmbeddingChangeClassifier, {
+          pixelCount,
+          dimensions,
+          before: view('float32', pixelCount * dimensions),
+          after: view('float32', pixelCount * dimensions),
+          model: {kind: 'weights', classNames, parameters: view('float32', parameterCount)},
+          output: makeEmbeddingChangeOutputs(context, pixelCount)
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPURasterEmbeddingKMeans',
     name: 'rts03-64-clusters-64-iterations',
     build: context => {
@@ -440,6 +642,115 @@ export const RTS_01_03_EMBEDDING_FDR_AUDIT_CASES: readonly KernelAuditCase[] = [
     }
   },
   {
+    exportName: 'GPURasterEmbeddingHead',
+    name: 'linear-classification-at-input-binding-limit-with-fit-certificate',
+    build: ({graph, view, maximumRows, construct}) => {
+      const dimensions = 1024;
+      const model = {kind: 'classification', dimensions, classCount: 64} as const;
+      const pixelCount = maximumRows(dimensions * 4);
+      const {parameterCount} = getGPURasterEmbeddingHeadLayout(model);
+      graph.add(
+        construct(GPURasterEmbeddingHead, {
+          mode: 'inference',
+          grid: {
+            width: 256,
+            height: pixelCount / 256,
+            affine: [1, 0, 0, 0, -1, 0],
+            pixelInterpretation: 'area'
+          },
+          model,
+          vectors: view('float32', pixelCount * dimensions),
+          validity: view('uint32', pixelCount),
+          weights: view('float32', parameterCount),
+          fitComplete: view('uint32', 1),
+          output: {
+            probabilities: Array.from({length: model.classCount}, () =>
+              view('float32', pixelCount)
+            ),
+            labels: view('uint32', pixelCount),
+            validity: view('uint32', pixelCount),
+            status: {complete: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterEmbeddingHead',
+    name: 'wide-two-hidden-layer-regression',
+    build: ({graph, view, construct}) => {
+      const width = 128;
+      const height = 128;
+      const pixelCount = width * height;
+      const model = {
+        kind: 'regression',
+        dimensions: 1024,
+        hiddenWidths: [64, 64],
+        bandCount: 64
+      } as const;
+      const {parameterCount} = getGPURasterEmbeddingHeadLayout(model);
+      graph.add(
+        construct(GPURasterEmbeddingHead, {
+          mode: 'inference',
+          grid: {width, height, affine: [1, 0, 0, 0, -1, 0], pixelInterpretation: 'area'},
+          model,
+          vectors: view('float32', pixelCount * model.dimensions),
+          validity: view('uint32', pixelCount),
+          weights: view('float32', parameterCount),
+          fitComplete: view('uint32', 1),
+          output: {
+            values: Array.from({length: model.bandCount}, () => view('float32', pixelCount)),
+            validity: view('uint32', pixelCount),
+            status: {complete: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterEmbeddingHead',
+    name: 'classification-fit-at-label-and-iteration-limits-with-all-status',
+    build: ({graph, view, construct}) => {
+      const width = 32;
+      const height = 32;
+      const pixelCount = width * height;
+      const rowCount = MAXIMUM_RASTER_EMBEDDING_HEAD_LABEL_COUNT;
+      const maximumIterations = MAXIMUM_RASTER_EMBEDDING_HEAD_ITERATIONS;
+      const model = {
+        kind: 'classification',
+        dimensions: 8,
+        hiddenWidths: [8, 4],
+        classCount: 3
+      } as const;
+      const {parameterCount} = getGPURasterEmbeddingHeadLayout(model);
+      graph.add(
+        construct(GPURasterEmbeddingHead, {
+          mode: 'fit',
+          grid: {width, height, affine: [1, 0, 0, 0, -1, 0], pixelInterpretation: 'area'},
+          model,
+          vectors: view('float32', pixelCount * model.dimensions),
+          validity: view('uint32', pixelCount),
+          pixelRows: view('uint32', rowCount),
+          targets: view('uint32', rowCount),
+          initialWeights: view('float32', parameterCount),
+          adamParameters: view('float32', GPU_ADAM_STEP_PARAMETER_LENGTH),
+          maximumIterations,
+          output: {
+            weights: view('float32', parameterCount),
+            lossHistory: view('float32', maximumIterations + 1),
+            status: {
+              complete: view('uint32', 1),
+              iterationCount: view('uint32', 1),
+              converged: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPURasterEmbeddingCovariance',
     name: 'rts03-128-bands-256-ranges',
     build: context => covariance(context)
@@ -448,6 +759,63 @@ export const RTS_01_03_EMBEDDING_FDR_AUDIT_CASES: readonly KernelAuditCase[] = [
     exportName: 'GPURasterEmbeddingCovariance',
     name: 'rts03-ranges-above-maximum',
     build: context => covariance(context, 257)
+  },
+  {
+    exportName: 'GPURasterEmbeddingAnomaly',
+    name: 'emb04-128-bands-mahalanobis-all-ports',
+    build: context => {
+      const {graph, view} = context;
+      const pixelCount = pixelsAtBindingLimit(context);
+      graph.add(
+        new GPURasterEmbeddingAnomaly({
+          pixelCount,
+          dimensions: DIMENSIONS,
+          vectors: view('float32', pixelCount * DIMENSIONS),
+          mask: view('uint32', pixelCount),
+          model: {
+            method: 'mahalanobis',
+            mean: view('float32', DIMENSIONS),
+            covariance: view('float32', DIMENSIONS ** 2),
+            parameters: view('float32', GPU_RASTER_EMBEDDING_ANOMALY_PARAMETER_LENGTH)
+          },
+          output: {
+            distance: view('float32', pixelCount),
+            validity: view('uint32', pixelCount),
+            pValue: view('float32', pixelCount),
+            status: {validity: view('uint32', 1), notPositiveDefinite: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterEmbeddingAnomaly',
+    name: 'emb04-1024-bands-256-labels-cosine',
+    build: context => {
+      const {graph, view, maximumRows} = context;
+      const dimensions = 1024;
+      const labelCount = MAXIMUM_RASTER_EMBEDDING_ANOMALY_LABEL_COUNT;
+      const pixelCount = maximumRows(dimensions * 4);
+      graph.add(
+        new GPURasterEmbeddingAnomaly({
+          pixelCount,
+          dimensions,
+          vectors: view('float32', pixelCount * dimensions),
+          mask: view('uint32', pixelCount),
+          model: {
+            method: 'nearest-label',
+            metric: 'cosine',
+            labelCount,
+            labelVectors: view('float32', labelCount * dimensions)
+          },
+          output: {
+            distance: view('float32', pixelCount),
+            validity: view('uint32', pixelCount),
+            nearestLabelIndex: view('uint32', pixelCount)
+          }
+        })
+      );
+    }
   },
   {
     exportName: 'GPURasterEmbeddingProjection',

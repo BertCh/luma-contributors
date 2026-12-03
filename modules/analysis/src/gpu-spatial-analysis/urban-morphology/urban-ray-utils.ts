@@ -10,7 +10,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
+import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 
 /** Obstacle segment ids travel through float32 hit indices, which are exact only up to 2^24. */
 export const URBAN_MAXIMUM_OBSTACLE_SEGMENT_COUNT = 16777216;

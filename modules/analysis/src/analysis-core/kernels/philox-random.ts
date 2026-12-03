@@ -38,7 +38,19 @@ export const PHILOX_PURPOSES = {
   counterRandomStream: {id: 0x43525331, word: 'counter'},
   /** Ensemble reliability rank ties, counter `(cell, 0, 0, 0)`, key `(seed, purpose)`. */
   ensembleReliabilityRankTie: {id: 0x45524c54, word: 'key'},
-  /** Model fitting with a two-word seed: counter word 2 is 0 for row order, 1 for dense initialization, and 2 for the raster neural field's Gaussian Fourier basis. */
+  /**
+   * Two-word seed shared by model fitting and permutation importance. Minibatch row order
+   * uses `(row, epoch, 0, purpose)`. Dense initialization uses `(parameter, layer, 1, purpose)`
+   * and the raster neural field’s Fourier basis uses `(index, 0, 2, purpose)`.
+   * Raster spectral fitting uses key `(seed, 0x52533130)` and counter `(entry, 0, phase, purpose)`.
+   * Phases 705, 706 and 707 address the simplex anchor, NMF abundances and NMF endmembers.
+   * Permutation importance uses `(row, repeatIndex, featureIndex + 1, purpose)`, disjoint
+   * from minibatch row order. Independent draws across consumers use separate seeds.
+   * Ensemble search reserves counter word 2 tags 32768 for CMA sampling, 32769 for swarm
+   * initialization, 32770 for swarm motion and 32771 for the common forward seed.
+   * Volume splat fitting uses `(retry block, draw row, 8 * iteration + phase, purpose)`,
+   * with phase 3 for density-weighted initialization and phase 4 for minibatches.
+   */
   fittingMinibatchOrder: {id: 0x4649544d, word: 'counter'},
   /** Gaussian fields, counter (mode or row, realization, phase tag, 0). */
   gaussianRandomField: {id: 0x47524631, word: 'key'},
@@ -81,6 +93,7 @@ export const PHILOX_PURPOSES = {
   /**
    * LiDAR range errors and dropout. The counter is `(beamIndex, 0, 0, 0)` for
    * `GPUSplatSimulateLiDAR` and `(pulseId, rangeGroup, 1, 0)` for `GPULidarNoiseModel`.
+   * The counter is `(pixelIndex, 0, 2, 0)` for `GPUVirtualDepthCamera`.
    */
   splatSimulateLiDAR: {id: 0x534c4944, word: 'key'},
   /** Spatially balanced sampling, counter defined by the finite-frame sampling design. */

@@ -281,6 +281,53 @@ Parameter-buffer settings packed by `getGPULineSmoothParameterValues`:
 
 {/* /parameters */}
 
+
+### `GPUAntimeridianLineCut`
+
+Split packed longitude/latitude lines at the antimeridian with `GPUAntimeridianLineCut` from
+`@luma-contributors/analysis/gpu-spatial-analysis`. Supply `positions` as packed `float32x2`
+longitude and latitude in degrees and `lineOffsets` as nondecreasing, zero-based `uint32`
+offsets. The final offset defines the live positions. Latitude ranges from −90 to +90 and
+longitude from −180 to +180. Longitude must be normal float32 or zero. The optional
+`spatialContext` accepts longitude/latitude with linear edges and metric `none`, which is the
+default. Input rows can change between submissions.
+
+An edge takes the shorter longitude interval. An exact 180-degree step stays in the supplied
+plane. A crossing has a shared latitude at +180 and −180, interpolated along a straight edge in
+degrees. An edge on the seam uses +180. If the next west-side edge uses −180, it starts a
+separate piece. Empty and singleton lines emit no pieces. Existing repeated vertices are kept.
+For a great-circle crossing, the cut latitude requires a different interpolation.
+
+`output.geometry.positions` and `output.geometry.lineOffsets` hold pieces in input-line and
+travel order. Allocate one more offset than the `output.sourceFeatureRows` capacity. Spare
+offset rows repeat the live terminal vertex index and spare source rows contain `0xffffffff`.
+Only `status.vertexCount` positions are live. Both output geometry views and the input views
+must be nonempty. The row bound is 1,073,741,823 subject to device storage limits. The largest
+scratch binding takes `8 * positions.length + 4` bytes. `estimatedCommandNodeCount` includes
+both scan hierarchies.
+
+| Status view | Meaning |
+| --- | --- |
+| `count`, `vertexCount` | Live pieces and vertices in the longest whole-piece prefix that fits. |
+| `requiredCount`, `requiredVertexCount` | Full piece and vertex totals for valid input. |
+| `overflow` | One if either capacity truncated the result. |
+| `invalidCount` | Malformed offset entries and invalid live coordinates. An invalid input produces an empty result. |
+| `complete` | One for a valid result that fits both capacities. |
+
+```ts
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUAntimeridianLineCut,
+  type GPUAntimeridianLineCutProps
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+function addLineCut(graph: GPUCommandGraph, props: GPUAntimeridianLineCutProps): void {
+  graph.add(new GPUAntimeridianLineCut(props));
+}
+```
+
+{/* lens:GPUAntimeridianLineCut */}
+
 ### `GPUGeometryMeasures`, `GPUGeodesicPairs`, and `GPUGeodesicDestination`
 
 When requesting per-feature or per-group lengths or areas, GPUGeometryMeasures rejects known
@@ -779,6 +826,126 @@ Parameter-buffer settings packed by `getGPULineLocateParameterValues`:
 
 {/* /parameters */}
 
+
+### `GPULinearNetworkConflation`
+
+Matches two planar road inventories in a shared coordinate frame. Supply `source` and `target`
+as packed `float32x2` positions in digitizing order with nondecreasing `uint32` line offsets.
+Offsets start at zero and end at the vertex count. Each consecutive offset pair defines one dense
+feature row. Equal offsets mark empty features. A segment row is the vertex row of its first endpoint.
+Repeated vertices contribute no length.
+
+Pack three `float32` words with `getGPULinearNetworkConflationParameterValues` and write them to
+the `parameters` view before encoding the graph. The parameter buffer can change across encodes.
+`bufferDistance` is inclusive and uses the planar coordinate unit. `maximumDirectionAngle`
+defaults to π/4 radians and accepts angles in (0, π/2) whose float32 tangent is normal. The angle
+comparison is strict at the packed tangent. `ignoreDirection` defaults to false. Enabling it
+accepts aligned segments digitized in either orientation and preserves the signed pair cosine.
+
+The broad phase probes segment boxes with an inclusive per-axis distance. Segment scoring clips
+the target segment to the flat-ended source strip, where the perpendicular projection falls
+inside the source segment and the offset stays within `bufferDistance`. Zero-length intervals
+contribute no match. With collinear source [0, 10] and target [9, 11] at buffer distance 1, the
+coverage is one unit and the covered fraction is 0.5.
+
+For each target, the operation unions covered intervals per source and assigns the source with
+the greatest covered target length. Equal computed float32 lengths favor the smaller source row.
+Multiple targets can choose the same source. `matchedSourceInterval` gives the ascending
+envelope of projected measures in [0, 1] along the winning source. The envelope may span gaps.
+Pair `overlapLength` measures along the source axis. Feature `matchedLength` measures along
+the target, and `coveredFraction` divides it by total target length.
+
+Feature `maximumDeviation` is the greatest distance to the nearest eligible projection within
+the winning source strips that cover the target. This directed Hausdorff-like diagnostic covers
+only the matched part and takes account of interval boundaries, one-sided limits and interior
+distance crossings. Pair `maximumDeviation` is the maximum perpendicular offset for one strip.
+
+Supply exact-size, caller-owned output columns with one row per target feature. Unmatched
+rows have `matchedSourceRows = 0xffffffff`, zero length and fraction, NaN interval and deviation,
+and `validity = 0`. To transfer a column, supply both `sourceAttribute` and `output.attribute`
+with the same format, either numeric `float32` or categorical `uint32`. Their missing values are
+NaN and `0xffffffff`, respectively. Geometry validity can be one when a transferred value is missing.
+
+```ts
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPULinearNetworkConflation,
+  getGPULinearNetworkConflationParameterValues,
+  type GPULinearNetworkConflationGeometry,
+  type GPULinearNetworkConflationOutput
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+export function addRoadConflation(
+  graph: GPUCommandGraph,
+  source: GPULinearNetworkConflationGeometry,
+  target: GPULinearNetworkConflationGeometry,
+  output: GPULinearNetworkConflationOutput
+) {
+  const parameters = new GPUParameterBuffer(graph.device, {
+    id: 'road-conflation-parameters',
+    format: 'float32',
+    length: 3
+  });
+  parameters.write(getGPULinearNetworkConflationParameterValues({bufferDistance: 5}));
+  graph.add(new GPULinearNetworkConflation({
+    source,
+    target,
+    parameters: parameters.importToGraph(graph),
+    candidateCapacity: 65536,
+    output
+  }));
+  return parameters;
+}
+```
+
+Pass caller-owned views on `graph` and destroy the returned parameter buffer when the graph is
+no longer in use.
+
+Optional `output.segmentPairs` contains accepted pairs from the retained candidates, sorted by
+target segment row and then source segment row. Read the first `status.count` rows. Pair status
+reports `count`, `requiredCount` and `overflow`. Pair-only truncation clears whole-result
+`output.status.complete` and leaves the dense assignment intact. Broad-stage
+`output.status.candidateOverflow` makes both outputs provisional. `requiredCandidateCount`
+counts broad-phase pairs before scoring, saturating at uint32 maximum. The pair requirement is
+a lower bound after broad-stage loss or uncertified zero-buffer classification.
+
+Maximums are 65,535 features and 1,048,576 vertices per network. `candidateCapacity` is 1 through
+1,048,576 and optional pair capacity is 1 through `candidateCapacity`. Coordinate magnitudes
+and `bufferDistance` are at most 2^50. Packed bindings must fit device limits. Writable views
+have disjoint aligned ranges, and a buffer read as status in a dispatch must be separate from
+buffers written by that dispatch.
+
+A nonzero segment with both absolute axis deltas below 2^-63 invalidates the frame.
+`invalidCount` counts such start vertices, invalid vertex and offset rows, and one invalid
+parameter record if present. An invalid frame produces missing assignments and zero candidate
+and pair counts. A valid empty network can produce a complete all-unmatched result.
+
+When a winning target segment's local window spans more than 32 candidate intervals,
+`maximumDeviation` is NaN and the assignment remains available. Uncertified zero-buffer
+orientation omits the affected candidate. Both conditions clear `complete` and optional
+`unresolvedCount` counts affected target features once. Disjoint or abutting intervals can
+exceed 32 in total because the limit applies to the local overlap window.
+
+{/* lens:GPULinearNetworkConflation */}
+
+{/* parameters: GPULinearNetworkConflation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPULinearNetworkConflation` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULinearNetworkConflation`.
+
+- Packer: `getGPULinearNetworkConflationParameterValues(parameters)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPULinearNetworkConflationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `bufferDistance` | `number` | Maximum perpendicular distance. Zero allows coincident projections only. |
+| `maximumDirectionAngle` (optional) | `number` | Strict maximum angle in radians, in (0, pi/2). Defaults to pi/4. |
+| `ignoreDirection` (optional) | `boolean` | Compare undirected orientations, treating a reversed segment as aligned. Defaults to false. |
+
+{/* /parameters */}
 ### `GPULineSplit` and `GPULineMerge`
 
 **`GPULineSplit`** — Splits polylines at their mutual intersections, writing the pieces with their source-line indices.
@@ -1064,7 +1231,7 @@ export function addOperatorsLinesExample4(importanceGraph: GPUCommandGraph, fram
   // One-shot graph: importance.
   importanceGraph.add(new GPULineSimplification({
     positions, lineOffsets, importance,
-    metric: 'segment', // or 'time-ratio' (TD-TR) with float32 `timestamps`
+    metric: 'segment', // or 'time-ratio' (TD-TR) with relative float32 or Int64 word times
     maximumIterations: 64,
     output: {status: {converged, iterationCount}}
   }));
@@ -1127,8 +1294,8 @@ export function addOperatorsLinesExample4(importanceGraph: GPUCommandGraph, fram
   fusing into FMAs, and division and square root are corrected to defined values.
 - Metrics: `'segment'` measures the distance to the chord segment, which is the perpendicular
   distance inside the segment and the distance to the nearer anchor outside it (GEOS and
-  simplify-js behave the same way). `'time-ratio'` is TD-TR's synchronized Euclidean distance,
-  which needs float32 `timestamps`.
+  simplify-js behave the same way). `'time-ratio'` measures the distance from the vertex to the
+  linearly interpolated chord position at its timestamp (TD-TR).
 - Use tile- or view-local coordinates. Simplified lines may self-intersect, because topology is
   not preserved (Douglas-Peucker and Visvalingam alike).
 
@@ -1144,6 +1311,21 @@ percent of vertices at radius 1, 2 and 3, and lines up to 300 vertices matched e
 about 31 rounds for 300 vertices and 55 for 3000; `maximumIterations` (default 256) caps them, and undecided
 rows get `+Infinity` (a superset). Not supported: `metric: 'time-ratio'` and topology-preserving VW
 (`simplify_coords_vwp`).
+
+#### Time-ratio timestamps
+
+For `metric: 'time-ratio'` with importance computation, supply one timestamp per position.
+Pass a packed `float32` view of relative times or a packed `uint32x2` view of signed Int64
+words in low, high order. The word path adds one graph node and a per-row float32 temporary.
+It subtracts each line's first timestamp on the words before conversion. Offsets through
+2^24 ticks are exact. On longer spans, nearby timestamps can round to the same float32 tick.
+Timestamp contents can change between submissions.
+
+`GPULineSimplificationOperation` and `CPULineSimplificationOperation` use the resolved
+timestamp value's declared format. The direct CPU helper `computeLineSimplificationOnCPU`
+accepts a `Float32Array` or an interleaved `Uint32Array` in the same low, high order. A supplied
+`temporalContext` uses `axis: {kind: 'irregular'}` and matches the encoding (`'float32-relative'`
+or `'int64-words'`). Use a bigint `epoch` such as `0n` for relative float32 times.
 
 #### How it computes
 

@@ -2631,10 +2631,11 @@ export const GEOMETRY_CASES: KernelAuditCase[] = [
   ...(
     [
       ['douglas-peucker segment', 'douglas-peucker', 'segment'],
-      ['douglas-peucker time-ratio', 'douglas-peucker', 'time-ratio'],
+      ['douglas-peucker time-ratio', 'douglas-peucker', 'time-ratio', 'float32'],
+      ['douglas-peucker time-ratio words', 'douglas-peucker', 'time-ratio', 'uint32x2'],
       ['visvalingam', 'visvalingam', 'segment']
     ] as const
-  ).flatMap(([label, method, metric]): KernelAuditCase[] =>
+  ).flatMap(([label, method, metric, timestampFormat]): KernelAuditCase[] =>
     [GPU_PLANAR_SPATIAL_CONTEXT, GPU_GREAT_CIRCLE_SPATIAL_CONTEXT]
       .filter(spatialContext => method !== 'visvalingam' || spatialContext.metric === 'native')
       .map(
@@ -2649,7 +2650,7 @@ export const GEOMETRY_CASES: KernelAuditCase[] = [
                 spatialContext,
                 method,
                 metric,
-                timestamps: metric === 'time-ratio' ? view('float32', VERTICES) : undefined,
+                timestamps: timestampFormat ? view(timestampFormat, VERTICES) : undefined,
                 neighborhoodRadius:
                   method === 'visvalingam'
                     ? GPU_LINE_SIMPLIFICATION_MAXIMUM_NEIGHBORHOOD_RADIUS

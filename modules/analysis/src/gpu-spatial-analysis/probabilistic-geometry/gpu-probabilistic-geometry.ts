@@ -1,0 +1,480 @@
+// luma.gl
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+
+import {Buffer} from '@luma.gl/core';
+import type {
+  GPUCommandGraph,
+  GPUCommandNode,
+  GPUCommandNodeProducer,
+  GraphDataView
+} from '@luma.gl/graph/gpu-core';
+import {
+  resolveGPUSpatialContext,
+  type GPUSpatialContext
+} from '../../analysis-core/contracts/spatial-context';
+import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {validateWritableImportHandles} from '../../analysis-core/counter-random-stream/validate-writable-import-handles';
+import {
+  validateDisjointWritableViews,
+  validateGraphChunkBindingRanges
+} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {
+  validateCapacity,
+  validateCommandNodeBudget,
+  validateGraphOutputsDisjointFromInputs,
+  validateGraphViewsBelongToGraph,
+  validateGPUStorageBindingByteLength,
+  validateMaximumCount,
+  validateRequirement,
+  validateSinglePackedView,
+  validateViewLength
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {createProbabilisticGeometryNodes} from './probabilistic-geometry-nodes';
+import {
+  DEFAULT_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT,
+  MAXIMUM_PROBABILISTIC_GEOMETRY_COPIED_ROWS,
+  MAXIMUM_PROBABILISTIC_GEOMETRY_DRAW_COUNT,
+  MAXIMUM_PROBABILISTIC_GEOMETRY_PAIR_COUNT,
+  MAXIMUM_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT,
+  PROBABILISTIC_GEOMETRY_ID,
+  PROBABILISTIC_GEOMETRY_PARAMETER_LENGTH
+} from './probabilistic-geometry-parameters';
+
+const OPERATION = 'GPUProbabilisticGeometry';
+
+const POLYGON_FIELDS = ['geometryOffsets', 'polygonOffsets', 'ringOffsets', 'positions'] as const;
+const STATUS_FIELDS = ['approximation', 'unresolvedCount'] as const;
+// The published planar predicates bind positions as arrays of vec2f.
+const UPSTREAM_POINT_ALIGNMENT = 2 * Float32Array.BYTES_PER_ELEMENT;
+
+// GPUReduction currently emits up to three levels at the pair cap plus a final copy.
+const STATUS_REDUCTION_COMMAND_ALLOWANCE = 4;
+// One validation pass, up to four reduction passes, mask, two expansions and classification.
+const POLYGON_OPERAND_COMMAND_ALLOWANCE = 9;
+
+/** Polygon or multipolygon per point row, in the upstream pairwise point-in-polygon layout. */
+export type GPUProbabilisticGeometryPolygon = {
+  /** Pair-to-polygon offsets, one per pair plus a terminal entry. An empty span is allowed. */
+  geometryOffsets: GraphDataView<'uint32'>;
+  /** Polygon-to-ring offsets with a terminal entry. Rings within a polygon use even/odd fill. */
+  polygonOffsets: GraphDataView<'uint32'>;
+  /** Ring-to-vertex offsets with a terminal entry. Rings close implicitly. */
+  ringOffsets: GraphDataView<'uint32'>;
+  /** Packed polygon vertices in the same planar coordinates as points. */
+  positions: GraphDataView<'float32x2'>;
+};
+
+type ProbabilisticGeometryLine = {
+  lineStarts: GraphDataView<'float32x2'>;
+  lineEnds: GraphDataView<'float32x2'>;
+};
+
+export type GPUProbabilisticGeometryPredicate =
+  | {
+      kind: 'distance';
+      otherPoints: GraphDataView<'float32x2'>;
+      otherStandardDeviation: GraphDataView<'float32'>;
+      /** Inclusive distance threshold per pair, in coordinate units. */
+      radii: GraphDataView<'float32'>;
+    }
+  | ({kind: 'half-plane'} & ProbabilisticGeometryLine)
+  | ({
+      kind: 'segment-buffer';
+      /** Inclusive buffer radius per pair, in coordinate units. */
+      radii: GraphDataView<'float32'>;
+    } & ProbabilisticGeometryLine)
+  | {
+      kind: 'polygon';
+      polygon: GPUProbabilisticGeometryPolygon;
+      /** Tests containment in both operands using the same point draw. */
+      intersection?: GPUProbabilisticGeometryPolygon;
+      /** Draws per pair. Defaults to 1024, with an accepted range of 1 to 4096. */
+      sampleCount?: number;
+      /** Mutable packed uint32 [seed, scenario], typically from a GPUParameterBuffer. */
+      parameters: GraphDataView<'uint32'>;
+    };
+
+export type GPUProbabilisticGeometryOutput = {
+  /** Probability per pair. NaN when validity is zero. */
+  probability: GraphDataView<'float32'>;
+  /**
+   * Per-pair [lower, upper]. Distance and half-plane repeat the point estimate.
+   * Segment buffers report analytic enclosure bounds up to CDF evaluation and f32 rounding. Polygon estimates
+   * report a two-sided 95% Hoeffding sampling interval, or a point interval at zero sigma.
+   * Invalid rows hold [NaN, NaN].
+   */
+  probabilityInterval: GraphDataView<'float32x2'>;
+  /** One exactly when the pair has a usable result. */
+  validity: GraphDataView<'uint32'>;
+  /** One uint32 row in each destination. */
+  status: Required<Pick<GPUBoundedResultStatusPort, 'approximation' | 'unresolvedCount'>>;
+};
+
+export type GPUProbabilisticGeometryProps = {
+  id?: string;
+  /** Mean x/y position per pair. The input already specifies the pairs. */
+  points: GraphDataView<'float32x2'>;
+  /** Isotropic Gaussian sigma per pair in coordinate units. Zero represents a fixed point. */
+  standardDeviation: GraphDataView<'float32'>;
+  spatialContext: GPUSpatialContext;
+  predicate: GPUProbabilisticGeometryPredicate;
+  output: GPUProbabilisticGeometryOutput;
+};
+
+/**
+ * Evaluates aligned planar pairs under independent isotropic Gaussian point error.
+ *
+ * The directed half-plane includes its boundary on the left of start→end. The segment buffer
+ * encloses a fixed closed segment, using inscribed and circumscribed rectangles for positive
+ * sigma and nondegenerate segments, and returns the midpoint of those bounds. A zero-length
+ * segment is a disk. Polygon containment includes certified boundaries and applies even/odd
+ * fill to supplied rings, including self-crossings. It accepts holes and multiple polygons
+ * per pair. Each operand may use up to 8 polygons, 16 rings and 256 vertices per pair.
+ *
+ * Point coordinates must be finite and have magnitude at most 2^60 per component. Sigmas and
+ * radii must be zero or in [2^-60, 2^60]. Polygon vertices follow the upstream predicate's
+ * finite-coordinate and precision checks. Malformed hierarchy offsets make the operand
+ * unresolved. Positive-sigma polygon draws require the conservative float32 spacing bound
+ * at each mean component to be at most sigma / 64. Distance positions and polygon vertex views start
+ * at an eight-byte-aligned offset. Invalid inputs and uncertified classifications have
+ * zero validity and count once in unresolvedCount. approximation marks a nonempty segment or
+ * polygon submission, including submissions with exact special-case rows.
+ *
+ * Compile-time: id, spatial context, predicate kind, presence of a second polygon, sampleCount
+ * and view layouts. Per-frame: all view contents, including every point, sigma, radius, geometry
+ * offset, polygon vertex and RNG parameter. Outputs beyond the input pair count are untouched.
+ */
+export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
+  readonly id: string;
+  readonly spatialContext: GPUSpatialContext;
+  readonly pairCount: number;
+  readonly estimatedCommandNodeCount: number;
+  private readonly props: Readonly<GPUProbabilisticGeometryProps>;
+  private readonly inputs: Readonly<Record<string, GraphDataView>>;
+  private readonly outputs: Readonly<Record<string, GraphDataView>>;
+
+  constructor(inputProps: GPUProbabilisticGeometryProps) {
+    const fields = captureConstructionFields(inputProps, [
+      'id',
+      'spatialContext',
+      'points',
+      'standardDeviation',
+      'predicate',
+      'output'
+    ]);
+    const id = fields.id ?? PROBABILISTIC_GEOMETRY_ID;
+    const identity = {id, contributor: OPERATION};
+    const spatialContext = resolveGPUSpatialContext(id, fields.spatialContext, {
+      coordinateSpaces: ['planar'],
+      metrics: ['native'],
+      measure: 'distance'
+    });
+    const predicate = snapshotPredicate(id, fields.predicate);
+    validateRequirement(
+      id,
+      fields.output != null,
+      'output must provide probability, probabilityInterval, validity and status'
+    );
+    const outputFields = captureConstructionFields(fields.output, [
+      'probability',
+      'probabilityInterval',
+      'validity',
+      'status'
+    ]);
+    validateRequirement(
+      id,
+      outputFields.status != null && typeof outputFields.status === 'object',
+      'output.status must provide approximation and unresolvedCount views'
+    );
+    const status = captureWritableStatusFields(identity, outputFields.status, STATUS_FIELDS);
+    const output = Object.freeze({...outputFields, status});
+
+    validateSinglePackedView(fields.points, ['float32x2'], identity, 'points');
+    const pairCount = fields.points.length;
+    validateCapacity(id, 'points.length', pairCount, 0, MAXIMUM_PROBABILISTIC_GEOMETRY_PAIR_COUNT);
+    const inputs: Record<string, GraphDataView> = {
+      points: fields.points,
+      standardDeviation: fields.standardDeviation
+    };
+    validateSinglePackedView(fields.standardDeviation, ['float32'], identity, 'standardDeviation');
+    validateViewLength(id, 'standardDeviation', fields.standardDeviation, pairCount);
+
+    const readAligned = (name: string, view: GraphDataView, format: 'float32' | 'float32x2') => {
+      const path = `predicate.${name}`;
+      validateSinglePackedView(view, [format], identity, path);
+      validateViewLength(id, path, view, pairCount);
+      inputs[path] = view;
+    };
+    const readPolygon = (
+      name: string,
+      polygon: GPUProbabilisticGeometryPolygon,
+      sampleCount: number
+    ) => {
+      for (const key of POLYGON_FIELDS) {
+        const view = polygon[key];
+        const path = `predicate.${name}.${key}`;
+        validateSinglePackedView(
+          view,
+          [key === 'positions' ? 'float32x2' : 'uint32'],
+          identity,
+          path
+        );
+        inputs[path] = view;
+      }
+      validateViewLength(
+        id,
+        `predicate.${name}.geometryOffsets`,
+        polygon.geometryOffsets,
+        pairCount + 1
+      );
+      validatePointAlignment(id, `predicate.${name}.positions`, polygon.positions);
+      for (const key of ['polygonOffsets', 'ringOffsets'] as const) {
+        validateCapacity(id, `predicate.${name}.${key}.length`, polygon[key].length, 1);
+      }
+      for (const [key, rowCount] of [
+        ['positions', polygon.positions.length],
+        ['polygonOffsets', polygon.polygonOffsets.length - 1],
+        ['ringOffsets', polygon.ringOffsets.length - 1]
+      ] as const) {
+        validateMaximumCount(
+          id,
+          `predicate.${name}.${key} replicated rows`,
+          rowCount * sampleCount,
+          MAXIMUM_PROBABILISTIC_GEOMETRY_COPIED_ROWS
+        );
+      }
+    };
+    switch (predicate.kind) {
+      case 'distance':
+        readAligned('otherPoints', predicate.otherPoints, 'float32x2');
+        readAligned('otherStandardDeviation', predicate.otherStandardDeviation, 'float32');
+        readAligned('radii', predicate.radii, 'float32');
+        validatePointAlignment(id, 'points', fields.points);
+        validatePointAlignment(id, 'predicate.otherPoints', predicate.otherPoints);
+        break;
+      case 'segment-buffer':
+        readAligned('radii', predicate.radii, 'float32');
+        // A segment and a half-plane share the two endpoint views.
+        readAligned('lineStarts', predicate.lineStarts, 'float32x2');
+        readAligned('lineEnds', predicate.lineEnds, 'float32x2');
+        break;
+      case 'half-plane':
+        readAligned('lineStarts', predicate.lineStarts, 'float32x2');
+        readAligned('lineEnds', predicate.lineEnds, 'float32x2');
+        break;
+      case 'polygon': {
+        const sampleCount = predicate.sampleCount ?? DEFAULT_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT;
+        validateCapacity(
+          id,
+          'predicate.sampleCount',
+          sampleCount,
+          1,
+          MAXIMUM_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT
+        );
+        validateMaximumCount(
+          id,
+          'points.length × predicate.sampleCount',
+          pairCount * sampleCount,
+          MAXIMUM_PROBABILISTIC_GEOMETRY_DRAW_COUNT
+        );
+        validateSinglePackedView(
+          predicate.parameters,
+          ['uint32'],
+          identity,
+          'predicate.parameters'
+        );
+        validateViewLength(
+          id,
+          'predicate.parameters',
+          predicate.parameters,
+          PROBABILISTIC_GEOMETRY_PARAMETER_LENGTH
+        );
+        inputs['predicate.parameters'] = predicate.parameters;
+        readPolygon('polygon', predicate.polygon, sampleCount);
+        if (predicate.intersection)
+          readPolygon('intersection', predicate.intersection, sampleCount);
+        break;
+      }
+    }
+
+    const outputs: Record<string, GraphDataView> = {};
+    for (const [name, view, format] of [
+      ['output.probability', output.probability, 'float32'],
+      ['output.probabilityInterval', output.probabilityInterval, 'float32x2'],
+      ['output.validity', output.validity, 'uint32']
+    ] as const) {
+      validateSinglePackedView(view, [format], identity, name);
+      validateRequirement(
+        id,
+        view.length >= pairCount,
+        `${name} must have at least ${pairCount} rows`
+      );
+      outputs[name] = view;
+    }
+    for (const key of STATUS_FIELDS) {
+      const name = `output.status.${key}`;
+      const view = status[key];
+      validateSinglePackedView(view, ['uint32'], identity, name);
+      validateViewLength(id, name, view, 1);
+      outputs[name] = view;
+    }
+
+    validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
+    validateDisjointWritableViews(id, outputs, {strictAlignedBindings: true});
+    validateWritableImportHandles(id, outputs, inputs);
+    for (const [name, view] of Object.entries({...inputs, ...outputs})) {
+      validateRequirement(
+        id,
+        (view.buffer.usage & Buffer.STORAGE) !== 0,
+        `${name} buffer usage must include Buffer.STORAGE`
+      );
+    }
+
+    // Four shared polygon commands create draws, encode votes, reduce them and publish rows.
+    const predicateCommands =
+      predicate.kind === 'polygon'
+        ? 4 + POLYGON_OPERAND_COMMAND_ALLOWANCE * (predicate.intersection ? 2 : 1)
+        : predicate.kind === 'distance'
+          ? 3
+          : 1;
+    const estimatedCommandNodeCount =
+      pairCount === 0 ? 1 : predicateCommands + STATUS_REDUCTION_COMMAND_ALLOWANCE + 1;
+    validateCommandNodeBudget(id, estimatedCommandNodeCount);
+
+    this.id = id;
+    this.spatialContext = spatialContext;
+    this.pairCount = pairCount;
+    this.estimatedCommandNodeCount = estimatedCommandNodeCount;
+    this.props = Object.freeze({...fields, id, spatialContext, predicate, output});
+    this.inputs = Object.freeze(inputs);
+    this.outputs = Object.freeze(outputs);
+  }
+
+  getCommandNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>
+  ): readonly GPUCommandNode<Parameters>[] {
+    const {id, pairCount, props} = this;
+    const statusViews = {
+      'output.status.approximation': props.output.status.approximation,
+      'output.status.unresolvedCount': props.output.status.unresolvedCount
+    };
+    validateGraphViewsBelongToGraph(id, graph, [
+      ...Object.values(this.inputs),
+      ...Object.values(this.outputs)
+    ]);
+    validateGraphChunkBindingRanges(
+      graph,
+      id,
+      pairCount === 0 ? statusViews : {...this.inputs, ...this.outputs}
+    );
+    if (pairCount > 0 && props.predicate.kind === 'polygon') {
+      const sampleCount =
+        props.predicate.sampleCount ?? DEFAULT_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT;
+      const drawCount = pairCount * sampleCount;
+      const {polygon, intersection} = props.predicate;
+      const scratchBytes = (operand: GPUProbabilisticGeometryPolygon) =>
+        Math.max(
+          Math.max(1, operand.positions.length * sampleCount) * 8,
+          ((operand.polygonOffsets.length - 1) * sampleCount + 1) * 4,
+          ((operand.ringOffsets.length - 1) * sampleCount + 1) * 4
+        );
+      const maximumScratchBytes = Math.max(
+        drawCount * 8,
+        (drawCount + 1) * 4,
+        scratchBytes(polygon),
+        intersection ? scratchBytes(intersection) : 0
+      );
+      validateGPUStorageBindingByteLength(
+        graph.device,
+        id,
+        'polygon draw scratch',
+        maximumScratchBytes,
+        'reduce points.length, predicate.sampleCount or polygon hierarchy sizes'
+      );
+      validateMaximumCount(
+        id,
+        'polygon draw scratch byte length',
+        maximumScratchBytes,
+        graph.device.limits.maxBufferSize
+      );
+    }
+    return createProbabilisticGeometryNodes(graph, id, props);
+  }
+}
+
+function validatePointAlignment(id: string, name: string, view: GraphDataView<'float32x2'>): void {
+  validateRequirement(
+    id,
+    view.byteOffset % UPSTREAM_POINT_ALIGNMENT === 0,
+    `${name}.byteOffset must be a multiple of ${UPSTREAM_POINT_ALIGNMENT} bytes`
+  );
+}
+
+function snapshotPolygon(
+  id: string,
+  name: string,
+  polygon: GPUProbabilisticGeometryPolygon
+): Readonly<GPUProbabilisticGeometryPolygon> {
+  validateRequirement(
+    id,
+    polygon != null && typeof polygon === 'object',
+    `predicate.${name} must provide geometryOffsets, polygonOffsets, ringOffsets and positions`
+  );
+  return captureConstructionFields(polygon, POLYGON_FIELDS);
+}
+
+function snapshotPredicate(
+  id: string,
+  predicate: GPUProbabilisticGeometryPredicate
+): GPUProbabilisticGeometryPredicate {
+  validateRequirement(
+    id,
+    predicate != null && typeof predicate === 'object',
+    'predicate must be a distance, half-plane, segment-buffer or polygon object'
+  );
+  const kind = predicate.kind;
+  validateRequirement(
+    id,
+    kind === 'distance' || kind === 'half-plane' || kind === 'segment-buffer' || kind === 'polygon',
+    'predicate.kind must be distance, half-plane, segment-buffer or polygon'
+  );
+  switch (kind) {
+    case 'distance':
+      return Object.freeze({
+        ...captureConstructionFields(predicate, ['otherPoints', 'otherStandardDeviation', 'radii']),
+        kind
+      });
+    case 'half-plane':
+      return Object.freeze({
+        ...captureConstructionFields(predicate, ['lineStarts', 'lineEnds']),
+        kind
+      });
+    case 'segment-buffer':
+      return Object.freeze({
+        ...captureConstructionFields(predicate, ['lineStarts', 'lineEnds', 'radii']),
+        kind
+      });
+    case 'polygon': {
+      const fields = captureConstructionFields(predicate, [
+        'polygon',
+        'intersection',
+        'sampleCount',
+        'parameters'
+      ]);
+      return Object.freeze({
+        ...fields,
+        kind,
+        polygon: snapshotPolygon(id, 'polygon', fields.polygon),
+        intersection:
+          fields.intersection === undefined
+            ? undefined
+            : snapshotPolygon(id, 'intersection', fields.intersection)
+      });
+    }
+  }
+}

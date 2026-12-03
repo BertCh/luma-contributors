@@ -20,6 +20,62 @@ The [family quick start](./README.md) supplies that device and submission lifecy
 See [Network status and count checks](./status-oracles.md) for the independent fixtures that
 distinguish completion, truncation, invalid input and unwritten diagnostic buffers.
 
+### `GPUNetworkTraversalAdapter`
+
+Adapt a caller-owned directed graph to the packed CSR topology used by
+`GPUNetworkReachability` and `GPUNetworkNeighborhood`. Add one adapter to the command graph before
+adding its consumers. Pass the adapter itself as their `topology`.
+
+In `kind: 'csr'` mode, the adapter borrows offsets, destinations, any node positions and any
+supplied float32 weights. A weighted CSR adds zero command nodes. For unit costs, omit
+`topology.weights` and provide an `output.weights` view with one float32 row per destination slot.
+The fill writes one to every slot, including padding. Offsets, destinations and unit weights may
+share one imported buffer in disjoint logical ranges. The caller guarantees offsets start at
+zero, are monotonic and end within the destination slot capacity. The adapter refuses
+`topology.status`. Pass a status-bearing producer result through a handoff that preserves its
+status, such as the consumer's noded-topology port for a noded result.
+
+In `kind: 'dense'` mode, supply a packed row-major square adjacency view. A nonzero uint32
+cell supplies a unit edge. A finite nonnegative float32 cell supplies its own cost, including
+either signed zero. Negative or nonfinite float32 cells denote absence. At `[source, destination]`
+the output slot is `source * nodeCount + destination`, including diagonal self-loops. Each absent
+slot publishes destination `0xffffffff` and cost `+Infinity`. Edge masks and edge IDs use this
+slot convention. Reachability's `relaxationCount` includes scanned absent slots and
+`reachedEdgeCount` counts only destinations in node range.
+
+The dense route rewrites `nodeCount + 1` offsets and `nodeCount²` destinations and costs on every
+submission. It takes one pass, four packed storage views and no scratch. Its storage and work grow
+quadratically. The terminal offset sets a 65,535-node ceiling, and aligned storage binding and
+buffer limits usually impose a smaller one. On a 128 MiB storage binding, the largest zero-prefix
+square column has 5,792 nodes. Keep adjacency in a separate buffer from all three outputs, with
+disjoint aligned ranges for the output bindings.
+
+```ts
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUNetworkNeighborhood,
+  GPUNetworkReachability,
+  GPUNetworkTraversalAdapter,
+  type GPUNetworkTraversalAdapterOutput
+} from '@luma-contributors/analysis/gpu-network';
+
+declare const graph: GPUCommandGraph;
+declare const nodeCount: number;
+declare const adjacency: GraphDataView<'float32'>;
+declare const output: GPUNetworkTraversalAdapterOutput;
+declare const startNodes: GraphDataView<'uint32'>;
+declare const hops: GraphDataView<'uint32'>;
+declare const costs: GraphDataView<'float32'>;
+declare const hopDistances: GraphDataView<'uint32'>;
+
+const topology = new GPUNetworkTraversalAdapter({kind: 'dense', nodeCount, adjacency, output});
+graph.add(topology);
+graph.add(new GPUNetworkReachability({topology, startNodes, output: {costs}}));
+graph.add(new GPUNetworkNeighborhood({topology, startNodes, hops, output: {hopDistances}}));
+```
+
+{/* lens:GPUNetworkTraversalAdapter */}
+
 ### `GPUNetworkReachability`
 
 Compute travel-time costs, bands and predecessors from one start intersection over a directed road network.
@@ -747,6 +803,36 @@ likewise skips tie search and returns `NONE` in every uncomputed predecessor row
 
 ::lens{scenario=gpu-network.network-service-areas rung=graph}
 
+#### `GPUNetworkNearestPOIs`
+
+Rank distinct points of interest by directed travel cost from each query node using
+`GPUNetworkNearestPOIs` from `@luma-contributors/analysis/gpu-network`. Supply a weighted
+CSR topology, `queryNodes`, and aligned `poiNodes` and `poiIds` views. Multiple rows with
+one application ID represent different entrances to the same POI. The least-cost entrance
+wins, with ties resolved by smallest input row. Equal costs between distinct identities
+are ordered by unsigned ID. Zero-cost edges are traversable. Negative or nonfinite weights
+are impassable, and POI rows with out-of-range nodes or ID `0xffffffff` are skipped.
+
+Allocate `queryNodes.length * neighborCount` rows for each rank column. Rank `rank` of
+query `query` is at `query * neighborCount + rank`. An empty rank has `0xffffffff` in
+`output.poiIds` and `output.poiRows`, positive infinity in `output.costs`, and zero in
+`output.validity`. Every submission overwrites all rank and status rows.
+
+`output.status` contains three one-row `uint32` views. `converged` covers all query
+batches. `iterationCount` sums rounds that dispatched relaxation work. A batch with
+no valid query nodes contributes zero rounds. If `iterationLimitReached` is one, treat
+the returned ranks as the best found so far.
+
+Supply at least one query and 1–64 POI rows. `neighborCount` defaults to 1 and can be
+1–16. `maximumIterations` defaults to 64 with a range of 1–1024. `localIterations`
+defaults to 16 with a range of 1–64 hops per round. An optional one-word
+`activeIterations` view can set a smaller budget on each submission, including zero.
+`laneCount` controls how many queries share a batch. Total work is limited to 32,768
+command nodes, and query batches must fit the device storage bindings. View shapes and
+batch settings are fixed at construction.
+
+{/* lens:GPUNetworkNearestPOIs */}
+
 #### `GPUNetworkNeighborhood`
 
 Find intersections within a hop radius of road-network starts and return hop distances, membership masks and induced edges.
@@ -870,6 +956,33 @@ Parameter-buffer settings packed by `getGPUNetworkStatisticsParameterValues`:
 | `degreeBinWidth` (optional) | `number` | Finite linear degree bin width, floored and clamped to at least 1; encoded width at most 4294967295. Defaults to 1. |
 
 {/* /parameters */}
+
+
+### `GPUStreetStatistics`
+
+Summarize grouped physical road segments with `GPUStreetStatistics` from
+`@luma-contributors/analysis/gpu-network`. Supply `streetOffsets` from zero to the number of
+segment rows, with at least one street. Repeated offsets represent empty streets. Supply
+`segmentLengths` and `segmentEndpointDistances` in the same spatial model and unit.
+For two-way streets, supply each physical segment once. Zero-length measurement views
+must belong to the graph and may start at the end of their backing buffer.
+
+Each output column has one row per street. `segmentCount` counts all assigned rows.
+`validCount` counts rows with zero or normal float32 measurements satisfying
+`0 <= endpointDistance <= segmentLength <= 2^95`. The length cap keeps both reduction
+totals representable for supported segment counts. `sum` and `mean` use the accepted segment
+lengths, and `mean` divides by `validCount`. `circuity` divides total segment length by
+total endpoint distance over the same accepted rows. A zero distance sum or a ratio above
+`2^127` yields NaN for circuity. A street with no accepted rows writes a zero sum, NaN
+mean and circuity, and zero `output.validity`.
+
+Malformed offsets invalidate the whole partition. The one-row `output.status.complete`
+is one when the partition is valid, every supplied segment is accepted, and every defined
+circuity fits the limit. A street may still have usable length results when completeness
+is zero. View lengths stay fixed while offsets and measurements may change on replay.
+Device storage bindings bound the view sizes.
+
+{/* lens:GPUStreetStatistics */}
 
 ### `GPUNetworkSubgraphFilter`
 
@@ -1011,6 +1124,198 @@ A live node with `label >= groupCapacity` is excluded and sets `edges.status.can
 ::lens{scenario=gpu-network.network-coarsening rung=kernel}
 
 ::lens{scenario=gpu-network.network-coarsening rung=graph}
+
+### `GPUGraphSignalFilter`
+
+Smooth signals on an undirected weighted graph, select a frequency band, or compute
+spectral graph wavelet responses at named scales. The operator applies a shared Chebyshev
+recurrence to the symmetric normalized Laplacian, with sparse GPU matrix–vector products.
+The calculation uses vertex indices and dimensionless scales.
+
+Supply packed CSR with `vertexCount + 1` offsets and exactly one neighbor and positive
+`float32` weight per stored slot. Each row must contain strictly ascending, unique neighbor
+IDs. Reciprocal slots must carry identical weights. Sum parallel edges before upload.
+Supply one finite `float32` signal value per vertex. A self loop contributes once to the
+degree and cancels in the diagonal numerator. A vertex with no non-self edge has a zero
+Laplacian row. Heat preserves its signal and band-pass and wavelet responses are zero.
+Degree sums use float32, so weights below a sum's local rounding resolution can disappear
+from the denominator. The diagonal numerator sums non-self weights separately.
+
+Bind fixed names, kinds and order with `filters`. Pack the live scales into `parameters`,
+a caller-owned `GPUParameterBuffer` view with `1 + 2 * filters.length` float32 rows.
+The first word is the absolute quotient tolerance in [0, 2], default `1e-4`. Each band
+uses `scale` and a second word that holds `longScale` for band-pass and zero otherwise.
+The long scale must exceed the short scale after float32 rounding.
+The CSR, certificate, signal and parameter contents can change between submissions.
+
+| Kind | Transfer at eigenvalue `lambda` |
+| --- | --- |
+| `heat` | `exp(-scale * lambda)`. |
+| `bandPass` | Short-scale heat minus long-scale heat. |
+| `wavelet` | `g(scale * lambda)`, using `g(x) = x` up to 1, a matching cubic on [1, 2], and `2/x` from 2 onward. |
+
+The wavelet cubic matches both endpoint values and slopes (1 and −1/2) under the
+conditions described by [Hammond, Vandergheynst and Gribonval (2011), sections 6 and 8.1](https://doi.org/10.1016/j.acha.2010.04.005).
+
+The sparse power phase applies the nonnegative comparison matrix `B = abs(L)`, with
+entrywise absolute values. For a positive vector `v`, the maximum component of `(Bv)/v`
+bounds the spectral radius of `B` and thus the maximum Laplacian eigenvalue. The operator
+uses `(I+B)v` to update the positive vector. It keeps the smallest observed upper quotient
+or the universal bound of 2, with float32 padding. Isolates are excluded from the quotient
+spread. Disconnected components may have
+different comparison spectral radii, so the spread may stay above tolerance. Loopless
+graphs can retain the universal bound. When the topology stores no slots, the interval
+is exactly zero.
+
+Supply caller-owned `output.filtered` and `output.validity`, each with
+`filters.length * vertexCount` rows. Row `filterIndex * vertexCount + vertex` holds a
+`float32` response and a `uint32` validity word. Invalid responses are NaN with validity
+zero. `output.lambdaUpperBound` is a one-row `float32` view. A malformed CSR row, invalid
+signal or parameter values, or an optional `topology.status.complete` word different from
+one invalidates all bands and the bound.
+
+| One-row `uint32` status | Meaning |
+| --- | --- |
+| `complete` | One when every requested response is finite and usable. |
+| `approximation` | One when the polynomial is evaluated on a nonzero interval. |
+| `invalidCount` | Number of bad vertex rows. |
+| `converged` | The float32 quotient spread met tolerance, or the topology stores no slots. |
+| `iterationCount` | Number of power evaluations performed. |
+| `iterationLimitReached` | Valid input exhausted the power budget. The returned bound remains usable. |
+| `inputIncomplete` | The supplied topology certificate differed from one. |
+
+Set `polynomialDegree` from 0 to 128 (default 48) and `maximumIterations` from 0 to 64
+(default 16). Degree zero uses the transfer at zero for every vertex. Approximation error
+depends on the transfer function, scale and degree. The operator accepts 1–1,048,576 vertices,
+up to 8,388,608 stored slots, at most 256 slots per row, and 1–8 filters. Supported scales
+are 2^-16 through 16, weights are 2^-40 through 2^40, and signal magnitude is at most
+2^60. Shapes and budgets must also fit the device storage limits and the shared
+32,768-command budget. The API provides forward responses at caller-selected scales.
+Explicit Fourier coefficients, inverse wavelet synthesis and automatic scale placement
+remain open.
+
+```ts
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUGraphSignalFilter,
+  getGPUGraphSignalFilterParameterValues,
+  type GPUGraphSignalFilterProps
+} from '@luma-contributors/analysis/gpu-network';
+
+declare const ports: Pick<GPUGraphSignalFilterProps, 'topology' | 'signal' | 'output'>;
+const settings = [{kind: 'bandPass', scale: 0.25, longScale: 1.5}] as const;
+const values = getGPUGraphSignalFilterParameterValues(settings);
+const parameterBuffer = new GPUParameterBuffer(device, {
+  id: 'graph-signal-parameters',
+  format: 'float32',
+  length: values.length,
+  values
+});
+graph.add(new GPUGraphSignalFilter({
+  ...ports,
+  filters: [{kind: 'bandPass', name: 'mid-band'}],
+  parameters: parameterBuffer.importToGraph(graph)
+}));
+```
+
+{/* lens:GPUGraphSignalFilter */}
+
+{/* parameters: GPUGraphSignalFilter generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUGraphSignalFilter` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`: `GPUGraphSignalFilter`.
+
+- Packer: `getGPUGraphSignalFilterParameterValues(settings, tolerance?)`, writes the `float32` parameter view.
+  - `settings` (`readonly GPUGraphSignalFilterBandParameters[]`)
+  - `tolerance` (`unknown`)
+
+{/* /parameters */}
+
+### `GPUGraphCoarsening`
+
+Builds a hierarchy of deterministic heavy-edge contractions. Supply directed CSR in
+`topology.offsets` and `topology.neighbors`. For an undirected graph, supply both directions.
+Optional `topology.weights` supplies one cost and matching strength per slot. Optional
+`nodeWeights` supplies one mass per node. Each defaults to one. Live weights and masses can
+be zero or positive normal float32 values from 2^-126 through 2^96. Slots beyond the terminal
+offset and neighbors outside the node range are ignored.
+
+Unmatched nodes propose to unmatched neighbors across reciprocal arcs. Pair strength is the
+maximum affinity in either direction, including parallel slots. Ties favor the smaller neighbor
+ID. Mutual proposals become disjoint pairs. Proposal rounds continue until the matching is
+maximal or the target is reached. When the last round would pass the target, keep pairs in
+ascending order of their larger endpoint. The smaller endpoint represents the pair. Surviving
+representatives get dense IDs in increasing order. Internal arcs disappear and directed parallel
+crossing arcs share a single output slot.
+
+`targetNodeCount` is an integer from one through the original node count or a packed one-row
+`uint32` view with that value for each submission. `maximumIterations` sets the number of level
+slots, from 0 to 32. `maximumMatchingIterations` sets the proposal-round budget per level,
+from 1 to 32 with a default of 16. Construct with exactly `maximumIterations` output levels.
+On replay, the input CSR, weights, and target view contents can change while the allocated
+views and iteration budgets stay fixed.
+
+```ts
+import {GPUGraphCoarsening, type GPUGraphCoarseningProps} from '@luma-contributors/analysis/gpu-network';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUCommandGraph;
+declare const topology: GPUGraphCoarseningProps['topology'];
+declare const output: GPUGraphCoarseningProps['output'];
+
+graph.add(new GPUGraphCoarsening({
+  topology,
+  targetNodeCount: 2,
+  maximumIterations: output.levels.length,
+  output
+}));
+```
+
+Read the prefix of `output.levels` given by `output.status.count`. Each published level
+has dense directed CSR, summed crossing affinities, summed node masses, original crossing
+cost extrema, intra-group diameter bounds, and a `fineToCoarse` map. Its `nodeCount` and
+`edgeCount` delimit the active rows and slots. The remaining CSR offsets repeat the
+terminal offset. Pass both `topology` and `nodeMask` to a mask-aware CSR consumer such as
+`GPUNetworkStatistics`. Each map addresses the previous level's live rows and pads the tail
+with `0xffffffff`. Compose the maps to trace an original node through multiple levels.
+Unused levels have zero node and edge counts on each submission. Their array contents
+are unspecified.
+
+Each merged group is strongly connected. Directed reachability between original nodes
+equals directed reachability between their groups, including a zero-edge path within one
+group. The shortest quotient path weighted by `edgeMinimum` gives a lower bound on original
+shortest-path cost. An upper bound sums `edgeMaximum` along any quotient path and adds
+`diameterUpperBound` for every group visited, including both endpoints and a single group
+for a zero-edge path. Each merge adds the two child diameter bounds and the larger
+directed bridge maximum with upward rounding. Accumulate these path bounds in sufficient
+precision or round outward.
+
+Affinity sums use data-scaled fixed-point accumulation over crossing slots. For the
+largest crossing addend's binary exponent `E` and the edge-slot capacity's bit length `h`,
+the quantization step is `2^(E + 1 + h - 63)`. A positive addend at or below half that step
+can round to zero. Node masses use an independent scale based on the largest node addend
+and the node capacity. Edge costs for the path bounds and reachability follow the
+original crossing slots independently of quantized affinities.
+
+| Status view | Meaning |
+| --- | --- |
+| `count` | Number of published levels. |
+| `iterationCount` | Number of levels that entered matching, including an unpublished attempt. |
+| `converged` and `complete` | One when valid input reaches `targetNodeCount`. |
+| `iterationLimitReached` | One when either budget expires before reaching the target. A level with remaining pairs after the matching limit is withheld. |
+| `candidateOverflow` | One when an attempted source row has more than 256 CSR slots. Earlier published levels remain available. |
+| `invalidCount` | Count of malformed offsets, invalid live edge weights, invalid node masses and invalid live targets. |
+
+Each status field is a one-row `uint32` view. A stalled hierarchy can publish fewer levels
+than the budget allows when no reciprocal pair remains. In that case `complete` and
+`iterationLimitReached` are both zero. A published quotient can have a row wider than 256 slots, with
+the limit checked when another contraction is attempted. The original graph supports
+up to 1,048,576 nodes and 1,048,576 edge slots. Each level reserves those original capacities
+and requires a distinct buffer for every output view. The device's storage, workgroup and
+memory limits can lower usable capacity.
+
+{/* lens:GPUGraphCoarsening */}
 
 ### `GPUAdjacencyMatrix` and `GPUAdjacencyMatrixOrder`
 
@@ -1771,6 +2076,11 @@ Snap facilities and demand points to roads, compute **facility to demand** drive
 and count demand per cost band. `bands.rowCount` counts the demand rows assigned to each
 band. When `demandValues` is supplied, `bands.sum` and `bands.mean` summarize those values.
 
+Bind caller-owned GPU status destinations to the documented fields for their stage. An unsupported
+field declared with GPU storage fails during preparation, before the caller graph is changed.
+This includes inherited and non-enumerable data properties. The recipe leaves unsupported status
+getters, CPU attachment getters, and lazy metadata array elements unread.
+
 
 The two snapping stages have independent point-row domains:
 
@@ -2040,11 +2350,11 @@ Parameter-buffer settings packed by `getGPUNetworkLineGraphParameterValues`:
 
 ### `GPUNetworkTimeRouting`
 
-Compute FIFO earliest arrivals over directed transitions between expanded routing states. The
-GPU route accepts up to 256 states, 4,096 transitions and 65,536 relaxation sweeps per solve.
-The default sweep budget equals the state count. Choose affine durations or 2–256 piecewise arrival
-samples per transition. Departure times, durations and arrivals use a consistent caller-chosen
-time unit.
+Compute earliest arrivals over directed transitions between expanded routing states. The
+GPU route accepts 1–256 states, 0–4,096 transitions and 0–65,536 transition sweeps per solve.
+The default sweep budget equals the state count. Use affine durations or 2–256 piecewise arrival
+samples per transition for FIFO costs. Use `schedule` for departure windows or transit timetables.
+Departure times, costs and arrivals use a consistent caller-chosen time unit.
 
 For forbidden edge sequences, call `prepareGPUNetworkRestrictionStates({nodeCount, edges, restrictions})`
 with directed `[source, target]` tuples and restrictions expressed as sequences of original edge
@@ -2052,6 +2362,54 @@ indices. Use `formats.stateVertices` (`uint32`) with `stateCount` rows and `form
 (`uint32x2`) with `transitionCount` rows to upload the packed state and transition arrays as graph
 views. Gather transition costs using `originalEdges` and choose the source state using
 `initialStates[sourceVertex]`. See the [restriction-state column layouts](./network-movement-coverage.md#restriction-state-preparation).
+
+#### Routes with departure windows or timetables
+
+Set `schedule` on `GPUNetworkTimeRouting`, `GPUNetworkTimeRoutingOperation`,
+`CPUNetworkTimeRoutingOperation` or `computeNetworkTimeRoutingOnCPU`. Supply a
+`schedule.temporalContext` with `encoding: 'float32-relative'`, a bigint `epoch`, a caller-chosen
+`unit` and `axis: {kind: 'irregular'}`. Use the same clock for the query departure, both columns
+of `costs` and the reported arrivals. Choose a local origin to keep adjacent event times
+distinguishable in float32. Set `schedule.maximumIterations` to override the sweep budget.
+Omit the FIFO options `costModel`, `samplesPerTransition`, `waitingPolicy` and `maximumRelaxations`
+when supplying `schedule`.
+
+| `schedule.kind` | Packed `float32x2` costs in transition order |
+| --- | --- |
+| `'time-windows'` | Two rows per transition, `[opening, arrivalIfOpening]` and `[closing, arrivalIfClosing]`. Boarding includes both endpoints. Arrival varies linearly within the window and can decrease with departure time. The solver compares the earliest boardable time with the closing time. A zero-width window is an exact departure and both arrivals must agree. |
+| `'transit-timetable'` | One `[departure, arrival]` row per directed leg. Each row is an independent boarding option, in any order. A later service can arrive earlier. A rider can board if they reach its source state by departure, including a same-time transfer. |
+
+Use parallel transitions for disjoint windows or multiple services. Zero-width windows let
+discrete legs share a graph with continuous walking or road windows. Add caller-prepared states
+and transitions to model transfer constraints. Times must be finite and nonnegative. Each
+arrival must be at or after its departure, and each closing time must be at or after opening.
+
+The solver permits waiting at every state and evaluates wait and travel arcs on demand.
+An earlier arrival can wait for every departure available to a later arrival, so the solver
+keeps one label per state. Equal-duration window endpoints at the backend's working precision
+use boarding time plus duration directly. The GPU uses one cooperative 64-lane workgroup and
+eight storage bindings for the solve. Transition scan order selects predecessors on strict
+arrival improvements. Equal arrivals at the requested physical destination select the lowest
+state index.
+
+`output.arrivals` uses the original schedule clock. Optional `output.elapsedTimes` reports
+duration from the query departure. Both use `+Infinity` for unreached states. Boarding compares
+stored absolute labels with departures, using float32 on GPU and float64 on CPU. Interpolation
+can round a mathematically late arrival to the departure time and admit that transfer on either
+backend. Convergence certifies results at the backend's working precision. CPU output time
+columns are published as float32.
+
+Check the first two `summary` words, valid and converged, before treating an infinite arrival
+as conclusive. The remaining words hold the best destination state and arrival bits. Invalid
+schedule rows invalidate the query even when their departures were missed. Invalid input writes
+missing outputs, `invalidCount = 1` and zero stopping flags. A valid budget exit publishes the
+incumbents and sets `iterationLimitReached = 1`. The optional `iterationCount` includes the
+final unchanged sweep. Buffer contents can change on each submission. Schedule settings,
+view shapes and optional destinations are fixed at construction.
+
+Supply prepared service legs and any walking or transfer rules. Feed parsing, service calendars,
+frequency expansion, scalable schedule routing and schedules in
+`GPUNetworkTravelTimePercentiles` remain outside this reference route.
 
 ### `GPUNetworkCostTable`
 
@@ -2680,8 +3038,8 @@ Parameter-buffer settings packed by `getGPUTimeWindowFilterParameterValues`:
 |---|---|---|
 | `start` | `number` | Inclusive window start. |
 | `end` | `number` | Inclusive window end. A window with `end < start` accepts nothing. |
-| `startFadeDuration` (optional) | `number` | Fade weight ramps 0 to 1 over `[start, start + startFadeDuration]`. 0 (default) disables the ramp. |
-| `endFadeDuration` (optional) | `number` | Fade weight ramps 1 to 0 over `[end - endFadeDuration, end]`. 0 (default) disables the ramp. |
+| `startFadeDuration` (optional) | `number` | Ramp from 0 to 1 after `start`. Zero disables it, and a positive duration must pack to at least 2^-126. |
+| `endFadeDuration` (optional) | `number` | Ramp from 1 to 0 before `end`. Zero disables it, and a positive duration must pack to at least 2^-126. |
 
 Parameter-buffer settings packed by `getGPUTimeWindowFilterWordParameterValues`:
 
@@ -2689,7 +3047,7 @@ Parameter-buffer settings packed by `getGPUTimeWindowFilterWordParameterValues`:
 |---|---|---|
 | `start` | `number \| bigint` | Inclusive window start. |
 | `end` | `number \| bigint` | Inclusive window end. A window with `end < start` accepts nothing. |
-| `startFadeDuration` (optional) | `number` | Fade weight ramps 0 to 1 over `[start, start + startFadeDuration]`. 0 (default) disables the ramp. |
-| `endFadeDuration` (optional) | `number` | Fade weight ramps 1 to 0 over `[end - endFadeDuration, end]`. 0 (default) disables the ramp. |
+| `startFadeDuration` (optional) | `number` | Ramp from 0 to 1 after `start`. Zero disables it, and a positive duration must pack to at least 2^-126. |
+| `endFadeDuration` (optional) | `number` | Ramp from 1 to 0 before `end`. Zero disables it, and a positive duration must pack to at least 2^-126. |
 
 {/* /parameters */}

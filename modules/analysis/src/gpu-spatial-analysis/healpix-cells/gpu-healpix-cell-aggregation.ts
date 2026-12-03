@@ -9,7 +9,7 @@ import {
 import {
   validateCellDispatchBindings,
   validateCellDispatchOutputs
-} from '../cell-indexing/cell-dispatch-validation';
+} from '../../analysis-core/graph-support/cell-dispatch-validation';
 import {
   createTransientView,
   GPUGather,

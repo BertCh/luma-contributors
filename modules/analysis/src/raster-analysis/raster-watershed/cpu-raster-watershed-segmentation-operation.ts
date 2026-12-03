@@ -4,7 +4,10 @@
 
 import {validateRasterOperationArray} from '../raster-grid/raster-operation-band';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {
   validateCapacity,
@@ -35,18 +38,22 @@ export type CPURasterWatershedSegmentationResult = {
 const MAXIMUM_FOREST_CELL_COUNT = 0x3fffffff;
 
 /**
- * Marker-controlled FIFO minimax priority flooding, or a rooted minimum-spanning forest. FIFO
- * ties follow discovery age, starting with row-major markers and row-major neighbour offsets.
+ * Marker-controlled minimax priority flooding, or a rooted minimum-spanning forest. FIFO ties
+ * follow discovery age, starting with row-major markers and row-major neighbor offsets.
+ * `scikit-image` uses equal seed ages and visits orthogonal neighbors before diagonals.
  * Forest edges order by maximum endpoint elevation and then canonical edge ID.
  *
  * What differs from the GPU contributor:
- * - Calibration and costs use float64 without intermediate float32 rounding; nearly equal
- *   calibrated elevations can therefore order differently. Calibrated elevations beyond float32
- *   range can participate instead of becoming GPU nodata.
- * - Explicit `maximumSteps` bounds FIFO pops and `maximumIterations` bounds synchronous rooted
+ * - FIFO and forest calibration and costs use float64 without intermediate float32 rounding;
+ *   nearly equal elevations can order differently, and elevations beyond float32 can participate.
+ *   `scikit-image` rounds the buffer calibration's multiply and add separately in float32.
+ *   The GPU can round differently, including through fusion. Exact label parity requires
+ *   the same valid domain and identical post-calibration elevations in the normal float32 range
+ *   or zero. GPUs can also flush subnormal values to zero during the flood.
+ * - Explicit `maximumSteps` bounds flood pops and `maximumIterations` bounds synchronous rooted
  *   Boruvka contractions, matching the GPU budgets. An incomplete run marks usable non-seeds
  *   unresolved (0xfffffffe), with `converged=0` and `iterationLimitReached=1`.
- * - GPU FIFO cell and forest round limits are dropped. The forest's uint32 edge-ID cell bound
+ * - GPU flood cell and forest round limits are dropped. The forest's uint32 edge-ID cell bound
  *   remains so canonical edge identities retain their documented representation.
  *
  * @throws If band values/validity do not exactly match the grid, markers do not cover it, or options are invalid.
@@ -62,7 +69,7 @@ export function computeRasterWatershedSegmentationOnCPU(
   validateWatershedOptions(id, options);
   const count = options.grid.width * options.grid.height;
   if (markers.length < count) throw new Error(`${id} markers must cover grid cells`);
-  const elevations = calibrateRasterOperationBand(input, count);
+  const elevations = calibrateRasterOperationBand(input, count, options.method === 'scikit-image');
   return options.method === 'minimum-spanning-forest'
     ? computeWatershedForest(elevations, markers, options)
     : computeWatershedFlood(elevations, markers, options);
@@ -78,6 +85,22 @@ function computeWatershedFlood(
   const costs = new Float64Array(count).fill(Infinity);
   const ages = new Float64Array(count);
   const heap: number[] = [];
+  const scikitImageOrder = options.method === 'scikit-image';
+  const neighborOffsets: [number, number][] = [];
+  for (let rowOffset = -1; rowOffset <= 1; rowOffset++) {
+    for (let columnOffset = -1; columnOffset <= 1; columnOffset++) {
+      const distance = Math.abs(rowOffset) + Math.abs(columnOffset);
+      if (distance === 1 || (options.connectivity === 8 && distance === 2)) {
+        neighborOffsets.push([rowOffset, columnOffset]);
+      }
+    }
+  }
+  if (scikitImageOrder && options.connectivity === 8) {
+    neighborOffsets.sort(
+      ([firstRow, firstColumn], [secondRow, secondColumn]) =>
+        Math.abs(firstRow) + Math.abs(firstColumn) - Math.abs(secondRow) - Math.abs(secondColumn)
+    );
+  }
   let age = 0;
   const precedes = (first: number, second: number) =>
     costs[first] < costs[second] || (costs[first] === costs[second] && ages[first] < ages[second]);
@@ -96,10 +119,12 @@ function computeWatershedFlood(
     if (Number.isFinite(elevations[cell]) && markers[cell] > 0 && markers[cell] < 0xfffffffe) {
       labels[cell] = markers[cell];
       costs[cell] = elevations[cell];
-      ages[cell] = age++;
+      ages[cell] = age;
+      if (!scikitImageOrder) age++;
       insertCell(cell);
     }
   }
+  if (scikitImageOrder) age = 2;
   const maximumSteps = options.maximumSteps ?? count;
   let processedCount = 0;
   while (heap.length > 0 && processedCount < maximumSteps) {
@@ -117,29 +142,22 @@ function computeWatershedFlood(
       }
       heap[slot] = replacement;
     }
-    for (let rowOffset = -1; rowOffset <= 1; rowOffset++) {
-      for (let columnOffset = -1; columnOffset <= 1; columnOffset++) {
-        if (
-          (rowOffset === 0 && columnOffset === 0) ||
-          ((options.connectivity ?? 4) === 4 && Math.abs(rowOffset) + Math.abs(columnOffset) !== 1)
-        )
-          continue;
-        const column = (best % options.grid.width) + columnOffset;
-        const row = Math.floor(best / options.grid.width) + rowOffset;
-        if (column < 0 || column >= options.grid.width || row < 0 || row >= options.grid.height)
-          continue;
-        const neighbor = row * options.grid.width + column;
-        if (
-          !Number.isFinite(elevations[neighbor]) ||
-          markers[neighbor] !== 0 ||
-          labels[neighbor] !== 0
-        )
-          continue;
-        costs[neighbor] = Math.max(costs[best], elevations[neighbor]);
-        labels[neighbor] = labels[best];
-        ages[neighbor] = age++;
-        insertCell(neighbor);
-      }
+    for (const [rowOffset, columnOffset] of neighborOffsets) {
+      const column = (best % options.grid.width) + columnOffset;
+      const row = Math.floor(best / options.grid.width) + rowOffset;
+      if (column < 0 || column >= options.grid.width || row < 0 || row >= options.grid.height)
+        continue;
+      const neighbor = row * options.grid.width + column;
+      if (
+        !Number.isFinite(elevations[neighbor]) ||
+        markers[neighbor] !== 0 ||
+        labels[neighbor] !== 0
+      )
+        continue;
+      costs[neighbor] = Math.max(costs[best], elevations[neighbor]);
+      labels[neighbor] = labels[best];
+      ages[neighbor] = age++;
+      insertCell(neighbor);
     }
   }
   const converged = heap.length === 0;
@@ -286,8 +304,8 @@ function validateWatershedOptions(
 ): void {
   validateRequirement(
     id,
-    ['fifo', 'minimum-spanning-forest'].includes(options.method ?? 'fifo'),
-    "method must be 'fifo' or 'minimum-spanning-forest'"
+    ['fifo', 'scikit-image', 'minimum-spanning-forest'].includes(options.method ?? 'fifo'),
+    "method must be 'fifo', 'scikit-image' or 'minimum-spanning-forest'"
   );
   validateRequirement(
     id,
@@ -306,7 +324,7 @@ function validateWatershedOptions(
     validateRequirement(
       id,
       options.maximumSteps === undefined,
-      'maximumSteps applies to fifo only'
+      'maximumSteps applies to fifo and scikit-image only'
     );
     if (options.maximumIterations !== undefined)
       validateCapacity(id, 'maximumIterations', options.maximumIterations);
@@ -321,7 +339,7 @@ function validateWatershedOptions(
   }
 }
 
-/** CPU twin with binding caller budgets and no GPU FIFO size or command-node caps. */
+/** CPU twin with binding caller budgets and no GPU flood size or command-node caps. */
 export class CPURasterWatershedSegmentationOperation extends GPUCPUOperation {
   constructor(inputProps: RasterWatershedSegmentationOperationProps) {
     const captured = captureConstructionFields(inputProps, [
@@ -335,6 +353,7 @@ export class CPURasterWatershedSegmentationOperation extends GPUCPUOperation {
       'maximumIterations',
       'output'
     ]);
+    const id = captured.id ?? 'raster-watershed-segmentation';
     const output = captureConstructionFields(captured.output, ['labels', 'status']);
     const props = Object.freeze({
       ...captured,
@@ -342,10 +361,15 @@ export class CPURasterWatershedSegmentationOperation extends GPUCPUOperation {
       input: snapshotRasterOperationBand(captured.input),
       output: Object.freeze({
         ...output,
-        status: captureConstructionFields(output.status, ['converged', 'iterationLimitReached'])
+        status: captureWritableStatusFields(
+          id,
+          output.status,
+          ['converged', 'iterationLimitReached'],
+          'output.status',
+          'resource-names'
+        )
       })
     });
-    const id = props.id ?? 'raster-watershed-segmentation';
     validateRasterOperationOutputNames(
       id,
       {

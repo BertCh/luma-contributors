@@ -488,5 +488,95 @@ export const RTS_TIME_SERIES_AUDIT_CASES: KernelAuditCase[] = [
         })
       );
     }
+  },
+  {
+    exportName: 'GPURasterStreamingAccumulator',
+    name: 'rs06-dated-climatology-all-state',
+    build: context => {
+      const {graph, view, construct} = context;
+      const slotCount = 366;
+      const entries = CELLS * slotCount;
+      const intervalCount = 1_048_576;
+      graph.add(
+        construct(GPURasterStreamingAccumulator, {
+          cellCount: CELLS,
+          chunkSliceCount: 256,
+          slotCount,
+          values: view('float32', CELLS * 256),
+          mask: view('uint32', CELLS * 256),
+          dateAxis: makeAxis(context, 256),
+          dateSlots: {
+            boundaries: view('uint32x2', intervalCount + 1),
+            slotIndices: view('uint32', intervalCount)
+          },
+          parameters: view('float32', 5),
+          state: {
+            counts: view('uint32', entries),
+            sums: view('uint32', entries * 3),
+            moments: view('uint32', entries * 3),
+            extrema: view('float32', entries * 2),
+            status: view('uint32', entries)
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterRollingMean',
+    name: 'rs06-dated-maximum-window',
+    build: context => {
+      const {graph, view, construct} = context;
+      graph.add(
+        construct(GPURasterRollingMean, {
+          cellCount: CELLS,
+          chunkSliceCount: 256,
+          windowLength: 128,
+          values: view('float32', CELLS * 256),
+          mask: view('uint32', CELLS * 256),
+          dateAxis: makeAxis(context, 256),
+          parameters: view('uint32', 4),
+          ring: view('float32', CELLS * 128),
+          timeRing: view('uint32', CELLS * 128 * 2),
+          seenCount: view('uint32', CELLS),
+          output: view('float32', CELLS * 256)
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterClimateAnomaly',
+    name: 'rs06-dated-climatology-and-standardized-anomaly',
+    build: context => {
+      const {graph, view, construct} = context;
+      const slotCount = 366;
+      const entries = CELLS * slotCount;
+      const intervalCount = 1_048_576;
+      graph.add(
+        construct(GPURasterClimateAnomaly, {
+          cellCount: CELLS,
+          slotCount,
+          chunkSliceCount: 256,
+          state: {
+            counts: view('uint32', entries),
+            sums: view('uint32', entries * 3),
+            moments: view('uint32', entries * 3),
+            status: view('uint32', entries)
+          },
+          accumulatorParameters: view('float32', 5),
+          values: view('float32', CELLS * 256),
+          dateAxis: makeAxis(context, 256),
+          dateSlots: {
+            boundaries: view('uint32x2', intervalCount + 1),
+            slotIndices: view('uint32', intervalCount)
+          },
+          standardized: true,
+          output: {
+            climatologyMean: view('float32', entries),
+            standardDeviation: view('float32', entries),
+            anomaly: view('float32', CELLS * 256)
+          }
+        })
+      );
+    }
   }
 ];

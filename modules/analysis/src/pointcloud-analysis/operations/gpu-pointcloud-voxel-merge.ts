@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import type {GPUCompletenessStatusPort} from '../../analysis-core/contracts/status';
 
 import type {
   GPUCommandGraph,
@@ -26,6 +27,7 @@ import {
   validateCommandNodeBudget,
   validateGraphPorts,
   validateRequirement,
+  validateSinglePackedView,
   validateViewLength,
   type GPUGraphPortDescriptor
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -121,8 +123,9 @@ type GPUPointCloudVoxelMergePackedOutput = {
   /**
    * Per-voxel bit set, zero when clean. Bit 1 (`GPU_POINT_CLOUD_VOXEL_MERGE_STATUS_COUNT_OVERFLOW`):
    * the merged point count exceeds uint32. Bit 2 (`..._REPRESENTATIVE_OVERFLOW`): a representative
-   * plus its part's `sourceRowOffset` exceeds the largest row ID. A voxel with either bit set must
-   * be rejected by the caller. Bits above 2 are zero.
+   * plus its part's `sourceRowOffset` exceeds the largest row ID. Bit 4
+   * (`..._INPUT_INCOMPLETE`): at least one supplied part certificate differs from 1. The bit is
+   * set for every voxel, because any voxel could be affected. Reject voxels with nonzero status.
    */
   status: GraphDataView<'uint32'>;
 };
@@ -134,16 +137,16 @@ type GPUPointCloudVoxelMergePackedProps = {
   parts: readonly {
     counts: GraphDataView<'uint32'>;
     /**
-     * Arithmetic mean of the member positions per voxel. The published
-     * `GPUPointCloudVoxelDownsample` (10.0.0-alpha.10) does not produce it: its `output` is the
-     * representative point, and merging those gives a count-weighted mean of representatives, not
-     * a centroid. The caller computes the per-voxel means (see `docs/api/pointcloud-analysis.md`).
+     * Arithmetic mean of the member positions per voxel. Prepare these with
+     * `GPUPointCloudVoxelCentroids` or `computePointCloudVoxelMeans`.
      */
     centroids: GraphDataView<'float32x3'>;
     representatives: GraphDataView<'uint32'>;
     /** Adds a stable original-row offset to each nonempty part representative. */
     sourceRowOffset: number;
     attribute?: {means: GraphDataView<AttributeFormat>; counts: GraphDataView<'uint32'>};
+    /** Optional one-row packed uint32 certificate covering this whole part. */
+    status?: GPUCompletenessStatusPort;
   }[];
   /** Caller-owned result views; their contents are written by the graph. */
   output: GPUPointCloudVoxelMergePackedOutput;
@@ -159,8 +162,15 @@ type PointCloudVoxelChunkedProps<Value> =
         : Value;
 
 /** All voxel-aligned fields accept identical ordered chunks; parts stay disjoint sufficient statistics. */
-export type GPUPointCloudVoxelMergeProps =
-  PointCloudVoxelChunkedProps<GPUPointCloudVoxelMergePackedProps>;
+type GPUPointCloudVoxelMergePackedPart = GPUPointCloudVoxelMergePackedProps['parts'][number];
+
+export type GPUPointCloudVoxelMergeProps = Omit<
+  PointCloudVoxelChunkedProps<GPUPointCloudVoxelMergePackedProps>,
+  'parts'
+> & {
+  parts: readonly (PointCloudVoxelChunkedProps<Omit<GPUPointCloudVoxelMergePackedPart, 'status'>> &
+    Pick<GPUPointCloudVoxelMergePackedPart, 'status'>)[];
+};
 
 /** Caller-owned voxel statistics with identical ordered chunks for every field. */
 export type GPUPointCloudVoxelMergeOutput =
@@ -170,6 +180,8 @@ export type GPUPointCloudVoxelMergeOutput =
 export const GPU_POINT_CLOUD_VOXEL_MERGE_STATUS_COUNT_OVERFLOW = 1;
 /** `GPUPointCloudVoxelMerge` status bit 2: a global representative row ID overflows. */
 export const GPU_POINT_CLOUD_VOXEL_MERGE_STATUS_REPRESENTATIVE_OVERFLOW = 2;
+/** `GPUPointCloudVoxelMerge` status bit 4: a supplied part certificate differs from 1. */
+export const GPU_POINT_CLOUD_VOXEL_MERGE_STATUS_INPUT_INCOMPLETE = 4;
 
 const CONSTRUCTION_FIELDS = [
   'id',
@@ -190,7 +202,8 @@ const PART_FIELDS = [
   'centroids',
   'representatives',
   'sourceRowOffset',
-  'attribute'
+  'attribute',
+  'status'
 ] as const satisfies readonly (keyof GPUPointCloudVoxelMergeProps['parts'][number])[];
 const ATTRIBUTE_FIELDS = ['means', 'counts'] as const satisfies readonly (keyof NonNullable<
   GPUPointCloudVoxelMergeOutput['attribute']
@@ -266,6 +279,9 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
             ...captured,
             attribute: captured.attribute
               ? captureConstructionFields(captured.attribute, ATTRIBUTE_FIELDS)
+              : undefined,
+            status: captured.status
+              ? captureConstructionFields(captured.status, ['complete'])
               : undefined
           });
         })
@@ -302,6 +318,11 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
       ])
     );
     const views = {...outputViews, ...inputViews};
+    const partStatusViews = Object.fromEntries(
+      props.parts.map(
+        (part, index) => [`parts[${index}].status.complete`, part.status?.complete] as const
+      )
+    );
     const descriptors = {
       ...getVoxelFieldDescriptors('output', Boolean(props.output.attribute)),
       'output.status': VOXEL_COUNT_PORT,
@@ -315,6 +336,19 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
     for (const [partIndex, part] of props.parts.entries()) {
       const name = `parts[${partIndex}]`;
       validateCapacity(this.id, `${name}.sourceRowOffset`, part.sourceRowOffset, 0, 0xfffffffe);
+      const complete = part.status?.complete;
+      if (complete !== undefined) {
+        const path = `${name}.status.complete`;
+        validateGraphPorts(
+          this.id,
+          {[path]: complete},
+          {
+            [path]: {required: true, viewType: 'data', formats: ['uint32']}
+          }
+        );
+        validateSinglePackedView(complete, ['uint32'], `${this.id} ${path}`);
+        validateViewLength(this.id, path, complete, 1);
+      }
       validateRequirement(
         this.id,
         Boolean(part.attribute) === Boolean(props.output.attribute),
@@ -337,10 +371,10 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
         plan,
         Object.keys(inputViews),
         Object.keys(outputViews),
-        {},
+        partStatusViews,
         []
       );
-      this.chunkViews = views;
+      this.chunkViews = {...views, ...partStatusViews};
       this.chunkContributors = plan.chunks.map(
         chunk =>
           new GPUPointCloudVoxelMerge({
@@ -362,6 +396,7 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
             },
             parts: props.parts.map((part, index) => ({
               sourceRowOffset: part.sourceRowOffset,
+              status: part.status,
               counts: chunk.views[`parts[${index}].counts`],
               centroids: chunk.views[`parts[${index}].centroids`],
               representatives: chunk.views[`parts[${index}].representatives`],
@@ -389,7 +424,9 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
     this.estimatedCommandNodeCount = packedProps.output.counts.length
       ? 2 +
         (packedProps.output.attribute ? 2 : 0) +
-        packedProps.parts.length * (packedProps.output.attribute ? 6 : 4)
+        packedProps.parts.length * (packedProps.output.attribute ? 6 : 4) +
+        // The completeness dispatch adds its runtime parameter upload and compute node.
+        2 * Object.values(partStatusViews).filter(Boolean).length
       : 0;
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
     const lastPart = packedProps.parts.at(-1)!;
@@ -401,7 +438,7 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
     );
     validatePointCloudPackedViews(
       this.id,
-      inputViews as Record<string, GraphDataView | undefined>,
+      {...inputViews, ...partStatusViews} as Record<string, GraphDataView | undefined>,
       outputViews as Record<string, GraphDataView | undefined>,
       [
         {
@@ -412,7 +449,10 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
             status: packedProps.output.status
           }
         },
-        {inputs: metadataInputs, outputs: {status: packedProps.output.status}},
+        {
+          inputs: {...metadataInputs, ...partStatusViews},
+          outputs: {status: packedProps.output.status}
+        },
         {
           inputs: {counts: lastPart.counts, centroids: lastPart.centroids},
           outputs: {centroids: packedProps.output.centroids}
@@ -509,6 +549,7 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
           [`parts[${partIndex}].counts`, part.counts],
           [`parts[${partIndex}].centroids`, part.centroids],
           [`parts[${partIndex}].representatives`, part.representatives],
+          [`parts[${partIndex}].status.complete`, part.status?.complete],
           [`parts[${partIndex}].attribute.means`, part.attribute?.means],
           [`parts[${partIndex}].attribute.counts`, part.attribute?.counts]
         ])
@@ -580,6 +621,20 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
         })
       );
     parts.forEach((part, partIndex) => {
+      const complete = part.status?.complete;
+      if (complete) {
+        nodes.push(
+          ...getPointCloudRuntimeKernelNodes(graph, {
+            id: `${this.id}-part-completeness-${partIndex}`,
+            length: counts.length,
+            inputs: {complete},
+            outputs: {status},
+            body: `if (readComplete(0u) != 1u) {
+  writeStatus(index, readStatus(index) | ${GPU_POINT_CLOUD_VOXEL_MERGE_STATUS_INPUT_INCOMPLETE}u);
+}`
+          })
+        );
+      }
       const final = partIndex === parts.length - 1;
       const nextCounts = final
         ? counts

@@ -11,6 +11,31 @@ import {
   GPU_CLASS_BREAKS_BOX_PLOT_CLASS_COUNT,
   type GPUClassBreaksMethod
 } from './class-breaks-parameters';
+import {
+  CLASS_BREAKS_MAXIMUM_CLASS_COUNT,
+  NATURAL_BREAKS_MAXIMUM_DIVIDE_AND_CONQUER_CLASSES
+} from './natural-breaks-limits';
+
+/** Storage and search strategy for exact natural breaks. */
+export type NaturalBreaksExactStorage =
+  | 'auto'
+  | 'materialized'
+  | 'recompute'
+  | 'divide-and-conquer';
+
+/** The enlarged class capacity is specific to graphs compiling natural breaks alone. @internal */
+export function getMaximumGPUClassBreaksClassCount(props: {
+  methods?: readonly GPUClassBreaksMethod[];
+  naturalBreaksMode?: 'approximate' | 'exact' | 'monotone';
+  naturalBreaksExactStorage?: NaturalBreaksExactStorage;
+}): number {
+  return props.naturalBreaksMode === 'exact' &&
+    props.naturalBreaksExactStorage === 'divide-and-conquer' &&
+    props.methods?.length &&
+    props.methods.every(method => method === 'natural-breaks')
+    ? NATURAL_BREAKS_MAXIMUM_DIVIDE_AND_CONQUER_CLASSES
+    : CLASS_BREAKS_MAXIMUM_CLASS_COUNT;
+}
 
 /** Shared default coarse histogram capacity for graph admission. @internal */
 export const DEFAULT_NATURAL_BREAKS_BIN_COUNT = 2048;
@@ -74,7 +99,7 @@ export function validateClassBreaksNaturalOptions(
   id: string,
   props: {
     naturalBreaksMode?: 'approximate' | 'exact' | 'monotone';
-    naturalBreaksExactStorage?: 'auto' | 'materialized' | 'recompute';
+    naturalBreaksExactStorage?: NaturalBreaksExactStorage;
   }
 ): void {
   validateRequirement(
@@ -86,8 +111,10 @@ export function validateClassBreaksNaturalOptions(
   validateRequirement(
     id,
     props.naturalBreaksExactStorage === undefined ||
-      ['auto', 'materialized', 'recompute'].includes(props.naturalBreaksExactStorage),
-    `naturalBreaksExactStorage must be auto, materialized or recompute; received ${String(props.naturalBreaksExactStorage)}`
+      ['auto', 'materialized', 'recompute', 'divide-and-conquer'].includes(
+        props.naturalBreaksExactStorage
+      ),
+    `naturalBreaksExactStorage must be auto, materialized, recompute or divide-and-conquer; received ${String(props.naturalBreaksExactStorage)}`
   );
   validateRequirement(
     id,
@@ -148,7 +175,15 @@ export function validateClassBreaksGraphOptions(
   backend: 'cpu' | 'gpu' = 'gpu'
 ): readonly GPUClassBreaksMethod[] {
   validateClassBreaksNaturalOptions(id, props);
-  validateCapacity(id, 'maximumClassCount', props.maximumClassCount, 1, 0xfffffffe);
+  validateCapacity(
+    id,
+    'maximumClassCount',
+    props.maximumClassCount,
+    1,
+    backend === 'gpu' && props.naturalBreaksExactStorage === 'divide-and-conquer'
+      ? getMaximumGPUClassBreaksClassCount(props)
+      : 0xfffffffe
+  );
   if (props.naturalBreaksBinCount !== undefined)
     validateCapacity(
       id,
@@ -178,6 +213,7 @@ export function validateClassBreaksGraphOptions(
 export function getClassBreaksProvenance(
   props: {
     naturalBreaksMode?: 'approximate' | 'exact' | 'monotone';
+    naturalBreaksExactStorage?: NaturalBreaksExactStorage;
     methods?: readonly GPUClassBreaksMethod[];
     maximumClassCount: number;
   },
@@ -188,7 +224,9 @@ export function getClassBreaksProvenance(
     backend === 'cpu'
       ? 'exact-fisher-jenks-float64'
       : naturalBreaksMode === 'exact'
-        ? 'exact-fisher-jenks-normalized-float32'
+        ? props.naturalBreaksExactStorage === 'divide-and-conquer'
+          ? 'fisher-jenks-tiled-exhaustive-double-single'
+          : 'exact-fisher-jenks-normalized-float32'
         : naturalBreaksMode === 'monotone'
           ? 'monotone-quantized-dynamic-programming'
           : 'histogram-refinement';

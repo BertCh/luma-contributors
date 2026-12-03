@@ -25,8 +25,7 @@ import {
 } from '../../dataframe-analysis/period-index/period-index-calendar';
 import {
   captureConstructionFields,
-  isGPUStatusDestination,
-  validateWritableStatusFields
+  captureWritableStatusFields
 } from '../../analysis-core/kernels/construction-snapshot';
 import {GPU_COLOR_SCALE_PARAMETER_LENGTH} from '../../dataframe-analysis/column-classification/index';
 import {
@@ -39,7 +38,6 @@ import {
 } from '../emerging-hot-spots/index';
 import type {GPUNeighborSearchOutput} from '../neighbor-search/gpu-neighbor-search';
 import {validateGPUSpatialWeightsOrChunks} from '../spatial-weights/index';
-import {resolveRecipeDestinations} from './recipe-utils';
 import type {
   GPUSpaceTimeCellIds,
   GPUSpaceTimeHotSpotsRecipeProps,
@@ -103,29 +101,11 @@ function captureSpaceTimeStatus(
   id: string | undefined,
   status: NonNullable<NonNullable<GPUSpaceTimeHotSpotsRecipeProps['output']>['status']>
 ) {
-  // A certificate such as `complete` has no writer in this recipe: reject it rather than drop it.
-  const recipeId = id ?? 'space-time-hot-spots';
-  validateWritableStatusFields(recipeId, status, SPACE_TIME_STATUS_FIELDS);
-  // Recipe destination records arrive as capturing proxies whose descriptors carry no value, so
-  // the descriptor-only check above cannot see their values. Read each unsupported own key once
-  // through the capture (accessors on such records report no getter, and real accessors are
-  // skipped) and reject only real GPU destinations; plain metadata, including plain objects such
-  // as `notes: {run: 1}`, is ignored as at base.
-  for (const key of Object.keys(status)) {
-    if ((SPACE_TIME_STATUS_FIELDS as readonly string[]).includes(key)) continue;
-    const descriptor = Object.getOwnPropertyDescriptor(status, key);
-    if (!descriptor || descriptor.get || descriptor.set) continue;
-    const value: unknown =
-      'value' in descriptor && descriptor.value !== undefined
-        ? descriptor.value
-        : (status as Record<string, unknown>)[key];
-    validateRequirement(
-      recipeId,
-      !isGPUStatusDestination(value),
-      `output.status.${key} has no writer; supported fields: ${SPACE_TIME_STATUS_FIELDS.join(', ')}`
-    );
-  }
-  const captured = captureConstructionFields(status, SPACE_TIME_STATUS_FIELDS);
+  const captured = captureWritableStatusFields(
+    id ?? 'space-time-hot-spots',
+    status,
+    SPACE_TIME_STATUS_FIELDS
+  );
   return {
     ...captured,
     ...(captured.groupOverflow ? {groupOverflow: getFirstStatusWord(captured.groupOverflow)} : {}),
@@ -145,7 +125,6 @@ function narrowScratchGroupCount<Scratch extends {readonly groupCount?: GraphDat
 
 /** Capture every declared recipe port, including inherited status getters, before validation. @internal */
 export function snapshotSpaceTimeHotSpotsRecipe(props: GPUSpaceTimeHotSpotsRecipeProps) {
-  const destinations = resolveRecipeDestinations(props.id ?? 'space-time-hot-spots', props);
   const suppliedProps: GPUSpaceTimeHotSpotsRecipeProps & {settings: GPUEmergingHotSpotsSettings} =
     props;
   const captured = captureConstructionFields(suppliedProps, [
@@ -167,9 +146,11 @@ export function snapshotSpaceTimeHotSpotsRecipe(props: GPUSpaceTimeHotSpotsRecip
     'trendCorrectionMaximumLag',
     'trendCorrectionCriticalZ',
     'color',
+    'output',
     'scratch'
   ]);
-  const output = captureConstructionFields(destinations ?? {}, [
+  // Read the prepared record directly so status validation sees the caller's descriptors.
+  const output = captureConstructionFields(captured.output ?? {}, [
     'cube',
     'giZScores',
     'trendZ',

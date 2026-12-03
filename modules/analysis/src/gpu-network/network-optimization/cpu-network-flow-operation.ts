@@ -6,6 +6,7 @@ import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getCPUOperationUint32Rows} from '../../analysis-core/operations/cpu-operation-rows';
+import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   getNetworkOptimizationCPUStatus,
   type NetworkOptimizationCPUStatus
@@ -17,7 +18,7 @@ import {
 } from './gpu-network-flow';
 import {NETWORK_FLOW_MAXIMUM_TOTAL_CAPACITY as MAXIMUM_TOTAL_CAPACITY} from './network-flow-limits';
 import {
-  GPUNetworkFlowOperation,
+  getNetworkFlowOperationPorts,
   snapshotNetworkFlowOperationProps,
   type NetworkFlowOperationProps
 } from './gpu-network-flow-operation';
@@ -27,6 +28,10 @@ import {
   type CPUNetworkFlowPaths
 } from './network-flow-paths';
 import {computeNetworkFlowPhasesOnCPU} from './cpu-network-flow-phases';
+import {
+  resolveNetworkFlowPathDecomposition,
+  snapshotNetworkFlowPathDecomposition
+} from './network-flow-path-decomposition-parameters';
 
 const MAXIMIZE_FLOW = 0xffffffff;
 
@@ -47,8 +52,9 @@ export type CPUNetworkFlowOptions = Pick<
   | 'maximumRelabels'
   | 'maximumCostPhases'
   | 'maximumRelaxationRounds'
+  | 'pathDecomposition'
 > & {
-  /** Optional fixed-width path output capacity (1..1024); enables bounded decomposition. */
+  /** Optional fixed-width path output capacity; enables final-flow decomposition. */
   pathCapacity?: number;
 };
 export type CPUNetworkFlowResult = {
@@ -68,8 +74,9 @@ export type CPUNetworkFlowResult = {
  * infeasible finite request (unserved > 0). cutCertified is set only on residual exhaustion.
  * Invalid endpoints/source/sink, capacity totals or supplied CSR connectivity return zero outputs
  * and valid=0. CSR slots must match the edge-list source row and destination at every slot.
- * Optional pathCapacity enables final-flow decomposition: FIFO BFS, ascending outgoing edge rows,
- * first predecessor wins, one bottleneck volume per path. Paths retain expanded super arcs.
+ * Optional pathCapacity enables final-flow decomposition: FIFO BFS by default. With
+ * pathDecomposition, ties choose the lowest incoming edge row at the shortest hop depth and
+ * the same stage budgets apply as on the GPU. Paths retain expanded super arcs.
  *
  * What differs from the GPU contributor:
  * - Solver selection matches the contributor. Reference and costed successive-shortest-path use
@@ -78,8 +85,9 @@ export type CPUNetworkFlowResult = {
  *   separate source-rooted cut search. CPU discharges scan input edge rows; GPU atomic ordering may
  *   choose another equal-cost branch. Explicit maximumRelaxationRounds bounds synchronous searches,
  *   including the final unchanged sweep. Omitted CPU budgets are uncapped. GPU private-array caps
- *   are dropped for the solve; optional decomposition keeps the 128-node/1024-edge layout limits.
- *   Decomposition and padding agree exactly for the same final edge flow.
+ *   are dropped for the solve. Decomposition and padding agree exactly for the same final edge
+ *   flow when both use the same budgets. The CPU bounds hops by graph size and bounds actual
+ *   extractions by the edge count.
  * - Total capacity may reach 0xffffffff (the uint32 output limit), rather than 0x00ffffff;
  *   original costs may use the entire uint32 range rather than 0..32767.
  * - Integral distances and the objective use exact integers (BigInt), avoiding signed-distance
@@ -103,6 +111,7 @@ export function computeNetworkFlowOnCPU(
     'maximumRelabels',
     'maximumCostPhases',
     'maximumRelaxationRounds',
+    'pathDecomposition',
     'pathCapacity'
   ]);
   const {edges, capacities, costs, parameters, topology} = input;
@@ -147,7 +156,15 @@ export function computeNetworkFlowOnCPU(
   if (parameters.length !== 3)
     throw new Error('parameters must contain source, sink and required flow');
   const edgeCount = capacities.length;
-  if (options.pathCapacity !== undefined)
+  const pathSchedule = resolveNetworkFlowPathDecomposition(
+    'computeNetworkFlowOnCPU',
+    nodeCount,
+    edgeCount,
+    options.pathCapacity,
+    snapshotNetworkFlowPathDecomposition('computeNetworkFlowOnCPU', options.pathDecomposition),
+    'cpu'
+  );
+  if (options.pathCapacity !== undefined && !pathSchedule)
     validateNetworkFlowPathShape(
       'computeNetworkFlowOnCPU',
       nodeCount,
@@ -177,7 +194,8 @@ export function computeNetworkFlowOnCPU(
             flow,
             parameters,
             summary,
-            options.pathCapacity
+            options.pathCapacity,
+            pathSchedule
           )
         }),
     status: getNetworkOptimizationCPUStatus(summary, summary[GPU_NETWORK_FLOW_WORD.augmentations])
@@ -394,12 +412,17 @@ export class CPUNetworkFlowOperation extends GPUCPUOperation {
     for (const name of ['maximumCostPhases', 'maximumRelabels', 'maximumRelaxationRounds'] as const)
       if (props[name] !== undefined)
         validateCapacity(id, name, props[name], name === 'maximumRelaxationRounds' ? 1 : 0);
-    const operation = new GPUNetworkFlowOperation(props);
+    const {inputs, outputs} = getNetworkFlowOperationPorts(props, 'cpu');
+    validateOperationGraphNames(
+      id,
+      inputs,
+      Object.fromEntries(Object.entries(outputs).map(([port, output]) => [port, output.value]))
+    );
     super({
       id,
-      inputs: operation.inputs,
+      inputs,
       outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
+        Object.values(outputs).map(output => [
           output.value,
           gpuGraph.vector(output.format, {length: output.length})
         ])
@@ -437,6 +460,7 @@ export class CPUNetworkFlowOperation extends GPUCPUOperation {
                 pathVolumes: paths.volumes,
                 pathCount: paths.status.count,
                 pathRequiredCount: paths.status.requiredCount,
+                pathIterationCount: paths.status.requiredCount,
                 pathOverflow: paths.status.overflow,
                 pathInvalidCount: paths.status.invalidCount,
                 pathConverged: paths.status.converged,
@@ -445,7 +469,7 @@ export class CPUNetworkFlowOperation extends GPUCPUOperation {
             : {})
         };
         return Object.fromEntries(
-          Object.entries(operation.outputs).map(([port, output]) => [
+          Object.entries(outputs).map(([port, output]) => [
             output.value,
             outputRows[port as keyof typeof outputRows]
           ])

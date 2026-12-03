@@ -32,7 +32,7 @@ import {
 import {getCholeskyWGSL, getPivotLimitedCholeskyWGSL} from './spatial-regression-solve';
 import {getRegimeMomentNodes, getRegimeMomentStride} from './regime-moments';
 import {REGRESSION_TILE_MAXIMUM_ROW_COUNT} from './regression-row-tiles';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {
   CENTERED_REGRESSION_PREDICTION_WGSL,
   getCenteredRegressionContributionWGSL

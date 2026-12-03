@@ -13,7 +13,7 @@ import {createStableLexicographicIndexSortNodes} from '../../src/analysis-core/k
 import {
   getKeyPairSortNodes,
   KEY_PAIR_SORT_WORDS_PER_ITEM
-} from '../../src/gpu-spatial-analysis/spatial-weights/key-pair-grouping';
+} from '../../src/analysis-core/kernels/key-pair-grouping';
 import {
   createNullWebGPUDevice,
   getParsedKernelSources,

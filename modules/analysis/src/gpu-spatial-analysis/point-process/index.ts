@@ -21,6 +21,20 @@ export type {
   GPUSpatialSampleAllocation
 } from './gpu-spatial-balanced-sample';
 
+export {
+  computeSpatialSampleLocalVarianceOnCPU,
+  CPUSpatialSampleLocalVarianceOperation,
+  GPUSpatialSampleLocalVariance,
+  GPUSpatialSampleLocalVarianceOperation
+} from './survey-sample/index';
+export type {
+  CPUSpatialSampleLocalVarianceResult,
+  GPUSpatialSampleLocalVarianceOutput,
+  GPUSpatialSampleLocalVarianceProps,
+  GPUSpatialSampleReplacement,
+  SpatialSampleLocalVarianceOperationProps
+} from './survey-sample/index';
+
 export {GPUContinuousSpatialSample} from './gpu-continuous-spatial-sample';
 export type {
   GPUContinuousSpatialSampleProps,

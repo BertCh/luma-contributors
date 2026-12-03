@@ -150,19 +150,43 @@ const OUTPUT_VALIDITY_RULE_ID = 'outputValidity';
 
 /** Status ports themselves (`GPUCardinalityPort`, `GPUIterationStatusPort`, ...) define the words. */
 const STATUS_PORT_TYPE = /^GPU\w*(Status|StatusPort|CardinalityPort)$/;
+// These count columns have one value per group, candidate, pixel or voxel. GraphDataView does
+// not encode that length in its type, so identify the fields by their declaring type instead.
+const COUNT_COLUMN_OUTPUTS: Readonly<Record<string, readonly string[]>> = {
+  'dataframe-analysis': ['GPUStreamingWindowAggregationOutput'],
+  'splat-analysis': ['GPUSplatCoverageOutput', 'GPUSplatToVoxelGridOutput']
+};
 
-// These count columns have one value per output pixel or voxel. GraphDataView does not encode
-// that length in its type, so identify the fields by their declaring type instead.
-const SPLAT_GRID_COUNT_OUTPUTS = new Set(['GPUSplatCoverageOutput', 'GPUSplatToVoxelGridOutput']);
+const ISRA_GRID_COLUMNS = new Set(['iterationCount', 'converged', 'iterationLimitReached']);
 
-function isSplatGridCount(
+function isGridResultColumn(
   layer: string,
   memberName: string,
   declaration: typescript.Declaration
 ): boolean {
-  if (layer !== 'splat-analysis' || memberName !== 'count') return false;
-  const owner = declaration.parent.parent;
-  return typescript.isTypeAliasDeclaration(owner) && SPLAT_GRID_COUNT_OUTPUTS.has(owner.name.text);
+  const owner = declaration.parent?.parent;
+  if (!owner) return false;
+  if (
+    layer === 'raster-analysis' &&
+    typescript.isTypeAliasDeclaration(owner) &&
+    owner.name.text === 'GPURasterSpectralISRAOutput'
+  ) {
+    return ISRA_GRID_COLUMNS.has(memberName);
+  }
+  if (memberName !== 'count') return false;
+  if (layer === 'raster-analysis' && typescript.isPropertySignature(owner)) {
+    const output = owner.parent.parent;
+    return (
+      typescript.isIdentifier(owner.name) &&
+      owner.name.text === 'table' &&
+      typescript.isTypeAliasDeclaration(output) &&
+      output.name.text === 'GPUAnalysisAwareCodecSelectionOutput'
+    );
+  }
+  return (
+    typescript.isTypeAliasDeclaration(owner) &&
+    Boolean(COUNT_COLUMN_OUTPUTS[layer]?.includes(owner.name.text))
+  );
 }
 
 /** True when `path` (`<Type>.<member>...`) places a status word outside a `status` member. */
@@ -417,7 +441,7 @@ function getVocabularyFindings(
           }
         if (
           ownsOutput &&
-          !isSplatGridCount(layer, memberName, location) &&
+          !isGridResultColumn(layer, memberName, location) &&
           isMisplacedStatus(
             typeName,
             typeName + memberPath,

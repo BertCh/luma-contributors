@@ -20,10 +20,23 @@ import {
   GPULagrangianVortexBoundaries
 } from '../../../src/raster-analysis/lagrangian-vortex/index';
 import {
+  GPUParticleFootprint,
+  GPU_PARTICLE_FOOTPRINT_MAXIMUM_GRID_AXIS,
+  GPU_PARTICLE_FOOTPRINT_MAXIMUM_SLICES,
+  GPU_PARTICLE_FOOTPRINT_MAXIMUM_STEPS,
+  GPU_PARTICLE_FOOTPRINT_MAXIMUM_VISITS,
+  GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH
+} from '../../../src/raster-analysis/particle-footprint/index';
+import {
   GPUResidenceTime,
   GPU_RESIDENCE_TIME_MAXIMUM_ITERATIONS,
   GPU_RESIDENCE_TIME_PARAMETER_LENGTH
 } from '../../../src/raster-analysis/residence-time/index';
+import {
+  GPU_VARIATIONAL_HYPERBOLIC_LCS_MAXIMUM_ITERATIONS,
+  GPU_VARIATIONAL_HYPERBOLIC_LCS_PARAMETER_LENGTH,
+  GPUVariationalHyperbolicLCS
+} from '../../../src/raster-analysis/variational-lcs/index';
 import type {KernelAuditCase} from './kernel-audit-context';
 
 const FIELD_SIDE = 2048;
@@ -203,6 +216,98 @@ export const MOB06_LAGRANGIAN_DIAGNOSTICS_AUDIT_CASES: readonly KernelAuditCase[
       );
     }
   },
+  ...[
+    {
+      name: 'masked releases and calibrated slices at maximum visit and arrival storage',
+      releaseKind: 'mask',
+      width: FIELD_SIDE,
+      height: 4096,
+      sliceCount: 2,
+      maximumSteps: 256,
+      particleCount: GPU_PARTICLE_FOOTPRINT_MAXIMUM_VISITS / 257
+    },
+    {
+      name: 'explicit releases at maximum grid axis and step budget',
+      releaseKind: 'cells',
+      width: GPU_PARTICLE_FOOTPRINT_MAXIMUM_GRID_AXIS,
+      height: 1,
+      sliceCount: 1,
+      maximumSteps: GPU_PARTICLE_FOOTPRINT_MAXIMUM_STEPS,
+      particleCount: Math.floor(
+        GPU_PARTICLE_FOOTPRINT_MAXIMUM_VISITS / (GPU_PARTICLE_FOOTPRINT_MAXIMUM_STEPS + 1)
+      )
+    },
+    {
+      name: 'explicit releases with maximum slice count',
+      releaseKind: 'cells',
+      width: 512,
+      height: 512,
+      sliceCount: GPU_PARTICLE_FOOTPRINT_MAXIMUM_SLICES,
+      maximumSteps: GPU_PARTICLE_FOOTPRINT_MAXIMUM_STEPS,
+      particleCount: 4096
+    }
+  ].map(
+    ({
+      name,
+      releaseKind,
+      width,
+      height,
+      sliceCount,
+      maximumSteps,
+      particleCount
+    }): KernelAuditCase => ({
+      exportName: 'GPUParticleFootprint',
+      name,
+      build: ({graph, view}) => {
+        const cellCount = width * height;
+        const makeBand = (id: string) => ({
+          id,
+          format: 'float32' as const,
+          storage: {kind: 'buffer' as const, values: view('float32', cellCount)},
+          validity: view('uint32', cellCount),
+          scale: 0.5,
+          offset: 1,
+          noDataValue: -9999
+        });
+        graph.add(
+          new GPUParticleFootprint({
+            grid: {width, height, affine: [1, 0, 0, 0, -1, height], pixelInterpretation: 'area'},
+            temporalContext: {
+              epoch: 0n,
+              unit: 'second',
+              encoding: 'float32-relative',
+              axis: {kind: 'regular', step: 1}
+            },
+            velocitySlices: Array.from({length: sliceCount}, (_, index) => ({
+              horizontal: makeBand(`east-${index}`),
+              vertical: makeBand(`north-${index}`)
+            })),
+            release:
+              releaseKind === 'mask'
+                ? {kind: 'mask', mask: view('uint32', cellCount), particleCount}
+                : {kind: 'cells', receptorCells: view('uint32', particleCount)},
+            maximumSteps,
+            parameters: view('float32', GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH),
+            output: {
+              dwellTime: view('float32', cellCount),
+              visitDensity: view('float32', cellCount),
+              sensitivity: view('float32', cellCount),
+              firstArrivalTime: view('float32', cellCount),
+              status: {
+                particleCount: view('uint32', 1),
+                escapedCount: view('uint32', 1),
+                invalidCount: view('uint32', 1),
+                stepCount: view('uint32', 1),
+                unresolvedCount: view('uint32', 1),
+                complete: view('uint32', 1),
+                approximation: view('uint32', 1)
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
   {
     exportName: 'GPUFiniteTimeLyapunovExponent',
     name: 'largest geographic seed grid with explicit validity',
@@ -222,6 +327,65 @@ export const MOB06_LAGRANGIAN_DIAGNOSTICS_AUDIT_CASES: readonly KernelAuditCase[
         })
       )
   },
+  ...[
+    {
+      name: 'maximum iteration budget with masked inputs and complete status',
+      seedCount: 2,
+      extraIterations: 0
+    },
+    {name: 'diagnostics with no seeds or line capacity', seedCount: 0, extraIterations: 0},
+    {name: 'iteration budget above the maximum', seedCount: 2, extraIterations: 1}
+  ].map(
+    ({name, seedCount, extraIterations}): KernelAuditCase => ({
+      exportName: 'GPUVariationalHyperbolicLCS',
+      name,
+      build: ({graph, view, construct}) => {
+        const statusWord = () => view('uint32', 1);
+        const maximumIterations =
+          GPU_VARIATIONAL_HYPERBOLIC_LCS_MAXIMUM_ITERATIONS + extraIterations;
+        graph.add(
+          construct(GPUVariationalHyperbolicLCS, {
+            grid: {
+              width: 9,
+              height: 9,
+              affine: [1, 0, -4.5, 0, -1, 4.5],
+              pixelInterpretation: 'area'
+            },
+            positions: view('float32x2', 81),
+            validity: view('uint32', 81),
+            seeds: view('float32x2', seedCount),
+            parameters: view('float32', GPU_VARIATIONAL_HYPERBOLIC_LCS_PARAMETER_LENGTH),
+            maximumIterations,
+            output: {
+              eigenvalues: view('float32x2', 81),
+              eigenvectors: view('float32x4', 81),
+              conditionMask: view('uint32', 81),
+              validity: view('uint32', 81),
+              lines: {
+                positions: view('float32x2', seedCount * (2 * maximumIterations + 1)),
+                offsets: view('uint32', seedCount + 1),
+                sourceFeatureRows: view('uint32', seedCount)
+              },
+              status: {
+                count: statusWord(),
+                requiredCount: statusWord(),
+                overflow: statusWord(),
+                vertexCount: statusWord(),
+                requiredVertexCount: statusWord(),
+                iterationCount: statusWord(),
+                iterationLimitReached: statusWord(),
+                converged: statusWord(),
+                approximation: statusWord(),
+                validity: statusWord(),
+                complete: statusWord(),
+                unresolvedCount: statusWord()
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
   {
     exportName: 'GPUFiniteSizeLyapunovExponent',
     name: 'steady velocity with no validity binding',

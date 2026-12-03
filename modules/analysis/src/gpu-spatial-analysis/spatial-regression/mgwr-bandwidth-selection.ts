@@ -48,6 +48,14 @@ const SCORE_STRIDE = 4;
 const SEARCH_PARAMETER_LENGTH = 7;
 const TABLE_STRIDE = 3;
 
+/** @internal The Golden table holds three initial probes and one candidate per later round. */
+export function getMultiscaleBandwidthTableRowCount(candidateCount: number, selection: Selection) {
+  return selection?.searchMethod === 'golden-section'
+    ? (selection.maximumSearchIterations ??
+        GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_DEFAULT_MAXIMUM_SEARCH_ITERATIONS) + 2
+    : candidateCount;
+}
+
 /** Construction-time selection settings shared by the GPU and CPU twin. @internal */
 export function validateMultiscaleBandwidthSelection(
   id: string,
@@ -100,7 +108,7 @@ export function getMultiscaleBandwidthAllocationLengths(
   const maximumIterations =
     selection?.maximumSearchIterations ??
     GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_DEFAULT_MAXIMUM_SEARCH_ITERATIONS;
-  const tableRows = golden ? maximumIterations + 2 : candidateCount;
+  const tableRows = getMultiscaleBandwidthTableRowCount(candidateCount, selection);
   return {
     'bandwidth scores': rows * width * SCORE_STRIDE,
     'bandwidth partials': getRegressionTileLayout(rows).tileCount * width * SCORE_STRIDE,
@@ -128,7 +136,7 @@ export function createMultiscaleBandwidthWorkspace<Parameters>(
   const maximumIterations =
     selection?.maximumSearchIterations ??
     GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_DEFAULT_MAXIMUM_SEARCH_ITERATIONS;
-  const tableRows = golden ? maximumIterations + 2 : candidateCount;
+  const tableRows = getMultiscaleBandwidthTableRowCount(candidateCount, selection);
   const layout: RegressionTileLayout = getRegressionTileLayout(rows);
   validateGPUStorageBindingByteLength(
     graph.device,
@@ -144,6 +152,7 @@ export function createMultiscaleBandwidthWorkspace<Parameters>(
     width,
     maximumIterations,
     tableRows,
+    tableStride: TABLE_STRIDE,
     layout,
     scores: transient('scores', rows * width * SCORE_STRIDE),
     partials: transient('partials', layout.tileCount * width * SCORE_STRIDE),

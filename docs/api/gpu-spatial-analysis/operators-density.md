@@ -749,6 +749,9 @@ Conditional Gaussian simulations capture covariance at construction. By default,
   The default `'auto'` scans when there are at most 4,096 samples and the work fits that limit.
   Otherwise it selects the grid if it fits the device’s binding limits, with a scan fallback
   subject to the same work cap. Use `'grid'` to require indexing.
+- Set `solver: 'tiled'` for up to 48 neighbors, with up to eight effective storage bindings.
+  The default `solver: 'private'` supports up to 32 neighbors. Both routes use the same
+  scaling and pivot policy.
 - Matérn `range` is the effective range (correlation `exp(-3)` at `range`, like the exponential and Gaussian models); a Matérn 1/2 model equals the exponential model. Pinned to GSTools 1.7.0 correlation values and simple and ordinary kriging, predictions and variances, with `len_scale = sqrt(nu) * range / factor`.
 - A system whose pivot ratio is below `KRIGING_PIVOT_RATIO_TOLERANCE` (1e-4) reports status 2 and writes its pivot ratio to `values.z`. No nugget floor is applied; see [Conditioning of smooth covariances](./interpolation-expansion.md#conditioning-of-smooth-covariances).
 
@@ -778,6 +781,53 @@ Parameter-buffer settings packed by `getGPULocalKrigingParameterValues(settings)
 | `coregionalization` (optional) | `readonly [number, number, number, number]` | Two-by-two row-major loading matrix `L`, with `B = L L^T`, as in the contributor props. |
 | `coregionalizationModels` | `readonly { covariance: GPUPredictionCovariance; loadings: readonly number[]; }[]` | One to four covariance structures with row-major square loading factors. |
 | `variableCount` (optional) | `number` | Co-kriging variables, 2..4. Defaults to 2 when loadings are supplied. |
+
+{/* /parameters */}
+
+### `GPUKrigingVarianceReduction`
+
+Scores prospective measurement sites by the reduction in summed latent simple-kriging variance and greedily selects a budgeted sequence. Import it from `@luma-contributors/analysis/gpu-spatial-analysis`. Supply packed `float32x2` `observationPositions`, `candidatePositions` and `targetPositions` in one planar coordinate space with the same units as the covariance range. Each target contributes equally. Observation values are unnecessary.
+
+The eight-word `float32` `parameters` view holds a covariance and an independent `measurementErrorVariance` for each existing or prospective measurement. The spherical, exponential, Gaussian and supported Matérn families follow `GPULocalKriging`'s effective-range convention. The process nugget contributes latent covariance when coordinates coincide. A noiseless candidate at an already observed or selected site is redundant. With measurement error, a repeat measurement can still reduce uncertainty. The range and total prior observed variance must encode as positive normal float32 values. A positive normalized error fraction must also be normal, and the packed latent sill and nugget must have positive combined variance. Extreme noise-to-signal ratios can round both normalized latent components to zero and are rejected.
+
+For each remaining candidate `c`, the gain is the sum over targets `t` of `Cov(t,c | sites)^2 / (Var(c | sites) + measurementErrorVariance)`. One observation LU factorization initializes a conditional covariance rectangle. Every selected site applies a rank-one Schur update before the next round. The GPU uses a compensated sum. Equal computed gains with equal gain bounds favor the lower candidate row. Exactly known targets contribute zero. A nonredundant conditional observed variance at or below one millionth of prior observed variance, or a best gain that the rounding bounds cannot distinguish, clears validity and both stopping flags.
+
+The graph writes these caller-owned views. All status views hold one `uint32` row.
+
+| Output | Layout and meaning |
+| --- | --- |
+| `output.varianceReduction` | `float32` initial gain per candidate, including with a zero pick budget. |
+| `output.selectedCandidateRows` | `uint32` zero-based input row per pick. Unused slots are `0xffffffff`. |
+| `output.selectedVarianceReduction` | `float32` marginal gain per pick. Unused slots are NaN. |
+| `output.validity` | `uint32` flag. Zero for malformed inputs, unsupported conditioning or numerical failure. Earlier results from that run are diagnostic only. |
+| `output.status.iterationCount` | Number of picks written. |
+| `output.status.converged` | One when a valid run has no positive gain remaining. |
+| `output.status.iterationLimitReached` | One when a valid run exhausts its budget with positive gain remaining. |
+
+The GPU accepts 0–32 observations, 1–128 candidates, 1–256 targets and `maximumIterations` from zero to the lesser of the candidate count and 32. At these bounds the largest covariance binding is 384 KiB, and the graph declares `5 + 3 * maximumIterations` commands. Pick output views may be empty at a zero budget. Writes preserve capacity beyond the requested candidate and pick prefixes. Coordinate and covariance data can change between submissions. Counts, view layouts, spatial context and the pick budget are fixed at construction.
+
+`GPUKrigingVarianceReductionOperation` and `CPUKrigingVarianceReductionOperation` take the same `KrigingVarianceReductionOperationProps` with declared row counts and graph value names for the four inputs and seven outputs. For CPU-resident arrays, call `computeKrigingVarianceReductionOnCPU` with the packed inputs and pick budget. The CPU forms evaluate covariances and pivots in float64 and round published gains to float32, so borderline conditioning and near ties may differ. Their limits are 4,194,304 float64 covariance entries and 67,108,864 entries times `observationCount + maximumIterations + 1`.
+
+{/* lens:GPUKrigingVarianceReduction */}
+
+{/* parameters: GPUKrigingVarianceReduction generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUKrigingVarianceReduction` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUKrigingVarianceReduction`.
+
+- Packer: `getGPUKrigingVarianceReductionParameterValues(covariance, measurementErrorVariance?)`, writes `GPU_KRIGING_VARIANCE_REDUCTION_PARAMETER_LENGTH` (8) `float32` values.
+  - `measurementErrorVariance` (`unknown`)
+
+Parameter-buffer settings packed by `getGPUKrigingVarianceReductionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `model` | `GPUPredictionCovarianceModel` | Family. `'matern'` needs `smoothness`; `'matern-3/2'` and `'matern-5/2'` do not. |
+| `range` | `number` | Effective range, positive. |
+| `sill` | `number` | Partial sill, at least 0. |
+| `nugget` (optional) | `number` | Process microscale variance; observation error is separately supplied per observation. |
+| `smoothness` (optional) | `GPUPredictionCovarianceSmoothness` | Matern smoothness `nu`: `0.5` (the exponential model), `1.5` or `2.5`. |
 
 {/* /parameters */}
 

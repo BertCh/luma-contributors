@@ -48,5 +48,19 @@
       "rule": "status",
       "reason": "Compatibility: the flat per-line candidateOverflow field is explicitly deprecated in favor of output.status.candidateOverflow. Both spellings must identify the same view; retain this exact published projection under the additive policy."
     }
+  },
+  "gpu-network": {
+    "@luma-contributors/analysis/gpu-network:GPUTensorFieldStreetTracingProps@gpu-network/tensor-street-tracing/gpu-tensor-field-street-tracing.ts#GPUTensorFieldStreetTracingProps.seedColumns": {
+      "rule": "seed starts",
+      "reason": "Counts tiles on the regular raster seed lattice used to generate polylines before noding. The input has no network start vertices."
+    },
+    "@luma-contributors/analysis/gpu-network:GPUTensorFieldStreetTracingProps@gpu-network/tensor-street-tracing/gpu-tensor-field-street-tracing.ts#GPUTensorFieldStreetTracingProps.seedRows": {
+      "rule": "seed starts",
+      "reason": "Counts tiles on the regular raster seed lattice used to generate polylines before noding. The input has no network start vertices."
+    },
+    "@luma-contributors/analysis/gpu-network:GPUTensorFieldStreetTracingSettings@gpu-network/tensor-street-tracing/street-tracing-parameters.ts#GPUTensorFieldStreetTracingSettings.seedJitter": {
+      "rule": "seed starts",
+      "reason": "Controls the random offset of a raster seed within its tile before noding. The input has no network start vertices."
+    }
   }
 }

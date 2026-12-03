@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {LOCAL_REGRESSION_INTERCEPT_WGSL} from './local-regression-intercept-wgsl';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 import type {Device} from '@luma.gl/core';
 import {
@@ -19,7 +19,7 @@ import {
   IS_FINITE_VALUE_WGSL
 } from '../../analysis-core/kernels/wgsl-common';
 import {createPointNeighborGridIndexNodes} from '../../analysis-core/kernels/point-neighbor-grid-index';
-import {getBoundsReductionNodes} from '../hilbert-keys/bounds-reduction';
+import {getBoundsReductionNodes} from '../../analysis-core/graph-support/bounds-reduction';
 import {BIN_INDEX_WGSL} from './bin-index-wgsl';
 import {GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS} from './geographically-weighted-regression-parameters';
 import {getCholeskyWGSL} from './spatial-regression-solve';

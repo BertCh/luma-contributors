@@ -15,7 +15,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPULineGeometryFields} from '../../analysis-core/contracts/index';
+import type {GPULineGeometryFields, GPUTemporalContext} from '../../analysis-core/contracts/index';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {createPublishNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -23,8 +23,11 @@ import {
   validateGraphOutputsDisjointFromInputs,
   validateCommandNodeBudget,
   validateCompactOutput,
+  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {resolveGPUTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
+import {GPUTrajectoryTrackRelativeTimes} from '../trajectory-cleaning/gpu-trajectory-track-relative-times';
 import {
   createRasterIterationFinalizeNode,
   createRasterIterationGateNode,
@@ -51,7 +54,7 @@ import {
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {validateGeometryScratchByteLengths} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryScratchByteLengths} from '../../analysis-core/graph-support/geometry-storage-validation';
 import {snapshotLineSimplificationProps} from './line-simplification-snapshot';
 
 const OPERATION = 'GPULineSimplification';
@@ -159,8 +162,8 @@ export type GPULineSimplificationOutput = {
  *
  * Per-frame (no recompile): the contents of `parameters` (the tolerance) and of every input
  * buffer. Compile-time (needs a new graph): view lengths, the line count (`lineOffsets.length - 1`),
- * `metric`, `maximumIterations`, `computeImportance`, the output capacity, and which optional views are
- * present.
+ * timestamp encoding, `temporalContext`, `metric`, `maximumIterations`, `computeImportance`,
+ * the output capacity, and which optional views are present.
  */
 export type GPULineSimplificationProps = GPULineGeometryFields & {
   /** Prefix for generated node and transient IDs. Defaults to `'line-simplification'`. */
@@ -189,10 +192,14 @@ export type GPULineSimplificationProps = GPULineGeometryFields & {
   // `GPULineGeometryFields`. Offsets are clamped to the row count. Rows outside the first and
   // terminal offsets get importance 0 and are never kept.
   /**
-   * Packed float32 times aligned with `positions`. Required for `metric: 'time-ratio'`, ignored
-   * otherwise.
+   * Packed float32 times or Int64 word timestamps (low word, high word) aligned with positions.
+   * Required for importance with `metric: 'time-ratio'`. Word times are converted to float32
+   * ticks after the first vertex of each line. Tick offsets through 2^24 are exact; longer
+   * tracks can lose spacing between nearby times. Contents are per-frame.
    */
-  timestamps?: GraphDataView<'float32'>;
+  timestamps?: GraphDataView<'float32' | 'uint32x2'>;
+  /** Optional irregular time axis, matching the timestamp encoding. Compile-time. */
+  temporalContext?: GPUTemporalContext;
   /**
    * Simplification algorithm. Default `'douglas-peucker'`. With `'visvalingam'` the importance of a
    * vertex is its effective triangle area in squared position units, the tolerance is an area, the
@@ -303,8 +310,8 @@ export type GPULineSimplificationProps = GPULineGeometryFields & {
  * Visvalingam-Whyatt, not as bit-identical to the heap.
  *
  * Non-goals: topology preservation (simplified lines may self-intersect or cross each other),
- * topology-preserving Visvalingam (`simplify_coords_vwp`), geodesic Visvalingam areas (project first), ellipsoidal distances, double-single or Int64 timestamps for
- * `'time-ratio'`, and chunked inputs.
+ * topology-preserving Visvalingam (`simplify_coords_vwp`), geodesic Visvalingam areas,
+ * ellipsoidal distances, double-single timestamps for `'time-ratio'`, and chunked inputs.
  */
 export class GPULineSimplification implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
@@ -414,13 +421,19 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
       throw new Error(`${id} importance length must equal positions length`);
     }
     if (metric === 'time-ratio' && this.computeImportance) {
-      if (!props.timestamps) {
-        throw new Error(`${id} metric 'time-ratio' requires timestamps`);
-      }
-      validateSinglePackedView(props.timestamps, ['float32'], `${id} timestamps`);
-      if (props.timestamps.length !== rowCount) {
-        throw new Error(`${id} timestamps length must equal positions length`);
-      }
+      const {timestamps, temporalContext} = props;
+      validateRequirement(
+        id,
+        timestamps !== undefined && timestamps !== null,
+        "metric 'time-ratio' requires timestamps"
+      );
+      validateSinglePackedView(timestamps, ['float32', 'uint32x2'], `${id} timestamps`);
+      validateRequirement(
+        id,
+        timestamps.length === rowCount,
+        `timestamps length must equal positions length (${rowCount})`
+      );
+      resolveGPUTrajectoryTemporalContext(`${id} temporalContext`, timestamps, temporalContext);
     }
     if ((status?.converged || status?.iterationCount) && !this.computeImportance) {
       throw new Error(`${id} output.status.converged and iterationCount require computeImportance`);
@@ -477,6 +490,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
       (this.computeImportance
         ? 3 +
           maximumIterations * roundNodeCount +
+          (metric === 'time-ratio' && props.timestamps?.format === 'uint32x2' ? 1 : 0) +
           (status?.converged || status?.iterationCount ? 1 : 0)
         : 0) + (selection ? 2 + (selection.lineCounts || selection.lineStarts ? 1 : 0) : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
@@ -505,8 +519,9 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
 
   /**
    * Returns, when computing importance, the init node, `maximumIterations` gated rounds of reset,
-   * distance, argmax, split, and gate nodes, an unresolved-row node and an optional status node;
-   * then, with `selection`, the mask, compaction, publish, and optional per-line range nodes.
+   * distance, argmax, split, and gate nodes, an unresolved-row node and an optional status node.
+   * Word-time importance first converts timestamps relative to each line. Selection adds the
+   * mask, compaction, publish, and optional per-line range nodes.
    */
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
@@ -543,7 +558,27 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
     });
     const nodes: GPUCommandNode<Parameters>[] = [];
     if (this.computeImportance) {
-      nodes.push(...this._getImportanceNodes(graph));
+      let timestamps: GraphDataView<'float32'> | undefined;
+      if (this.metric === 'time-ratio' && props.timestamps) {
+        if (props.timestamps.format === 'uint32x2') {
+          timestamps = createTransientView(
+            graph,
+            `${id}-relative-times`,
+            'float32',
+            props.positions.length
+          );
+          const conversion = new GPUTrajectoryTrackRelativeTimes({
+            id: `${id}-relative-times`,
+            timestamps: props.timestamps as GraphDataView<'uint32x2'>,
+            trackOffsets: props.lineOffsets,
+            output: timestamps
+          });
+          nodes.push(...conversion.getCommandNodes(graph));
+        } else {
+          timestamps = props.timestamps as GraphDataView<'float32'>;
+        }
+      }
+      nodes.push(...this._getImportanceNodes(graph, timestamps));
     }
     if (selection && props.parameters) {
       nodes.push(...this._getSelectionNodes(graph, selection, props.parameters));
@@ -620,7 +655,8 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
   }
 
   private _getImportanceNodes<Parameters>(
-    graph: GPUCommandGraph<Parameters>
+    graph: GPUCommandGraph<Parameters>,
+    timestamps: GraphDataView<'float32'> | undefined
   ): GPUCommandNode<Parameters>[] {
     if (this.method === 'visvalingam') {
       return this._getVisvalingamNodes(graph);
@@ -655,7 +691,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
           id: roundId,
           metric: this.metric,
           positions: props.positions,
-          timestamps: props.timestamps,
+          timestamps,
           scratch,
           importance: props.importance,
           status: state.status,

@@ -104,7 +104,12 @@ describe('analysis release package', () => {
       expect(readFileSync(join(PACKAGE_DIRECTORY, file), 'utf8').length).toBeGreaterThan(1000);
     }
     expect(packedFiles.filter(path => path.startsWith('src/'))).toEqual([]);
-    expect(packedFiles.filter(path => path.startsWith('dist/testing/'))).toEqual([]);
+    expect(
+      packedFiles.filter(
+        path =>
+          path.startsWith('dist/testing/') && !path.startsWith('dist/testing/inverse-problem/')
+      )
+    ).toEqual([]);
     expect(packedFiles).not.toContain('dist/.build-record.json');
     const sources = readdirSync(join(PACKAGE_DIRECTORY, 'src'), {
       recursive: true,
@@ -114,7 +119,9 @@ describe('analysis release package', () => {
       .map(entry =>
         relative(PACKAGE_DIRECTORY, join(entry.parentPath, entry.name)).split(sep).join('/')
       )
-      .filter(path => !path.startsWith('src/testing/'));
+      .filter(
+        path => !path.startsWith('src/testing/') || path.startsWith('src/testing/inverse-problem/')
+      );
     expect(sources.length).toBeGreaterThan(0);
     for (const source of sources) {
       const text = readFileSync(join(PACKAGE_DIRECTORY, source), 'utf8');

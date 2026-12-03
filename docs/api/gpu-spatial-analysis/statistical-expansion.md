@@ -272,6 +272,49 @@ GWR code 1 means singular, and must be decoded with the GWR decoder rather than 
 The website readout uses the MGWR decoder to distinguish converged rows, excluded rows, displayed
 finite iteration-limit estimates, and failed rows.
 
+### Bandwidth confidence intervals
+
+Set `bandwidthConfidenceInterval: {output: {bounds, validity}}` with
+`bandwidthCandidates` and `bandwidthSelection.criterion: 'AICc'`. The default confidence level is
+0.95. To change it between submissions, supply `bandwidthConfidenceInterval.parameters` as a
+packed one-row `float32` view and write
+`getGPUMGWRBandwidthConfidenceIntervalParameterValues(confidenceLevel)`, exported from
+`@luma-contributors/analysis/gpu-spatial-analysis`. The level must be in `(0, 1]` and remain
+positive in float32. View identities and shapes are fixed at construction.
+
+Each design column, intercept first, gets a `float32x2` row `[lower, upper]` in `bounds` and a
+`uint32` row in `validity`. Bounds use the same distance units as the fitted bandwidths. Each
+column uses its partial-response evaluations from the last completed backfit sweep. The first
+finite AICc for each distinct positive finite bandwidth enters the set. Rank the candidates by
+increasing AICc, breaking ties in favor of the fitted bandwidth and then smaller bandwidths.
+Assign weights proportional to `exp(-(AICc - minimumAICc) / 2)`. Take the shortest ranked
+prefix whose normalized weights reach the confidence level, and return its minimum and maximum
+bandwidths. At level 1 every usable candidate is included. The calculation follows the published
+Akaike-weight approach and the use of last-sweep partial responses in PySAL.
+[Li et al. (2020)](https://doi.org/10.1080/24694452.2019.1704680)
+[PySAL mgwr implementation](https://mgwr.readthedocs.io/en/latest/_modules/mgwr/gwr.html#MGWRResults)
+
+Validity `1` indicates a usable interval over the evaluated candidates. It can accompany a
+finite backfit iteration-limit result or an exhausted golden-section search. Check
+`output.status.codes` and `output.status.componentSearchIterationLimitReached` independently.
+An invalid raw level, failed or fully excluded fit, or no usable evaluations writes NaN bounds
+with validity `0`. Coefficient inference continues to condition on the selected bandwidth
+history. Resampling with bandwidth reselection is outside this interval calculation.
+
+Finite-grid retains up to 32 evaluations per column. Golden-section retains the two initial
+interior probes, the upper endpoint and the later probes that actually run, up to 66 evaluations
+at the 64-round cap. The GPU reuses two float32 words per retained table row per column across
+sweeps and uses a three-word dispatch gate for capture. One capture node per scheduled component
+search and one final ranking node share the existing 32,768 command-node budget. The base fit's
+row, predictor, coordinate and storage-binding limits also apply.
+
+The GPU and CPU graph operations take the same nested option with graph value names. For
+`computeMultiscaleGeographicallyWeightedRegressionOnCPU`, set
+`options.computeBandwidthConfidenceInterval` and optionally supply
+`input.bandwidthConfidenceIntervalParameters`. The returned `bandwidthConfidenceInterval` has
+packed `Float32Array` bounds and `Uint32Array` validity. The CPU scores in float64, so membership
+can differ near AICc ties or cumulative-weight thresholds.
+
 ## Pooled spatial panels and regimes
 
 `GPUSpatialPanelRegression` defaults to pooled spatial-lag 2SLS with a

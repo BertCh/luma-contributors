@@ -18,6 +18,8 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {Kernel} from '@luma.gl/graph';
+import {fp64ify} from '@luma.gl/shaders';
+import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
@@ -45,13 +47,18 @@ import {
   validateGraphChunkDispatchBindings,
   type GraphChunkDispatchPlan
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {
+  createGraphChunkGroupKernelNode,
+  validateGraphChunkGroupKernelSupport
+} from '../../analysis-core/kernels/graph-chunk-groups';
 
 // Fixed workgroups and the pre-multiplication guard preserve uint32 indices at large dispatches.
 const DATUM_CHUNK_WORKGROUP_SIZE = 256;
 // A 256-thread workgroup must be guarded before its index multiplication can wrap uint32.
 const DATUM_MAXIMUM_LINEAR_WORKGROUP_COUNT = 0x1000000;
 // Each packed sample needs three scalar u32 indices, including an aligned binding prefix.
-const DATUM_MAXIMUM_SAMPLE_COUNT = Math.floor(0xffffffff / 3) - 64;
+/** @internal Bound scalar indices in both the transform and the tile working set. */
+export const DATUM_MAXIMUM_SAMPLE_COUNT = Math.floor(0xffffffff / 3) - 64;
 // Bound inverse shader work and its u32 loop-bound literal.
 const DATUM_MAXIMUM_ITERATIONS = 1024;
 
@@ -72,6 +79,9 @@ export const GPU_DATUM_GRID_TRANSFORM_STATUS = {
   inverseExhausted: 8
 } as const;
 
+/** Additional status bit for a known first covering tile absent from the working set. */
+export const GPU_DATUM_GRID_TILE_NOT_RESIDENT = 16;
+
 /**
  * Default inverse residual tolerance in degrees: 5e-9 degrees of latitude is 0.56 mm. The earlier
  * default of 1e-5 degrees (1.1 m) accepted the unshifted input for any shift below a meter.
@@ -91,6 +101,18 @@ export type GPUDatumGrid = {
   sampleOffset: number;
   origin: readonly [number, number];
   spacing: readonly [number, number];
+  /** Optional constant horizontal and vertical rates on the same lattice as the base shifts. */
+  velocity?: Readonly<{
+    /** Row offset in the same samples and mask views. Units are degrees, degrees, meters per year. */
+    sampleOffset: number;
+    /** Decimal year at which the base shifts apply. */
+    referenceEpoch: number;
+  }>;
+  /**
+   * When given, uses the tile's closed footprint for ownership. False reserves priority for an
+   * unloaded tile and ignores its sample offsets.
+   */
+  resident?: boolean;
 };
 
 /** Preserves the source view kind for each row-aligned output format. */
@@ -109,12 +131,14 @@ export type GPUDatumGridTransformProps<
   positions: Rows;
   /** Optional residual words; positions + positionsLow retain sub-f32 coordinate detail. */
   positionsLow?: Rows;
-  /** Packed shifts: longitude degrees, latitude degrees, signed height meters. */
+  /** Packed base shifts and any velocity planes referenced by grids, each with three components. */
   samples: GraphDataView<'float32x3'>;
   /** Row mask of `samples`: zero marks nodata. All four interpolation corners must be valid, including at edges. */
   mask: GraphDataView<'uint32'>;
   /** First covering grid wins. Nodata in that grid fails; it does not fall through. */
   grids: readonly GPUDatumGrid[];
+  /** Two packed float32 words from getGPUDatumGridEpochParameterValues. Required with velocities. */
+  epochParameters?: GraphDataView<'float32'>;
   operation: 'horizontal' | 'vertical' | 'combined';
   direction?: 'forward' | 'inverse';
   /** Explicit metadata; signed samples express target minus source height in meters. */
@@ -135,7 +159,7 @@ export type GPUDatumGridTransformProps<
     positions: Rows;
     /** Required with positionsLow; residual relative to the unchanged input high words. */
     positionsLow?: Rows;
-    /** {@link GPU_DATUM_GRID_TRANSFORM_STATUS} values. */
+    /** {@link GPU_DATUM_GRID_TRANSFORM_STATUS} values or {@link GPU_DATUM_GRID_TILE_NOT_RESIDENT}. */
     status: GPUDatumGridTransformRowView<'uint32', Rows>;
   };
 };
@@ -147,6 +171,7 @@ const CONSTRUCTION_FIELDS = [
   'samples',
   'mask',
   'grids',
+  'epochParameters',
   'operation',
   'direction',
   'sourceVerticalReference',
@@ -175,8 +200,8 @@ type GPUDatumGridTransformSnapshot<
   }
 >;
 
-/** Capture both axes after checking the tuple shape, including missing slots. */
-function captureGridTuple(
+/** @internal Capture both axes after checking the tuple shape, including missing slots. */
+export function captureGridTuple(
   id: string,
   name: string,
   tuple: readonly [number, number]
@@ -192,10 +217,171 @@ function captureGridTuple(
   return Object.freeze([tuple[0], tuple[1]] as const);
 }
 
+/** @internal Validate the geographic sample lattice independently of the sample storage. */
+export function validateDatumGridCoordinates(
+  id: string,
+  name: string,
+  grid: Pick<GPUDatumGrid, 'origin' | 'spacing'>
+): void {
+  for (const [axis, value] of grid.origin.entries()) {
+    validateFiniteNumber(id, `${name}.origin[${axis}]`, value);
+  }
+  for (const [axis, value] of grid.spacing.entries()) {
+    validateFiniteNumber(id, `${name}.spacing[${axis}]`, value);
+    validateRequirement(
+      id,
+      Math.fround(value) !== 0,
+      `${name}.spacing[${axis}] must be nonzero in float32`
+    );
+  }
+}
+
+type DatumGridLattice = Pick<GPUDatumGrid, 'width' | 'height' | 'origin' | 'spacing'>;
+
+function getGridLastCoordinate(grid: DatumGridLattice, axis: 0 | 1): number {
+  const sampleCount = axis === 0 ? grid.width : grid.height;
+  return grid.origin[axis] + (sampleCount - 1) * grid.spacing[axis];
+}
+
+/** @internal Validate the far endpoints before encoding them as float32 word pairs. */
+export function validateDatumGridTileExtent(
+  id: string,
+  name: string,
+  grid: DatumGridLattice
+): void {
+  for (const axis of [0, 1] as const) {
+    validateFiniteNumber(id, `${name} extent endpoint[${axis}]`, getGridLastCoordinate(grid, axis));
+  }
+}
+
+function getDatumSplitLiteral(value: number): string {
+  return `vec2f(${Array.from(fp64ify(value), getWGSLFloatLiteral).join(', ')})`;
+}
+
+const DATUM_SPLIT_DIFFERENCE_WGSL = `${ADDITION_ROUNDING_ERROR_WGSL}
+fn datumSplitDifference(first: vec2f, second: vec2f) -> f32 {
+  let highDifference = first.x - second.x;
+  let lowDifference = first.y - second.y;
+  let rounded = highDifference + lowDifference;
+  // The final addition is exact when the two differences nearly cancel. The separate
+  // subtractions can still lose bits, including a low-word bit at adjacent high words.
+  if (abs(rounded) <= 0.5 * max(abs(highDifference), abs(lowDifference))) {
+    let highError = getAdditionRoundingError(first.x, -second.x, highDifference);
+    let lowError = getAdditionRoundingError(first.y, -second.y, lowDifference);
+    return fma(1.0, rounded, highError + lowError);
+  }
+  return rounded;
+}`;
+
+const DATUM_EPOCH_WORDS_WGSL = `
+fn datumEpochWordBits(words: vec2f) -> vec2u {
+  let bits = bitcast<vec2u>(words);
+  // Treat both signs of zero as the same encoded word. Compare other words bit for bit.
+  return select(bits, vec2u(0u), (bits & vec2u(0x7fffffffu)) == vec2u(0u));
+}`;
+
+function getGridEpochSource(referenceEpoch: number): string {
+  return `let targetEpochWords = vec2f(epochParameters[epochParametersOffset], epochParameters[epochParametersOffset + 1u]);
+    if (!datumFinite(targetEpochWords.x) || !datumFinite(targetEpochWords.y)) {
+      return GridSample(vec3f(0.0), ${GPU_DATUM_GRID_TRANSFORM_STATUS.invalid}u);
+    }
+    let referenceEpochWords = ${getDatumSplitLiteral(referenceEpoch)};
+    let sameEpoch = all(datumEpochWordBits(targetEpochWords) == datumEpochWordBits(referenceEpochWords));
+    let elapsedYears = datumSplitDifference(targetEpochWords, referenceEpochWords);
+    if (!datumFinite(elapsedYears)) {
+      return GridSample(vec3f(0.0), ${GPU_DATUM_GRID_TRANSFORM_STATUS.invalid}u);
+    }`;
+}
+
+function getGridVelocitySource(sampleOffset: number): string {
+  return `
+    if (!sameEpoch) {
+      let rateCorners = localCorners + vec4u(${sampleOffset}u);
+      for (var rateCornerIndex = 0u; rateCornerIndex < 4u; rateCornerIndex++) {
+        let rateRow = rateCorners[rateCornerIndex];
+        let rate = loadDatumSample(rateRow);
+        if (validity[validityOffset + rateRow] == 0u || !datumFinite(rate.x) || !datumFinite(rate.y) || !datumFinite(rate.z)) {
+          return GridSample(vec3f(0.0), ${GPU_DATUM_GRID_TRANSFORM_STATUS.nodata}u);
+        }
+      }
+      let rate = mix(mix(loadDatumSample(rateCorners.x), loadDatumSample(rateCorners.y), fraction.x), mix(loadDatumSample(rateCorners.z), loadDatumSample(rateCorners.w), fraction.x), fraction.y);
+      shift = fma(rate, vec3f(elapsedYears), shift);
+      if (!datumFinite(shift.x) || !datumFinite(shift.y) || !datumFinite(shift.z)) {
+        return GridSample(vec3f(0.0), ${GPU_DATUM_GRID_TRANSFORM_STATUS.invalid}u);
+      }
+    }
+  `;
+}
+
+function getTileCoverageSource(grid: GPUDatumGrid): string {
+  const axisComparison = (axis: 0 | 1, component: 'x' | 'y') => {
+    const origin = grid.origin[axis];
+    const last = getGridLastCoordinate(grid, axis);
+    const words = `vec2f(position.${component}, low.${component})`;
+    return `datumSplitDifference(${words}, ${getDatumSplitLiteral(Math.min(origin, last))}) >= 0.0 &&
+      datumSplitDifference(${words}, ${getDatumSplitLiteral(Math.max(origin, last))}) <= 0.0`;
+  };
+  return `${axisComparison(0, 'x')} &&
+      ${axisComparison(1, 'y')}`;
+}
+
+function getGridSamplingSource(grid: GPUDatumGrid): string {
+  const interpolateShift =
+    'mix(mix(loadDatumSample(corners.x), loadDatumSample(corners.y), fraction.x), mix(loadDatumSample(corners.z), loadDatumSample(corners.w), fraction.x), fraction.y)';
+  const epochCheck = grid.velocity
+    ? `${getGridEpochSource(grid.velocity.referenceEpoch)}\n    `
+    : '';
+  const cornerIndices = grid.velocity
+    ? `let corner = row * ${grid.width}u + column;
+    let localCorners = vec4u(corner, corner + 1u, corner + ${grid.width}u, corner + ${grid.width + 1}u);
+    let corners = localCorners + vec4u(${grid.sampleOffset}u);`
+    : `let corner = ${grid.sampleOffset}u + row * ${grid.width}u + column;
+    let corners = vec4u(corner, corner + 1u, corner + ${grid.width}u, corner + ${grid.width + 1}u);`;
+  const correction = grid.velocity
+    ? `var shift = ${interpolateShift};${getGridVelocitySource(grid.velocity.sampleOffset)}return GridSample(shift, 0u);`
+    : `return GridSample(${interpolateShift}, 0u);`;
+  const covered =
+    grid.resident === false
+      ? `return GridSample(vec3f(0.0), ${GPU_DATUM_GRID_TILE_NOT_RESIDENT}u);`
+      : `${epochCheck}let coordinate = clamp(rawCoordinate, vec2f(0.0), vec2f(${grid.width - 1}, ${grid.height - 1}));
+    let column = min(u32(coordinate.x), ${grid.width - 2}u);
+    let row = min(u32(coordinate.y), ${grid.height - 2}u);
+    ${cornerIndices}
+    for (var slot = 0u; slot < 4u; slot++) {
+      let shift = loadDatumSample(corners[slot]);
+      if (validity[validityOffset + corners[slot]] == 0u || !datumFinite(shift.x) || !datumFinite(shift.y) || !datumFinite(shift.z)) { return GridSample(vec3f(0.0), ${GPU_DATUM_GRID_TRANSFORM_STATUS.nodata}u); }
+    }
+    let fraction = coordinate - vec2f(f32(column), f32(row));
+    ${correction}`;
+  const coordinates = `
+  let highDifference = fma(position, vec2f(1.0), -vec2f(${grid.origin.map(value => getWGSLFloatLiteral(value)).join(',')}));
+  let lowDifference = fma(low, vec2f(1.0), -vec2f(${grid.origin.map(value => getWGSLFloatLiteral(value - Math.fround(value))).join(',')}));
+  if (!datumFinite(lowDifference.x) || !datumFinite(lowDifference.y) || !datumFinite(highDifference.x) || !datumFinite(highDifference.y)) { return GridSample(vec3f(0.0), ${GPU_DATUM_GRID_TRANSFORM_STATUS.invalid}u); }
+  let rawCoordinate = (highDifference + lowDifference) / vec2f(${grid.spacing.map(getWGSLFloatLiteral).join(',')});`;
+  if (grid.resident !== undefined) {
+    // Check ownership before computing the rounded interpolation coordinate. Both pages own a
+    // coincident edge, so the original descriptor order breaks the tie.
+    return `{
+  if (${getTileCoverageSource(grid)}) {
+    ${grid.resident ? coordinates : ''}
+    ${covered}
+  }
+}`;
+  }
+  return `{${coordinates}
+  // A tiny grid-coordinate margin absorbs f32 quotient error at closed outer boundaries.
+  if (all(rawCoordinate >= vec2f(-1e-5)) && all(rawCoordinate <= vec2f(${grid.width - 1}, ${grid.height - 1}) + vec2f(1e-5))) {
+    ${covered}
+  }
+}`;
+}
+
 /**
  * GPU-resident bilinear datum shift with ordered grids and bounded inverse iteration.
  * Positions, optional low words and all outputs accept identical ordered chunk lengths; the
- * correction samples and sample mask remain packed and resident across every dispatch.
+ * correction samples and sample mask remain packed across every dispatch. Grid geometry, velocity
+ * presence and reference epochs, residency, operation, direction, units, iteration settings and
+ * view topology specialize the graph. View contents, including the target epoch, are per-frame.
  */
 export class GPUDatumGridTransform<
   Rows extends
@@ -237,12 +423,28 @@ export class GPUDatumGridTransform<
             'height',
             'sampleOffset',
             'origin',
-            'spacing'
+            'spacing',
+            'velocity',
+            'resident'
           ]);
+          validateRequirement(
+            this.id,
+            fields.velocity === undefined ||
+              (fields.velocity !== null && typeof fields.velocity === 'object'),
+            `grids[${gridIndex}].velocity must be a velocity descriptor when given`
+          );
           return Object.freeze({
             ...fields,
             origin: captureGridTuple(this.id, `grids[${gridIndex}].origin`, fields.origin),
-            spacing: captureGridTuple(this.id, `grids[${gridIndex}].spacing`, fields.spacing)
+            spacing: captureGridTuple(this.id, `grids[${gridIndex}].spacing`, fields.spacing),
+            ...(fields.velocity === undefined
+              ? {}
+              : {
+                  velocity: captureConstructionFields(fields.velocity, [
+                    'sampleOffset',
+                    'referenceEpoch'
+                  ])
+                })
           });
         })
       )
@@ -267,6 +469,15 @@ export class GPUDatumGridTransform<
     }
     validateSinglePackedView(props.samples, ['float32x3'], `${this.id} samples`);
     validateSinglePackedView(this.mask, ['uint32'], `${this.id} mask`);
+    validateRequirement(
+      this.id,
+      Boolean(props.epochParameters) === props.grids.some(grid => grid.velocity !== undefined),
+      'epochParameters must be given exactly when grids contain velocity planes'
+    );
+    if (props.epochParameters) {
+      validateSinglePackedView(props.epochParameters, ['float32'], `${this.id} epochParameters`);
+      validateCapacity(this.id, 'epochParameters.length', props.epochParameters.length, 2, 2);
+    }
     for (const [name, view, format] of [
       ['positions', props.positions, 'float32x3'],
       ['positionsLow', props.positionsLow, 'float32x3'],
@@ -292,23 +503,37 @@ export class GPUDatumGridTransform<
       const name = `grids[${gridIndex}]`;
       validateCapacity(this.id, `${name}.width`, grid.width, 2);
       validateCapacity(this.id, `${name}.height`, grid.height, 2);
-      validateCapacity(this.id, `${name}.sampleOffset`, grid.sampleOffset, 0);
-      validateMaximumCount(
+      validateRequirement(
         this.id,
-        `${name} sampleOffset + width * height`,
-        grid.sampleOffset + grid.width * grid.height,
-        props.samples.length
+        grid.resident === undefined || typeof grid.resident === 'boolean',
+        `${name}.resident must be a boolean when given`
       );
-      for (const [axis, value] of grid.origin.entries()) {
-        validateFiniteNumber(this.id, `${name}.origin[${axis}]`, value);
-      }
-      for (const [axis, value] of grid.spacing.entries()) {
-        validateFiniteNumber(this.id, `${name}.spacing[${axis}]`, value);
-        validateRequirement(
+      if (grid.resident !== false) {
+        validateCapacity(this.id, `${name}.sampleOffset`, grid.sampleOffset, 0);
+        validateMaximumCount(
           this.id,
-          Math.fround(value) !== 0,
-          `${name}.spacing[${axis}] must be nonzero in float32`
+          `${name} sampleOffset + width * height`,
+          grid.sampleOffset + grid.width * grid.height,
+          props.samples.length
         );
+      }
+      validateDatumGridCoordinates(this.id, name, grid);
+      if (grid.resident !== undefined) validateDatumGridTileExtent(this.id, name, grid);
+      if (grid.velocity) {
+        validateFiniteNumber(
+          this.id,
+          `${name}.velocity.referenceEpoch`,
+          grid.velocity.referenceEpoch
+        );
+        if (grid.resident !== false) {
+          validateCapacity(this.id, `${name}.velocity.sampleOffset`, grid.velocity.sampleOffset, 0);
+          validateMaximumCount(
+            this.id,
+            `${name} velocity.sampleOffset + width * height`,
+            grid.velocity.sampleOffset + grid.width * grid.height,
+            props.samples.length
+          );
+        }
       }
     }
     validateFiniteNumber(this.id, 'heightUnitMeters', props.heightUnitMeters ?? 1);
@@ -356,7 +581,8 @@ export class GPUDatumGridTransform<
       props.positions,
       ...(props.positionsLow ? [props.positionsLow] : []),
       props.samples,
-      this.mask
+      this.mask,
+      ...(props.epochParameters ? [props.epochParameters] : [])
     ]);
   }
   getCommandNodes<Parameters>(
@@ -364,7 +590,11 @@ export class GPUDatumGridTransform<
   ): readonly GPUCommandNode<Parameters>[] {
     const {props, id} = this;
     validateGraphChunkDispatchBindings(graph, id, this.chunkPlan);
-    validateGraphChunkBindingRanges(graph, id, {samples: props.samples, mask: this.mask});
+    validateGraphChunkBindingRanges(graph, id, {
+      samples: props.samples,
+      mask: this.mask,
+      epochParameters: props.epochParameters
+    });
     if (this.chunkPlan.nonemptyChunkCount === 0) return [];
     const chunked = [props.positions, props.positionsLow, ...Object.values(props.output)].some(
       view => view && !('buffer' in view)
@@ -375,7 +605,7 @@ export class GPUDatumGridTransform<
     const kernelProps: WGSLKernelProps<Parameters> = {
       id,
       operation: 'GPUDatumGridTransform',
-      variant: `${props.operation}-${props.direction ?? 'forward'}`,
+      variant: `${props.operation}-${props.direction ?? 'forward'}${props.epochParameters ? '-epoch' : ''}`,
       invocationCount: props.positions.length,
       bindings: [
         {
@@ -402,6 +632,16 @@ export class GPUDatumGridTransform<
           : []),
         {name: 'samples', view: props.samples, type: 'f32', access: 'read'},
         {name: 'validity', view: this.mask, type: 'u32', access: 'read'},
+        ...(props.epochParameters
+          ? [
+              {
+                name: 'epochParameters',
+                view: props.epochParameters,
+                type: 'f32',
+                access: 'read'
+              } satisfies WGSLKernelBinding
+            ]
+          : []),
         {
           name: 'output',
           view: getGraphViewChunks(props.output.positions)[0],
@@ -427,31 +667,10 @@ fn datumInverseLimit(displacement: vec2f, shift: vec2f, low: vec2f) -> f32 {
   return max(${getWGSLFloatLiteral(props.tolerance ?? DEFAULT_INVERSE_TOLERANCE_DEGREES)}, 4.8e-7 * max(magnitude.x, magnitude.y));
 }
 fn loadDatumSample(row: u32) -> vec3f { let offset = samplesOffset + row * 3u; return vec3f(samples[offset], samples[offset + 1u], samples[offset + 2u]); }
+${props.epochParameters || props.grids.some(grid => grid.resident !== undefined) ? DATUM_SPLIT_DIFFERENCE_WGSL : ''}
+${props.epochParameters ? DATUM_EPOCH_WORDS_WGSL : ''}
 fn sampleDatum(position: vec2f, low: vec2f) -> GridSample {
-${props.grids
-  .map(
-    grid => `{
-  let highDifference = fma(position, vec2f(1.0), -vec2f(${grid.origin.map(value => getWGSLFloatLiteral(value)).join(',')}));
-  let lowDifference = fma(low, vec2f(1.0), -vec2f(${grid.origin.map(value => getWGSLFloatLiteral(value - Math.fround(value))).join(',')}));
-  if (!datumFinite(lowDifference.x) || !datumFinite(lowDifference.y) || !datumFinite(highDifference.x) || !datumFinite(highDifference.y)) { return GridSample(vec3f(0.0), ${GPU_DATUM_GRID_TRANSFORM_STATUS.invalid}u); }
-  let rawCoordinate = (highDifference + lowDifference) / vec2f(${grid.spacing.map(getWGSLFloatLiteral).join(',')});
-  // A tiny grid-coordinate margin absorbs f32 quotient error at closed outer boundaries.
-  if (all(rawCoordinate >= vec2f(-1e-5)) && all(rawCoordinate <= vec2f(${grid.width - 1}, ${grid.height - 1}) + vec2f(1e-5))) {
-    let coordinate = clamp(rawCoordinate, vec2f(0.0), vec2f(${grid.width - 1}, ${grid.height - 1}));
-    let column = min(u32(coordinate.x), ${grid.width - 2}u);
-    let row = min(u32(coordinate.y), ${grid.height - 2}u);
-    let corner = ${grid.sampleOffset}u + row * ${grid.width}u + column;
-    let corners = vec4u(corner, corner + 1u, corner + ${grid.width}u, corner + ${grid.width + 1}u);
-    for (var slot = 0u; slot < 4u; slot++) {
-      let shift = loadDatumSample(corners[slot]);
-      if (validity[validityOffset + corners[slot]] == 0u || !datumFinite(shift.x) || !datumFinite(shift.y) || !datumFinite(shift.z)) { return GridSample(vec3f(0.0), ${GPU_DATUM_GRID_TRANSFORM_STATUS.nodata}u); }
-    }
-    let fraction = coordinate - vec2f(f32(column), f32(row));
-    return GridSample(mix(mix(loadDatumSample(corners.x), loadDatumSample(corners.y), fraction.x), mix(loadDatumSample(corners.z), loadDatumSample(corners.w), fraction.x), fraction.y), 0u);
-  }
-}`
-  )
-  .join('\n')}
+${props.grids.map(getGridSamplingSource).join('\n')}
   return GridSample(vec3f(0.0), ${GPU_DATUM_GRID_TRANSFORM_STATUS.noCoverage}u);
 }`,
       body: `let offset = positionsOffset + index * 3u;
@@ -500,6 +719,50 @@ ${props.output.positionsLow ? 'outputLow[outputLowOffset + index * 3u] = resultL
 status[statusOffset + index] = failure;`
     };
     if (!chunked) return [createWGSLKernelNode(graph, kernelProps)];
+    const getChunkBindings = (chunk: GraphChunkDispatchPlan['chunks'][number]) =>
+      kernelProps.bindings.map(binding => ({
+        ...binding,
+        view:
+          binding.name === 'samples' ||
+          binding.name === 'validity' ||
+          binding.name === 'epochParameters'
+            ? binding.view
+            : chunk.views[
+                binding.name === 'output'
+                  ? 'output.positions'
+                  : binding.name === 'outputLow'
+                    ? 'output.positionsLow'
+                    : binding.name === 'status'
+                      ? 'output.status'
+                      : binding.name
+              ]
+      }));
+    if (props.epochParameters) {
+      // Use uniform chunk settings so paired low words and the epoch fit eight storage bindings.
+      validateGraphChunkGroupKernelSupport(
+        graph,
+        id,
+        kernelProps.bindings.length,
+        DATUM_CHUNK_WORKGROUP_SIZE
+      );
+      return this.chunkPlan.chunks
+        .filter(chunk => chunk.length > 0)
+        .map(chunk =>
+          createGraphChunkGroupKernelNode(graph, {
+            id: `${id}-chunk-${chunk.chunkIndex}`,
+            operation: 'GPUDatumGridTransform',
+            variant: kernelProps.variant,
+            pipelineId: 'datum-grid-transform-epoch-chunk',
+            bindings: getChunkBindings(chunk),
+            workgroupSize: DATUM_CHUNK_WORKGROUP_SIZE,
+            invocationCount: chunk.length,
+            rowBase: chunk.rowBase,
+            totalLength: this.chunkPlan.totalLength,
+            declarations: kernelProps.declarations,
+            body: kernelProps.body
+          })
+        );
+    }
     const layouts = this.chunkPlan.chunks.map(chunk =>
       getBoundedDispatchLayout(
         id,
@@ -559,21 +822,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
         .filter(chunk => chunk.length > 0)
         .map(chunk => {
           const parameters = slots[chunk.chunkIndex];
-          const chunkBindings = kernelProps.bindings.map(binding => ({
-            ...binding,
-            view:
-              binding.name === 'samples' || binding.name === 'validity'
-                ? binding.view
-                : chunk.views[
-                    binding.name === 'output'
-                      ? 'output.positions'
-                      : binding.name === 'outputLow'
-                        ? 'output.positionsLow'
-                        : binding.name === 'status'
-                          ? 'output.status'
-                          : binding.name
-                  ]
-          }));
+          const chunkBindings = getChunkBindings(chunk);
           return createGPUComputeCommandNode<Parameters>({
             id: `${id}-chunk-${chunk.chunkIndex}`,
             kernel: kernelDescription,

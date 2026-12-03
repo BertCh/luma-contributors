@@ -4,7 +4,13 @@
 
 import {Buffer} from '@luma.gl/core';
 import {
+  addViewshedCoverageMasksRecipe,
+  addMeanRadiantTemperatureRecipe,
   getGPUTerrainSurfaceRunoffFaceCount,
+  GPU_MEAN_RADIANT_TEMPERATURE_PARAMETER_LENGTH,
+  GPU_SOLAR_IRRADIANCE_PARAMETER_LENGTH,
+  GPU_SOLAR_SHADOW_MASK_PARAMETER_LENGTH,
+  GPU_TERRAIN_CAST_SHADOW_PARAMETER_LENGTH,
   GPU_RASTER_INFILTRATION_MAXIMUM_CELL_COUNT,
   GPU_RASTER_INFILTRATION_MAXIMUM_ITERATIONS,
   GPU_RASTER_INFILTRATION_PARAMETER_LENGTH,
@@ -25,10 +31,24 @@ import {
   GPU_TERRAIN_RADIO_MAXIMUM_PROFILE_SAMPLES,
   GPU_TERRAIN_RADIO_MAXIMUM_TRANSMITTER_COUNT,
   GPU_TERRAIN_RADIO_PARAMETER_LENGTH,
+  GPU_TERRAIN_SEDIMENT_TRANSPORT_MAXIMUM_CELL_COUNT,
+  GPU_TERRAIN_SEDIMENT_TRANSPORT_MAXIMUM_STEP_COUNT,
+  GPU_TERRAIN_SEDIMENT_TRANSPORT_PARAMETER_LENGTH,
   GPU_TERRAIN_STREAM_POWER_EROSION_PARAMETER_LENGTH,
   GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH,
+  GPU_TERRAIN_VIEWSHED_PARAMETER_LENGTH,
+  GPU_TERRAIN_VIEWSHED_TOLERANCE_PARAMETER_LENGTH,
+  GPU_VIEWSHED_COVERAGE_MASK_RECIPE_MAXIMUM_CANDIDATE_COUNT,
+  GPU_VIEWSHED_COVERAGE_MASK_RECIPE_MAXIMUM_SAMPLES_PER_CANDIDATE,
+  GPU_VIEWSHED_COVERAGE_MAXIMUM_CANDIDATE_COUNT,
+  GPU_VIEWSHED_COVERAGE_MAXIMUM_MASK_WORD_COUNT,
+  GPU_VIEWSHED_COVERAGE_MAXIMUM_SITE_COUNT,
+  GPU_VIEWSHED_COVERAGE_MAXIMUM_TARGET_COUNT,
+  GPU_VIEWSHED_COVERAGE_PLACEMENT_PARAMETER_LENGTH,
+  GPU_VIRTUAL_DEPTH_CAMERA_PARAMETER_LENGTH,
   GPU_TERRAIN_ADAPTIVE_MESH_MAXIMUM_GRID_SIZE,
   GPU_TERRAIN_ADAPTIVE_MESH_PARAMETER_LENGTH,
+  GPUMeanRadiantTemperature,
   GPURasterInfiltration,
   GPURasterInundationRecord,
   GPURasterTracerTransport,
@@ -43,12 +63,23 @@ import {
   GPUTerrainHydraulicErosion,
   GPUTerrainNoisePropagation,
   GPUTerrainRadioCoverage,
+  GPUTerrainSedimentTransport,
   GPUTerrainStreamPowerErosion,
   GPUTerrainSurfaceRunoff,
-  GPUTerrainTiledFlow
+  GPUTerrainTiledFlow,
+  GPUVirtualDepthCamera,
+  GPUVegetationStandModel,
+  GPU_VEGETATION_STAND_MAXIMUM_ITERATIONS,
+  GPU_VEGETATION_STAND_MAXIMUM_SPECIES_COUNT,
+  GPU_VEGETATION_STAND_PARAMETER_LENGTH,
+  GPU_VEGETATION_STAND_SPECIES_PARAMETER_LENGTH,
+  GPUViewshedCoveragePlacement
 } from '../../../src/gpu-terrain/index';
+import {getRockfallCommandNodes} from '../../../src/gpu-terrain/rockfall-ensemble/terrain-rockfall-ensemble-nodes';
+import {ROCKFALL_PARAMETER_PREFIX} from '../../../src/gpu-terrain/rockfall-ensemble/terrain-rockfall-ensemble-parameters';
 import {makeGPURasterBand, makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
-import type {KernelAuditCase} from './kernel-audit-context';
+import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+import type {GPUMeanRadiantTemperatureRecipeProps} from '../../../src/gpu-terrain/index';
 
 /** Documented correlated-grid cap: the next cell exceeds a core covariance-plane binding. */
 const MAXIMUM_COREGISTRATION_CORRELATED_CELL_COUNT = 92672;
@@ -60,8 +91,281 @@ const makeGrid = (width: number) => ({
   pixelInterpretation: 'area' as const
 });
 
+function buildVegetationStand(
+  {graph, view, texture, construct}: KernelAuditContext,
+  width: number,
+  height: number,
+  speciesCount: number,
+  maximumIterations: number,
+  textureMoisture = false
+): void {
+  const grid = makeGPURasterMetadata({width, height});
+  const cellCount = width * height;
+  const floatBand = () =>
+    makeGPURasterBand(view('float32', cellCount), grid, {validity: view('uint32', cellCount)});
+  const statusWord = () => view('uint32', 1);
+  graph.add(
+    construct(GPUVegetationStandModel, {
+      grid,
+      elevation: floatBand(),
+      insolation: floatBand(),
+      moisture: textureMoisture
+        ? {
+            id: 'moisture',
+            format: 'float32',
+            validity: view('uint32', cellCount),
+            storage: {
+              kind: 'texture',
+              view: graph.createTextureView(texture('r32float', width, height, 'moisture'))
+            }
+          }
+        : floatBand(),
+      parameters: view('uint32', GPU_VEGETATION_STAND_PARAMETER_LENGTH),
+      speciesParameters: view(
+        'float32',
+        speciesCount * GPU_VEGETATION_STAND_SPECIES_PARAMETER_LENGTH
+      ),
+      maximumIterations,
+      output: {
+        species: Array.from({length: speciesCount}, () => ({
+          biomass: view('float32', cellCount),
+          cover: view('float32', cellCount)
+        })),
+        validity: view('uint32', cellCount),
+        status: {
+          validity: statusWord(),
+          iterationCount: statusWord(),
+          converged: statusWord(),
+          iterationLimitReached: statusWord()
+        }
+      }
+    })
+  );
+}
 /** Every optional output and routing variant, with resident buffers at their binding-limited capacities. */
 export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
+  ...(
+    [
+      {name: 'binding-limited grid with optional inputs and approximation', statusLength: 1},
+      {name: 'approximation status above one row', statusLength: 2}
+    ] as const
+  ).map(
+    ({name, statusLength}): KernelAuditCase => ({
+      exportName: 'GPUMeanRadiantTemperature',
+      name,
+      build: ({construct, graph, view, maximumRows}) => {
+        const cellCount = maximumRows(4);
+        graph.add(
+          construct(GPUMeanRadiantTemperature, {
+            grid: makeGrid(cellCount),
+            buildingMask: {
+              id: 'buildings',
+              format: 'uint32',
+              storage: {kind: 'buffer', values: view('uint32', cellCount)},
+              validity: view('uint32', cellCount)
+            },
+            irradianceSkyViewFactor: view('float32', cellCount),
+            sunVisibility: view('float32', cellCount),
+            horizontalIrradiance: view('float32', cellCount),
+            parameters: view('float32', GPU_MEAN_RADIANT_TEMPERATURE_PARAMETER_LENGTH),
+            output: {
+              temperature: view('float32', cellCount),
+              validity: view('uint32', cellCount),
+              status: {approximation: view('uint32', statusLength)}
+            }
+          })
+        );
+      }
+    })
+  ),
+  ...(['solar-irradiance', 'solar-shadow-mask', 'terrain-cast-shadow'] as const).map(
+    (source): KernelAuditCase => ({
+      exportName: 'addMeanRadiantTemperatureRecipe',
+      name: `binding-limited horizon on the ${source} route`,
+      build: ({graph, view, maximumRows}) => {
+        const directionCount = GPU_TERRAIN_HORIZON_MAXIMUM_DIRECTION_COUNT;
+        const cellCount = maximumRows(4 * directionCount);
+        const width = 512;
+        const grid = makeGPURasterMetadata({width, height: cellCount / width});
+        const solar: GPUMeanRadiantTemperatureRecipeProps['solar'] =
+          source === 'solar-irradiance'
+            ? {
+                source,
+                parameters: view('float32', GPU_SOLAR_IRRADIANCE_PARAMETER_LENGTH),
+                sunTable: view('float32', 4)
+              }
+            : {
+                source,
+                parameters: view(
+                  'float32',
+                  source === 'solar-shadow-mask'
+                    ? GPU_SOLAR_SHADOW_MASK_PARAMETER_LENGTH
+                    : GPU_TERRAIN_CAST_SHADOW_PARAMETER_LENGTH
+                )
+              };
+        addMeanRadiantTemperatureRecipe(graph, {
+          grid,
+          elevation: makeGPURasterBand(view('float32', cellCount), grid, {
+            validity: view('uint32', cellCount)
+          }),
+          buildingMask: {
+            id: 'buildings',
+            format: 'uint32',
+            storage: {kind: 'buffer', values: view('uint32', cellCount)},
+            validity: view('uint32', cellCount)
+          },
+          directionCount,
+          maximumRadius: 64,
+          parameters: view('float32', GPU_MEAN_RADIANT_TEMPERATURE_PARAMETER_LENGTH),
+          horizonParameters: view('float32', GPU_TERRAIN_HORIZON_PARAMETER_LENGTH),
+          solar,
+          output: {
+            temperature: view('float32', cellCount),
+            validity: view('uint32', cellCount),
+            status: {approximation: view('uint32', 1)}
+          }
+        });
+      }
+    })
+  ),
+  ...[
+    {
+      name: 'maximum candidates and mask words',
+      candidateCount: GPU_VIEWSHED_COVERAGE_MAXIMUM_CANDIDATE_COUNT,
+      targetCount:
+        (32 * GPU_VIEWSHED_COVERAGE_MAXIMUM_MASK_WORD_COUNT) /
+        GPU_VIEWSHED_COVERAGE_MAXIMUM_CANDIDATE_COUNT
+    },
+    {
+      name: 'maximum targets and mask words',
+      candidateCount:
+        (32 * GPU_VIEWSHED_COVERAGE_MAXIMUM_MASK_WORD_COUNT) /
+        GPU_VIEWSHED_COVERAGE_MAXIMUM_TARGET_COUNT,
+      targetCount: GPU_VIEWSHED_COVERAGE_MAXIMUM_TARGET_COUNT
+    }
+  ].map(
+    ({name, candidateCount, targetCount}): KernelAuditCase => ({
+      exportName: 'GPUViewshedCoveragePlacement',
+      name,
+      build: ({graph, view}) => {
+        const maximumSiteCount = GPU_VIEWSHED_COVERAGE_MAXIMUM_SITE_COUNT;
+        const selectionCapacity = maximumSiteCount - 1;
+        const statusWord = () => view('uint32', 1);
+        graph.add(
+          new GPUViewshedCoveragePlacement({
+            candidateCount,
+            targetCount,
+            maximumSiteCount,
+            maximumIterations: selectionCapacity - 1,
+            visibilityMasks: view('uint32', GPU_VIEWSHED_COVERAGE_MAXIMUM_MASK_WORD_COUNT),
+            targetWeights: view('float32', targetCount),
+            fixedSites: view('uint32', 1),
+            costs: view('uint32', candidateCount),
+            parameters: view('uint32', GPU_VIEWSHED_COVERAGE_PLACEMENT_PARAMETER_LENGTH),
+            output: {
+              ids: view('uint32', selectionCapacity),
+              marginalGains: view('float32', selectionCapacity),
+              coveredWeight: view('float32', 1),
+              coverageCounts: view('uint32', targetCount),
+              status: {
+                count: statusWord(),
+                requiredCount: statusWord(),
+                overflow: statusWord(),
+                complete: statusWord(),
+                iterationCount: statusWord(),
+                converged: statusWord(),
+                iterationLimitReached: statusWord(),
+                approximation: statusWord(),
+                invalidCount: statusWord()
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
+  {
+    exportName: 'addViewshedCoverageMasksRecipe',
+    name: 'maximum candidates and march samples with validity and tolerance',
+    build: ({graph, view}) => {
+      const side = Math.cbrt(GPU_VIEWSHED_COVERAGE_MASK_RECIPE_MAXIMUM_SAMPLES_PER_CANDIDATE);
+      const targetCount = side ** 2;
+      const candidateCount = GPU_VIEWSHED_COVERAGE_MASK_RECIPE_MAXIMUM_CANDIDATE_COUNT;
+      const grid = makeGPURasterMetadata({width: side, height: side});
+      addViewshedCoverageMasksRecipe(graph, {
+        grid,
+        elevation: makeGPURasterBand(view('float32', targetCount), grid, {
+          validity: view('uint32', targetCount)
+        }),
+        candidateParameters: Array.from({length: candidateCount}, () =>
+          view('float32', GPU_TERRAIN_VIEWSHED_PARAMETER_LENGTH)
+        ),
+        toleranceParameters: view('float32', GPU_TERRAIN_VIEWSHED_TOLERANCE_PARAMETER_LENGTH),
+        output: {visibilityMasks: view('uint32', candidateCount * Math.ceil(targetCount / 32))}
+      });
+    }
+  },
+  ...[
+    {
+      name: 'terrain and buildings at maximum ray iterations',
+      buildings: true,
+      maximumIterations: 4096
+    },
+    {
+      name: 'terrain only at default ray iterations',
+      buildings: false,
+      maximumIterations: undefined
+    },
+    {name: 'terrain only at zero ray iterations', buildings: false, maximumIterations: 0}
+  ].map(
+    ({name, buildings, maximumIterations}): KernelAuditCase => ({
+      exportName: 'GPUVirtualDepthCamera',
+      name,
+      build: ({construct, graph, texture, view}) => {
+        const grid = makeGPURasterMetadata({width: 8, height: 6});
+        const cellCount = grid.width * grid.height;
+        const imageWidth = 4;
+        const imageHeight = 3;
+        const pixelCount = imageWidth * imageHeight;
+        const statusWord = () => view('uint32', 1);
+        graph.add(
+          construct(GPUVirtualDepthCamera, {
+            grid,
+            imageWidth,
+            imageHeight,
+            maximumIterations,
+            elevation: makeGPURasterBand(view('float32', cellCount), grid, {
+              validity: view('uint32', cellCount),
+              scale: 2,
+              offset: -1
+            }),
+            buildingHeights: buildings
+              ? {
+                  id: 'buildings',
+                  format: 'float32',
+                  storage: {
+                    kind: 'texture',
+                    view: graph.createTextureView(texture('r32float', grid.width, grid.height))
+                  }
+                }
+              : undefined,
+            parameters: view('uint32', GPU_VIRTUAL_DEPTH_CAMERA_PARAMETER_LENGTH),
+            output: {
+              depth: view('float32', pixelCount),
+              incidenceAngle: view('float32', pixelCount),
+              validity: view('uint32', pixelCount),
+              status: {
+                complete: statusWord(),
+                converged: statusWord(),
+                iterationCount: statusWord(),
+                iterationLimitReached: statusWord()
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
   ...[
     {name: 'maximum square grid with validity and full mesh capacities', extra: 0},
     {name: 'grid side above the maximum', extra: 1}
@@ -434,6 +738,71 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
       );
     }
   },
+  ...[
+    {name: 'maximum thin grid and masked velocity steps', route: 'velocity'},
+    {name: 'maximum thin grid and masked discharge steps', route: 'faceDischarge'},
+    {name: 'grid above the maximum cell count', extraCells: 1},
+    {name: 'step count above the maximum', extraSteps: 1}
+  ].map(
+    ({name, route, extraCells = 0, extraSteps = 0}): KernelAuditCase => ({
+      exportName: 'GPUTerrainSedimentTransport',
+      name,
+      build: ({construct, graph, view}) => {
+        const cellCount = GPU_TERRAIN_SEDIMENT_TRANSPORT_MAXIMUM_CELL_COUNT + extraCells;
+        const grid = makeGPURasterMetadata({width: 1, height: cellCount, cellSize: 1});
+        const band = (id: string) =>
+          makeGPURasterBand(view('float32', cellCount), grid, {
+            id,
+            noDataValue: -1,
+            validity: view('uint32', cellCount)
+          });
+        const depth = band('depth');
+        const timeStep = view('float32', 1);
+        const forcing =
+          route === 'faceDischarge'
+            ? {
+                depth,
+                timeStep,
+                faceDischarge: view(
+                  'float32',
+                  getGPUTerrainSurfaceRunoffFaceCount(grid.width, grid.height)
+                )
+              }
+            : {depth, timeStep, velocity: view('float32x2', cellCount)};
+        const stepCount = GPU_TERRAIN_SEDIMENT_TRANSPORT_MAXIMUM_STEP_COUNT + extraSteps;
+        const flag = () => view('uint32', 1);
+        const scalar = () => view('float32', 1);
+        graph.add(
+          construct(GPUTerrainSedimentTransport, {
+            grid,
+            elevation: band('bed'),
+            sediment: view('float32', cellCount),
+            flowSteps: Array.from({length: stepCount}, () => forcing),
+            parameters: view('float32', GPU_TERRAIN_SEDIMENT_TRANSPORT_PARAMETER_LENGTH),
+            output: {
+              elevation: view('float32', cellCount),
+              sediment: view('float32', cellCount),
+              validity: view('uint32', cellCount),
+              status: {
+                complete: flag(),
+                approximation: flag(),
+                validity: flag(),
+                stepCount: flag(),
+                cflExceeded: flag(),
+                massBalanceExceeded: flag(),
+                massBalance: {
+                  initialMaterial: scalar(),
+                  storedMaterial: scalar(),
+                  outflow: scalar(),
+                  residual: scalar()
+                }
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
   {
     exportName: 'GPUTerrainStreamPowerErosion',
     name: 'masked geographic grid with multiple fluvial levels and thermal diagnostics',
@@ -468,6 +837,87 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
         })
       );
     }
+  },
+  {
+    exportName: 'GPUTerrainRockfallEnsemble',
+    name: 'full visitation binding with initial and gated motion samples and all outputs',
+    build: ({graph, view}) => {
+      const width = 1024;
+      const height = 512;
+      const cellCount = width * height;
+      const realizationCount = 512;
+      const scalar = () => view('uint32', 1);
+      const motion = () => view('float32x4', 2 * realizationCount);
+      // Exercise the analysis declarations without allocating the native DEM and solver.
+      graph.add(
+        getRockfallCommandNodes(graph, {
+          id: 'audit-rockfall',
+          width,
+          height,
+          realizationCount,
+          maximumIterations: 1,
+          visitationWordsPerCell: Math.ceil(realizationCount / 32),
+          parameters: view('float32', ROCKFALL_PARAMETER_PREFIX + 2 * cellCount),
+          motion: {
+            positions: motion(),
+            velocities: motion(),
+            angularVelocities: motion(),
+            sleepStates: motion()
+          },
+          physicsStep: {workload: {commandCount: 1}, encode: () => {}},
+          output: {
+            reachProbability: view('float32', cellCount),
+            maximumKineticEnergy: view('float32', cellCount),
+            passageCounts: view('uint32', cellCount),
+            stoppingCounts: view('uint32', cellCount),
+            validity: view('uint32', cellCount),
+            status: {
+              complete: scalar(),
+              converged: scalar(),
+              iterationCount: scalar(),
+              iterationLimitReached: scalar(),
+              unresolvedCount: scalar(),
+              invalidCount: scalar(),
+              approximation: scalar()
+            }
+          }
+        })
+      );
+    }
+  },
+  ...([false, true] as const).map(
+    (textureMoisture): KernelAuditCase => ({
+      exportName: 'GPUVegetationStandModel',
+      name: textureMoisture
+        ? 'maximum grid, species and annual rounds with sampled moisture'
+        : 'maximum grid, species and annual rounds with buffer bands',
+      build: context =>
+        buildVegetationStand(
+          context,
+          1024,
+          1024,
+          GPU_VEGETATION_STAND_MAXIMUM_SPECIES_COUNT,
+          GPU_VEGETATION_STAND_MAXIMUM_ITERATIONS,
+          textureMoisture
+        )
+    })
+  ),
+  {
+    exportName: 'GPUVegetationStandModel',
+    name: 'grid above the maximum cell count',
+    build: context => buildVegetationStand(context, 1025, 1024, 1, 0)
+  },
+  {
+    exportName: 'GPUVegetationStandModel',
+    name: 'species count above the maximum',
+    build: context =>
+      buildVegetationStand(context, 1, 1, GPU_VEGETATION_STAND_MAXIMUM_SPECIES_COUNT + 1, 0)
+  },
+  {
+    exportName: 'GPUVegetationStandModel',
+    name: 'iteration budget above the maximum',
+    build: context =>
+      buildVegetationStand(context, 1, 1, 1, GPU_VEGETATION_STAND_MAXIMUM_ITERATIONS + 1)
   },
   ...(
     [
@@ -708,6 +1158,54 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
                 differences: view('float32', count * 2),
                 validity: view('uint32', count),
                 volume: view('float32', 3)
+              }
+            })
+          );
+        }
+      }) satisfies KernelAuditCase
+  ),
+  ...(['horizontal', 'nuth-kaab', 'tilt'] as const).map(
+    model =>
+      ({
+        exportName: 'GPUTerrainDEMCoregistration',
+        name: `registration-${model}-all-ports`,
+        build: ({graph, view}) => {
+          const width = model === 'nuth-kaab' ? 17 : 7;
+          const height = width;
+          const count = width * height;
+          graph.add(
+            new GPUTerrainDEMCoregistration({
+              grid: {
+                width,
+                height,
+                affine: [2, 1, 1024, -1, -3, -2048],
+                pixelInterpretation: 'area'
+              },
+              reference: view('float32', count),
+              moving: view('float32', count),
+              validity: view('uint32', count),
+              stableMask: view('uint32', count),
+              differenceVariance: view('float32', count),
+              correlationLength: model === 'horizontal' ? 2 : 0,
+              registration: {
+                model,
+                ...(model === 'nuth-kaab' ? {maximumIterations: 3} : {}),
+                ...(model === 'tilt' ? {} : {parameters: view('float32', 1)})
+              },
+              output: {
+                fit: view('float32', 4),
+                differences: view('float32', count * 2),
+                validity: view('uint32', count),
+                volume: view('float32', 3),
+                transform: view('float32', 5),
+                status: {
+                  validity: view('uint32', 1),
+                  converged: view('uint32', 1),
+                  iterationCount: view('uint32', 1),
+                  iterationLimitReached: view('uint32', 1),
+                  complete: view('uint32', 1),
+                  approximation: view('uint32', 1)
+                }
               }
             })
           );

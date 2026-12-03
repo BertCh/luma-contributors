@@ -27,7 +27,7 @@ import type {
   GPURegionRectangle,
   GPURegionStatisticsGridIndex
 } from './region-statistics-types';
-import {getBoundsReductionNodes} from '../hilbert-keys/bounds-reduction';
+import {getBoundsReductionNodes} from '../../analysis-core/graph-support/bounds-reduction';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 
 const OPERATION = 'GPURegionStatistics';

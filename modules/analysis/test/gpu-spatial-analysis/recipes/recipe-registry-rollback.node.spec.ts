@@ -21,7 +21,12 @@ import * as publicRecordRecipes from '../../../src/computation-record/index';
 const recipes = {...spatialRecipes, ...networkRecipes};
 import {RecipeBuilder} from '../../../src/gpu-spatial-analysis/recipes/recipe-utils';
 import * as preparation from '../../../src/gpu-spatial-analysis/recipes/prepared-recipe';
+import * as graphPreparation from '../../../src/analysis-core/graph-support/prepared-recipe';
 import {GPUParameterBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {createInstanceRecipeFixture} from '../../gpu-raster/instance-segmentation/instance-segmentation-fixture';
+import {createPromptExtractionRecipeProps} from '../../gpu-raster/prompt-extraction/prompt-extraction-fixture';
+import {makeRoadOutput} from '../../gpu-raster/road-extraction/road-extraction-test-ports';
+import {createMeanRadiantTemperatureRecipeProps} from '../../gpu-terrain/mean-radiant-temperature/mean-radiant-temperature-fixture';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {auditRecipeResult} from './recipe-result-audit';
 import {createCPUGraphMemory} from '../segment-intersection/wgsl-graph-executor';
@@ -47,6 +52,7 @@ function createContext() {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const parameters: GPUParameterBuffer[] = [];
+  const ownedFixtures: {destroy(): void}[] = [];
   let bufferCount = 0;
   const view = <ValueFormat extends Format>(format: ValueFormat, length: number) =>
     createTransientView(graph, `input-${bufferCount++}`, format, length);
@@ -91,8 +97,8 @@ function createContext() {
   });
   const band = () => ({
     id: 'band',
-    format: 'float32',
-    storage: {kind: 'buffer', values: view('float32', 4)}
+    format: 'float32' as const,
+    storage: {kind: 'buffer' as const, values: view('float32', 4)}
   });
   const trajectory = () => ({
     kind: 'trajectories',
@@ -112,8 +118,10 @@ function createContext() {
     band,
     trajectory,
     parameters,
+    ownedFixtures,
     bufferCount: () => bufferCount,
     destroy() {
+      for (const fixture of ownedFixtures) fixture.destroy();
       for (const buffer of parameters) buffer.destroy();
       device.destroy();
     }
@@ -384,10 +392,36 @@ function createTessellationFixture({input}: Context) {
 
 const domainFixtures = {
   addBuildingTessellationReferenceRecipe: (context: Context) => createTessellationFixture(context),
+  addInstanceSegmentationRecipe: ({device, graph, ownedFixtures}: Context) => {
+    const fixture = createInstanceRecipeFixture(device, undefined, graph);
+    ownedFixtures.push(fixture);
+    return fixture.props;
+  },
   addLocalBuildingTessellationRecipe: (context: Context) => ({
     ...createTessellationFixture(context),
     candidateRadius: 2
   }),
+  addMeanRadiantTemperatureRecipe: ({graph}: Context) =>
+    createMeanRadiantTemperatureRecipeProps(graph),
+  addPromptExtractionImageRecipe: ({graph}: Context) =>
+    createPromptExtractionRecipeProps(graph).imageProps,
+  addPromptExtractionRecipe: ({graph}: Context) =>
+    createPromptExtractionRecipeProps(graph).recipeProps,
+  addRoadExtractionRecipe: ({grid, band, view}: Context) =>
+    ({
+      grid,
+      input: band(),
+      thresholds: view('float32', 2),
+      parameters: view('float32', 10),
+      maximumHysteresisIterations: 2,
+      maximumThinningIterations: 2,
+      maximumIterations: 2,
+      output: makeRoadOutput((_name, format, length) => view(format, length), {
+        nodeCapacity: grid.width * grid.height,
+        edgeCapacity: 6,
+        vertexCapacity: 24
+      })
+    }) satisfies publicRasterRecipes.GPURoadExtractionRecipeProps,
   addLandscapeMetricsRecipe: ({view}: Context) => ({
     patches: view('uint32', 4),
     patchClasses: view('uint32', 2),
@@ -476,6 +510,15 @@ const domainFixtures = {
     maximumDistance: 2,
     edgeCapacity: 3
   }),
+  addViewshedCoverageMasksRecipe: ({view, grid, band}: Context) => ({
+    grid,
+    elevation: band(),
+    candidateParameters: [
+      view('float32', publicTerrainRecipes.GPU_TERRAIN_VIEWSHED_PARAMETER_LENGTH),
+      view('float32', publicTerrainRecipes.GPU_TERRAIN_VIEWSHED_PARAMETER_LENGTH)
+    ],
+    output: {visibilityMasks: view('uint32', 2)}
+  }),
   addBuildingTessellationRecipe: ({view}: Context) => ({
     segments: view('float32x4', 4),
     segmentBuildingIds: view('uint32', 4),
@@ -528,6 +571,15 @@ const resultAuditFixtures = {
   })
 };
 
+const recipesUsingGraphPreparation = new Set([
+  'addInstanceSegmentationRecipe',
+  'addMeanRadiantTemperatureRecipe',
+  'addPromptExtractionImageRecipe',
+  'addPromptExtractionRecipe',
+  'addRoadExtractionRecipe',
+  'addViewshedCoverageMasksRecipe'
+]);
+
 const resultAuditReport: {
   name: string;
   before: number;
@@ -548,15 +600,22 @@ it.each(
       ? recipes.addDriveTimeCatchmentRecipe
       : name === 'network:addVisibilityGraphRecipe'
         ? publicNetworkRecipes.addVisibilityGraphRecipe
-        : Reflect.get({...publicSpatialRecipes, ...recipes}, name)
+        : Reflect.get(
+            {...publicSpatialRecipes, ...publicTerrainRecipes, ...publicRasterRecipes, ...recipes},
+            name
+          )
   ) as (graph: GPUCommandGraph, props: object) => object;
   function capture(prepare: boolean) {
     const context = createContext();
     const props = {...Reflect.get(resultAuditFixtures, name)(context), id: 'audit'};
-    if (!prepare)
-      vi.spyOn(preparation, 'addPreparedRecipe').mockImplementation((graph, props, declare) =>
+    if (!prepare) {
+      const recipePreparation = recipesUsingGraphPreparation.has(name)
+        ? graphPreparation
+        : preparation;
+      vi.spyOn(recipePreparation, 'addPreparedRecipe').mockImplementation((graph, props, declare) =>
         declare(graph, props)
       );
+    }
     try {
       return auditRecipeResult(context.graph, () => addRecipe(context.graph, props));
     } finally {
@@ -652,18 +711,24 @@ it('X3 inventories add-recipe exports from the public family entry points', () =
     'addBuildingAdjacencyRecipe',
     'addBuildingTessellationRecipe',
     'addBuildingTessellationReferenceRecipe',
+    'addInstanceSegmentationRecipe',
     'addIsovistsRecipe',
     'addLandscapeMetricsRecipe',
     'addLocalBuildingTessellationRecipe',
+    'addMeanRadiantTemperatureRecipe',
     'addPatchProximityRecipe',
     'addPopulationSupportAlignmentRecipe',
+    'addPromptExtractionImageRecipe',
+    'addPromptExtractionRecipe',
     'addRasterResistanceConnectivityRecipe',
     'addResistanceConnectivityRecipe',
+    'addRoadExtractionRecipe',
     'addSegregationCounterfactualRecipe',
     'addSegregationDecompositionRecipe',
     'addSparseResistanceConnectivityRecipe',
     'addStreetProfilesRecipe',
-    'addVisibilityGraphRecipe'
+    'addVisibilityGraphRecipe',
+    'addViewshedCoverageMasksRecipe'
   ];
   const families = [
     publicSpatialRecipes,

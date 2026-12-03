@@ -39,7 +39,7 @@ import {
   SEGMENT_PREDICATES_WGSL,
   SEGMENT_TABLE_STRIDE
 } from './segment-intersection-wgsl';
-import {getSegmentBVHNodes} from './segment-bvh';
+import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 import {createSegmentTableNode, getSegmentSlotCount} from './segment-table';
 import {NODE_OVERLAPS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getNextPowerOfTwo} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -50,7 +50,7 @@ import {
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 
-import {validateSegmentIntersectionScratch} from '../segment-intersection/segment-storage-validation';
+import {validateSegmentIntersectionScratch} from '../../analysis-core/graph-support/segment-storage-validation';
 
 const OPERATION = 'GPUSegmentIntersection';
 

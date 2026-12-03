@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getSortedTimeRangeMaximumSearchSteps} from '../temporal-reduction/sorted-range-bounds';
+import {
+  getSortedTimeRangeMaximumSearchSteps,
+  SORTED_TIME_RANGE_MAXIMUM_SEARCH_STEPS
+} from '../temporal-reduction/sorted-range-bounds';
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
   createWGSLKernelNode,
@@ -29,12 +32,12 @@ export type SortedTimeWindowRangeProps = {
 };
 
 /**
- * One single-thread kernel with two binary searches over sorted row times: the first row at or
- * after the window start and the first row after the window end.
+ * One two-lane workgroup searches sorted row times for the first row at or after the start
+ * and the first row after the end. The first lane publishes the result after a barrier.
  *
  * Acceptance uses the helpers of the mask kernel (`isTimeAtLeast`, `isTimeWordsAtLeast`), so the
  * range holds exactly the rows the mask path accepts on sorted input. A reversed window writes an
- * empty range at row 0. The loops run at most `log2(rows) + 1` times each; the row count is a
+ * empty range at row 0. Each search runs at most `log2(rows) + 1` steps. The row count is a
  * pipeline-overridable size, so graphs that differ only in row count share one module, and not a
  * loop index (rule 12).
  *
@@ -129,10 +132,17 @@ fn isRowAfterEnd(row: u32, windowEndHigh: f32, windowEndLow: f32) -> bool {
     operation: 'GPUTimeWindowFilter',
     variant: isWordMode ? 'sorted-range-words' : 'sorted-range',
     bindings,
-    invocationCount: 1,
-    workgroupSize: 32,
+    invocationCount: rows === 0 ? 1 : 2,
+    workgroupSize: rows === 0 ? 32 : 2,
+    // Both lanes of the nonempty search must reach the workgroup barrier.
+    guardIndex: rows === 0,
     // With no rows there is no time binding for the helpers to read.
-    declarations: rows === 0 ? undefined : declarations,
+    declarations:
+      rows === 0
+        ? undefined
+        : `${declarations}
+const MAXIMUM_SEARCH_STEPS: u32 = ${SORTED_TIME_RANGE_MAXIMUM_SEARCH_STEPS}u;
+var<workgroup> boundaryRows: array<u32, 2>;`,
     constants: rows === 0 ? undefined : {ROW_COUNT: rows},
     body:
       rows === 0
@@ -143,36 +153,31 @@ fn isRowAfterEnd(row: u32, windowEndHigh: f32, windowEndLow: f32) -> bool {
         : /* wgsl */ `
   var isWindowValid = false;
   ${isWordMode ? wordPredicates : floatPredicates}
-  var firstRow = 0u;
-  var endRow = 0u;
+  var low = 0u;
   if (isWindowValid) {
-    // Lower bound: the first row that is not before the window start.
-    var low = 0u;
     var high = ROW_COUNT;
-    loop {
+    for (var searchStep = 0u; searchStep < MAXIMUM_SEARCH_STEPS; searchStep++) {
       if (low >= high) { break; }
       let middle = low + (high - low) / 2u;
-      if (isRowBeforeStart(middle, ${beforeArguments})) {
+      var moveLow = false;
+      if (index == 0u) {
+        moveLow = isRowBeforeStart(middle, ${beforeArguments});
+      } else {
+        moveLow = !isRowAfterEnd(middle, ${afterArguments});
+      }
+      if (moveLow) {
         low = middle + 1u;
       } else {
         high = middle;
       }
     }
-    firstRow = low;
-    // Upper bound: the first row after the window end, searched from the lower bound.
-    high = ROW_COUNT;
-    loop {
-      if (low >= high) { break; }
-      let middle = low + (high - low) / 2u;
-      if (isRowAfterEnd(middle, ${afterArguments})) {
-        high = middle;
-      } else {
-        low = middle + 1u;
-      }
-    }
-    endRow = low;
   }
-  let rowCount = endRow - firstRow;
+  boundaryRows[index] = low;
+  workgroupBarrier();
+  if (index != 0u) { return; }
+  let firstRow = boundaryRows[0];
+  // An unchecked unsorted input can produce crossed boundaries. Keep the count from wrapping.
+  let rowCount = max(firstRow, boundaryRows[1]) - firstRow;
   rangeOut[rangeOutOffset] = firstRow;
   rangeOut[rangeOutOffset + 1u] = rowCount;
   totalOut[totalOutOffset] = rowCount;

@@ -7,7 +7,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
+import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 import {CLEARANCE_DISTANCE_WGSL} from './clearance-distance-wgsl';
 /** @internal Distinct vertex candidates include collapsed parts absent from the segment BVH. */
 export function createVertexClearanceNodes<Parameters>(

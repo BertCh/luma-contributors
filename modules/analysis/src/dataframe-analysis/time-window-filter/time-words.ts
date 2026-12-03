@@ -20,6 +20,8 @@
  */
 
 import type {GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {validateRequirement} from '../../analysis-core/kernels/analysis-validation-error';
+import {packTimeWindowFadeDuration} from './time-window-parameters';
 
 /**
  * Int64 word timestamps: one packed `uint32x2` row `(low, high)` per row, a single view or an
@@ -55,9 +57,9 @@ export type GPUTimeWindowFilterWordSettings = {
   start: number | bigint;
   /** Inclusive window end. A window with `end < start` accepts nothing. */
   end: number | bigint;
-  /** Fade weight ramps 0 to 1 over `[start, start + startFadeDuration]`. 0 (default) disables the ramp. */
+  /** Ramp from 0 to 1 after `start`. Zero disables it, and a positive duration must pack to at least 2^-126. */
   startFadeDuration?: number;
-  /** Fade weight ramps 1 to 0 over `[end - endFadeDuration, end]`. 0 (default) disables the ramp. */
+  /** Ramp from 1 to 0 before `end`. Zero disables it, and a positive duration must pack to at least 2^-126. */
   endFadeDuration?: number;
 };
 
@@ -129,75 +131,64 @@ export function getInt64TimeWords(values: BigInt64Array | BigUint64Array): Uint3
  * @param settings Time window to encode.
  * @param target Optional destination of at least 8 elements. A new array is returned when omitted.
  * @throws If an instant cannot be split exactly into integer words and a float32 fraction, a fade is
- * negative or not finite in float32, a positive fade rounds to zero, or `target` is too short.
+ * negative, non-finite or below the positive normal float32 minimum after packing, or `target`
+ * is too short.
  * Exactly representable equal endpoints and reversed windows remain legal. Validation leaves `target` unchanged.
  */
 export function getGPUTimeWindowFilterWordParameterValues(
   settings: GPUTimeWindowFilterWordSettings,
   target: Uint32Array = new Uint32Array(GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH)
 ): Uint32Array {
-  if (target.length < GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH) {
-    throw new Error(
-      `Time word window target must hold ${GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH} elements`
-    );
-  }
-  const startFadeDuration = settings.startFadeDuration ?? 0;
-  const endFadeDuration = settings.endFadeDuration ?? 0;
-  for (const value of [startFadeDuration, endFadeDuration]) {
-    if (!Number.isFinite(value) || value < 0) {
-      throw new Error('Time window fade durations must be finite and non-negative');
-    }
-  }
-  const start = splitTimeWords(settings.start);
-  const end = splitTimeWords(settings.end);
-  const floats = new Float32Array([
+  const {start: startValue, end: endValue, startFadeDuration, endFadeDuration} = settings;
+  const start = packWordTimeEndpoint('start', startValue);
+  const end = packWordTimeEndpoint('end', endValue);
+  const startFade = packTimeWindowFadeDuration('startFadeDuration', startFadeDuration);
+  const endFade = packTimeWindowFadeDuration('endFadeDuration', endFadeDuration);
+  const packed = new Uint32Array(GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH);
+  packed.set([start.low, start.high, end.low, end.high]);
+  new Float32Array(packed.buffer, 4 * Uint32Array.BYTES_PER_ELEMENT, 4).set([
     start.fraction,
     end.fraction,
-    startFadeDuration,
-    endFadeDuration
+    startFade,
+    endFade
   ]);
-  for (const [instant, words] of [
-    [settings.start, start],
-    [settings.end, end]
-  ] as const) {
-    if (typeof instant === 'number') {
-      const whole = Math.floor(instant);
-      if (
-        joinTimeWords(words.low, words.high) !== BigInt(whole) ||
-        words.fraction !== instant - whole ||
-        Number(joinTimeWords(words.low, words.high)) + words.fraction !== instant
-      ) {
-        throw new Error(
-          'Time word window endpoints must have exactly representable float32 fractions'
-        );
-      }
-    }
-  }
-  const originalOrder = settings.end > settings.start ? 1 : settings.end < settings.start ? -1 : 0;
-  const startInteger = joinTimeWords(start.low, start.high);
-  const endInteger = joinTimeWords(end.low, end.high);
-  const packedOrder =
-    endInteger > startInteger
-      ? 1
-      : endInteger < startInteger
-        ? -1
-        : Math.sign(end.fraction - start.fraction);
-  if (originalOrder !== packedOrder) {
-    throw new Error('Time word window endpoint order must survive float32 fraction packing');
-  }
-  for (const [duration, rounded] of [
-    [startFadeDuration, floats[2]],
-    [endFadeDuration, floats[3]]
-  ]) {
-    if (!Number.isFinite(rounded) || (duration > 0 && !(rounded > 0))) {
-      throw new Error(
-        'Time window positive fade durations must remain finite and positive in float32'
-      );
-    }
-  }
-  target.set([start.low, start.high, end.low, end.high]);
-  target.set(new Uint32Array(floats.buffer), 4);
+  // A settings getter can resize a caller-owned buffer before the write.
+  validateRequirement(
+    'time-window-filter',
+    target.length >= GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH,
+    `target must hold ${GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH} uint32 elements or more`
+  );
+  target.set(packed);
   return target;
+}
+
+function packWordTimeEndpoint(name: 'start' | 'end', value: number | bigint): GPUTimeWords {
+  if (typeof value === 'bigint') {
+    validateRequirement(
+      'time-window-filter',
+      value >= INT64_MINIMUM && value <= INT64_MAXIMUM,
+      `${name} must be in the signed 64-bit range`
+    );
+    return splitTimeWords(value);
+  }
+  validateRequirement('time-window-filter', Number.isFinite(value), `${name} must be finite`);
+  const whole = Math.floor(value);
+  validateRequirement(
+    'time-window-filter',
+    Number.isSafeInteger(whole),
+    `${name} must have a safe integer part when supplied as a number`
+  );
+  const words = splitTimeWords(value);
+  // Splitting a fraction that rounds up to 1 carries into the integer lane. Reject that carry
+  // and any other rounding loss, so comparing the two encoded instants preserves their order.
+  validateRequirement(
+    'time-window-filter',
+    joinTimeWords(words.low, words.high) === BigInt(whole) &&
+      words.fraction === value - whole &&
+      whole + words.fraction === value,
+    `${name} must have an exactly representable float32 fraction`
+  );
+  return words;
 }
 
 /**
@@ -261,7 +252,8 @@ fn timeWordsDifferenceToF32(a: vec2<u32>, b: vec2<u32>) -> f32 {
 fn isTimeWordsAtLeast(a: vec2<u32>, aFraction: f32, b: vec2<u32>, bFraction: f32) -> bool {
   let order = timeWordsCompare(a, b);
   if (order == 0i) {
-    return aFraction >= bFraction;
+    // Fractions are in [0, 1). Compare their encodings so a subnormal never compares as zero.
+    return (bitcast<u32>(aFraction) & 0x7fffffffu) >= (bitcast<u32>(bFraction) & 0x7fffffffu);
   }
   return order > 0i;
 }

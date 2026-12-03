@@ -7,11 +7,11 @@ import {expect, it} from 'vitest';
 import {
   computeDelaunayTessellationOnCPU,
   CPUDelaunayTessellationOperation
-} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/cpu-delaunay-tessellation-operation';
+} from '../../../src/analysis-core/delaunay-tessellation/cpu-delaunay-tessellation-operation';
 import {
   GPUDelaunayTessellationOperation,
   type DelaunayTessellationOperationProps
-} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation-operation';
+} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation-operation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   SCIPY_FIXTURES,

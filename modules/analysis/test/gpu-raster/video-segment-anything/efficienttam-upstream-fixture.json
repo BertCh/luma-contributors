@@ -1,0 +1,1145 @@
+{
+  "license": "SPDX-License-Identifier: MIT",
+  "copyright": "SPDX-FileCopyrightText: Copyright (c) vis.gl contributors",
+  "upstreamRevision": "abcd061ebd3cc6e7527d152d75b890126aaa53f6",
+  "tensorShapes": {
+    "maskmem_tpos_enc": [
+      7,
+      1,
+      1,
+      4
+    ],
+    "no_mem_embed": [
+      1,
+      1,
+      8
+    ],
+    "no_mem_pos_enc": [
+      1,
+      1,
+      8
+    ],
+    "no_obj_ptr": [
+      1,
+      8
+    ],
+    "image_encoder.trunk.pos_embed": [
+      1,
+      197,
+      4
+    ],
+    "image_encoder.trunk.patch_embed.proj.weight": [
+      4,
+      3,
+      16,
+      16
+    ],
+    "image_encoder.trunk.patch_embed.proj.bias": [
+      4
+    ],
+    "image_encoder.trunk.blocks.0.norm1.weight": [
+      4
+    ],
+    "image_encoder.trunk.blocks.0.norm1.bias": [
+      4
+    ],
+    "image_encoder.trunk.blocks.0.attn.qkv.weight": [
+      12,
+      4
+    ],
+    "image_encoder.trunk.blocks.0.attn.qkv.bias": [
+      12
+    ],
+    "image_encoder.trunk.blocks.0.attn.proj.weight": [
+      4,
+      4
+    ],
+    "image_encoder.trunk.blocks.0.attn.proj.bias": [
+      4
+    ],
+    "image_encoder.trunk.blocks.0.norm2.weight": [
+      4
+    ],
+    "image_encoder.trunk.blocks.0.norm2.bias": [
+      4
+    ],
+    "image_encoder.trunk.blocks.0.mlp.layers.0.weight": [
+      16,
+      4
+    ],
+    "image_encoder.trunk.blocks.0.mlp.layers.0.bias": [
+      16
+    ],
+    "image_encoder.trunk.blocks.0.mlp.layers.1.weight": [
+      4,
+      16
+    ],
+    "image_encoder.trunk.blocks.0.mlp.layers.1.bias": [
+      4
+    ],
+    "image_encoder.trunk.blocks.1.norm1.weight": [
+      4
+    ],
+    "image_encoder.trunk.blocks.1.norm1.bias": [
+      4
+    ],
+    "image_encoder.trunk.blocks.1.attn.qkv.weight": [
+      12,
+      4
+    ],
+    "image_encoder.trunk.blocks.1.attn.qkv.bias": [
+      12
+    ],
+    "image_encoder.trunk.blocks.1.attn.proj.weight": [
+      4,
+      4
+    ],
+    "image_encoder.trunk.blocks.1.attn.proj.bias": [
+      4
+    ],
+    "image_encoder.trunk.blocks.1.norm2.weight": [
+      4
+    ],
+    "image_encoder.trunk.blocks.1.norm2.bias": [
+      4
+    ],
+    "image_encoder.trunk.blocks.1.mlp.layers.0.weight": [
+      16,
+      4
+    ],
+    "image_encoder.trunk.blocks.1.mlp.layers.0.bias": [
+      16
+    ],
+    "image_encoder.trunk.blocks.1.mlp.layers.1.weight": [
+      4,
+      16
+    ],
+    "image_encoder.trunk.blocks.1.mlp.layers.1.bias": [
+      4
+    ],
+    "image_encoder.neck.convs.0.conv_1x1.weight": [
+      8,
+      4,
+      1,
+      1
+    ],
+    "image_encoder.neck.convs.0.norm_0.weight": [
+      8
+    ],
+    "image_encoder.neck.convs.0.norm_0.bias": [
+      8
+    ],
+    "image_encoder.neck.convs.0.conv_3x3.weight": [
+      8,
+      8,
+      3,
+      3
+    ],
+    "image_encoder.neck.convs.0.norm_1.weight": [
+      8
+    ],
+    "image_encoder.neck.convs.0.norm_1.bias": [
+      8
+    ],
+    "mask_downsample.weight": [
+      1,
+      1,
+      4,
+      4
+    ],
+    "mask_downsample.bias": [
+      1
+    ],
+    "memory_attention.layers.0.self_attn.q_proj.weight": [
+      8,
+      8
+    ],
+    "memory_attention.layers.0.self_attn.q_proj.bias": [
+      8
+    ],
+    "memory_attention.layers.0.self_attn.k_proj.weight": [
+      8,
+      8
+    ],
+    "memory_attention.layers.0.self_attn.k_proj.bias": [
+      8
+    ],
+    "memory_attention.layers.0.self_attn.v_proj.weight": [
+      8,
+      8
+    ],
+    "memory_attention.layers.0.self_attn.v_proj.bias": [
+      8
+    ],
+    "memory_attention.layers.0.self_attn.out_proj.weight": [
+      8,
+      8
+    ],
+    "memory_attention.layers.0.self_attn.out_proj.bias": [
+      8
+    ],
+    "memory_attention.layers.0.cross_attn_image.q_proj.weight": [
+      8,
+      8
+    ],
+    "memory_attention.layers.0.cross_attn_image.q_proj.bias": [
+      8
+    ],
+    "memory_attention.layers.0.cross_attn_image.k_proj.weight": [
+      8,
+      4
+    ],
+    "memory_attention.layers.0.cross_attn_image.k_proj.bias": [
+      8
+    ],
+    "memory_attention.layers.0.cross_attn_image.v_proj.weight": [
+      8,
+      4
+    ],
+    "memory_attention.layers.0.cross_attn_image.v_proj.bias": [
+      8
+    ],
+    "memory_attention.layers.0.cross_attn_image.out_proj.weight": [
+      8,
+      8
+    ],
+    "memory_attention.layers.0.cross_attn_image.out_proj.bias": [
+      8
+    ],
+    "memory_attention.layers.0.linear1.weight": [
+      64,
+      8
+    ],
+    "memory_attention.layers.0.linear1.bias": [
+      64
+    ],
+    "memory_attention.layers.0.linear2.weight": [
+      8,
+      64
+    ],
+    "memory_attention.layers.0.linear2.bias": [
+      8
+    ],
+    "memory_attention.layers.0.norm1.weight": [
+      8
+    ],
+    "memory_attention.layers.0.norm1.bias": [
+      8
+    ],
+    "memory_attention.layers.0.norm2.weight": [
+      8
+    ],
+    "memory_attention.layers.0.norm2.bias": [
+      8
+    ],
+    "memory_attention.layers.0.norm3.weight": [
+      8
+    ],
+    "memory_attention.layers.0.norm3.bias": [
+      8
+    ],
+    "memory_attention.norm.weight": [
+      8
+    ],
+    "memory_attention.norm.bias": [
+      8
+    ],
+    "memory_encoder.mask_downsampler.encoder.0.weight": [
+      4,
+      1,
+      3,
+      3
+    ],
+    "memory_encoder.mask_downsampler.encoder.0.bias": [
+      4
+    ],
+    "memory_encoder.mask_downsampler.encoder.1.weight": [
+      4
+    ],
+    "memory_encoder.mask_downsampler.encoder.1.bias": [
+      4
+    ],
+    "memory_encoder.mask_downsampler.encoder.3.weight": [
+      16,
+      4,
+      3,
+      3
+    ],
+    "memory_encoder.mask_downsampler.encoder.3.bias": [
+      16
+    ],
+    "memory_encoder.mask_downsampler.encoder.4.weight": [
+      16
+    ],
+    "memory_encoder.mask_downsampler.encoder.4.bias": [
+      16
+    ],
+    "memory_encoder.mask_downsampler.encoder.6.weight": [
+      64,
+      16,
+      3,
+      3
+    ],
+    "memory_encoder.mask_downsampler.encoder.6.bias": [
+      64
+    ],
+    "memory_encoder.mask_downsampler.encoder.7.weight": [
+      64
+    ],
+    "memory_encoder.mask_downsampler.encoder.7.bias": [
+      64
+    ],
+    "memory_encoder.mask_downsampler.encoder.9.weight": [
+      256,
+      64,
+      3,
+      3
+    ],
+    "memory_encoder.mask_downsampler.encoder.9.bias": [
+      256
+    ],
+    "memory_encoder.mask_downsampler.encoder.10.weight": [
+      256
+    ],
+    "memory_encoder.mask_downsampler.encoder.10.bias": [
+      256
+    ],
+    "memory_encoder.mask_downsampler.encoder.12.weight": [
+      8,
+      256,
+      1,
+      1
+    ],
+    "memory_encoder.mask_downsampler.encoder.12.bias": [
+      8
+    ],
+    "memory_encoder.pix_feat_proj.weight": [
+      8,
+      8,
+      1,
+      1
+    ],
+    "memory_encoder.pix_feat_proj.bias": [
+      8
+    ],
+    "memory_encoder.fuser.layers.0.gamma": [
+      8
+    ],
+    "memory_encoder.fuser.layers.0.dwconv.weight": [
+      8,
+      1,
+      7,
+      7
+    ],
+    "memory_encoder.fuser.layers.0.dwconv.bias": [
+      8
+    ],
+    "memory_encoder.fuser.layers.0.norm.weight": [
+      8
+    ],
+    "memory_encoder.fuser.layers.0.norm.bias": [
+      8
+    ],
+    "memory_encoder.fuser.layers.0.pwconv1.weight": [
+      32,
+      8
+    ],
+    "memory_encoder.fuser.layers.0.pwconv1.bias": [
+      32
+    ],
+    "memory_encoder.fuser.layers.0.pwconv2.weight": [
+      8,
+      32
+    ],
+    "memory_encoder.fuser.layers.0.pwconv2.bias": [
+      8
+    ],
+    "memory_encoder.fuser.layers.1.gamma": [
+      8
+    ],
+    "memory_encoder.fuser.layers.1.dwconv.weight": [
+      8,
+      1,
+      7,
+      7
+    ],
+    "memory_encoder.fuser.layers.1.dwconv.bias": [
+      8
+    ],
+    "memory_encoder.fuser.layers.1.norm.weight": [
+      8
+    ],
+    "memory_encoder.fuser.layers.1.norm.bias": [
+      8
+    ],
+    "memory_encoder.fuser.layers.1.pwconv1.weight": [
+      32,
+      8
+    ],
+    "memory_encoder.fuser.layers.1.pwconv1.bias": [
+      32
+    ],
+    "memory_encoder.fuser.layers.1.pwconv2.weight": [
+      8,
+      32
+    ],
+    "memory_encoder.fuser.layers.1.pwconv2.bias": [
+      8
+    ],
+    "memory_encoder.out_proj.weight": [
+      4,
+      8,
+      1,
+      1
+    ],
+    "memory_encoder.out_proj.bias": [
+      4
+    ],
+    "sam_prompt_encoder.pe_layer.positional_encoding_gaussian_matrix": [
+      2,
+      4
+    ],
+    "sam_prompt_encoder.point_embeddings.0.weight": [
+      1,
+      8
+    ],
+    "sam_prompt_encoder.point_embeddings.1.weight": [
+      1,
+      8
+    ],
+    "sam_prompt_encoder.point_embeddings.2.weight": [
+      1,
+      8
+    ],
+    "sam_prompt_encoder.point_embeddings.3.weight": [
+      1,
+      8
+    ],
+    "sam_prompt_encoder.not_a_point_embed.weight": [
+      1,
+      8
+    ],
+    "sam_prompt_encoder.mask_downscaling.0.weight": [
+      4,
+      1,
+      2,
+      2
+    ],
+    "sam_prompt_encoder.mask_downscaling.0.bias": [
+      4
+    ],
+    "sam_prompt_encoder.mask_downscaling.1.weight": [
+      4
+    ],
+    "sam_prompt_encoder.mask_downscaling.1.bias": [
+      4
+    ],
+    "sam_prompt_encoder.mask_downscaling.3.weight": [
+      16,
+      4,
+      2,
+      2
+    ],
+    "sam_prompt_encoder.mask_downscaling.3.bias": [
+      16
+    ],
+    "sam_prompt_encoder.mask_downscaling.4.weight": [
+      16
+    ],
+    "sam_prompt_encoder.mask_downscaling.4.bias": [
+      16
+    ],
+    "sam_prompt_encoder.mask_downscaling.6.weight": [
+      8,
+      16,
+      1,
+      1
+    ],
+    "sam_prompt_encoder.mask_downscaling.6.bias": [
+      8
+    ],
+    "sam_prompt_encoder.no_mask_embed.weight": [
+      1,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.self_attn.q_proj.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.self_attn.q_proj.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.self_attn.k_proj.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.self_attn.k_proj.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.self_attn.v_proj.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.self_attn.v_proj.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.self_attn.out_proj.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.self_attn.out_proj.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.norm1.weight": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.norm1.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.q_proj.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.q_proj.bias": [
+      4
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.k_proj.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.k_proj.bias": [
+      4
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.bias": [
+      4
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.weight": [
+      8,
+      4
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.norm2.weight": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.norm2.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.mlp.layers.0.weight": [
+      64,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.mlp.layers.0.bias": [
+      64
+    ],
+    "sam_mask_decoder.transformer.layers.0.mlp.layers.1.weight": [
+      8,
+      64
+    ],
+    "sam_mask_decoder.transformer.layers.0.mlp.layers.1.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.norm3.weight": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.norm3.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.norm4.weight": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.norm4.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.q_proj.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.q_proj.bias": [
+      4
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.k_proj.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.k_proj.bias": [
+      4
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.v_proj.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.v_proj.bias": [
+      4
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.out_proj.weight": [
+      8,
+      4
+    ],
+    "sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.out_proj.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.final_attn_token_to_image.q_proj.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.transformer.final_attn_token_to_image.q_proj.bias": [
+      4
+    ],
+    "sam_mask_decoder.transformer.final_attn_token_to_image.k_proj.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.transformer.final_attn_token_to_image.k_proj.bias": [
+      4
+    ],
+    "sam_mask_decoder.transformer.final_attn_token_to_image.v_proj.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.transformer.final_attn_token_to_image.v_proj.bias": [
+      4
+    ],
+    "sam_mask_decoder.transformer.final_attn_token_to_image.out_proj.weight": [
+      8,
+      4
+    ],
+    "sam_mask_decoder.transformer.final_attn_token_to_image.out_proj.bias": [
+      8
+    ],
+    "sam_mask_decoder.transformer.norm_final_attn.weight": [
+      8
+    ],
+    "sam_mask_decoder.transformer.norm_final_attn.bias": [
+      8
+    ],
+    "sam_mask_decoder.iou_token.weight": [
+      1,
+      8
+    ],
+    "sam_mask_decoder.mask_tokens.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.obj_score_token.weight": [
+      1,
+      8
+    ],
+    "sam_mask_decoder.output_upscaling.0.weight": [
+      8,
+      2,
+      2,
+      2
+    ],
+    "sam_mask_decoder.output_upscaling.0.bias": [
+      2
+    ],
+    "sam_mask_decoder.output_upscaling.1.weight": [
+      2
+    ],
+    "sam_mask_decoder.output_upscaling.1.bias": [
+      2
+    ],
+    "sam_mask_decoder.output_upscaling.3.weight": [
+      2,
+      1,
+      2,
+      2
+    ],
+    "sam_mask_decoder.output_upscaling.3.bias": [
+      1
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.0.layers.0.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.0.layers.0.bias": [
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.0.layers.1.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.0.layers.1.bias": [
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.0.layers.2.weight": [
+      1,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.0.layers.2.bias": [
+      1
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.1.layers.0.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.1.layers.0.bias": [
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.1.layers.1.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.1.layers.1.bias": [
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.1.layers.2.weight": [
+      1,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.1.layers.2.bias": [
+      1
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.2.layers.0.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.2.layers.0.bias": [
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.2.layers.1.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.2.layers.1.bias": [
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.2.layers.2.weight": [
+      1,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.2.layers.2.bias": [
+      1
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.3.layers.0.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.3.layers.0.bias": [
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.3.layers.1.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.3.layers.1.bias": [
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.3.layers.2.weight": [
+      1,
+      8
+    ],
+    "sam_mask_decoder.output_hypernetworks_mlps.3.layers.2.bias": [
+      1
+    ],
+    "sam_mask_decoder.iou_prediction_head.layers.0.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.iou_prediction_head.layers.0.bias": [
+      8
+    ],
+    "sam_mask_decoder.iou_prediction_head.layers.1.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.iou_prediction_head.layers.1.bias": [
+      8
+    ],
+    "sam_mask_decoder.iou_prediction_head.layers.2.weight": [
+      4,
+      8
+    ],
+    "sam_mask_decoder.iou_prediction_head.layers.2.bias": [
+      4
+    ],
+    "sam_mask_decoder.pred_obj_score_head.layers.0.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.pred_obj_score_head.layers.0.bias": [
+      8
+    ],
+    "sam_mask_decoder.pred_obj_score_head.layers.1.weight": [
+      8,
+      8
+    ],
+    "sam_mask_decoder.pred_obj_score_head.layers.1.bias": [
+      8
+    ],
+    "sam_mask_decoder.pred_obj_score_head.layers.2.weight": [
+      1,
+      8
+    ],
+    "sam_mask_decoder.pred_obj_score_head.layers.2.bias": [
+      1
+    ],
+    "obj_ptr_proj.layers.0.weight": [
+      8,
+      8
+    ],
+    "obj_ptr_proj.layers.0.bias": [
+      8
+    ],
+    "obj_ptr_proj.layers.1.weight": [
+      8,
+      8
+    ],
+    "obj_ptr_proj.layers.1.bias": [
+      8
+    ],
+    "obj_ptr_proj.layers.2.weight": [
+      8,
+      8
+    ],
+    "obj_ptr_proj.layers.2.bias": [
+      8
+    ]
+  },
+  "vision": [
+    -1.0628470182418823,
+    -0.08190204203128815,
+    0.2952560782432556,
+    2.243340015411377,
+    0.5067833662033081,
+    -0.7737997174263,
+    -0.30278608202934265,
+    -0.737882673740387,
+    -0.3401951789855957,
+    -0.4073358178138733,
+    0.5239239931106567,
+    0.6755988597869873,
+    1.75600266456604,
+    -0.9949562549591064,
+    0.22861076891422272,
+    -1.4144785404205322,
+    -0.6918094158172607,
+    -1.3724782466888428,
+    -0.1089557632803917,
+    0.306740939617157,
+    2.034832000732422,
+    0.2377486228942871,
+    -0.3011794090270996,
+    -0.06358633935451508,
+    -0.17261236906051636,
+    -0.3100123107433319,
+    0.18656577169895172,
+    -0.622371256351471,
+    2.1578452587127686,
+    -0.4536096751689911,
+    0.45027804374694824,
+    -1.3026416301727295
+  ],
+  "visionWithoutAttention": [
+    -0.5394940376281738,
+    0.5058735609054565,
+    -1.2036060094833374,
+    1.3051095008850098,
+    0.06887316703796387,
+    1.486611247062683,
+    -0.8937690854072571,
+    -0.8339461088180542,
+    0.165965273976326,
+    -0.2210536003112793,
+    1.445554494857788,
+    -0.8351481556892395,
+    1.1393675804138184,
+    0.6188187003135681,
+    -1.1724668741226196,
+    -1.2721116542816162,
+    0.14240558445453644,
+    -1.282375454902649,
+    -0.8088672757148743,
+    -0.5223203301429749,
+    0.02586248517036438,
+    1.7774392366409302,
+    -0.41449108719825745,
+    0.9254746437072754,
+    0.22556325793266296,
+    0.19548094272613525,
+    -0.6753329634666443,
+    -1.5979689359664917,
+    1.6073744297027588,
+    1.1096162796020508,
+    -0.26152274012565613,
+    -0.8335357308387756
+  ],
+  "pointCoordinates": [
+    4,
+    23
+  ],
+  "boxCoordinates": [
+    2,
+    7,
+    23,
+    30
+  ],
+  "point": {
+    "lowLogits": [
+      -0.015114079229533672,
+      -0.03405267745256424,
+      -0.015115314163267612,
+      -0.034054264426231384,
+      -0.015115387737751007,
+      -0.034054357558488846,
+      -0.015115444548428059,
+      -0.03405442833900452,
+      -0.029277954250574112,
+      -0.020805848762392998,
+      -0.029280278831720352,
+      -0.02080695517361164,
+      -0.02928043343126774,
+      -0.02080702595412731,
+      -0.029280543327331543,
+      -0.020807072520256042,
+      -0.015115476213395596,
+      -0.03405448794364929,
+      -0.014813863672316074,
+      0.03381767496466637,
+      -0.015115472488105297,
+      -0.0340544693171978,
+      -0.014811700209975243,
+      0.03381520137190819,
+      -0.02928060293197632,
+      -0.020807107910513878,
+      0.008668811991810799,
+      0.014348285272717476,
+      -0.02928059734404087,
+      -0.02080710232257843,
+      0.008667767979204655,
+      0.014346128329634666,
+      -0.014813684858381748,
+      0.03381746634840965,
+      -0.014813872054219246,
+      0.03381767123937607,
+      -0.015115449205040932,
+      -0.03405443951487541,
+      -0.015115434303879738,
+      -0.03405442461371422,
+      0.008668721653521061,
+      0.014348099008202553,
+      0.008668816648423672,
+      0.014348293654620647,
+      -0.02928054891526699,
+      -0.02080707624554634,
+      -0.029280519112944603,
+      -0.020807063207030296,
+      -0.01511550135910511,
+      -0.034054502844810486,
+      -0.014813879504799843,
+      0.03381768986582756,
+      -0.015115467831492424,
+      -0.0340544655919075,
+      -0.01511503104120493,
+      -0.03405389562249184,
+      -0.0292806476354599,
+      -0.02080712467432022,
+      0.008668821305036545,
+      0.014348296448588371,
+      -0.029280582442879677,
+      -0.020807096734642982,
+      -0.02927975356578827,
+      -0.020806701853871346
+    ],
+    "iou": 0.9250194430351257,
+    "objectScoreLogit": 1.7325246334075928,
+    "pointer": [
+      0.548414945602417,
+      0.21595323085784912,
+      -0.7981345653533936,
+      2.105484962463379,
+      1.027014136314392,
+      1.8456218242645264,
+      -0.5622261166572571,
+      -0.6904877424240112
+    ],
+    "firstCandidatePointer": [
+      0.5850988626480103,
+      0.22138595581054688,
+      -0.791572093963623,
+      2.1121809482574463,
+      1.0669552087783813,
+      1.8490573167800903,
+      -0.5990970730781555,
+      -0.6636843681335449
+    ],
+    "selectedCandidate": 1
+  },
+  "swappedPoint": {
+    "lowLogits": [
+      -0.031069591641426086,
+      -0.06999962031841278,
+      -0.03045034036040306,
+      0.06951388716697693,
+      -0.031070731580257416,
+      -0.07000107318162918,
+      -0.030446093529462814,
+      0.06950904428958893,
+      -0.06018580496311188,
+      -0.042769256979227066,
+      0.017819063737988472,
+      0.029493307694792747,
+      -0.06018795445561409,
+      -0.042770277708768845,
+      0.01781700737774372,
+      0.029489081352949142,
+      -0.03107093833386898,
+      -0.07000136375427246,
+      -0.03045092523097992,
+      0.06951454281806946,
+      -0.031070927157998085,
+      -0.07000134885311127,
+      -0.030450643971562386,
+      0.0695142149925232,
+      -0.060188353061676025,
+      -0.04277046024799347,
+      0.017819346860051155,
+      0.029493900015950203,
+      -0.06018833443522453,
+      -0.042770445346832275,
+      0.017819201573729515,
+      0.029493611305952072,
+      -0.030450263991951942,
+      0.06951379776000977,
+      -0.030450936406850815,
+      0.06951455771923065,
+      -0.031070806086063385,
+      -0.07000119239091873,
+      -0.03045012429356575,
+      0.06951361894607544,
+      0.01781901717185974,
+      0.02949322946369648,
+      0.017819350585341454,
+      0.029493900015950203,
+      -0.06018810719251633,
+      -0.04277033731341362,
+      0.017818951979279518,
+      0.02949308417737484,
+      -0.031070943921804428,
+      -0.07000135630369186,
+      -0.030450940132141113,
+      0.06951456516981125,
+      -0.031070906668901443,
+      -0.07000132650136948,
+      -0.030446618795394897,
+      0.06950964033603668,
+      -0.06018836796283722,
+      -0.04277046397328377,
+      0.017819352447986603,
+      0.0294939037412405,
+      -0.06018831953406334,
+      -0.04277043417096138,
+      0.01781725324690342,
+      0.02948959358036518
+    ],
+    "iou": 0.9009313583374023,
+    "objectScoreLogit": 1.5907526016235352,
+    "pointer": [
+      0.676734447479248,
+      0.10721293091773987,
+      -0.8311008214950562,
+      2.053917407989502,
+      0.21495595574378967,
+      1.9564120769500732,
+      -0.2904769778251648,
+      -0.4122466444969177
+    ],
+    "firstCandidatePointer": [
+      0.6828873157501221,
+      0.09334748983383179,
+      -0.8897441625595093,
+      2.129889488220215,
+      0.2782297730445862,
+      1.9950670003890991,
+      -0.34503328800201416,
+      -0.47363901138305664
+    ],
+    "selectedCandidate": 1
+  },
+  "box": {
+    "lowLogits": [
+      0.024450892582535744,
+      0.055088892579078674,
+      0.023963160812854767,
+      -0.05470636114478111,
+      0.02445298433303833,
+      0.05509157478809357,
+      0.024447979405522346,
+      0.05508516728878021,
+      0.04736459255218506,
+      0.03365878760814667,
+      -0.014023028314113617,
+      -0.02320997603237629,
+      0.04736854135990143,
+      0.0336606539785862,
+      0.04735908284783363,
+      0.03365618363022804,
+      0.024453148245811462,
+      0.05509180203080177,
+      0.02396518923342228,
+      -0.05470868572592735,
+      0.024453135207295418,
+      0.055091794580221176,
+      0.023914672434329987,
+      -0.05465112254023552,
+      0.0473688542842865,
+      0.03366079553961754,
+      -0.014024008996784687,
+      -0.023212000727653503,
+      0.0473688505589962,
+      0.03366078808903694,
+      -0.013999605551362038,
+      -0.023161716759204865,
+      0.02396494895219803,
+      -0.05470839887857437,
+      0.02396521531045437,
+      -0.054708708077669144,
+      0.024453073740005493,
+      0.05509169399738312,
+      0.023955630138516426,
+      -0.05469781532883644,
+      -0.014023884199559689,
+      -0.023211749270558357,
+      -0.014024021103978157,
+      -0.023212017491459846,
+      0.047368720173835754,
+      0.033660728484392166,
+      -0.014019391499459743,
+      -0.02320248633623123,
+      0.024453165009617805,
+      0.055091820657253265,
+      0.02396521531045437,
+      -0.05470870062708855,
+      0.02445312775671482,
+      0.055091794580221176,
+      0.024452771991491318,
+      0.05509132146835327,
+      0.047368887811899185,
+      0.03366081044077873,
+      -0.014024018310010433,
+      -0.023212013766169548,
+      0.04736882448196411,
+      0.03366078808903694,
+      0.04736814647912979,
+      0.03366046026349068
+    ],
+    "iou": 0.14969190955162048,
+    "objectScoreLogit": 1.4313510656356812,
+    "pointer": [
+      0.7464257478713989,
+      0.13882756233215332,
+      -0.5840492248535156,
+      1.7516990900039673,
+      1.042697548866272,
+      1.5022621154785156,
+      -0.48757457733154297,
+      -0.3501129150390625
+    ]
+  }
+}

@@ -6,6 +6,9 @@ Files with `MIT` are covered by [LICENSE](LICENSE). The remaining sources for th
 listed below. Their compiled ESM, CommonJS and declaration counterparts retain the same provenance.
 Dependencies and peers retain their own licences and notices in their respective packages.
 
+The A5 point lookup and hierarchy calls use the Apache-2.0
+[`a5-js` 0.8.0 runtime dependency](https://github.com/felixpalmer/a5/tree/v0.8.0).
+
 | Source path | SPDX expression | Attribution and licence text |
 | --- | --- | --- |
 | `src/gpu-spatial-analysis/cell-indexing/cpu-cell-measures-operation.ts` | `MIT AND Apache-2.0` | H3; see below |

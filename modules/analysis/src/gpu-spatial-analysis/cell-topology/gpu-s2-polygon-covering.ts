@@ -11,7 +11,7 @@ import {
   GPU_SPHERICAL_MINIMUM_TOLERANCE,
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT,
   validateAngularTolerance
-} from '../global-coordinates/spherical-limits';
+} from '../../analysis-core/contracts/spherical-limits';
 import {
   type GPUCommandGraph,
   type GPUCommandNode,
@@ -39,7 +39,7 @@ import {
   captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
-import {validateCellDispatchOutputs} from '../cell-indexing/cell-dispatch-validation';
+import {validateCellDispatchOutputs} from '../../analysis-core/graph-support/cell-dispatch-validation';
 
 /** Storage scalar indices, lengths and serialized count literals must fit uint32. */
 const MAXIMUM_S2_COVERING_COMPONENT_COUNT = 0xffffffff;

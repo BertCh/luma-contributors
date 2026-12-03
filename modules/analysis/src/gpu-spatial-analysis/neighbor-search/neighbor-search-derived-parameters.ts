@@ -13,7 +13,7 @@ import {
   getWGSLFloatLiteral
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {getBoundsReductionNodes} from '../hilbert-keys/bounds-reduction';
+import {getBoundsReductionNodes} from '../../analysis-core/graph-support/bounds-reduction';
 import {
   GPU_NEIGHBOR_SEARCH_PARAMETER_LENGTH,
   GPU_NEIGHBOR_SEARCH_TEMPORAL_PARAMETER_LENGTH

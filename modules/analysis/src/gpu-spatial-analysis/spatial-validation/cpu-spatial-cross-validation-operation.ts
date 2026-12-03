@@ -15,17 +15,30 @@ import {
 import {
   validateCapacity,
   validateMaximumCount,
-  validateRequirement
+  validateRequirement,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getPhilox4x32, PHILOX_PURPOSES} from '../../analysis-core/kernels/philox-random';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
+import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
-  GPUSpatialCrossValidationOperation,
+  getSpatialCrossValidationOperationPorts,
   type SpatialCrossValidationOperationProps
 } from './gpu-spatial-cross-validation-operation';
+import {
+  getBalancedBlockFoldsOnCPU,
+  getHierarchicalBlockCandidatesOnCPU
+} from '../spatial-cross-validation/spatial-block-design-cpu';
+import {
+  getHierarchicalCandidateCount,
+  getHierarchicalMaximumFoldSize,
+  getMaximumHierarchicalCandidateCount,
+  validateBalancedBlockResponseStrata,
+  validateKNNDMBlockCandidateMethod
+} from '../spatial-cross-validation/spatial-block-design-parameters';
 
 const NONE = 0xffffffff;
 // The shader's finite sentinel is an output value in NNDM diagnostics, not Number.MAX_VALUE.
@@ -36,16 +49,23 @@ type NumericDesign<Design = NonNullable<SpatialCrossValidationOperationProps['de
   Design extends {mode: string}
     ? Omit<
         Design,
-        'features' | 'predictionPositions' | 'predictionRowCount' | 'candidates' | 'diagnostics'
+        | 'features'
+        | 'predictionPositions'
+        | 'predictionRowCount'
+        | 'candidates'
+        | 'diagnostics'
+        | 'response'
       >
     : never;
 
-/** Packed rows for block folds or any of the four explicit fold designs. */
+/** Packed rows for block folds or any explicit fold design. */
 export type CPUSpatialCrossValidationInput = {
   positions: Float32Array;
   blocks: Uint32Array;
   mask?: Uint32Array;
   features?: Float32Array;
+  /** Uint32 classes or float32 values for a response-balanced design. */
+  response?: Uint32Array | Float32Array;
   predictionPositions?: Float32Array;
   candidates?: Uint32Array;
 };
@@ -64,7 +84,11 @@ export type CPUSpatialCrossValidationResult = {
   diagnostics?: Float32Array;
 };
 
-function validateOptions(options: CPUSpatialCrossValidationOptions, rowCount: number): void {
+function validateOptions(
+  options: CPUSpatialCrossValidationOptions,
+  rowCount: number,
+  hasCandidates: boolean
+): void {
   const id = options.id ?? 'spatial-cross-validation';
   resolveGPUSpatialContext(id, options.spatialContext);
   validateCapacity(id, 'rowCount', rowCount, options.design ? 2 : 1);
@@ -80,6 +104,7 @@ function validateOptions(options: CPUSpatialCrossValidationOptions, rowCount: nu
   const design = options.design;
   if (!design) return;
   validateSpatialValidationDesignMode(id, design.mode);
+  if (design.mode === 'balanced-blocks') validateBalancedBlockResponseStrata(id, design);
   if (design.mode === 'environmental') {
     validateCapacity(id, 'design.featureCount', design.featureCount);
     if (design.maximumIterations !== undefined)
@@ -104,12 +129,23 @@ function validateOptions(options: CPUSpatialCrossValidationOptions, rowCount: nu
     );
   }
   if (design.mode === 'knndm') {
+    validateKNNDMBlockCandidateMethod(id, design.candidateMethod, hasCandidates);
+    const hierarchical = design.candidateMethod === 'hierarchical';
+    if (hierarchical) validateCapacity(id, 'foldCount', options.foldCount, 2, rowCount);
+    const candidateCount = hierarchical
+      ? getHierarchicalCandidateCount(rowCount, options.foldCount, design.candidateCount)
+      : (design.candidateCount ?? 8);
     validateCapacity(
       id,
       'design.candidateCount',
-      design.candidateCount ?? 8,
+      candidateCount,
       1,
-      CPU_SPATIAL_CROSS_VALIDATION_MAXIMUM_CANDIDATE_COUNT
+      hierarchical
+        ? Math.min(
+            CPU_SPATIAL_CROSS_VALIDATION_MAXIMUM_CANDIDATE_COUNT,
+            getMaximumHierarchicalCandidateCount(rowCount, options.foldCount)
+          )
+        : CPU_SPATIAL_CROSS_VALIDATION_MAXIMUM_CANDIDATE_COUNT
     );
     validateRequirement(
       id,
@@ -117,12 +153,7 @@ function validateOptions(options: CPUSpatialCrossValidationOptions, rowCount: nu
         (design.maximumFoldFraction ?? 0.8) < 1,
       'design.maximumFoldFraction must be in (1 / foldCount, 1)'
     );
-    validateMaximumCount(
-      id,
-      'rowCount times candidateCount',
-      rowCount * (design.candidateCount ?? 8),
-      NONE
-    );
+    validateMaximumCount(id, 'rowCount times candidateCount', rowCount * candidateCount, NONE);
   }
 }
 
@@ -234,7 +265,7 @@ function clusterFeatures(
 }
 
 /**
- * Computes seeded block folds or the groups, environmental, NNDM and kNNDM designs, then excludes
+ * Computes seeded or response-balanced block folds, groups, environmental, NNDM or kNNDM, then excludes
  * training rows at distance <= the buffer radius of a testing row. Only finite positions with a
  * nonzero mask are usable. Environmental rows additionally require complete finite features;
  * NNDM/kNNDM require every input and prediction row usable, otherwise design status is 1.
@@ -258,21 +289,35 @@ function clusterFeatures(
  *   the GPU's 1e18 buffer/maximum-distance bound. Non-finite rows keep the GPU's missing rules.
  * - An exhausted NNDM neighborhood uses the GPU's finite no-distance sentinel in diagnostics;
  *   internal comparisons use infinity rather than clamping finite distances to that sentinel.
+ * - Hierarchical kNNDM uses float64 Ward costs and principal-axis projections. Close costs or
+ *   projections can order differently on GPU. CPU scoring accepts separations below the
+ *   GPU's 2^-63 distance floor. GPU-only row, fold and response-stratum caps do not apply on CPU.
+ *   The balanced-blocks objective is exact through the GPU limits and rounded to float32 at output.
  *
- * @throws If positions, blocks, mask, features, predictionPositions or candidates are inconsistent.
+ * @throws If positions, blocks, mask, features, response, predictionPositions or candidates are inconsistent.
  */
 export function computeSpatialCrossValidationOnCPU(
   input: CPUSpatialCrossValidationInput,
   options: CPUSpatialCrossValidationOptions
 ): CPUSpatialCrossValidationResult {
   options = snapshotSpatialCrossValidationProps(options);
-  const {positions, blocks, mask, features, predictionPositions, candidates} = input;
+  const {positions, blocks, mask, features, response, predictionPositions, candidates} = input;
   const rowCount = blocks.length;
   if (positions.length !== rowCount * 2)
     throw new Error('positions length must equal blocks length * 2');
   if (mask && mask.length !== rowCount) throw new Error('mask length must equal blocks length');
-  validateOptions(options, rowCount);
+  validateOptions(options, rowCount, candidates !== undefined);
   const {foldCount, design} = options;
+  const id = options.id ?? 'spatial-cross-validation';
+  if (design?.mode === 'balanced-blocks') {
+    const format = design.responseKind === 'classes' ? 'uint32' : 'float32';
+    validateRequirement(
+      id,
+      format === 'uint32' ? response instanceof Uint32Array : response instanceof Float32Array,
+      `response must be a packed ${format} array`
+    );
+    validateViewLength(id, 'response', response!, rowCount);
+  }
   if (
     design?.mode === 'environmental' &&
     (!features || features.length !== rowCount * design.featureCount)
@@ -331,6 +376,22 @@ export function computeSpatialCrossValidationOnCPU(
     const groupFolds = new Map(groupIds.map((group, rank) => [group, rank % foldCount]));
     for (let row = 0; row < rowCount; row++)
       if (usable[row]) result.folds[row] = groupFolds.get(blocks[row])!;
+  } else if (design.mode === 'balanced-blocks') {
+    const balanced = getBalancedBlockFoldsOnCPU(
+      blocks,
+      response!,
+      usable,
+      design,
+      foldCount,
+      options.seed ?? 0
+    );
+    result.folds.set(balanced.folds);
+    diagnostics.set([
+      balanced.blockCount < foldCount ? 2 : 0,
+      balanced.blockCount,
+      balanced.squaredImbalance,
+      NaN
+    ]);
   } else if (design.mode === 'environmental') {
     const complete = usable.map(
       (valid, row) =>
@@ -427,8 +488,17 @@ export function computeSpatialCrossValidationOnCPU(
           adaptiveNeighbors[row] = neighborhoods[row][0] ?? NONE;
         }
       } else {
-        const candidateCount = design.candidateCount ?? 8;
+        const hierarchical = design.candidateMethod === 'hierarchical';
+        const candidateCount = hierarchical
+          ? getHierarchicalCandidateCount(rowCount, foldCount, design.candidateCount)
+          : (design.candidateCount ?? 8);
+        const maximumFoldSize = hierarchical
+          ? getHierarchicalMaximumFoldSize(rowCount, design.maximumFoldFraction)
+          : (design.maximumFoldFraction ?? 0.8) * rowCount;
         let candidateRows = candidates;
+        if (hierarchical) {
+          candidateRows = getHierarchicalBlockCandidatesOnCPU(positions, foldCount, candidateCount);
+        }
         if (!candidateRows) {
           candidateRows = new Uint32Array(rowCount * candidateCount);
           for (let candidate = 0; candidate < candidateCount; candidate++) {
@@ -453,12 +523,7 @@ export function computeSpatialCrossValidationOnCPU(
           const counts = new Uint32Array(foldCount);
           if (assignments.some(fold => fold >= foldCount)) continue;
           for (const fold of assignments) counts[fold]++;
-          if (
-            counts.some(
-              count => count === 0 || count > (design.maximumFoldFraction ?? 0.8) * rowCount
-            )
-          )
-            continue;
+          if (counts.some(count => count === 0 || count > maximumFoldSize)) continue;
           const nearest = Float64Array.from({length: rowCount}, (_, row) => {
             let distance = Infinity;
             for (let other = 0; other < rowCount; other++)
@@ -553,21 +618,28 @@ export function computeSpatialCrossValidationOnCPU(
 export class CPUSpatialCrossValidationOperation extends GPUCPUOperation {
   constructor(props: SpatialCrossValidationOperationProps) {
     props = snapshotSpatialCrossValidationProps(props);
-    if (props.design)
-      validateSpatialValidationDesignMode(
-        props.id ?? 'spatial-cross-validation',
-        props.design.mode
-      );
     const id = props.id ?? 'spatial-cross-validation';
-    validateOptions(props, props.rowCount);
-    if (props.design?.mode === 'nndm' || props.design?.mode === 'knndm')
-      validateCapacity(id, 'design.predictionRowCount', props.design.predictionRowCount);
-    const operation = new GPUSpatialCrossValidationOperation(props);
+    const {design} = props;
+    validateOptions(
+      props,
+      props.rowCount,
+      design?.mode === 'knndm' && design.candidates !== undefined
+    );
+    if (design?.mode === 'nndm' || design?.mode === 'knndm')
+      validateCapacity(id, 'design.predictionRowCount', design.predictionRowCount);
+    const ports = getSpatialCrossValidationOperationPorts(props);
+    validateOperationGraphNames(
+      id,
+      ports.inputs,
+      Object.fromEntries(
+        Object.entries(ports.outputs).map(([port, output]) => [port, output.value])
+      )
+    );
     super({
       id,
-      inputs: operation.inputs,
+      inputs: ports.inputs,
       outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
+        Object.values(ports.outputs).map(output => [
           output.value,
           gpuGraph.vector(output.format, {length: output.length})
         ])
@@ -581,12 +653,13 @@ export class CPUSpatialCrossValidationOperation extends GPUCPUOperation {
           design?.mode === 'nndm' || design?.mode === 'knndm'
             ? getCPUOperationFloat32Rows(id, inputs, 'predictionPositions', 'float32x2')
             : undefined;
-        if (
-          predictionPositions &&
-          (design?.mode === 'nndm' || design?.mode === 'knndm') &&
-          predictionPositions.length !== design.predictionRowCount * 2
-        )
-          throw new Error(`${id} predictionPositions length must equal predictionRowCount * 2`);
+        if (predictionPositions && (design?.mode === 'nndm' || design?.mode === 'knndm'))
+          validateViewLength(
+            id,
+            'design.predictionPositions',
+            {length: predictionPositions.length / 2},
+            design.predictionRowCount
+          );
         const result = computeSpatialCrossValidationOnCPU(
           {
             positions,
@@ -597,6 +670,12 @@ export class CPUSpatialCrossValidationOperation extends GPUCPUOperation {
               design?.mode === 'environmental'
                 ? getCPUOperationFloat32Rows(id, inputs, 'features')
                 : undefined,
+            response:
+              design?.mode === 'balanced-blocks'
+                ? design.responseKind === 'classes'
+                  ? getCPUOperationUint32Rows(id, inputs, 'response')
+                  : getCPUOperationFloat32Rows(id, inputs, 'response')
+                : undefined,
             predictionPositions,
             candidates:
               design?.mode === 'knndm' && design.candidates !== undefined
@@ -606,7 +685,7 @@ export class CPUSpatialCrossValidationOperation extends GPUCPUOperation {
           props
         );
         return Object.fromEntries(
-          Object.entries(operation.outputs).map(([port, output]) => [
+          Object.entries(ports.outputs).map(([port, output]) => [
             output.value,
             result[port as keyof CPUSpatialCrossValidationResult]!
           ])

@@ -10,6 +10,7 @@ import type {GPUClassBreaksMethod} from './class-breaks-parameters';
 import {GPU_MAXIMUM_COMMAND_NODE_COUNT} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   DEFAULT_NATURAL_BREAKS_BIN_COUNT,
+  getMaximumGPUClassBreaksClassCount,
   validateClassBreaksGraphOptions,
   validateClassBreaksInputAssertions,
   resolveClassBreaksMethods
@@ -24,10 +25,16 @@ import {
 } from './class-breaks-kernels';
 import {getNaturalBreaksDispatchWordCount} from './natural-breaks-nodes';
 import {
+  NATURAL_BREAKS_MAXIMUM_DIVIDE_AND_CONQUER_ROWS,
   NATURAL_BREAKS_MAXIMUM_EXACT_ROWS,
   NATURAL_BREAKS_MAXIMUM_MATERIALIZED_ROWS,
   NATURAL_BREAKS_MAXIMUM_MONOTONE_ROWS
 } from './natural-breaks-limits';
+import {
+  getDivideAndConquerNaturalBreaksScratch,
+  getNaturalBreaksSplitTileCount
+} from './divide-and-conquer-natural-breaks-nodes';
+import {NATURAL_BREAKS_SUMMARY_WORKGROUP_SIZE} from './divide-and-conquer-natural-breaks-wgsl';
 
 export type GPUClassBreaksShape = Pick<
   GPUClassBreaksProps,
@@ -66,6 +73,8 @@ export type GPUClassBreaksDeviceLimits = Pick<
 const SOURCE = 'modules/analysis/src/dataframe-analysis/column-classification/gpu-class-breaks.ts';
 const NATURAL_BREAKS_ACCURACY =
   'Exact exhaustively optimizes the normalized float32 recurrence; CPU exact uses float64. Approximate histogram/refinement and quantized monotone pruning can change boundaries.';
+const DIVIDE_AND_CONQUER_ACCURACY =
+  'Exhaustive Fisher-Jenks on all eligible distinct source-value boundaries, with double-single interval costs and scores. Rounded near ties can differ from float64.';
 const createRouteConstraint = (
   name: string,
   maximum: number,
@@ -130,6 +139,14 @@ export const CLASS_BREAKS_LIMITS: readonly GPUAnalysisRoute[] = Object.freeze([
     alternative: 'omit unused methods or reduce nonempty chunk count',
     accuracyImplications: 'Omitting a method makes it unavailable to the per-frame parameters.',
     source: SOURCE
+  }),
+  Object.freeze({
+    ...createRouteConstraint(
+      'divide-and-conquer-rows',
+      NATURAL_BREAKS_MAXIMUM_DIVIDE_AND_CONQUER_ROWS,
+      'natural-breaks enabled, exact mode, divide-and-conquer storage'
+    ),
+    accuracyImplications: DIVIDE_AND_CONQUER_ACCURACY
   })
 ]);
 
@@ -137,7 +154,7 @@ export const CLASS_BREAKS_LIMITS: readonly GPUAnalysisRoute[] = Object.freeze([
 export function getClassBreaksScratchWordCounts(
   shape: GPUClassBreaksShape,
   methods: readonly string[]
-) {
+): Record<string, number> {
   const count = shape.rowCount;
   const classCapacity = shape.maximumClassCount;
   const quantileCount = Math.max(classCapacity - 1, methods.includes('box-plot') ? 3 : 1);
@@ -146,7 +163,11 @@ export function getClassBreaksScratchWordCounts(
   const needsMoments = methods.includes('standard-deviation') || methods.includes('head-tail');
   const usesQuantile = methods.includes('quantile') || methods.includes('box-plot');
   const usesNatural = methods.includes('natural-breaks');
-  const exact = usesNatural && shape.naturalBreaksMode === 'exact';
+  const divideAndConquer =
+    usesNatural &&
+    shape.naturalBreaksMode === 'exact' &&
+    shape.naturalBreaksExactStorage === 'divide-and-conquer';
+  const exact = usesNatural && shape.naturalBreaksMode === 'exact' && !divideAndConquer;
   const approximate = usesNatural && (shape.naturalBreaksMode ?? 'approximate') === 'approximate';
   const monotone = usesNatural && shape.naturalBreaksMode === 'monotone';
   const materialized =
@@ -179,7 +200,8 @@ export function getClassBreaksScratchWordCounts(
         (NATURAL_BREAKS_CELL_COUNT + 2) *
         NATURAL_BREAKS_ELEMENT_STRIDE
       : 0,
-    'sorted row scratch': methods.includes('maximum-breaks') || exact || monotone ? count : 0,
+    'sorted row scratch':
+      methods.includes('maximum-breaks') || exact || monotone || divideAndConquer ? count : 0,
     'sorted moments/prefix': monotone ? count * 5 : 0,
     'exact partitions': exact ? (classCapacity + 1) * (count + 1) : 0,
     'exact scores': exact ? (materialized ? classCapacity + 1 : 2) * (count + 1) : 0,
@@ -187,7 +209,8 @@ export function getClassBreaksScratchWordCounts(
     'monotone partitions': monotone ? (classCapacity + 1) * (count + 1) : 0,
     'monotone scores': monotone ? 2 * (count + 1) : 0,
     'monotone tasks': monotone ? count * 8 : 0,
-    'monotone task dispatch': monotone ? 3 : 0
+    'monotone task dispatch': monotone ? 3 : 0,
+    ...(divideAndConquer ? getDivideAndConquerNaturalBreaksScratch(count, classCapacity) : {})
   };
 }
 
@@ -226,9 +249,14 @@ export function getClassBreaksExecutionPlan(
       false
     );
   }
+  const maximumClassCount = getMaximumGPUClassBreaksClassCount(shape);
   addConstraint(
     {
-      ...createRouteConstraint('class-capacity', 64, 'all GPU class-breaks methods'),
+      ...createRouteConstraint(
+        'class-capacity',
+        maximumClassCount,
+        'compiled GPU class-breaks methods and exact storage route'
+      ),
       quantity: 'maximumClassCount',
       unit: 'elements',
       minimum: 1
@@ -236,7 +264,7 @@ export function getClassBreaksExecutionPlan(
     shape.maximumClassCount,
     Number.isInteger(shape.maximumClassCount) &&
       shape.maximumClassCount >= 1 &&
-      shape.maximumClassCount <= 64
+      shape.maximumClassCount <= maximumClassCount
   );
   const chunks = shape.chunkRowCounts ?? [shape.rowCount];
   addConstraint(
@@ -259,22 +287,32 @@ export function getClassBreaksExecutionPlan(
   );
   const usesNatural = methods.includes('natural-breaks');
   const mode = shape.naturalBreaksMode ?? 'approximate';
-  const storage =
-    mode === 'exact' && usesNatural
-      ? shape.naturalBreaksExactStorage === 'materialized' ||
-        (shape.naturalBreaksExactStorage !== 'recompute' &&
-          shape.rowCount <= NATURAL_BREAKS_MAXIMUM_MATERIALIZED_ROWS)
+  const divideAndConquer =
+    usesNatural && mode === 'exact' && shape.naturalBreaksExactStorage === 'divide-and-conquer';
+  const materialized =
+    shape.naturalBreaksExactStorage === 'materialized' ||
+    (shape.naturalBreaksExactStorage !== 'recompute' &&
+      shape.rowCount <= NATURAL_BREAKS_MAXIMUM_MATERIALIZED_ROWS);
+  const storage = divideAndConquer
+    ? 'divide-and-conquer'
+    : usesNatural && mode === 'exact'
+      ? materialized
         ? 'materialized'
         : 'recompute'
       : undefined;
-  if (usesNatural && mode !== 'approximate')
+  if (divideAndConquer) {
+    addConstraint(CLASS_BREAKS_LIMITS[6], shape.rowCount);
+  } else if (usesNatural && mode !== 'approximate') {
     addConstraint(
       CLASS_BREAKS_LIMITS[
         mode === 'monotone' ? 3 : shape.naturalBreaksExactStorage === 'materialized' ? 1 : 2
       ],
       shape.rowCount
     );
+  }
   const chunkCount = chunks.filter(count => count > 0).length;
+  // The enlarged exact route adds three nodes per class plus a bounded summary setup.
+  // Its setup scan and sort fit in the existing allowance for packed sort routes.
   const estimatedCommandNodeCount =
     32 +
     8 * chunkCount +
@@ -378,7 +416,13 @@ export function getClassBreaksExecutionPlan(
         scratchWordCounts['natural refinement cells'] / 256
       );
     }
-    if (usesNatural && mode === 'exact') {
+    if (divideAndConquer) {
+      dispatchWorkgroups['divide-and-conquer-summaries'] = Math.ceil(
+        shape.rowCount / NATURAL_BREAKS_SUMMARY_WORKGROUP_SIZE
+      );
+      dispatchWorkgroups['divide-and-conquer-search'] =
+        shape.rowCount * getNaturalBreaksSplitTileCount(shape.rowCount);
+    } else if (usesNatural && mode === 'exact') {
       dispatchWorkgroups['exact-initialize'] = Math.ceil(
         ((shape.maximumClassCount + 1) * (shape.rowCount + 1)) / 256
       );
@@ -439,7 +483,9 @@ export function getClassBreaksExecutionPlan(
     route: usesNatural ? `${mode}${storage ? `-${storage}` : ''}` : 'non-natural',
     feasible: constraints.every(constraint => constraint.satisfied),
     constraints: Object.freeze(constraints.map(constraint => Object.freeze(constraint))),
-    accuracyImplications: Object.freeze([NATURAL_BREAKS_ACCURACY]),
+    accuracyImplications: Object.freeze([
+      divideAndConquer ? DIVIDE_AND_CONQUER_ACCURACY : NATURAL_BREAKS_ACCURACY
+    ]),
     methods,
     naturalBreaksMode: mode,
     naturalBreaksExactStorage: storage,

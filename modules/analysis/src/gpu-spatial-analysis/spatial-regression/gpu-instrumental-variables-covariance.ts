@@ -10,7 +10,7 @@ import {
   getRegressionWeightsLossNodes,
   getRegressionLossFoldCount
 } from './regression-weights-completeness';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 import {getInstrumentalVariablesCovarianceAllocationLengths} from './instrumental-variables-covariance-parameters';
 

@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRasterStorageBindings} from './raster-grid/raster-storage-preflight';
-import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from './raster-grid/raster-construction-snapshot';
 import {
   getGraphOutputViews,
@@ -41,8 +44,8 @@ import {
   validateRasterExpansionGraph
 } from './raster-expansion-utils';
 
-/** FIFO queue cells: one thread runs a binary heap over every cell, so larger grids are rejected. */
-const MAXIMUM_FIFO_CELLS = 16384;
+/** One thread runs the reference flood heap, so larger grids are rejected. */
+const MAXIMUM_FLOOD_CELLS = 16384;
 
 /** Forest edge IDs use four canonical edges per cell below the reserved uint32 sentinel. */
 const MAXIMUM_FOREST_CELLS = 0x3fffffff;
@@ -59,21 +62,21 @@ export type GPURasterWatershedSegmentationProps = {
   markers: GraphDataView<'uint32'>;
   connectivity?: 4 | 8;
   /**
-   * Default FIFO priority flood. The scalable minimum-spanning-forest method orders grid edges
-   * by (maximum endpoint elevation, canonical edge ID), so plateau ownership can differ from FIFO.
+   * Default FIFO priority flood. `scikit-image` uses the marker and neighbor ordering of
+   * scikit-image 0.26.0's non-compact 2D watershed with watershed lines disabled. The scalable
+   * forest method orders edges by (maximum endpoint elevation, canonical edge ID).
    * Markers remain fixed roots; invalid pixels and reserved marker words remain barriers.
    */
-  method?: 'fifo' | 'minimum-spanning-forest';
-  /** FIFO-only maximum popped cells. */
+  method?: 'fifo' | 'scikit-image' | 'minimum-spanning-forest';
+  /** Priority-flood methods only. Maximum popped cells, defaulting to the grid cell count. */
   maximumSteps?: number;
   /** Forest-only Boruvka round budget, 1..32; default ceil(log2(pixel count)) + 1. */
   maximumIterations?: number;
   output: {
     labels: GraphDataView<'uint32'>;
     /**
-     * `converged` is 1 when every reachable cell was labelled within the budget. The optional
-     * `iterationLimitReached` is `1 - converged`: `maximumSteps` (FIFO) or `maximumIterations`
-     * (forest) stopped the flood first.
+     * `converged` is 1 when the flood queue empties or the forest has no remaining contractions.
+     * The optional `iterationLimitReached` is `1 - converged`.
      */
     status: GPURasterWatershedSegmentationStatus;
   };
@@ -84,26 +87,81 @@ export type GPURasterWatershedSegmentationStatus = {
   converged: GraphDataView<'uint32'>;
   iterationLimitReached?: GraphDataView<'uint32'>;
 };
+
+/** Validates GPU method and work budgets before either construction path declares nodes. @internal */
+export function validateGPUWatershedOptions(
+  id: string,
+  count: number,
+  options: Pick<
+    GPURasterWatershedSegmentationProps,
+    'method' | 'connectivity' | 'maximumSteps' | 'maximumIterations'
+  >
+): void {
+  const {method, connectivity, maximumSteps, maximumIterations} = options;
+  validateRequirement(
+    id,
+    method === undefined || ['fifo', 'scikit-image', 'minimum-spanning-forest'].includes(method),
+    "method must be 'fifo', 'scikit-image' or 'minimum-spanning-forest'"
+  );
+  validateRequirement(
+    id,
+    connectivity === undefined || connectivity === 4 || connectivity === 8,
+    'connectivity must be 4 or 8'
+  );
+  if (method === 'minimum-spanning-forest') {
+    validateMaximumCount(id, 'grid cells', count, MAXIMUM_FOREST_CELLS);
+    validateRequirement(
+      id,
+      maximumSteps === undefined,
+      'maximumSteps applies to the fifo and scikit-image methods only'
+    );
+    const iterations = maximumIterations ?? Math.ceil(Math.log2(count)) + 1;
+    validateCapacity(id, 'maximumIterations', iterations, 1, MAXIMUM_FOREST_ITERATIONS);
+    return;
+  }
+  validateMaximumCount(
+    id,
+    method === 'scikit-image' ? 'scikit-image grid cells' : 'fifo grid cells',
+    count,
+    MAXIMUM_FLOOD_CELLS
+  );
+  validateRequirement(
+    id,
+    maximumIterations === undefined,
+    'maximumIterations applies to the minimum-spanning-forest method only'
+  );
+  const steps = maximumSteps ?? count;
+  validateRequirement(
+    id,
+    Number.isInteger(steps) && steps > 0,
+    'maximumSteps must be a positive integer'
+  );
+}
+
 /**
- * Marker-controlled segmentation with explicit FIFO or rooted minimum-spanning-forest semantics.
- * The default priority flood accepts complete domains of <=16384 cells.
- * Flood ordering is (maximum elevation along path, FIFO discovery age); row-major markers
- * initialize the queue. This is not the queue order of `skimage.segmentation.watershed`, which
- * orders by the cell's own value: the two agree where every basin is entered over its lowest
- * pass, and differ where fronts from higher markers meet on lower ground. For the row
- * `5, 2, 2, 2, 2, 2, 5` with markers on the ends this class labels `1 1 1 1 2 2 2` (the fronts
- * advance in turn) and the scikit-image order gives `1 1 1 1 1 1 2`. No parity with scikit-image
- * is claimed. No watershed-line pixels are removed. Invalid input pixels are barriers.
+ * Marker-controlled segmentation with two reference priority floods and a scalable rooted forest.
+ * Both priority floods accept domains of <=16384 cells and order the heap by (path maximum
+ * elevation, discovery age). FIFO assigns row-major markers successive ages. `scikit-image`
+ * inserts markers in row-major order with a shared age zero and uses strict binary heap ordering
+ * for those equal keys. It visits orthogonal neighbors before diagonals, with row-major order
+ * within each group. Marker values are basin labels. Completed floods match scikit-image 0.26.0
+ * with explicit markers, its 4- or 8-neighborhood, compactness zero, watershed lines disabled,
+ * the same valid domain and identical post-calibration elevations in the normal float32 range or
+ * zero. CPU and GPU calibration can round differently and change heap ties. GPUs can also flush
+ * subnormal values to zero during the flood.
  * A binary heap preserves the deterministic ordering with O(cells * log(cells)) work
- * and O(cells) queue storage. This remains a bounded segmentation path, not large-image tiling.
+ * and O(cells) queue storage over one complete raster.
  * Queue storage uses workgroup memory when it fits the device limit, otherwise graph scratch.
  * Exhaustion labels every non-marker valid cell unresolved.
+ * Invalid pixels and reserved marker words are barriers; unseeded components retain label zero.
+ * Grid, band metadata, method, connectivity, budgets and view layouts are compile-time.
+ * Input elevation, validity and marker contents are read on every submission.
  *
  * `minimum-spanning-forest` uses parallel rooted Boruvka contraction with linear scratch storage.
  * It supports larger domains subject to device storage limits and fewer than 2^30 pixels.
  * Canonical edge IDs are 4 * row-major source + direction (right, down-left, down, down-right);
  * absent directions are skipped. Equal elevations, including signed zero, use that static order.
- * This is a distinct deterministic watershed, not a claim of FIFO/skimage plateau parity.
+ * The static edge order can give plateaus different basin assignments from either priority flood.
  * Unseeded components retain label zero. An exhausted round budget publishes converged=0 and
  * unresolved non-marker valid cells, never a plausible partial partition.
  */
@@ -122,6 +180,7 @@ export class GPURasterWatershedSegmentation implements GPUCommandNodeProducer {
       'maximumIterations',
       'output'
     ]);
+    const id = captured.id ?? 'raster-watershed-segmentation';
     const output = captureConstructionFields(captured.output, ['labels', 'status']);
     const props = Object.freeze({
       ...captured,
@@ -129,10 +188,13 @@ export class GPURasterWatershedSegmentation implements GPUCommandNodeProducer {
       input: Object.freeze(snapshotRasterBand(captured.input)) as GPURasterBand,
       output: Object.freeze({
         ...output,
-        status: captureConstructionFields(output.status, ['converged', 'iterationLimitReached'])
+        status: captureWritableStatusFields(id, output.status, [
+          'converged',
+          'iterationLimitReached'
+        ])
       })
     });
-    this.id = props.id ?? 'raster-watershed-segmentation';
+    this.id = id;
     this.props = props;
     validateRasterTextureBand(this.id, props.input, props.grid);
     validateRasterExpansionBand(this.id, 'input', props.input);
@@ -158,32 +220,18 @@ export class GPURasterWatershedSegmentation implements GPUCommandNodeProducer {
       [...getRasterBandViews(props.input), props.markers],
       getGraphOutputViews(props.output)
     );
-    // Method-specific work budgets must not silently change their units.
-    validateRequirement(
-      this.id,
-      props.method === undefined || ['fifo', 'minimum-spanning-forest'].includes(props.method),
-      "method must be 'fifo' or 'minimum-spanning-forest'"
-    );
-    validateRequirement(
-      this.id,
-      props.connectivity === undefined || props.connectivity === 4 || props.connectivity === 8,
-      'connectivity must be 4 or 8'
-    );
-    if (props.method === 'minimum-spanning-forest') {
-      validateMaximumCount(this.id, 'grid cells', count, MAXIMUM_FOREST_CELLS);
+    validateGPUWatershedOptions(this.id, count, props);
+    const {storage, validity} = props.input;
+    if (storage.kind === 'buffer') {
       validateRequirement(
         this.id,
-        props.maximumSteps === undefined,
-        'maximumSteps applies to the fifo method only'
+        storage.values.length === count,
+        `input.storage.values must contain exactly one sample per pixel (${count} rows)`
       );
-      const iterations = props.maximumIterations ?? Math.ceil(Math.log2(count)) + 1;
-      validateCapacity(this.id, 'maximumIterations', iterations, 1, MAXIMUM_FOREST_ITERATIONS);
-    } else {
-      validateMaximumCount(this.id, 'fifo grid cells', count, MAXIMUM_FIFO_CELLS);
       validateRequirement(
         this.id,
-        props.maximumIterations === undefined,
-        'maximumIterations applies to the minimum-spanning-forest method only'
+        validity === undefined || validity?.length === count,
+        `input.validity must contain exactly one flag per pixel (${count} rows)`
       );
     }
     requireRasterLength(props.markers, count, this.id, 'markers');
@@ -196,11 +244,6 @@ export class GPURasterWatershedSegmentation implements GPUCommandNodeProducer {
       'output.status.iterationLimitReached'
     );
     validateGPUStatusPort(this.id, props.output.status);
-    validateRequirement(
-      this.id,
-      Number.isInteger(props.maximumSteps ?? count) && (props.maximumSteps ?? count) > 0,
-      'maximumSteps must be a positive integer'
-    );
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
@@ -219,7 +262,7 @@ export class GPURasterWatershedSegmentation implements GPUCommandNodeProducer {
       {
         'canonical band and forest planes': storageCellCount * 4,
         'forest gate': storageProps.method === 'minimum-spanning-forest' ? 12 : 0,
-        'fifo queue':
+        [storageProps.method === 'scikit-image' ? 'scikit-image queue' : 'fifo queue']:
           storageProps.method !== 'minimum-spanning-forest' &&
           Math.ceil(storageCellCount / 4) * 16 + Math.ceil((storageCellCount * 3) / 4) * 16 >
             graph.device.limits.maxComputeWorkgroupStorageSize
@@ -245,6 +288,11 @@ export class GPURasterWatershedSegmentation implements GPUCommandNodeProducer {
         ...statusNodes
       ];
     }
+    const scikitImageOrder = props.method === 'scikit-image';
+    const orthogonalFirst = scikitImageOrder && props.connectivity === 8;
+    const skipNeighbor = orthogonalFirst
+      ? 'abs(columnOffset) + abs(rowOffset) != distance'
+      : `(columnOffset == 0 && rowOffset == 0)${props.connectivity === 8 ? '' : ' || abs(columnOffset) + abs(rowOffset) > 1'}`;
     // Workgroup allocations are individually rounded to 16 bytes. Only invocation zero uses
     // the queue, so local storage preserves the serial flood order without synchronization.
     const workgroupBytes = Math.ceil(count / 4) * 16 + Math.ceil((count * 3) / 4) * 16;
@@ -258,7 +306,7 @@ export class GPURasterWatershedSegmentation implements GPUCommandNodeProducer {
             type: 'f32',
             access: 'read_write'
           },
-          // Visited flags, discovery ages and heap cell IDs share one binding.
+          // Blocked or enqueued flags, discovery ages and heap cell IDs share one binding.
           {
             name: 'queueState',
             view: createTransientView(graph, `${id}-queue`, 'uint32', count * 3),
@@ -271,6 +319,9 @@ export class GPURasterWatershedSegmentation implements GPUCommandNodeProducer {
       createWGSLKernelNode(graph, {
         id,
         operation: 'GPURasterWatershedSegmentation',
+        // Both reference floods initialize the raster, pop at most one entry per cell and
+        // revisit the labels on exhaustion.
+        // contract-allow: single-invocation Construction enforces MAXIMUM_FLOOD_CELLS = 16384.
         invocationCount: 1,
         bindings: [
           {name: 'elevation', view: band.band.storage.values, type: 'f32', access: 'read'},
@@ -320,6 +371,7 @@ fn removeMinimum() -> u32 {
   let result = heapCell(0u);
   pendingCount--;
   if (pendingCount > 0u) {
+    // An equal key never displaces the last leaf. The left child wins equal child keys.
     let replacement = heapCell(pendingCount);
     var slot = 0u;
     loop {
@@ -343,36 +395,39 @@ for (var cell = 0u; cell < ${count}u; cell++) {
   let valid = validity[validityOffset + cell] != 0u;
   let seeded = valid && marker > 0u && marker < 0xfffffffeu;
   labels[labelsOffset + cell] = select(0u, marker, seeded);
-  costs[costsOffset + cell] = select(bitcast<f32>(0x7f800000u | (index & 0u)), elevation[elevationOffset + cell], seeded);
-  queueState[queueStateOffset + cell] = u32(!valid);
-  queueState[queueStateOffset + AGE_START + cell] = select(0xffffffffu, age, seeded);
-  if (seeded) { age++; insertCell(cell); }
+  queueState[queueStateOffset + cell] = u32(!valid || marker != 0u);
+  if (seeded) {
+    costs[costsOffset + cell] = elevation[elevationOffset + cell];
+    queueState[queueStateOffset + AGE_START + cell] = age;
+    ${scikitImageOrder ? '' : 'age++;'}
+    insertCell(cell);
+  }
 }
+${scikitImageOrder ? 'age = 2u;' : ''}
 var complete = false;
 for (var step = 0u; step <= ${Math.min(props.maximumSteps ?? count, count)}u; step++) {
   if (pendingCount == 0u) { complete = true; break; }
   if (step == ${Math.min(props.maximumSteps ?? count, count)}u) { break; }
   let best = removeMinimum();
   let bestCost = costs[costsOffset + best];
-  queueState[queueStateOffset + best] = 1u;
+  ${orthogonalFirst ? 'for (var distance = 1; distance <= 2; distance++) {' : ''}
   for (var rowOffset = -1; rowOffset <= 1; rowOffset++) {
     for (var columnOffset = -1; columnOffset <= 1; columnOffset++) {
-      if ((columnOffset == 0 && rowOffset == 0)${props.connectivity === 8 ? '' : ' || abs(columnOffset) + abs(rowOffset) > 1'}) { continue; }
+      if (${skipNeighbor}) { continue; }
       let column = i32(best % ${grid.width}u) + columnOffset;
       let row = i32(best / ${grid.width}u) + rowOffset;
       if (column < 0 || row < 0 || column >= ${grid.width} || row >= ${grid.height}) { continue; }
       let neighbor = u32(row) * ${grid.width}u + u32(column);
-      if (queueState[queueStateOffset + neighbor] != 0u || markers[markersOffset + neighbor] != 0u) { continue; }
-      let candidate = max(bestCost, elevation[elevationOffset + neighbor]);
-      if (candidate < costs[costsOffset + neighbor]) {
-        costs[costsOffset + neighbor] = candidate;
-        labels[labelsOffset + neighbor] = labels[labelsOffset + best];
-        queueState[queueStateOffset + AGE_START + neighbor] = age;
-        age++;
-        insertCell(neighbor);
-      }
+      if (queueState[queueStateOffset + neighbor] != 0u) { continue; }
+      queueState[queueStateOffset + neighbor] = 1u;
+      costs[costsOffset + neighbor] = max(bestCost, elevation[elevationOffset + neighbor]);
+      labels[labelsOffset + neighbor] = labels[labelsOffset + best];
+      queueState[queueStateOffset + AGE_START + neighbor] = age;
+      age++;
+      insertCell(neighbor);
     }
   }
+  ${orthogonalFirst ? '}' : ''}
 }
 converged[convergedOffset] = u32(complete);
 if (!complete) {

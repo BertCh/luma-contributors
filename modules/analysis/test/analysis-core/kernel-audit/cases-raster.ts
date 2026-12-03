@@ -9,6 +9,8 @@ import {
   GPUCostDistance,
   GPUCostDistancePath,
   GPUDistanceField,
+  GPUWeightedVoronoiField,
+  GPU_WEIGHTED_VORONOI_PARAMETER_LENGTH,
   GPUSignedDistanceField,
   GPU_SIGNED_DISTANCE_FIELD_MAXIMUM_CELL_COUNT,
   GPU_SIGNED_DISTANCE_FIELD_MAXIMUM_VERTEX_COUNT,
@@ -20,6 +22,12 @@ import {
   GPUIsobands,
   GPUIsobandRings,
   GPUParticleAdvection,
+  GPUFlowPathlines,
+  GPU_FLOW_PATHLINES_MAXIMUM_ITERATIONS,
+  GPU_FLOW_PATHLINES_MAXIMUM_RELEASE_COUNT,
+  GPU_FLOW_PATHLINES_MAXIMUM_SNAPSHOT_COUNT,
+  GPU_FLOW_PATHLINES_MAXIMUM_STACKED_CELL_COUNT,
+  GPU_FLOW_PATHLINES_MAXIMUM_VERTEX_COUNT,
   GPUPolygonRasterization,
   getGPURasterJoinMaximumSummedZoneCount,
   getGPURasterJoinMaximumZoneCount,
@@ -29,12 +37,27 @@ import {
   GPURasterCellStatistics,
   GPURasterConditional,
   GPURasterArithmetic,
+  GPURasterConnectedComponents,
+  GPU_RASTER_CONNECTED_COMPONENTS_PARAMETER_LENGTH,
+  GPUTileSeamReconciliation,
+  GPU_TILE_SEAM_PARAMETER_LENGTH,
+  type GPUTileSeamReconciliationTile,
+  GPURasterStructureTensor,
+  GPU_RASTER_STRUCTURE_TENSOR_PARAMETER_LENGTH,
+  MAXIMUM_STRUCTURE_TENSOR_CORNER_SUPPRESSION_RADIUS,
+  MAXIMUM_STRUCTURE_TENSOR_INTEGRATION_SIGMA,
+  GPURasterMosaic,
+  GPU_RASTER_MOSAIC_PARAMETER_LENGTH,
   GPURasterPatchMetrics,
   GPURasterSieve,
   GPURasterBlockCodec,
   getGPURasterBlockCodecLayout,
   GPU_RASTER_BLOCK_CODEC_MAXIMUM_CELL_COUNT,
   GPU_RASTER_BLOCK_CODEC_PARAMETER_LENGTH,
+  GPURasterBlockCompressedStatistics,
+  GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_MAXIMUM_COUNT,
+  GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_MAXIMUM_RADIUS,
+  GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_PARAMETER_LENGTH,
   GPURasterSpectralPoisson,
   GPU_RASTER_SPECTRAL_POISSON_PARAMETER_LENGTH,
   MAXIMUM_RASTER_SPECTRAL_POISSON_MIRRORED_DIMENSION,
@@ -45,6 +68,8 @@ import {
   GPURasterStretch,
   getGPURasterZonalStatisticsMaximumSortedZoneCapacity,
   getGPURasterZonalStatisticsMaximumZoneCapacity,
+  GPURasterZonalDistribution,
+  GPU_RASTER_ZONAL_DISTRIBUTION_PARAMETER_LENGTH,
   GPURasterZonalStatistics,
   GPU_RASTER_MAXIMUM_ITERATIONS,
   getGPURasterExtremaPyramidLayout,
@@ -61,6 +86,8 @@ import {
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {NEURAL_CELLULAR_AUTOMATON_AUDIT_CASE} from '../../gpu-raster/neural-cellular-automaton/neural-cellular-automaton-kernel-audit';
 import {RASTER_DIFFUSION_AUDIT_CASES} from '../../gpu-raster/raster-diffusion/raster-diffusion-kernel-audit';
+import {createComponentTestOutput} from '../../gpu-raster/connected-components/connected-components-oracle';
+import {CROWD_SIMULATION_AUDIT_CASES} from '../../gpu-raster/crowd-simulation/crowd-simulation-kernel-audit';
 import {RASTER_CONTRAST_EQUALIZATION_CASES} from './cases-raster-contrast-equalization';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
@@ -1896,6 +1923,101 @@ const ARITHMETIC_CASES: KernelAuditCase[] = [
 /* Raster patches                                                                             */
 /* ------------------------------------------------------------------------------------------ */
 
+const CONNECTED_COMPONENTS_CASE: KernelAuditCase = {
+  exportName: 'GPURasterConnectedComponents',
+  name: 'eight neighbors, signed classes, dense labels and all optional ports',
+  build: ({graph, view}) => {
+    const grid = makeGrid(100, 80);
+    const cellCount = grid.width * grid.height;
+    graph.add(
+      new GPURasterConnectedComponents({
+        grid,
+        input: {
+          id: 'classes',
+          format: 'sint32',
+          storage: {kind: 'buffer', values: view('sint32', cellCount)},
+          validity: view('uint32', cellCount),
+          noDataValue: -9999
+        },
+        foregroundClasses: view('sint32', 64),
+        valueBand: {
+          id: 'values',
+          format: 'float32',
+          storage: {kind: 'buffer', values: view('float32', cellCount)},
+          validity: view('uint32', cellCount),
+          noDataValue: -9999
+        },
+        parameters: view('uint32', GPU_RASTER_CONNECTED_COMPONENTS_PARAMETER_LENGTH),
+        connectivity: 8,
+        labelMode: 'dense',
+        maximumIterations: 1024,
+        output: createComponentTestOutput(view, 'sint32', cellCount, cellCount, true)
+      })
+    );
+  }
+};
+
+const TILE_SEAM_RECONCILIATION_CASE: KernelAuditCase = {
+  exportName: 'GPUTileSeamReconciliation',
+  name: 'eight neighbors, ragged tile cores, signed classes and all optional ports',
+  build: ({graph, view}) => {
+    const grid = makeGrid(13, 9);
+    const bounds = [
+      [5, 2, 13, 6],
+      [0, 6, 7, 9],
+      [0, 0, 5, 6],
+      [5, 0, 13, 2]
+    ] as const;
+    const tiles = bounds.map((pixelBounds, index): GPUTileSeamReconciliationTile => {
+      const [left, top, right, bottom] = pixelBounds;
+      const length = (right - left) * (bottom - top);
+      return {
+        pixelBounds,
+        labels: {
+          id: 'labels',
+          format: 'uint32',
+          storage: {kind: 'buffer', values: view('uint32', length)},
+          validity: view('uint32', length)
+        },
+        classes: {
+          id: 'classes',
+          format: 'sint32',
+          storage: {kind: 'buffer', values: view('sint32', length)},
+          validity: view('uint32', length),
+          noDataValue: -9
+        },
+        parameters: index === 0 ? view('uint32', GPU_TILE_SEAM_PARAMETER_LENGTH) : undefined,
+        inputComplete: index === 1 ? view('uint32', 1) : undefined
+      };
+    });
+    const contributor = new GPUTileSeamReconciliation({
+      grid,
+      tiles,
+      connectivity: 8,
+      maximumIterations: 1024,
+      output: {
+        tiles: tiles.map(tile => ({
+          labels: view('uint32', tile.labels.storage.values.length),
+          validity: view('uint32', tile.labels.storage.values.length)
+        })),
+        status: {
+          iterationCount: view('uint32', 1),
+          converged: view('uint32', 1),
+          iterationLimitReached: view('uint32', 1),
+          complete: view('uint32', 1),
+          inputIncomplete: view('uint32', 1)
+        }
+      }
+    });
+    const nodes = contributor.getCommandNodes(graph);
+    if (nodes.length > contributor.estimatedCommandNodeCount) {
+      throw new Error(
+        `${contributor.id} declared ${nodes.length} command nodes, above the estimate ${contributor.estimatedCommandNodeCount}`
+      );
+    }
+    for (const node of nodes) graph.add(node);
+  }
+};
 function patchLabels({view}: Context, width: number, height: number) {
   return {
     grid: makeGrid(width, height),
@@ -2567,6 +2689,102 @@ const ZONAL_STATISTICS_CASES: KernelAuditCase[] = [
   )
 ];
 
+function addZonalDistribution(
+  context: Context,
+  grid: GPURasterMetadata,
+  zoneCapacity: number,
+  binCount: number,
+  values: GPURasterBand,
+  includeMajority = true
+): void {
+  const {graph, view} = context;
+  const statusWord = () => view('uint32', 1);
+  graph.add(
+    context.construct(GPURasterZonalDistribution, {
+      grid,
+      zones: view('uint32', grid.width * grid.height),
+      zoneCapacity,
+      values,
+      parameters: view('uint32', GPU_RASTER_ZONAL_DISTRIBUTION_PARAMETER_LENGTH),
+      histogramEdges: view('float32', binCount + 1),
+      producerOverflow: statusWord(),
+      incompleteSources: [statusWord()],
+      output: {
+        histogram: view('uint32', zoneCapacity * binCount),
+        median: view('float32', zoneCapacity),
+        ...(includeMajority && {majority: view('float32', zoneCapacity)}),
+        validCount: view('uint32', zoneCapacity),
+        validity: view('uint32', zoneCapacity),
+        status: {
+          complete: statusWord(),
+          overflow: statusWord(),
+          invalidInput: statusWord(),
+          inputIncomplete: statusWord()
+        }
+      }
+    })
+  );
+}
+
+const ZONAL_DISTRIBUTION_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPURasterZonalDistribution',
+    name: 'maximum buffer grid and histogram length with all outputs',
+    build: context => {
+      const grid = makeGrid(8192, 4096);
+      addZonalDistribution(context, grid, 4096, 8192, makeBufferBand(context, grid, 'float32'));
+    }
+  },
+  {
+    exportName: 'GPURasterZonalDistribution',
+    name: 'maximum dense zones with texture input, histogram and median',
+    build: context => {
+      const grid = makeGrid(TEXTURE_SIDE, TEXTURE_SIDE);
+      addZonalDistribution(
+        context,
+        grid,
+        context.maximumRows(4) - 1,
+        1,
+        makeTextureBand(context, grid),
+        false
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterZonalDistribution',
+    name: 'texture input with all outputs at the segmented dispatch limit',
+    build: context => {
+      const grid = makeGrid(TEXTURE_SIDE, TEXTURE_SIDE);
+      // The published segmented reduction dispatches 256 lanes per zone. Use full
+      // dispatch rows so workgroup padding stays within the uint32 invocation budget.
+      const lanesPerZone = 256;
+      const zonesPerDispatchRow = context.device.limits.maxComputeWorkgroupsPerDimension;
+      const dispatchRowCount = Math.floor(0xffffffff / (zonesPerDispatchRow * lanesPerZone));
+      addZonalDistribution(
+        context,
+        grid,
+        dispatchRowCount * zonesPerDispatchRow,
+        1,
+        makeTextureBand(context, grid)
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterZonalDistribution',
+    name: 'zones above the maximum',
+    build: context => {
+      const grid = makeGrid(1, 1);
+      addZonalDistribution(
+        context,
+        grid,
+        context.maximumRows(4),
+        1,
+        makeBufferBand(context, grid, 'float32')
+      );
+    }
+  }
+];
+
 const BLOCK_CODEC_CASES: KernelAuditCase[] = [
   {
     exportName: 'GPURasterBlockCodec',
@@ -2633,12 +2851,161 @@ const BLOCK_CODEC_CASES: KernelAuditCase[] = [
   }
 ];
 
+function makeCompressedStatisticsSummary(view: KernelAuditContext['view'], length: number) {
+  return {
+    minimum: view('float32', length),
+    maximum: view('float32', length),
+    mean: view('float32', length),
+    maximumError: view('float32', length),
+    validCount: view('uint32', length),
+    validity: view('uint32', length)
+  };
+}
+
+const BLOCK_COMPRESSED_STATISTICS_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPURasterBlockCompressedStatistics',
+    name: 'binding-sized focal grid with maximum radius and approximation status',
+    build: ({graph, view}) => {
+      const grid = makeGrid(8191, 4096);
+      const {cellCount, blockCount, compressedWordCount} = getGPURasterBlockCodecLayout(grid);
+      graph.add(
+        new GPURasterBlockCompressedStatistics({
+          mode: 'focal',
+          grid,
+          radius: GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_MAXIMUM_RADIUS,
+          compressed: view('uint32', compressedWordCount),
+          maximumError: view('float32', blockCount),
+          output: {
+            ...makeCompressedStatisticsSummary(view, cellCount),
+            status: {approximation: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  ...[0, GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_MAXIMUM_COUNT].map(
+    (membershipCount): KernelAuditCase => ({
+      exportName: 'GPURasterBlockCompressedStatistics',
+      name:
+        membershipCount === 0
+          ? 'zonal offsets with an empty membership view'
+          : 'maximum zonal membership hierarchy and binding-sized staging',
+      build: ({graph, buffer, view, maximumRows}) => {
+        const grid = makeGrid(7, 5);
+        const {blockCount, compressedWordCount} = getGPURasterBlockCodecLayout(grid);
+        const zoneCount = membershipCount === 0 ? 2 : maximumRows(28);
+        const cellIndices =
+          membershipCount === 0
+            ? graph.createDataView(buffer(4), {format: 'uint32', length: 0, byteOffset: 4})
+            : view('uint32', membershipCount);
+        graph.add(
+          new GPURasterBlockCompressedStatistics({
+            mode: 'zonal',
+            grid,
+            compressed: view('uint32', compressedWordCount),
+            maximumError: view('float32', blockCount),
+            zoneOffsets: view('uint32', zoneCount + 1),
+            cellIndices,
+            output: makeCompressedStatisticsSummary(view, zoneCount)
+          })
+        );
+      }
+    })
+  ),
+  ...[false, true].map(
+    (explicitParameters): KernelAuditCase => ({
+      exportName: 'GPURasterBlockCompressedStatistics',
+      name: explicitParameters
+        ? 'maximum bilinear query rows with replayable affine parameters'
+        : 'maximum bilinear query rows with captured affine parameters',
+      build: ({graph, view}) => {
+        const grid: GPURasterMetadata = {
+          width: 7,
+          height: 5,
+          affine: [2, 1, 100, 0, -2, 200],
+          pixelInterpretation: 'area'
+        };
+        const {blockCount, compressedWordCount} = getGPURasterBlockCodecLayout(grid);
+        const pointCount = GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_MAXIMUM_COUNT;
+        graph.add(
+          new GPURasterBlockCompressedStatistics({
+            mode: 'bilinear',
+            grid,
+            compressed: view('uint32', compressedWordCount),
+            maximumError: view('float32', blockCount),
+            positions: view('float32x2', pointCount),
+            parameters: explicitParameters
+              ? view('float32', GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_PARAMETER_LENGTH)
+              : undefined,
+            output: {
+              values: view('float32', pointCount),
+              maximumError: view('float32', pointCount),
+              validity: view('uint32', pointCount)
+            }
+          })
+        );
+      }
+    })
+  ),
+  ...['focal radius above the maximum', 'compressed view shorter than one complete stream'].map(
+    (name): KernelAuditCase => ({
+      exportName: 'GPURasterBlockCompressedStatistics',
+      name,
+      build: ({construct, view}) => {
+        const grid = makeGrid(7, 5);
+        const {cellCount, blockCount, compressedWordCount} = getGPURasterBlockCodecLayout(grid);
+        const invalidRadius = name === 'focal radius above the maximum';
+        construct(GPURasterBlockCompressedStatistics, {
+          mode: 'focal',
+          grid,
+          compressed: view('uint32', invalidRadius ? compressedWordCount : compressedWordCount - 1),
+          maximumError: view('float32', blockCount),
+          radius: invalidRadius ? GPU_RASTER_BLOCK_COMPRESSED_STATISTICS_MAXIMUM_RADIUS + 1 : 0,
+          output: makeCompressedStatisticsSummary(view, cellCount)
+        });
+      }
+    })
+  )
+];
 /** Kernel-audit cases for raster. */
 export const RASTER_CASES: KernelAuditCase[] = [
   ...CHANGE_DETECTION_CASES,
   ...COST_DISTANCE_CASES,
   ...COST_DISTANCE_PATH_CASES,
+  ...CROWD_SIMULATION_AUDIT_CASES,
   ...DISTANCE_FIELD_CASES,
+  ...(['exact', 'jump-flood'] as const).flatMap(mode =>
+    (['additive', 'multiplicative', 'power'] as const).map(
+      (metric): KernelAuditCase => ({
+        exportName: 'GPUWeightedVoronoiField',
+        name: `${mode}, ${metric}, partial tiles with a mask and maximum seed rows`,
+        build: ({graph, view}) => {
+          const grid = makeGrid(17, 9, [2, 3]);
+          const cellCount = grid.width * grid.height;
+          const seedCount = 1024;
+          graph.add(
+            new GPUWeightedVoronoiField({
+              grid,
+              metric,
+              mode,
+              parameters: view('float32', GPU_WEIGHTED_VORONOI_PARAMETER_LENGTH),
+              seedPositions: view('float32x2', seedCount),
+              seedWeights: view('float32', seedCount),
+              mask: view('uint32', cellCount),
+              output: {
+                allocation: view('uint32', cellCount),
+                distances: view('float32', cellCount),
+                validity: view('uint32', cellCount),
+                cellCount: view('uint32', seedCount),
+                status: {approximation: view('uint32', 1)}
+              }
+            })
+          );
+        }
+      })
+    )
+  ),
   ...SIGNED_DISTANCE_FIELD_CASES,
   ...LINE_INTEGRAL_CONVOLUTION_CASES,
   ...STREAMLINES_CASES,
@@ -2646,6 +3013,61 @@ export const RASTER_CASES: KernelAuditCase[] = [
   ...ISOBANDS_CASES,
   ...ISOBAND_RINGS_CASES,
   ...PARTICLE_ADVECTION_CASES,
+  ...(['pathline', 'streakline', 'ribbon'] as const).map(
+    (mode): KernelAuditCase => ({
+      exportName: 'GPUFlowPathlines',
+      name: `${mode} with maximum snapshots, masked calibrated velocity and bounded history`,
+      build: ({graph, view}) => {
+        const snapshotCount = GPU_FLOW_PATHLINES_MAXIMUM_SNAPSHOT_COUNT;
+        const stackedCellCount = GPU_FLOW_PATHLINES_MAXIMUM_STACKED_CELL_COUNT;
+        const maximumIterations = GPU_FLOW_PATHLINES_MAXIMUM_ITERATIONS;
+        const ribbon = mode === 'ribbon';
+        const streakline = mode === 'streakline';
+        const releaseCount = streakline ? GPU_FLOW_PATHLINES_MAXIMUM_RELEASE_COUNT : undefined;
+        const slots = releaseCount ?? maximumIterations + 1;
+        const seedCount = Math.floor(GPU_FLOW_PATHLINES_MAXIMUM_VERTEX_COUNT / slots);
+        const vertexCount = seedCount * slots;
+        const band = (id: string) => ({
+          id,
+          format: 'float32' as const,
+          storage: {kind: 'buffer' as const, values: view('float32', stackedCellCount)},
+          validity: view('uint32', stackedCellCount),
+          scale: 0.5,
+          offset: 1,
+          noDataValue: -9999
+        });
+        graph.add(
+          new GPUFlowPathlines({
+            grid: makeGrid(512, 512),
+            mode,
+            maximumIterations,
+            releaseCount,
+            temporalContext: {
+              axis: {kind: 'irregular'},
+              encoding: 'float32-relative',
+              epoch: 0n,
+              unit: 'second'
+            },
+            snapshotCount,
+            velocityX: band('velocity-x'),
+            velocityY: band('velocity-y'),
+            parameters: view('float32', 4 + snapshotCount),
+            seeds: view('float32x2', seedCount),
+            ribbonSeeds: ribbon ? view('float32x2', seedCount) : undefined,
+            output: {
+              positions: view(ribbon ? 'float32x4' : 'float32x2', vertexCount),
+              times: view('float32x2', vertexCount),
+              validity: view('uint32', vertexCount),
+              traceDiagnostics: view('uint32x4', streakline ? vertexCount : seedCount),
+              lastAcceptedState: streakline ? view('float32x4', vertexCount) : undefined,
+              ribbonGeometry: ribbon ? view('float32x2', vertexCount) : undefined,
+              status: {approximation: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
   ...POLYGON_RASTERIZATION_CASES,
   ...RASTER_JOIN_CASES,
   ...RECLASSIFY_CASES,
@@ -2656,6 +3078,7 @@ export const RASTER_CASES: KernelAuditCase[] = [
   ...RASTER_DIFFUSION_AUDIT_CASES,
   NEURAL_CELLULAR_AUTOMATON_AUDIT_CASE,
   ...BLOCK_CODEC_CASES,
+  ...BLOCK_COMPRESSED_STATISTICS_CASES,
   {
     exportName: 'GPURasterSpectralPoisson',
     name: 'maximum mirrored grid with calibrated forcing, validity and all diagnostics',
@@ -2684,6 +3107,107 @@ export const RASTER_CASES: KernelAuditCase[] = [
       );
     }
   },
+  CONNECTED_COMPONENTS_CASE,
+  TILE_SEAM_RECONCILIATION_CASE,
+  ...(['median', 'highest-quality', 'closest-date'] as const).map(kind => ({
+    exportName: 'GPURasterMosaic',
+    name: `${kind} selector with two calibrated bands, feather inputs and tiled balancing`,
+    build: (context: Context) => {
+      const {graph, view} = context;
+      const grid = makeGrid(13, 5);
+      const cellCount = grid.width * grid.height;
+      const sourceCount = 3;
+      const bandCount = 2;
+      const fitCount = sourceCount * bandCount;
+      graph.add(
+        new GPURasterMosaic({
+          grid,
+          sources: Array.from({length: sourceCount}, (_, sourceIndex) => ({
+            bands: [
+              makeBufferBand(context, grid, 'uint32', `source-${sourceIndex}-red`),
+              makeTextureBand(context, grid, `source-${sourceIndex}-nir`)
+            ],
+            mask: view('uint32', cellCount),
+            edgeDistance: makeBufferBand(context, grid, 'float32', `edge-${sourceIndex}`),
+            quality:
+              kind === 'highest-quality'
+                ? makeBufferBand(context, grid, 'float32', `quality-${sourceIndex}`)
+                : undefined
+          })),
+          rule:
+            kind === 'closest-date'
+              ? {
+                  kind,
+                  dates: view('float32', sourceCount),
+                  temporalContext: {
+                    axis: {kind: 'irregular'},
+                    encoding: 'float32-relative',
+                    epoch: 0n,
+                    unit: 'second'
+                  }
+                }
+              : {kind},
+          parameters: view('float32', GPU_RASTER_MOSAIC_PARAMETER_LENGTH),
+          balance: true,
+          output: {
+            values: Array.from({length: bandCount}, () => view('float32', cellCount)),
+            validity: view('uint32', cellCount),
+            sourceIndex: view('uint32', cellCount),
+            balance: {
+              coefficients: view('float32', fitCount * 2),
+              overlapCounts: view('uint32', fitCount),
+              residual: view('float32', fitCount),
+              status: view('uint32', fitCount)
+            }
+          }
+        })
+      );
+    }
+  })),
+  ...[true, false].map(
+    (hasTexture): KernelAuditCase => ({
+      exportName: 'GPURasterStructureTensor',
+      name: hasTexture
+        ? 'maximal Sobel and Shi–Tomasi windows with a masked texture and compact IDs'
+        : 'pointwise central differences with zero corner capacity',
+      build: context => {
+        const {graph, view} = context;
+        const grid = makeGrid(21, 17, [2, 3]);
+        const cellCount = grid.width * grid.height;
+        graph.add(
+          new GPURasterStructureTensor({
+            grid,
+            input: hasTexture
+              ? makeTextureBand(context, grid)
+              : makeBufferBand(context, grid, 'float32'),
+            gradientOperator: hasTexture ? 'sobel' : 'central-difference',
+            integrationSigma: hasTexture ? MAXIMUM_STRUCTURE_TENSOR_INTEGRATION_SIGMA : 0,
+            cornerSuppressionRadius: hasTexture
+              ? MAXIMUM_STRUCTURE_TENSOR_CORNER_SUPPRESSION_RADIUS
+              : 0,
+            cornerResponse: hasTexture ? 'shi-tomasi' : 'harris',
+            parameters: view('float32', GPU_RASTER_STRUCTURE_TENSOR_PARAMETER_LENGTH),
+            output: {
+              tensor: view('float32x3', cellCount),
+              eigenvalues: view('float32x2', cellCount),
+              coherence: view('float32', cellCount),
+              orientation: view('float32', cellCount),
+              harrisResponse: view('float32', cellCount),
+              validity: view('uint32', cellCount),
+              corners: {
+                ids: view('uint32', hasTexture ? cellCount : 0),
+                status: {
+                  count: view('uint32', 1),
+                  requiredCount: view('uint32', 1),
+                  overflow: view('uint32', 1)
+                }
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
   ...PATCH_METRICS_CASES,
   ...SIEVE_CASES,
   ...EXTREMA_PYRAMID_CASES,
@@ -2691,5 +3215,6 @@ export const RASTER_CASES: KernelAuditCase[] = [
   ...PROFILE_CASES,
   ...STRETCH_CASES,
   ...RASTER_CONTRAST_EQUALIZATION_CASES,
+  ...ZONAL_DISTRIBUTION_CASES,
   ...ZONAL_STATISTICS_CASES
 ];

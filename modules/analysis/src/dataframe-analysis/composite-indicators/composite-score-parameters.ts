@@ -2,8 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  validateOption,
+  validateRequirement
+} from '../../analysis-core/kernels/analysis-validation-error';
+
 /** Largest indicator (column) count supported by `GPUCompositeScore`. */
 export const GPU_COMPOSITE_SCORE_MAXIMUM_INDICATOR_COUNT = 16;
+
+/** Leave 26 exponent bits for multiplying a weight by a small scaled indicator. */
+const MINIMUM_NONZERO_COMPOSITE_WEIGHT_MAGNITUDE = 2 ** -100;
 
 /** Number of float32 elements in a `GPUCompositeScore` parameter view. */
 export const GPU_COMPOSITE_SCORE_PARAMETER_LENGTH =
@@ -88,6 +96,7 @@ export type GPUCompositeScoreSettings = {
    * One weight per indicator (at most 16). Missing trailing weights are 0. A negative weight
    * penalizes an indicator in `'weighted-sum'`; `'weighted-geometric-mean'` refuses negative
    * weights (a weighted geometric mean needs `w >= 0`): use `directions` to flip an indicator.
+   * A nonzero weight must be finite with a float32 magnitude of at least 2^-100.
    */
   weights: ArrayLike<number>;
   /**
@@ -108,52 +117,75 @@ export type GPUCompositeScoreSettings = {
  *
  * @param settings Scaler, aggregation, weights and directions.
  * @param target Optional destination of at least {@link GPU_COMPOSITE_SCORE_PARAMETER_LENGTH} elements.
- * @throws If more than 16 weights or directions are given, a weight is not finite, a weight is
- * negative with `'weighted-geometric-mean'`, epsilon is not finite and positive in float32,
- * or `target` is too short. Packed weights must be finite. Validation leaves `target` unchanged.
+ * @throws If a mode is unrecognized, either array length is outside the integer range [0, 16],
+ * a packed weight is non-finite or too small, a geometric-mean weight is negative,
+ * epsilon is not finite and positive in float32, or `target` is too short.
+ * Validation leaves `target` unchanged.
  */
 export function getGPUCompositeScoreParameterValues(
   settings: GPUCompositeScoreSettings,
   target: Float32Array = new Float32Array(GPU_COMPOSITE_SCORE_PARAMETER_LENGTH)
 ): Float32Array {
+  const id = 'composite-score';
   const maximum = GPU_COMPOSITE_SCORE_MAXIMUM_INDICATOR_COUNT;
-  if (target.length < GPU_COMPOSITE_SCORE_PARAMETER_LENGTH) {
-    throw new Error(
-      `Composite score parameter target must hold ${GPU_COMPOSITE_SCORE_PARAMETER_LENGTH} elements`
+  validateRequirement(
+    id,
+    target.length >= GPU_COMPOSITE_SCORE_PARAMETER_LENGTH,
+    `target must hold at least ${GPU_COMPOSITE_SCORE_PARAMETER_LENGTH} float32 elements`
+  );
+  const {weights, directions} = settings;
+  const weightCount = weights.length;
+  const directionCount = directions ? directions.length : 0;
+  for (const [name, length] of [
+    ['weights.length', weightCount],
+    ['directions.length', directionCount]
+  ] as const) {
+    validateRequirement(
+      id,
+      Number.isInteger(length) && length >= 0 && length <= maximum,
+      `${name} must be a nonnegative integer at most ${maximum}`
     );
   }
-  const {weights, directions} = settings;
-  if (weights.length > maximum || (directions && directions.length > maximum)) {
-    throw new Error(`Composite score supports at most ${maximum} weights and directions`);
-  }
-  const epsilon = settings.epsilon ?? 1e-6;
-  if (
-    !(epsilon > 0) ||
-    !Number.isFinite(epsilon) ||
-    !Number.isFinite(Math.fround(epsilon)) ||
-    !(Math.fround(epsilon) > 0)
-  ) {
-    throw new Error('Composite score epsilon must be finite and positive');
-  }
-  const scaler = GPU_COMPOSITE_SCORE_SCALER[settings.scaler ?? 'min-max'];
-  const aggregation = GPU_COMPOSITE_SCORE_AGGREGATION[settings.aggregation ?? 'weighted-sum'];
-  if (scaler === undefined || aggregation === undefined) {
-    throw new Error('Composite score scaler or aggregation is not recognized');
-  }
+  const epsilonValue = settings.epsilon ?? 1e-6;
+  const epsilon = typeof epsilonValue === 'number' ? Math.fround(epsilonValue) : NaN;
+  validateRequirement(
+    id,
+    Number.isFinite(epsilon) && epsilon > 0,
+    'epsilon must be finite and positive in float32'
+  );
+  const scaler = settings.scaler ?? 'min-max';
+  const aggregation = settings.aggregation ?? 'weighted-sum';
+  validateOption(id, 'scaler', scaler, Object.keys(GPU_COMPOSITE_SCORE_SCALER));
+  validateOption(id, 'aggregation', aggregation, Object.keys(GPU_COMPOSITE_SCORE_AGGREGATION));
   const packed = new Float32Array(GPU_COMPOSITE_SCORE_PARAMETER_LENGTH);
-  packed[0] = scaler;
-  packed[1] = aggregation;
+  packed[0] = GPU_COMPOSITE_SCORE_SCALER[scaler];
+  packed[1] = GPU_COMPOSITE_SCORE_AGGREGATION[aggregation];
   packed[2] = epsilon;
   for (let column = 0; column < maximum; column++) {
-    const weight = column < weights.length ? weights[column] : 0;
-    if (!Number.isFinite(weight) || !Number.isFinite(Math.fround(weight))) {
-      throw new Error('Composite score weights must be finite in float32');
-    }
-    if (weight < 0 && aggregation === GPU_COMPOSITE_SCORE_AGGREGATION['weighted-geometric-mean']) {
-      throw new Error('Composite score geometric mean weights must be non-negative');
-    }
-    packed[4 + column] = weight;
-    const direction = directions && column < directions.length ? directions[column] : 1;
+    const weight = column < weightCount ? weights[column] : 0;
+    const packedWeight = typeof weight === 'number' ? Math.fround(weight) : NaN;
+    validateRequirement(
+      id,
+      Number.isFinite(packedWeight),
+      `weights[${column}] must be finite in float32`
+    );
+    validateRequirement(
+      id,
+      aggregation !== 'weighted-geometric-mean' || weight >= 0,
+      `weights[${column}] must be non-negative for weighted-geometric-mean`
+    );
+    validateRequirement(
+      id,
+      weight === 0 || packedWeight !== 0,
+      `weights[${column}] must remain nonzero in float32 when supplied as nonzero`
+    );
+    validateRequirement(
+      id,
+      weight === 0 || Math.abs(packedWeight) >= MINIMUM_NONZERO_COMPOSITE_WEIGHT_MAGNITUDE,
+      `weights[${column}] must be zero or have a float32 magnitude of at least 2^-100`
+    );
+    packed[4 + column] = packedWeight;
+    const direction = directions && column < directionCount ? directions[column] : 1;
     packed[4 + maximum + column] = direction < 0 ? -1 : 1;
   }
   target.set(packed);

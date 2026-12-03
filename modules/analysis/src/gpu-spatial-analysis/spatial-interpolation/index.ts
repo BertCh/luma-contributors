@@ -6,7 +6,11 @@ import type {decodeGPUVecchiaLogLikelihoodResult} from './gpu-vecchia-log-likeli
 import type {decodeGPUVecchiaFisherScoringResult} from './gpu-vecchia-fisher-scoring';
 
 export {GPULocalKriging, decodeGPULocalKrigingStatus} from './gpu-local-kriging';
-export type {GPULocalKrigingProps, GPUPredictionCovariance} from './gpu-local-kriging';
+export type {
+  GPULocalKrigingProps,
+  GPULocalKrigingSolver,
+  GPUPredictionCovariance
+} from './gpu-local-kriging';
 export {
   getGPULocalKrigingParameterLength,
   getGPULocalKrigingParameterValues,
@@ -103,7 +107,22 @@ export {
 export type {GPUVecchiaCovariance, GPUVecchiaCovarianceModel} from './vecchia-parameters';
 export type {GPUVecchiaLikelihoodOutput} from './vecchia-likelihood-nodes';
 export {GPULocalRBF, decodeGPULocalRBFStatus} from './gpu-local-rbf';
-export type {GPULocalRBFProps} from './gpu-local-rbf';
+export type {GPULocalRBFProps, GPULocalRBFSampleIndex} from './gpu-local-rbf';
+export {
+  GPUGlobalRBF,
+  getGPUGlobalRBFParameterValues,
+  GPU_GLOBAL_RBF_MAXIMUM_ITERATIONS,
+  GPU_GLOBAL_RBF_MAXIMUM_SAMPLE_COUNT,
+  GPU_GLOBAL_RBF_MINIMUM_EPSILON,
+  GPU_GLOBAL_RBF_MINIMUM_SMOOTHING,
+  GPU_GLOBAL_RBF_PARAMETER_LENGTH
+} from './global-rbf/index';
+export type {
+  GPUGlobalRBFKernel,
+  GPUGlobalRBFOutput,
+  GPUGlobalRBFParameters,
+  GPUGlobalRBFProps
+} from './global-rbf/index';
 export {GPUNaturalNeighbor} from './gpu-natural-neighbor';
 export type {GPUNaturalNeighborProps} from './gpu-natural-neighbor';
 export {GPUConditionalGaussianSimulation} from './gpu-conditional-gaussian-simulation';
@@ -216,11 +235,16 @@ export {
 
 export {
   GPU_LOCAL_KRIGING_MAXIMUM_NEIGHBOR_COUNT,
+  GPU_LOCAL_KRIGING_TILED_MAXIMUM_NEIGHBOR_COUNT,
   GPU_LOCAL_KRIGING_MAXIMUM_SUPPORT_COUNT,
   GPU_LOCAL_KRIGING_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT,
   GPU_LOCAL_KRIGING_MAXIMUM_BRUTE_FORCE_WORK
 } from './gpu-local-kriging';
-export {GPU_LOCAL_RBF_MAXIMUM_NEIGHBOR_COUNT} from './gpu-local-rbf';
+export {
+  GPU_LOCAL_RBF_MAXIMUM_NEIGHBOR_COUNT,
+  GPU_LOCAL_RBF_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT,
+  GPU_LOCAL_RBF_MAXIMUM_BRUTE_FORCE_WORK
+} from './gpu-local-rbf';
 
 export {GPU_CONDITIONAL_GAUSSIAN_SIMULATION_MAXIMUM_JOINT_ROW_COUNT} from './gpu-conditional-gaussian-simulation';
 

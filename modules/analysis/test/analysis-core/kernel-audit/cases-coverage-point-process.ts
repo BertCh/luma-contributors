@@ -5,6 +5,7 @@
 import {GPUInhomogeneousPointPattern} from '../../../src/gpu-spatial-analysis/point-process/gpu-inhomogeneous-point-pattern';
 import {GPUPointPatternEnvelope} from '../../../src/gpu-spatial-analysis/point-process/gpu-point-pattern-envelope';
 import {GPUSpatialBalancedSample} from '../../../src/gpu-spatial-analysis/point-process/gpu-spatial-balanced-sample';
+import {GPUSpatialSampleLocalVariance} from '../../../src/gpu-spatial-analysis/point-process/survey-sample/index';
 import {GPUOPTICS} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-optics';
 import {GPUStudyWindowPreparation} from '../../../src/gpu-spatial-analysis/study-window/gpu-study-window-preparation';
 import {GPUNetworkKernelDensity} from '../../../src/gpu-network/gpu-network-kernel-density';
@@ -91,6 +92,50 @@ cases.push({
           inclusionProbabilities: view('float32', 4096),
           designWeights: view('float32', 4096),
           status: view('uint32', 512)
+        }
+      })
+    );
+  }
+});
+cases.push({
+  exportName: 'GPUSpatialBalancedSample',
+  name: '4096-row replacement with resident response mask',
+  build({graph, view}) {
+    graph.add(
+      new GPUSpatialBalancedSample({
+        positions: view('float32x2', 4096),
+        frameIds: view('uint32', 4096),
+        bounds: [0, 0, 1, 1],
+        allocations: [{stratumId: 0, sampleCount: 2048}],
+        parameters: view('uint32', 2),
+        replacement: {oversampleCounts: [2048], mask: view('uint32', 4096)},
+        output: {
+          frameIds: view('uint32', 2048),
+          sourceRows: view('uint32', 2048),
+          oversampleFrameIds: view('uint32', 2048),
+          inclusionProbabilities: view('float32', 2048),
+          designWeights: view('float32', 2048),
+          poolInclusionProbabilities: view('float32', 2048),
+          poolDesignWeights: view('float32', 2048),
+          status: view('uint32', 2)
+        }
+      })
+    );
+  }
+});
+cases.push({
+  exportName: 'GPUSpatialSampleLocalVariance',
+  name: '32-site local variance',
+  build({graph, view}) {
+    graph.add(
+      new GPUSpatialSampleLocalVariance({
+        positions: view('float32x2', 32),
+        values: view('float32', 32),
+        inclusionProbabilities: view('float32', 32),
+        output: {
+          variance: view('float32', 1),
+          validity: view('uint32', 1),
+          status: {invalidCount: view('uint32', 1)}
         }
       })
     );
@@ -221,6 +266,63 @@ for (const correction of ['none', 'ang'] as const) {
     }
   }
 }
+
+cases.push({
+  exportName: 'GPUInhomogeneousPointPattern',
+  name: '4096 events,256 radii,isotropic,1024 vertices,supplied intensities',
+  build({graph, view}) {
+    const studyWindow = new GPUStudyWindowPreparation({
+      positions: view('float32x2', 1024),
+      ringOffsets: view('uint32', 17),
+      polygonOffsets: view('uint32', 9),
+      featureOffsets: view('uint32', 2),
+      samplingGrid: [32, 32]
+    });
+    graph.add(studyWindow);
+    graph.add(
+      new GPUInhomogeneousPointPattern({
+        positions: view('float32x2', 4096),
+        studyWindow,
+        radii: view('float32', 256),
+        suppliedIntensity: view('float32', 4096),
+        edgeCorrection: 'isotropic',
+        output: {
+          intensity: view('float32', 4096),
+          k: view('float32', 256),
+          pairCorrelation: view('float32', 256),
+          status: view('uint32', 256)
+        }
+      })
+    );
+  }
+});
+cases.push({
+  exportName: 'GPUPointPatternEnvelope',
+  name: '63 simulations,4096 ordinates,maximum extreme-rank-length comparison budget,p interval',
+  build({graph, view}) {
+    const ordinateCount = 4096;
+    const simulationCount = 63;
+    graph.add(
+      new GPUPointPatternEnvelope({
+        observed: view('float32', ordinateCount),
+        simulations: view('float32', ordinateCount * simulationCount),
+        simulationCount,
+        statistic: 'extreme-rank',
+        rankTieBreaker: 'extreme-rank-length',
+        significanceLevel: 0.05,
+        nullModel: 'Audit supplied curves',
+        fittedParameters: 'none',
+        output: {
+          lower: view('float32', ordinateCount),
+          upper: view('float32', ordinateCount),
+          statistics: view('float32', 4),
+          status: view('uint32', 1),
+          pValueInterval: view('float32', 2)
+        }
+      })
+    );
+  }
+});
 export const COVERAGE_POINT_PROCESS_CASES: readonly KernelAuditCase[] = cases;
 
 cases.push({

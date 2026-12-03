@@ -6,7 +6,7 @@ import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snaps
 import {
   validateCellDispatchBindings,
   validateCellDispatchOutputs
-} from '../cell-indexing/cell-dispatch-validation';
+} from '../../analysis-core/graph-support/cell-dispatch-validation';
 import {clamp} from '@math.gl/core/matrix';
 import type {Device} from '@luma.gl/core';
 import {

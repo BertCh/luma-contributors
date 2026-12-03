@@ -85,18 +85,95 @@ Optional scalar diagnostics live at `output.status`: `converged` is one when no 
 
 ## DEM comparison
 
-`GPUTerrainDEMCoregistration` implements the median vertical-shift objective of xDEM `VerticalShift`.
-It fits `median(moving - reference)` on stable finite cells and subtracts it. Even-sized medians
-average the two middle order statistics. Equal middle values are returned directly. Unequal values
-use the direct sum when it fits in float32 and a difference-based midpoint when it would overflow.
-Ties are deterministic. NMAD uses `1.4826022 * median(abs(residual - median))`. There is no horizontal
-resampling, Nuth–Kääb model, tilt or ICP. Construction captures the grid, options and output bindings
-while retaining the identities of the GPU views. Fewer than two stable samples leave uncertainty
-unresolved and output validity zero.
+`GPUTerrainDEMCoregistration` defaults to the median vertical-shift objective of xDEM
+`VerticalShift`. It fits `median(moving - reference)` on stable finite cells and subtracts it.
+Even-sized medians average the two middle order statistics. Equal middle values are returned
+directly. Unequal values use the direct sum when it fits in float32 and a difference-based
+midpoint when it would overflow. Ties are deterministic. NMAD uses
+`1.4826022 * median(abs(residual - median))`. Fewer than two stable samples leave default
+vertical-shift uncertainty unresolved and output validity zero. Construction captures the grid,
+options and output bindings while retaining the identities of the GPU views.
 
 The caller supplies per-cell difference variance and an optional exponential spatial-correlation length in the grid's horizontal units: affine units by default, ground meters under `cellSizeMode`. The volume is in vertical units times the area units above; under `cellSizeMode` its uncertainty scales the correlated term by the mean valid cell area, an approximation of the per-cell weights. An optional `validity` view (uint32, nonzero valid) marks both DEMs NaN where zero. Zero length means independent measurement errors. `correlationLength` is the e-folding length `L` of the correlation `exp(-d / L)`: 0.37 at `L`, 0.05 at `3 L`. It is not the practical (effective) range of an exponential variogram, which is `3 L`; if your variogram tool reports that range, pass a third of it, otherwise the volume uncertainty is overstated. The bias standard error uses the large-sample Gaussian median approximation `sqrt(pi/2) * NMAD * sqrt(sum(correlation)) / stableCount`. This is an explicit model approximation; NMAD zero can underestimate uncertainty on quantized/flat data. Integrated volume variance includes pairwise measurement covariance and a common fitted-bias variance term. The model treats fitted-bias error as independent of measurement errors; it omits calibration/evaluation cross covariance, so the reported uncertainty is not an exact confidence interval for reused calibration samples. Inspect this assumption when integrating stable-ground pixels. Residual uncertainty is not automatically measurement uncertainty.
 
 Median and NMAD use two stable GPU sorts followed by a constant-time selection; the stable count, covariance sums, valid count and volume sums are `GPUReduction` sums, so no kernel loops over cells in one invocation (float32 sums are tree-ordered, not sequential). Independent measurement covariance takes linear work. Nonzero exponential correlation retains the full dense covariance model. Each invocation sums at most 256 consecutive covariance terms; fixed-order segmented reductions join tiles into rows before the existing global reductions. This preserves the stated discrete covariance model within float32 tolerance (the covariance sum association changes), with quadratic arithmetic and two partial-sum planes of `cellCount * ceil(cellCount / 256)` float32 entries. Nonzero correlation accepts at most **92,672 grid cells** (`width * height`), enforced at construction with a contributor-ID-prefixed limit message even on devices with larger bindings. At that maximum, each plane holds 33,547,264 float32 values (134,189,056 bytes), within the core 128 MiB storage-binding limit and uint32 index range. The next cell requires 363 tiles per row and 134,561,196 bytes per plane, so it is rejected at construction. Graph declaration also checks each plane against the actual device binding limit before creating nodes. Independent errors retain linear work and scratch and are not subject to this correlated-grid cap. It does not silently truncate long-range covariance. Native scale coverage includes a 16,384-cell independent-error fit; correlated coverage checks a full independently constructed 1,024-cell covariance matrix with heterogeneous variances and a sheared affine.
+
+### DEM registration models
+
+Set `registration.model` to opt into horizontal translation, iterative Nuth–Kääb alignment or
+a tilt correction. Supply congruent DEMs and use `stableMask` to select the fit cells. Change
+outside stable terrain remains in the result. Each axis must have at least two cells, with at
+most **65,536 cells** overall. The affine must have finite, nonsingular float32 registration
+coefficients and a positive finite float32 cell area. The registration graph's conservative
+estimate must fit the **32,768-command-node** limit. Device binding limits also apply.
+
+| `registration.model` | Fit and application |
+| --- | --- |
+| `'horizontal'` | Scores 25 bilinear pull offsets on a fixed five-by-five lattice, up to two search spacings per pixel axis. It minimizes the median absolute deviation of elevation differences over stable cells supported by every candidate. At least three common cells and a unique finite minimum are required. The winning warp gets a median vertical fit over the aligned stable overlap. This is a finite search for the xDEM DhMinimize objective. |
+| `'nuth-kaab'` | Uses reference gradients in pixel space. Each update centers the stable, nonflat differences by their median, divides by reference slope tangent, and fits sine, cosine and an intercept by ordinary least squares. The fit uses all eligible cells with no aspect binning or subsampling. Starting at the third update, convergence requires an update norm strictly below tolerance. |
+| `'tilt'` | Fits `a + b*x + c*y` to stable moving-minus-reference differences by ordinary least squares. The fit centers predictors over stable observations and reports the intercept at the raster center. The plane supplies the full vertical correction. This is a planar restriction of xDEM's first-order tensor-product Deramp, which also supports an `x*y` term. |
+
+Nuth–Kääb requires a projected or local planar grid. Recognized geographic or geocentric CRS
+metadata and geographic cell sizing are rejected. For absent or opaque CRS metadata, the caller
+is responsible for supplying a planar affine. The other models fit within the affine coordinate
+domain. The existing cell-size mode governs ground area and covariance distance.
+
+Horizontal search spacing defaults to **0.5 pixels** and accepts **0.03125 to 4**. Nuth–Kääb
+tolerance defaults to **0.001 pixels** and accepts **0.000001 to 1** after float32 rounding.
+Use `getGPUTerrainDEMRegistrationParameterValues({model: 'horizontal', searchSpacing})` or
+`getGPUTerrainDEMRegistrationParameterValues({model: 'nuth-kaab', tolerance})` from
+`@luma-contributors/analysis/gpu-terrain` to pack a one-row float32 `GPUParameterBuffer`.
+Pass its graph view as `registration.parameters`. A buffer update takes effect at the next
+encode. Tilt accepts no parameter view. The model, grid, view shapes, correlation length and
+iteration budget are fixed when constructing the contributor.
+
+Nuth–Kääb accepts `registration.maximumIterations` from **0 to 32**, with a default of **10**.
+Zero updates leave the horizontal alignment at identity and use the median vertical fit. A usable
+result at exhaustion retains the current alignment. With a positive budget, `fit[0]` is the
+diagnostic median after the final horizontal warp. The vertical correction in `output.transform`
+comes from the last update's pre-update median and can differ from the diagnostic median.
+
+Outputs follow the input affine and row order. Horizontal and Nuth–Kääb use bilinear pull
+resampling. Every positive-weight moving tap must be in bounds, finite and valid. The optional
+input `validity` mask applies at destination cells in the reference DEM and at the respective
+source taps in the moving DEM. `differenceVariance` is already defined at destination cells
+and is used directly. Horizontal and Nuth–Kääb retain the shared median-bias error term. Tilt
+reports the median after plane removal and writes NaN to `fit[3]`. Tilt cell and volume
+uncertainty use the supplied measurement variance and correlation, conditional on the fitted
+plane. These estimates omit uncertainty in horizontal and plane coefficients. Latitude-dependent
+cell sizing uses the mean valid cell area for volume measurement variance and sets
+`output.status.approximation` for usable results. If an eligible covariance row or the volume
+uncertainty overflows float32, volume uncertainty is NaN and `output.status.complete` is zero.
+The usable differences and transform remain available.
+
+For any registration model, supply a five-row float32 `output.transform` view containing
+`[shiftX, shiftY, verticalCorrection, tiltX, tiltY]`. The shifts are world translations
+applied to the moving grid. Negate the shifts and apply the inverse linear part of the affine to
+recover the source pixel offset for pull resampling. For tilt, add
+`verticalCorrection + tiltX * (x - centerX) + tiltY * (y - centerY)` to moving elevations. The
+center is the midpoint of the first and last pixel centers in affine coordinates. The tilt
+coefficients are per affine horizontal unit. Unusable results write NaNs to all transform rows.
+
+Each supplied `output.status` field is a single uint32 row.
+
+| Field | Meaning when set, or the value returned |
+| --- | --- |
+| `validity` | The correction is usable and there is at least one valid destination difference. |
+| `iterationCount` | Nuth–Kääb updates attempted, including a failed solve. The other models return zero. |
+| `converged` | Nuth–Kääb met its update tolerance or the chosen noniterative fit succeeded. |
+| `iterationLimitReached` | A usable Nuth–Kääb result exhausted its update budget before convergence. |
+| `complete` | The fit finished with a usable result and a finite volume summary. |
+| `approximation` | A usable result used the finite horizontal search lattice or mean-area volume uncertainty. |
+
+Insufficient stable support, an ambiguous horizontal minimum, an ill-conditioned fit or an
+invalid setting can make the correction unusable. The GPU passes use published `GPUSort`
+and `GPUReduction` and the package's shared 3 × 3 Cholesky fit.
+
+[xDEM DhMinimize](https://xdem.readthedocs.io/en/stable/gen_modules/xdem.coreg.DhMinimize.html),
+[xDEM affine coregistration](https://xdem.readthedocs.io/en/stable/_modules/xdem/coreg/affine.html),
+[xDEM Deramp](https://xdem.readthedocs.io/en/stable/_modules/xdem/coreg/biascorr.html),
+[xDEM polynomial fitting](https://raw.githubusercontent.com/GlacioHack/xdem/main/xdem/fit.py),
+and [Nuth and Kääb (2011)](https://tc.copernicus.org/articles/5/271/2011/).
 
 ## Cross-tile D8 and branching accumulation and reach IDs
 
@@ -117,6 +194,45 @@ The three aggregate destinations are caller-owned packed one-row `uint32` views,
 With `execution: 'resident'` or branching routing, exchange and solver scratch use approximately 60 bytes per global cell plus small loop-control buffers, independent of halo size, in addition to caller-owned tile inputs and outputs. The largest mandatory single binding is the eight-fraction array at 32 bytes per cell, including resident D8 mode. Graph construction rejects bindings exceeding device limits. This is an explicit resident full-domain strategy; it is not out-of-core hydrology. The default/explicit sweep budget is the same as `GPUTerrainBranchingFlow`.
 
 For preprocessing, compose `GPUTerrainFlow` once over the complete resident elevation domain with explicit `fillDepressions` and/or `resolveFlats`. Pass its directions and streams to tiled consumers; for branching, materialize `GPUTerrainFlowFractions` from its **filled** surface and matching parameters. Tile input views can borrow those whole-domain buffers with `column: 0`, `row: 0`, whole-domain width/height and disjoint owned rectangles. This performs no CPU readback, rerouting, or tile-edge filling. The integration test exercises a depression and flat spanning the ownership seam for D8 and Freeman MFD, and compares every owned accumulation with the existing whole-domain operator. Independently preprocessing each tile is not equivalent and is not the provided strategy.
+
+## `TerrainPagedDepressionFill`
+
+Import `TerrainPagedDepressionFill` from `@luma-contributors/analysis/gpu-terrain`. Call `await pager.run()`
+to fill depressions in an eight-connected DEM with zero epsilon. The pager preserves the input raster
+affine and row order, including a negative row scale or shear. Routing and accumulation are separate
+operations.
+
+Supply `grid`, `readTile` and `output.writeTile`. Both callbacks receive `{column, row, width, height}`
+in global pixel coordinates. The right and bottom edges are clipped, so each packed page uses its
+clipped `width` as the row stride. Supply only the owned cells in each page. The pager captures both
+callbacks at construction and calls them on the original props and output objects. `readTile` supplies
+calibrated `Float32Array` elevations and an optional `Uint32Array` validity mask. A zero validity
+word or nonfinite elevation marks no-data.
+A valid cell on the raster edge or touching no-data is an outlet, including diagonally across tile
+corners. Each sink call receives a page with `filledElevation` and `validity`. Invalid cells have
+NaN elevation and validity zero. Valid cells have validity one.
+
+Each run reads pages twice in row-major order. The first pass fills tiles independently and records
+spill saddles. A host priority queue solves a coarse spill graph that joins watersheds across tile
+boundaries. The second pass rereads and fills each tile, raises cells to their watershed's global
+spill level where needed, and sends each owned page to the sink. Serve the same source snapshot
+on both passes. The pager processes one page at a time and keeps the coarse graph in host memory
+during the merge. Input contents may change between runs. The spill graph follows the tiled
+Priority-Flood approach in [Barnes (2016), sections 3.1–3.3](https://richard.science/sci/2016_barnes_ppf_published.pdf).
+
+With `device`, one reusable WebGPU graph applies the final correction for each page and checks a
+GPU-written completion word before the sink runs. Omit `device` to apply the correction on the host.
+Both paths use ordered float32 bit keys with `-0` below `+0` and preserve exact valid-cell words.
+`tileSize` ranges from 1 to 1,024 cells per side and defaults to 256. The grid is bounded by
+4,294,967,295 cells, 1,048,576 tile perimeter positions and 2,097,152 unique spill edges. The WebGPU
+route needs six storage bindings and its per-page buffers must fit the device's limits.
+
+Each pager accepts one active run. A successful `run()` returns `{complete: 1, invalidCount}` after
+the sink has accepted every page. The count includes each invalid input cell once. Source, sink or
+GPU publication failures reject the run. A sink that needs atomic publication can stage pages and
+commit them after `complete` is one.
+
+{/* lens:TerrainPagedDepressionFill */}
 
 ## Hydrology path classes
 
@@ -537,6 +653,107 @@ Parameter-buffer settings packed by `getGPUTerrainHydraulicErosionParameterValue
 
 {/* /parameters */}
 
+
+## GPUTerrainSedimentTransport
+
+Import `GPUTerrainSedimentTransport` from `@luma-contributors/analysis/gpu-terrain` and
+encode it with `graph.add(new GPUTerrainSedimentTransport(props))`. Supply an orthogonal
+affine and an unscaled float32 bed band in meters. The initial suspended sediment is a
+packed, nonnegative float32 thickness in meters of equivalent bed material. Uniform mode
+supports rotated orthogonal affines, with both axes in meters. Geographic and Web Mercator
+modes use WGS84 row-dependent ground distances and require axis alignment.
+
+Each entry of `flowSteps` supplies the effective water depth in meters at the time of export
+and one forcing field, either cell-centered `float32x2` velocity in m/s or signed staggered
+`faceDischarge` in m³/s. Positive components follow increasing column and row of the affine.
+The staggered buffer uses the `GPUTerrainSurfaceRunoff` face order and length. The optional
+one-row `flowSteps[].timeStep` view overrides the packed default duration in seconds.
+
+A direct runoff handoff supports one accepted, closed, source-free step with zero starting
+`depthRemainder`. Set rainfall and infiltration to zero and omit their forcing bands. Keep the
+start depth in a separate view because runoff mutates its depth in place. Pass that start depth,
+the matching `state.faceDischarge` and `status.lastTimeStep` to sediment transport. Rain and
+infiltration change donor water volumes before runoff budgets export. Sediment treatment of those
+sources and sinks requires a separate model. The sediment contributor prescribes flow, so a caller
+can schedule a later runoff solve using the new bed.
+
+For cell area `A`, start depth `h`, suspended thickness `s`, timestep `Δt` and signed face
+discharge `Q`, each face transfers the signed material volume `Δt Q (s/h)_donor`. The two
+cells apply opposite signs and divide by their own areas to get advected thickness `s_adv`.
+With cell velocities, the face-normal speed is the mean of the two normal components. Donor
+depth and ground face width turn this speed into volumetric discharge. Every donor must
+satisfy `Δt Σ|Q_out| ≤ Ah`. This is first-order finite-volume upwinding.
+[LeVeque (2002), chapters 4 and 9](https://doi.org/10.1017/CBO9780511791253)
+
+With the ground slope magnitude `g = |∇b|`, the equilibrium thickness is
+`C = Kc |q| g / sqrt(1 + g²)`. Here `Kc` is `sedimentCapacity` and `q = h u` is unit water
+discharge for velocity input. With staggered input, average the two opposing usable signed face
+discharges per unit width along each axis. Closed faces contribute zero. The local exchange is
+`E = (C - s_adv) min(1, k Δt)`, using the erosion rate for positive exchange and the deposition
+rate otherwise. Clamp it to `[-min(s_adv, maximumBedChange), maximumBedChange]`. The bed becomes
+`b - E`. Suspended sediment receives the change represented by the stored float32 bed, with
+rounding accounted for when enforcing the cap and available-sediment limits. Small bed changes
+can stall at large datums. The depth-weighted capacity and paired exchange adapt equations
+10–12 of the published slope-speed model.
+[Mei, Decaudin and Hu (2007)](https://nlpr.ia.ac.cn/2007papers/gjhy/116.pdf)
+
+Supply separate caller-owned physical buffers for `output.elevation`, `output.sediment`,
+`output.validity` and all one-row status destinations. Bed and sediment outputs have one
+float32 row per cell in input affine order. Masked or missing bed cells act as closed walls
+and publish NaN with zero validity. Missing depth closes its faces and suspends bed exchange
+for that step. Dry cells have zero capacity and can receive sediment. Even a donor too shallow
+to export sediment spends its water budget when prescribed discharge goes outward. Finite
+no-data sentinels and band validity are supported on unscaled float32 bands.
+
+| Status view | Meaning |
+| --- | --- |
+| `approximation` | One for this first-order, empirical model. |
+| `stepCount` | Number of accepted physical steps. |
+| `validity` | One when the initial state, attempted steps and material ledger are usable. |
+| `complete` | One when all requested steps were accepted with a usable ledger within tolerance. |
+| `cflExceeded` | One when a step exceeded a donor's available water column. |
+| `massBalanceExceeded` | One when the usable material residual exceeds `massTolerance`. |
+| `massBalance` | Initial and stored material, zero outflow, and stored minus initial residual in m³ relative to the bed datum. |
+
+The float32 ledger outputs are derived from an integer ledger that forms the residual before
+output rounding. A mass-balance excess still publishes the accepted state. Invalid active
+values, invalid parameters, an excessive Courant number and positive face transfers below
+`2^-126 m³` stop at the last accepted state. The transfer floor avoids float32 subnormal
+flush-to-zero. An empty `flowSteps` sequence publishes the initial state and a fresh ledger.
+To continue in another batch, wrap the output elevation and validity as the next input bed
+band, use the output sediment as the next input thickness, and swap destinations.
+
+Each encoding supports up to 2,097,152 cells and 128 physical steps. Bed magnitude, water
+depth and suspended thickness are bounded to 10⁸ m, velocity components to 10⁵ m/s, positive
+or negative face discharge magnitude to 10¹⁶ m³/s, and usable ground spacing and internal face
+widths to 10⁻⁶–10⁸ m. The package supplies a single-material model with illustrative coefficients
+and no quantitative field calibration.
+
+{/* lens:GPUTerrainSedimentTransport */}
+
+{/* parameters: GPUTerrainSedimentTransport generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTerrainSedimentTransport` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainSedimentTransport`.
+
+- Packer: `getGPUTerrainSedimentTransportParameterValues(settings, grid, cellSizeMode?)`, writes `GPU_TERRAIN_SEDIMENT_TRANSPORT_PARAMETER_LENGTH` (11) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+  - `cellSizeMode` (`GPURasterCellSizeMode`)
+
+Parameter-buffer settings packed by `getGPUTerrainSedimentTransportParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `timeStep` (optional) | `number` | Default step duration in seconds. Defaults to 1. |
+| `sedimentCapacity` (optional) | `number` | Equilibrium suspended thickness per unit discharge, in s/m. Defaults to 0.01. |
+| `erosionRate` (optional) | `number` | First-order erosion relaxation rate in s⁻¹. Defaults to 1. |
+| `depositionRate` (optional) | `number` | First-order deposition relaxation rate in s⁻¹. Defaults to 1. |
+| `maximumBedChange` (optional) | `number` | Absolute bed elevation change cap in meters per cell per step. Defaults to 0.01. |
+| `dryDepth` (optional) | `number` | Depth in meters must exceed this threshold to donate sediment. Defaults to 1e-5. |
+| `massTolerance` (optional) | `number` | Absolute tolerance in cubic meters for stored minus initial material. Defaults to 1e-4. |
+
+{/* /parameters */}
 ## GPUTerrainStreamPowerErosion
 
 `GPUTerrainStreamPowerErosion` advances one implicit detachment-limited stream-power timestep on a
@@ -640,6 +857,151 @@ Parameter-buffer settings packed by `getGPUTerrainStreamPowerErosionParameterVal
 
 {/* /parameters */}
 
+
+## GPUVegetationStandModel
+
+Import `GPUVegetationStandModel` from `@luma-contributors/analysis/gpu-terrain` and schedule it
+with `graph.add(new GPUVegetationStandModel(props))`. The operation starts from bare ground on
+each submission. Supply aligned `elevation` in meters, `insolation` in Wh/m², and `moisture` in
+the calibrated units of the species niches. The `insolation` view from `GPUSolarIrradiance` and
+the dimensionless `wetnessIndex` view from `GPUTerrainHydrologicIndices` can be wrapped in raster
+bands. Retain any supplied validity views. The predictors can use buffers or sampled textures.
+
+The `parameters` view holds `GPU_VEGETATION_STAND_PARAMETER_LENGTH` (three) uint32 words packed
+from `{yearCount, seed, scenario}`. Pack
+the `speciesParameters` view with 15 float32 words per species in the same order as
+`output.species`. Each row starts with three `(minimum, optimum, maximum)` triples in elevation,
+insolation and moisture order, followed by `recruitmentCover`, `annualGrowthRate`,
+`annualMortalityRate`, `shadeSensitivity`, `maximumBiomass` and `crowdingMortalityRate`. Adjacent
+niche bounds must increase by at least the float32 representation of `1e-6` after encoding, with
+bound magnitudes limited to the float32 representation of `1e12`. Fractional controls are in
+`[0, 1]`. Crowding mortality defaults to `0.25`, and biomass density at full cover is in
+`[1e-6, 1e9]` in caller-chosen mass per unit area. Rewrite predictor samples and both parameter
+buffers between submissions to replay the graph.
+
+Suitability is the product of three triangular niche responses. In each annual round, an absent
+species can propose establishment when its effective recruitment cover reaches `2^-20`. The
+species with the highest Philox priority represents the cell. Cells with the highest priority
+among their proposing cardinal neighbors recruit in parallel. Lower species index breaks
+within-cell ties and lower affine row-major pixel index breaks between-cell ties. The stream
+uses `(seed, scenario)` as its key and indexes draws by cell, zero-based year and species index.
+
+Annual mortality and local crowding reduce the previous cover. Shade from average cover across
+valid cardinal neighbors suppresses logistic growth and recruitment. When provisional cover
+sums to more than one, all species fractions are scaled by the reciprocal of the sum. Cover below
+`2^-20` is cleared before the next round. Each species' biomass density is its final cover
+fraction multiplied by `maximumBiomass`. The four-neighbor stencil uses pixel adjacency, and
+separate tiles have independent closed boundaries.
+
+Provide distinct float32 `biomass` and `cover` views per species and one uint32
+`output.validity` view, each with `grid.width * grid.height` elements in affine row order. The
+borrowed `raster` exposes `biomass-0`, `cover-0`, `biomass-1`, `cover-1` and subsequent pairs
+on the same affine. Masked or nonfinite predictors and negative insolation make a cell invalid.
+Invalid cells write NaN in every species band. Valid cells outside all niches have zero cover.
+
+Use separate physical buffers for the writable views. The grid supports up to 1,048,576 cells
+and one to eight species. The graph requires seven storage buffer bindings per shader stage.
+The construction-time `maximumIterations` cap is 0 to 128 and defaults to 32. The four distinct
+uint32 words in `output.status` report table `validity`, completed `iterationCount`,
+`converged` for horizon completion, and `iterationLimitReached` for budget exhaustion. When the
+budget runs out, the operation publishes the partial stand. A valid zero-year run publishes
+bare ground and reaches its horizon.
+An invalid species row invalidates the table and all cells, with zero completed years and zero
+stopping flags.
+
+{/* lens:GPUVegetationStandModel */}
+
+{/* parameters: GPUVegetationStandModel generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUVegetationStandModel` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUVegetationStandModel`.
+
+- Packer: `getGPUVegetationStandModelParameterValues({
+  yearCount,
+  seed,
+  scenario = 0
+})`, writes the `uint32` parameter view.
+- Packer: `getGPUVegetationStandSpeciesParameterValues(species)`, writes `GPU_VEGETATION_STAND_SPECIES_PARAMETER_LENGTH` (15) `float32` values.
+  - Input port: `speciesParameters`.
+  - `species` (`readonly GPUVegetationStandSpeciesSettings[]`)
+
+Parameter-buffer settings packed by `getGPUVegetationStandModelParameterValues({
+  yearCount,
+  seed,
+  scenario = 0
+})`:
+
+| Field | Type | Description |
+|---|---|---|
+| `yearCount` | `number` | Requested years, before the contributor's maximumIterations cap. |
+| `seed` | `number` | Full uint32 Philox seed. |
+| `scenario` (optional) | `number` | Full uint32 second key word, for distinct reproducible scenarios. Defaults to zero. |
+
+{/* /parameters */}
+
+
+## `GPUTerrainRockfallEnsemble`
+
+Import `GPUTerrainRockfallEnsemble` from `@luma-contributors/analysis/gpu-terrain`. Upload the
+packed row-major float32 DEM and optional uint32 validity mask before calling
+`await GPUTerrainRockfallEnsemble.create(graph, props)`. The input buffers need `COPY_SRC` for
+the one-time preparation readback. Use identity calibration, a planar metric raster affine and
+elevation in metres. The native height-field collider uses the 00–11 diagonal between sample
+centres and omits triangles that touch a masked, nonfinite or `noDataValue` sample.
+
+Provide disjoint row-major cell lists in `releaseZones` with a positive `realizationCount` per
+zone. Philox samples a release cell uniformly with replacement and applies independent horizontal
+perturbations up to `settings.velocityJitter` in m/s. Each realization uses one sphere and one
+static body. The worlds share a single native terrain atlas page. Set `settings.radius` in
+metres and `settings.mass` in kilograms. The radius must fit within the incident triangles.
+`settings.releaseHeight` adds vertical clearance to the lowest nonpenetrating launch centre.
+`settings.timeStep` sets the fixed timestep in seconds and defaults to 1/60. Optional launch
+settings include `initialVelocity` (local X, Y and up in m/s) and the uint32 `seed`. Both
+default to zero. Default gravity is 9.81 m/s², restitution is 0.2, friction is 0.6 and linear
+and angular damping is 0.2 per second. `sleepAfter` defaults to 0.5 seconds and zero disables
+rest detection.
+
+Add the prepared ensemble with `graph.add(ensemble)`, then compile, encode and submit the graph.
+The caller owns separate packed output views for each field. The raster views are source-sized and
+follow the input affine and row order.
+
+| Output | Format | Meaning |
+| --- | --- | --- |
+| `reachProbability` | `float32` | Distinct visitors divided by all launched realizations, including unresolved ones. |
+| `maximumKineticEnergy` | `float32` | Peak linearly interpolated endpoint energy in joules, including rotation. |
+| `passageCounts` | `uint32` | Launches and cell entries, including re-entries. Dwelling adds no further entries. |
+| `stoppingCounts` | `uint32` | Spheres that stopped in a valid cell after the configured supported quiet interval. |
+| `validity` | `uint32` | One for each usable DEM sample. Missing samples carry NaN floats and zero counts. |
+| `status` | One-row `uint32` views | `complete` and `converged` require valid terminal states for every sphere. `iterationCount` counts analytical step attempts. `iterationLimitReached` flags spheres still active at the budget. `unresolvedCount` includes active and terminal unresolved spheres. `invalidCount` counts detected numeric failures. `approximation` is one. |
+
+Straight segments between computed centre poses visit crossed cell interiors in order. An outer
+collider exit ends the in-domain runout. Losing an interior surface leaves the trajectory
+unresolved. A detected centre crossing below terrain, walk exhaustion or a detected float32
+stall discards the suspect step and retains previously accepted coverage. Grazing contacts,
+between-step energy peaks and motion below the stall threshold can escape detection. A slow
+airborne sphere stays awake. The generic sphere model uses discrete contact and supports
+independent realizations with a shared terrain. Use calibrated site inputs and appropriate
+mechanics when interpreting the resulting scenario frequencies.
+
+The grid needs at least two samples per axis and supports up to 1,000,000 cells. The 65,535-body
+upstream layout allows up to 32,767 realizations. `maximumIterations` is at most 512, subject to
+the shared command-node budget. Zero steps publish the releases. Each segment is limited to 256
+half-grid intervals with at most one split per interval at the collider diagonal. The exact
+visitation bitset needs `4 * width * height * ceil(realizationCount / 32)` bytes and is capped at
+32 MiB. The device binding limits and `maximumResidentBytes` apply. The residency budget defaults
+to 256 MiB.
+
+Call `readSolverStatus()` after submission to inspect native acceptance, rollback, shared faults
+and local quarantine. The contributor puts terminal worlds to sleep. The native scheduler may
+select a terminal world for one last bookkeeping step while propagating sleep, and its graph still
+encodes the fixed budget. Call `reset()` between submissions for a whole-run replay, or await
+`resetInstance(index)` to restore one seeded start and preserve peer state. Use the whole
+checkpoint to recover a shared fault. Each encoding rasterizes from the current state. A new DEM
+or physical configuration requires a new ensemble. Destroy the compiled graph before destroying
+the ensemble.
+
+{/* lens:GPUTerrainRockfallEnsemble */}
 ## GPUTerrainAdaptiveMesh
 
 Construct `GPUTerrainAdaptiveMesh({grid, elevation, parameters, output})` and schedule it with
@@ -813,14 +1175,19 @@ optional scalar resolution diagnostics. See [inputs, outputs and limits](#basin-
 
 ### GPUTerrainDEMCoregistration
 
-Fits a median vertical shift on stable cells and reports residual NMAD and volume uncertainty under
-the supplied variance/correlation model. See [inputs, outputs and limits](#dem-comparison).
+Fits a median vertical shift on stable cells by default. Optional horizontal, Nuth–Kääb and tilt
+models report a fitted transform and can publish scalar status. See [inputs, outputs and
+limits](#dem-comparison) and [DEM registration models](#dem-registration-models).
 
 {/* lens:GPUTerrainDEMCoregistration */}
 
 ::lens{scenario=gpu-terrain.terrain-dem-coregistration rung=result}
 
 ::lens{scenario=gpu-terrain.terrain-dem-coregistration rung=graph}
+
+::lens{scenario=gpu-terrain.terrain-dem-coregistration.horizontal rung=result}
+
+::lens{scenario=gpu-terrain.terrain-dem-coregistration.horizontal rung=graph}
 
 ### GPUTerrainTiledFlow
 

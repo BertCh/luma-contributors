@@ -1,49 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPURasterWalkingCostModel} from '../gpu-raster-walking-cost';
 
-/** Captures declared grid fields and CRS JSON without retaining caller metadata. @internal */
-export function snapshotRasterGrid(grid: GPURasterMetadata): Readonly<
-  Omit<GPURasterMetadata, 'coordinateReferenceSystem'> & {
-    coordinateReferenceSystem?: Readonly<
-      NonNullable<GPURasterMetadata['coordinateReferenceSystem']>
-    >;
-  }
-> {
-  const captured = captureConstructionFields(grid, [
-    'width',
-    'height',
-    'affine',
-    'pixelInterpretation',
-    'coordinateReferenceSystem',
-    'level',
-    'levelZeroOrigin'
-  ]);
-  return Object.freeze({
-    ...captured,
-    affine: Object.freeze([...captured.affine]) as typeof grid.affine,
-    levelZeroOrigin: captured.levelZeroOrigin
-      ? (Object.freeze([...captured.levelZeroOrigin]) as typeof grid.levelZeroOrigin)
-      : undefined,
-    coordinateReferenceSystem: captured.coordinateReferenceSystem
-      ? Object.freeze(
-          JSON.parse(
-            JSON.stringify(
-              captureConstructionFields(captured.coordinateReferenceSystem, [
-                'authority',
-                'wellKnownText',
-                'projectionJson'
-              ])
-            )
-          ) as NonNullable<typeof grid.coordinateReferenceSystem>
-        )
-      : undefined
-  });
-}
+export {snapshotRasterGrid} from '../../analysis-core/graph-support/raster-grid-metadata';
 
 /** Capture the validated model selection and options, without capturing parameter buffer contents. @internal */
 export function snapshotRasterWalkingModel(

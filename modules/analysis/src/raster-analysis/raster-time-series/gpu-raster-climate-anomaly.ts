@@ -33,6 +33,16 @@ import {FIXED_POINT_WGSL} from '../../analysis-core/kernels/fixed-point-accumula
 import {getRasterFixedPointStateWGSL} from './raster-fixed-point-state-wgsl';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {RASTER_CLIMATE_RESIDUAL_WGSL} from './raster-climate-residual-wgsl';
+import {
+  captureGPURasterIrregularDateAxis,
+  resolveGPURasterIrregularDateAxis,
+  type GPURasterIrregularDateAxis
+} from './raster-irregular-date-axis';
+import {
+  captureGPURasterDateSlots,
+  createGPURasterDateSlotNode,
+  type GPURasterDateSlots
+} from './raster-date-slots';
 
 /** Properties of {@link GPURasterClimateAnomaly}. */
 export type GPURasterClimateAnomalyProps<
@@ -55,8 +65,12 @@ export type GPURasterClimateAnomalyProps<
   chunkSliceCount?: number;
   /** Chunk to express as anomalies, cell-major; required with `output.anomaly`. */
   values?: RasterTimeSeriesField<'float32', Rows>;
-  /** Slot of each chunk slice, with `output.anomaly`. */
+  /** Slot of each chunk slice, with `output.anomaly` and without dateAxis. */
   slotIndices?: GraphDataView<'uint32'>;
+  /** Dates of the optional anomaly chunk. Supply dateSlots instead of per-slice slotIndices. */
+  dateAxis?: GPURasterIrregularDateAxis;
+  /** The calendar table used to interpret the accumulated slots. Unmapped dates give NaN. */
+  dateSlots?: GPURasterDateSlots;
   /** Divide anomalies by the slot standard deviation (`ddof = 1`). Needs `state.moments`. Defaults to false. */
   standardized?: boolean;
   output: {
@@ -82,7 +96,7 @@ export type GPURasterClimateAnomalyProps<
  * Shared date, model and parameter tables remain packed.
  *
  * Per-frame: the view contents. Compile-time: `cellCount`, `slotCount`, `chunkSliceCount`,
- * `standardized`, and which optional views exist.
+ * `standardized`, date context, date-slot table shape, and which optional views exist.
  */
 export class GPURasterClimateAnomaly<
   Rows extends GraphDataView<'uint32'> | GraphVectorView<'uint32'> = GraphDataView<'uint32'>
@@ -101,11 +115,24 @@ export class GPURasterClimateAnomaly<
       'chunkSliceCount',
       'values',
       'slotIndices',
+      'dateAxis',
+      'dateSlots',
       'standardized',
       'output'
     ]);
+    const id = captured.id ?? 'raster-climate-anomaly';
+    const dateAxis =
+      captured.dateAxis === undefined
+        ? undefined
+        : captureGPURasterIrregularDateAxis(id, captured.dateAxis);
+    const dateSlots =
+      captured.dateSlots === undefined
+        ? undefined
+        : captureGPURasterDateSlots(id, captured.dateSlots);
     const snapshot = Object.freeze({
       ...captured,
+      dateAxis,
+      dateSlots,
       state: captureConstructionFields(captured.state, ['counts', 'sums', 'moments', 'status']),
       output:
         captured.output &&
@@ -133,7 +160,6 @@ export class GPURasterClimateAnomaly<
       'output.standardDeviation': {required: false, viewType: 'either', formats: ['float32']},
       'output.anomaly': {required: false, viewType: 'either', formats: ['float32']}
     });
-    const id = snapshot.id ?? 'raster-climate-anomaly';
     this.id = id;
     const {cellCount, slotCount, state, output, standardized} = snapshot;
     validateCapacity(id, 'cellCount', cellCount);
@@ -149,6 +175,12 @@ export class GPURasterClimateAnomaly<
       !!(output.climatologyMean || output.standardDeviation || output.anomaly),
       'output needs at least one of climatologyMean, standardDeviation or anomaly'
     );
+    validateRequirement(
+      id,
+      !!dateAxis === !!dateSlots && (!dateAxis || snapshot.slotIndices === undefined),
+      'dateAxis and dateSlots must be supplied together and exclude slotIndices'
+    );
+    validateRequirement(id, !dateAxis || !!output.anomaly, 'dateAxis requires output.anomaly');
     const entries = cellCount * slotCount;
     validateRequirement(
       id,
@@ -175,14 +207,14 @@ export class GPURasterClimateAnomaly<
     if (output.anomaly) {
       const chunk = snapshot.chunkSliceCount ?? 0;
       validateCapacity(id, 'chunkSliceCount', chunk, 1, MAXIMUM_RASTER_STREAM_CHUNK_SLICE_COUNT);
+      if (dateAxis) resolveGPURasterIrregularDateAxis(id, dateAxis, chunk);
       validateRequirement(
         id,
         !!snapshot.values &&
-          !!snapshot.slotIndices &&
           snapshot.values.length >= cellCount * chunk &&
-          snapshot.slotIndices.length >= chunk &&
+          (!!dateSlots || (!!snapshot.slotIndices && snapshot.slotIndices.length >= chunk)) &&
           output.anomaly.length >= cellCount * chunk,
-        'output.anomaly requires values and slotIndices holding one entry per chunk observation'
+        'output.anomaly requires values per cell and slice, and slotIndices or dateAxis per slice'
       );
     }
     this.chunkProps = planRasterTimeSeriesChunks(id, snapshot, {
@@ -197,22 +229,50 @@ export class GPURasterClimateAnomaly<
     });
     this.estimatedCommandNodeCount =
       this.chunkProps.length *
-      ((snapshot.output.climatologyMean || snapshot.output.standardDeviation ? 1 : 0) +
-        (snapshot.output.anomaly ? 1 : 0));
+        ((snapshot.output.climatologyMean || snapshot.output.standardDeviation ? 1 : 0) +
+          (snapshot.output.anomaly ? 1 : 0)) +
+      Number(Boolean(dateSlots));
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
-    validateRasterTimeSeriesViews(id, this.getInputs(), this.getOutputs());
+    if (dateAxis && dateSlots) {
+      const dateInputs = [dateAxis.acquisitionTimes, dateSlots.boundaries, dateSlots.slotIndices];
+      const stateInputs = this.getStateInputs();
+      const queryInputs = snapshot.values ? [...stateInputs, snapshot.values] : stateInputs;
+      validateRasterTimeSeriesViews(id, [...dateInputs, ...queryInputs], this.getOutputs(), [
+        {inputs: dateInputs, outputs: []},
+        {
+          inputs: stateInputs,
+          outputs: [
+            ...(output.climatologyMean ? [output.climatologyMean] : []),
+            ...(output.standardDeviation ? [output.standardDeviation] : [])
+          ]
+        },
+        {inputs: queryInputs, outputs: output.anomaly ? [output.anomaly] : []}
+      ]);
+    } else {
+      validateRasterTimeSeriesViews(id, this.getInputs(), this.getOutputs());
+    }
   }
 
-  private getInputs(): RasterTimeSeriesScalarView[] {
-    const {state, values, slotIndices, accumulatorParameters} = this.props;
+  private getStateInputs(): RasterTimeSeriesScalarView[] {
+    const {state, accumulatorParameters} = this.props;
     return [
       accumulatorParameters,
       state.counts,
       state.sums,
       ...(state.moments ? [state.moments] : []),
-      ...(state.status ? [state.status] : []),
+      ...(state.status ? [state.status] : [])
+    ];
+  }
+
+  private getInputs(): RasterTimeSeriesScalarView[] {
+    const {values, slotIndices, dateAxis, dateSlots} = this.props;
+    return [
+      ...this.getStateInputs(),
       ...(values ? [values] : []),
-      ...(slotIndices ? [slotIndices] : [])
+      ...(slotIndices ? [slotIndices] : []),
+      ...(dateAxis && dateSlots
+        ? [dateAxis.acquisitionTimes, dateSlots.boundaries, dateSlots.slotIndices]
+        : [])
     ];
   }
 
@@ -229,12 +289,26 @@ export class GPURasterClimateAnomaly<
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     validateRasterTimeSeriesBindings(graph, this.id, [...this.getInputs(), ...this.getOutputs()]);
-    return this.chunkProps.flatMap((props, chunkIndex) =>
+    const {dateAxis, dateSlots, chunkSliceCount} = this.props;
+    const calendar =
+      dateAxis && dateSlots && chunkSliceCount !== undefined
+        ? createGPURasterDateSlotNode(
+            graph,
+            this.id,
+            'GPURasterClimateAnomaly',
+            chunkSliceCount,
+            dateAxis,
+            dateSlots
+          )
+        : undefined;
+    const chunkNodes = this.chunkProps.flatMap((props, chunkIndex) =>
       this.getChunkCommandNodes(graph, {
         ...props,
+        slotIndices: calendar?.sliceSlots ?? props.slotIndices,
         id: `${this.id}-chunk-${chunkIndex}`
       } as unknown as GPURasterClimateAnomalyProps)
     );
+    return calendar ? [calendar.node, ...chunkNodes] : chunkNodes;
   }
 
   private getChunkCommandNodes<Parameters>(

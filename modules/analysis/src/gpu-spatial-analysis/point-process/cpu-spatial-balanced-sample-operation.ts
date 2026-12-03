@@ -19,6 +19,11 @@ import {
   snapshotBalancedSampleOperation,
   type SpatialBalancedSampleOperationProps
 } from './gpu-spatial-balanced-sample-operation';
+import {
+  getSurveyReversePoolOrder,
+  SURVEY_ROLE_PHASE_COUNTER_BASE,
+  validateSurveyReplacementCounts
+} from './survey-sample/survey-replacement-design';
 
 /** Stratum IDs share a counter word with the four-bit hierarchy level. */
 const MAXIMUM_STRATUM_ID_EXCLUSIVE = 16777216;
@@ -32,13 +37,14 @@ export type CPUSpatialBalancedSampleInput = {
   strata?: Uint32Array;
   inclusionTickets?: Uint32Array;
   parameters?: Uint32Array;
+  mask?: Uint32Array;
 };
 
 /** Numeric design properties, shared with the contributor. */
 export type CPUSpatialBalancedSampleOptions = Pick<
   SpatialBalancedSampleOperationProps,
   'id' | 'spatialContext' | 'allocations' | 'bounds' | 'seed' | 'replicate'
->;
+> & {replacement?: {oversampleCounts: readonly number[]}};
 
 /** Fixed-size design records and [selectedCount, status] per allocation. */
 export type CPUSpatialBalancedSampleResult = {
@@ -46,6 +52,10 @@ export type CPUSpatialBalancedSampleResult = {
   inclusionProbabilities: Float32Array;
   designWeights: Float32Array;
   status: Uint32Array;
+  sourceRows?: Uint32Array;
+  oversampleFrameIds?: Uint32Array;
+  poolInclusionProbabilities?: Float32Array;
+  poolDesignWeights?: Float32Array;
 };
 
 function validateOptions(
@@ -120,14 +130,17 @@ function validateOptions(
  * - Bounds still round to float32, and the 24-bit stratum IDs and inclusion-ticket total remain
  *   limits of the design. Non-finite positions produce invalid-frame status 1, as on GPU.
  * - Integer sample-rank arithmetic does not wrap at 2^32 on larger CPU frames.
+ * - Additional source-row and pool outputs are returned for replacement, or when the caller
+ *   requests them with the optional third argument. The ordinary result keeps its original shape.
  *
  * @throws If positions, frameIds, strata, inclusionTickets or parameters lengths disagree.
  */
 export function computeSpatialBalancedSampleOnCPU(
   input: CPUSpatialBalancedSampleInput,
-  options: CPUSpatialBalancedSampleOptions
+  options: CPUSpatialBalancedSampleOptions,
+  includeAdditionalOutputs = false
 ): CPUSpatialBalancedSampleResult {
-  const {positions, frameIds, strata, inclusionTickets, parameters} = input;
+  const {positions, frameIds, strata, inclusionTickets, parameters, mask} = input;
   const rowCount = frameIds.length;
   if (positions.length !== rowCount * 2)
     throw new Error('positions length must equal frameIds length * 2');
@@ -137,7 +150,17 @@ export function computeSpatialBalancedSampleOnCPU(
     throw new Error('inclusionTickets length must equal frameIds length');
   if (parameters && parameters.length !== 2)
     throw new Error('parameters must contain [seed, replicate]');
+  if (mask && mask.length !== rowCount)
+    throw new Error('replacement.mask length must equal frameIds length');
   validateOptions(options, rowCount, strata !== undefined, parameters !== undefined);
+  const oversampleCount = options.replacement
+    ? validateSurveyReplacementCounts(
+        options.id ?? 'spatial-balanced-sample',
+        options.replacement.oversampleCounts,
+        options.allocations,
+        rowCount
+      )
+    : 0;
   const [seed, replicate] = parameters ?? [options.seed!, options.replicate ?? 0];
   const drawWord = (first: number, second: number) =>
     getPhilox4x32(
@@ -183,14 +206,41 @@ export function computeSpatialBalancedSampleOnCPU(
     (total, allocation) => total + allocation.sampleCount,
     0
   );
+  const writesAdditionalOutputs =
+    includeAdditionalOutputs || options.replacement !== undefined || mask !== undefined;
+  const sourceRows = writesAdditionalOutputs
+    ? new Uint32Array(sampleCount).fill(0xffffffff)
+    : undefined;
+  const oversampleFrameIds =
+    oversampleCount > 0 ? new Uint32Array(oversampleCount).fill(0xffffffff) : undefined;
+  const poolInclusionProbabilities = writesAdditionalOutputs
+    ? new Float32Array(sampleCount).fill(NaN)
+    : undefined;
+  const poolDesignWeights = writesAdditionalOutputs
+    ? new Float32Array(sampleCount).fill(NaN)
+    : undefined;
   const result: CPUSpatialBalancedSampleResult = {
     frameIds: new Uint32Array(sampleCount).fill(0xffffffff),
     inclusionProbabilities: new Float32Array(sampleCount).fill(NaN),
     designWeights: new Float32Array(sampleCount).fill(NaN),
-    status: new Uint32Array(options.allocations.length * 2)
+    status: new Uint32Array(options.allocations.length * 2),
+    ...(sourceRows ? {sourceRows, poolInclusionProbabilities, poolDesignWeights} : {}),
+    ...(oversampleFrameIds ? {oversampleFrameIds} : {})
   };
   let outputOffset = 0;
+  let oversampleOffset = 0;
+  const drawBelow = (stratumId: number, counterBase: number, drawLimit: number) => {
+    const threshold = (4294967296 - drawLimit) % drawLimit;
+    let attempt = 0;
+    let word: number;
+    do {
+      word = drawWord(stratumId, (counterBase | attempt++) >>> 0);
+    } while (word < threshold);
+    return word % drawLimit;
+  };
   for (const [allocationIndex, allocation] of options.allocations.entries()) {
+    const reserves = options.replacement?.oversampleCounts[allocationIndex] ?? 0;
+    const drawCount = allocation.sampleCount + reserves;
     const members: number[] = [];
     let ticketTotal = 0;
     let maximumTicket = 0;
@@ -203,46 +253,72 @@ export function computeSpatialBalancedSampleOnCPU(
       maximumTicket = Math.max(maximumTicket, ticket);
       valid &&= ticket > 0 && ticketTotal <= MAXIMUM_TICKET_TOTAL;
     }
-    const step = ticketTotal / allocation.sampleCount;
-    valid &&= members.length >= allocation.sampleCount;
+    const step = ticketTotal / drawCount;
+    valid &&= members.length >= drawCount;
     if (inclusionTickets) valid &&= Number.isInteger(step) && step > 0 && maximumTicket <= step;
     result.status[allocationIndex * 2 + 1] = valid ? 0 : 1;
     if (valid) {
       members.sort((first, second) => codes[first] - codes[second] || first - second);
       const drawLimit = inclusionTickets ? step : members.length;
-      const threshold = (4294967296 - drawLimit) % drawLimit;
-      let attempt = 0;
-      let draw: number;
-      do {
-        draw = drawWord(allocation.stratumId, (0x80000000 | attempt++) >>> 0);
-      } while (draw < threshold);
-      const shift = draw % drawLimit;
+      const shift = drawBelow(allocation.stratumId, 0x80000000, drawLimit);
       const firstTickets = new Float64Array(members.length);
       let consumed = 0;
       for (const [index, row] of members.entries()) {
         firstTickets[index] = consumed;
         consumed += inclusionTickets?.[row] ?? 1;
       }
-      for (let sample = 0; sample < allocation.sampleCount; sample++) {
+      const pool = new Uint32Array(drawCount);
+      for (let sample = 0; sample < drawCount; sample++) {
         const rank = inclusionTickets
           ? shift + sample * step
-          : (shift + Math.floor((sample * members.length) / allocation.sampleCount)) %
-            members.length;
+          : (shift + Math.floor((sample * members.length) / drawCount)) % members.length;
         const memberIndex = firstTickets.findIndex(
           (first, index) =>
             first <= rank && rank < first + (inclusionTickets?.[members[index]] ?? 1)
         );
-        const row = members[memberIndex];
-        const probability = inclusionTickets
-          ? inclusionTickets[row] / step
-          : allocation.sampleCount / members.length;
-        result.frameIds[outputOffset + sample] = frameIds[row];
-        result.inclusionProbabilities[outputOffset + sample] = probability;
-        result.designWeights[outputOffset + sample] = 1 / probability;
+        pool[sample] = members[memberIndex];
       }
-      result.status[allocationIndex * 2] = allocation.sampleCount;
+      const hierarchicalStart = inclusionTickets
+        ? 0
+        : Math.ceil(((members.length - shift) * drawCount) / members.length) % drawCount;
+      const ordered =
+        reserves > 0
+          ? getSurveyReversePoolOrder(
+              drawCount,
+              drawBelow(allocation.stratumId, SURVEY_ROLE_PHASE_COUNTER_BASE, drawCount)
+            ).map(rank => pool[(hierarchicalStart + rank) % drawCount])
+          : Array.from(pool);
+      const baseResponded =
+        !mask || ordered.slice(0, allocation.sampleCount).every(row => mask[row] !== 0);
+      if (reserves > 0 && oversampleFrameIds) {
+        for (let reserve = 0; reserve < reserves; reserve++) {
+          oversampleFrameIds[oversampleOffset + reserve] =
+            frameIds[ordered[allocation.sampleCount + reserve]];
+        }
+      }
+      let selectedCount = 0;
+      for (const row of ordered) {
+        if (selectedCount === allocation.sampleCount) break;
+        if (mask && mask[row] === 0) continue;
+        const destination = outputOffset + selectedCount++;
+        const poolProbability = inclusionTickets
+          ? inclusionTickets[row] / step
+          : drawCount / members.length;
+        result.frameIds[destination] = frameIds[row];
+        if (sourceRows) sourceRows[destination] = row;
+        if (poolInclusionProbabilities) poolInclusionProbabilities[destination] = poolProbability;
+        if (poolDesignWeights) poolDesignWeights[destination] = 1 / poolProbability;
+        if (baseResponded) {
+          const probability = poolProbability * (allocation.sampleCount / drawCount);
+          result.inclusionProbabilities[destination] = probability;
+          result.designWeights[destination] = 1 / probability;
+        }
+      }
+      result.status[allocationIndex * 2] = selectedCount;
+      result.status[allocationIndex * 2 + 1] = selectedCount < allocation.sampleCount ? 3 : 0;
     }
     outputOffset += allocation.sampleCount;
+    oversampleOffset += reserves;
   }
   return result;
 }
@@ -287,15 +363,28 @@ export class CPUSpatialBalancedSampleOperation extends GPUCPUOperation {
             parameters:
               props.parameters !== undefined
                 ? getCPUOperationUint32Rows(id, inputs, 'parameters')
+                : undefined,
+            mask:
+              props.replacement?.mask !== undefined
+                ? getCPUOperationUint32Rows(id, inputs, 'mask')
                 : undefined
           },
-          props
+          props,
+          props.output.sourceRows !== undefined ||
+            props.output.poolInclusionProbabilities !== undefined ||
+            props.output.poolDesignWeights !== undefined
         );
         return Object.fromEntries(
-          Object.entries(props.output).map(([port, value]) => [
-            value,
-            result[port as keyof CPUSpatialBalancedSampleResult]
-          ])
+          Object.entries(props.output).flatMap(([port, name]) => {
+            if (name === undefined) return [];
+            const values = result[port as keyof CPUSpatialBalancedSampleResult];
+            validateRequirement(
+              id,
+              values !== undefined,
+              `output.${port} must resolve to a sampling result`
+            );
+            return [[name, values] as const];
+          })
         );
       }
     });

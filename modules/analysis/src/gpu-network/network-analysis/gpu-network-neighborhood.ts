@@ -56,6 +56,8 @@ export type GPUNetworkNeighborhoodProps = {
   /**
    * Network connectivity; edge weights are ignored (every edge is one hop). `offsets` has
    * `nodeCount + 1` monotonic rows and `neighbors` destinations `>= nodeCount` are ignored.
+   * A `GPUNetworkTraversalAdapter` also provides this topology. Add the adapter before this
+   * traversal. With dense adjacency, edge masks and edge IDs address row-major matrix slots.
    * Compile-time lengths.
    */
   topology: GPUNetworkAdjacency;

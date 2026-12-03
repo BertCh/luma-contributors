@@ -45,6 +45,7 @@ import {
 } from './raster-band-utils';
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from '../analysis-core/kernels/wgsl-common';
+import {TOBLER_TRANSITION_ENERGY_WGSL} from './cost-distance/walking-model-wgsl';
 import {
   RASTER_BAND_CANONICALIZATION_NODE_COUNT,
   createRasterJacobiLoopNodes,
@@ -432,7 +433,7 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
       ${setting(9)} * rise,
       rise > 0.0
     );`
-        : 'let energy = groundDistance * 0.6 * exp(3.5 * abs(slope + 0.05));';
+        : 'let energy = getToblerTransitionEnergy(groundDistance, slope);';
     // Slots 8 to 12 identify the model the parameters were packed for: Tobler packs zeros, GRASS
     // a negative threshold (validated by the packer). The CPU cannot see the buffer, so the kernel
     // checks it; a mismatch relaxes nothing and is reported in status.invalidCount.
@@ -477,6 +478,7 @@ ${parametersMatchModelWGSL}`,
   ${getRasterGroundScaleWGSL(cellSizeMode)}
   worldStep = worldStep * groundScale;`;
     const declarations = `${IS_FINITE_VALUE_WGSL}
+${props.model?.kind === 'grass' ? '' : TOBLER_TRANSITION_ENERGY_WGSL}
 const WIDTH: u32 = ${grid.width}u;
 const HEIGHT: u32 = ${grid.height}u;
 ${parametersMatchModelWGSL}

@@ -59,5 +59,45 @@ export const SPLAT_COMPOSITE_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'dispatch',
     limit: 0xffffffff,
     rejects: /^Error: gpu-splat-coverage frame\.rowCount must be an integer in \[0, 4294967295\]$/
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'width one above 256',
+    phase: 'construction',
+    kind: 'dispatch',
+    limit: 256,
+    rejects: /^Error: gpu-splat-training-step width must be an integer in \[1, 256\]$/
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'height one above 256',
+    phase: 'construction',
+    kind: 'dispatch',
+    limit: 256,
+    rejects: /^Error: gpu-splat-training-step height must be an integer in \[1, 256\]$/
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'splat count one above 256',
+    phase: 'construction',
+    kind: 'dispatch',
+    limit: 256,
+    rejects: /^Error: gpu-splat-training-step depths\.length must be an integer in \[1, 256\]$/
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'tile candidate cap one above 64',
+    phase: 'construction',
+    kind: 'dispatch',
+    limit: 64,
+    rejects: /^Error: gpu-splat-training-step maximumTileSplats must be an integer in \[1, 64\]$/
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'maximumIterations one above 10000',
+    phase: 'construction',
+    kind: 'dispatch',
+    limit: 10000,
+    rejects: /^Error: gpu-splat-training-step maximumIterations must be an integer in \[1, 10000\]$/
   }
 ];

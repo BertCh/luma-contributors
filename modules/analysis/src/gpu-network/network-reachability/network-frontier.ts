@@ -425,6 +425,8 @@ ${props.visitSource}`,
       visit(queues[queuesOffset + currentQueueBase + queueIndex]);
     }
     for (var hop = 1u; hop < FRONTIER_LOCAL_ITERATIONS; hop++) {
+      // A queued node carries state written to storage by the previous hop's visit.
+      storageBarrier();
       workgroupBarrier();
       let readHalf = hop & 1u;
       if (localInvocationIndex == 0u) {

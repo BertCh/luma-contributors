@@ -24,7 +24,7 @@ import {
   GPUConcaveHull,
   GPUGroupConcaveHull
 } from '../../../src/gpu-spatial-analysis/concave-hull/gpu-concave-hull';
-import {getDelaunayMaximumTriangleCount} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {getDelaunayMaximumTriangleCount} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   createInputBuffer,

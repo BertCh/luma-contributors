@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {describe, expect, it} from 'vitest';
-import {getDelaunayStepCount} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {getDelaunayStepCount} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {
   checkLocallyDelaunay,
   checkTriangulation,

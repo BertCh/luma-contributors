@@ -75,12 +75,18 @@
       "types": "./dist/analysis-core/index.d.ts",
       "import": "./dist/analysis-core/index.js",
       "require": "./dist/analysis-core/index.cjs"
+    },
+    "./testing/inverse-problem": {
+      "types": "./dist/testing/inverse-problem/index.d.ts",
+      "import": "./dist/testing/inverse-problem/index.js",
+      "require": "./dist/testing/inverse-problem/index.cjs"
     }
   },
   "files": [
     "dist",
     "!src/testing",
     "!dist/testing",
+    "dist/testing/inverse-problem",
     "!dist/.build-record.json",
     "README.md",
     "LICENSE",
@@ -90,7 +96,8 @@
   "sideEffects": false,
   "dependencies": {
     "@math.gl/core": "^5.0.5",
-    "@math.gl/geospatial": "^5.0.5"
+    "@math.gl/geospatial": "^5.0.5",
+    "a5-js": "0.8.0"
   },
   "peerDependencies": {
     "@luma.gl/core": "~10.0.0",

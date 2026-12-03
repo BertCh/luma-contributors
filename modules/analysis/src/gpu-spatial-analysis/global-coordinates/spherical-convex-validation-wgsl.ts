@@ -4,7 +4,7 @@
 import {
   GPU_SPHERICAL_CONVEX_MAXIMUM_VERTICES,
   GPU_SPHERICAL_CONVEX_MINIMUM_VERTICES
-} from './spherical-limits';
+} from '../../analysis-core/contracts/spherical-limits';
 
 /** Shared convexity and open-hemisphere tests using the caller's spherePosition accessor. */
 export const SPHERICAL_CONVEX_VALIDATION_WGSL = `

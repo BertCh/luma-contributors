@@ -10,7 +10,9 @@ import {
 import {
   DEFAULT_NATURAL_BREAKS_BIN_COUNT,
   getClassBreaksProvenance,
+  getMaximumGPUClassBreaksClassCount,
   resolveClassBreaksMethods,
+  type NaturalBreaksExactStorage,
   validateClassBreaksNaturalOptions
 } from './class-breaks-input';
 import {Buffer} from '@luma.gl/core';
@@ -58,6 +60,8 @@ import {getColumnQuantileNodes} from './column-quantiles-nodes';
 import {getNaturalBreaksNodes, getNaturalBreaksDispatchWordCount} from './natural-breaks-nodes';
 import {getExactNaturalBreaksNodes} from './exact-natural-breaks-nodes';
 import {getMonotoneNaturalBreaksNodes} from './monotone-natural-breaks-nodes';
+import {getDivideAndConquerNaturalBreaksNodes} from './divide-and-conquer-natural-breaks-nodes';
+import {CLASS_BREAKS_MAXIMUM_CLASS_COUNT} from './natural-breaks-limits';
 
 import {
   type ClassificationRows,
@@ -76,11 +80,13 @@ import {
 export type {GPUClassBreaksShape, GPUClassBreaksDeviceLimits} from './class-breaks-planning';
 
 const OPERATION = 'GPUClassBreaks';
-/** Largest supported class count; the quantile pass refines at most 64 targets. */
-const MAXIMUM_CLASS_COUNT = 64;
+/** Class cap for the legacy routes, including the approximate and monotone solvers. */
+const MAXIMUM_CLASS_COUNT = CLASS_BREAKS_MAXIMUM_CLASS_COUNT;
 /** Largest row count: moment counts are f32 and quantile ranks are exact up to 2^24. */
 const MAXIMUM_ROW_COUNT = 2 ** 24;
 const MAXIMUM_NATURAL_BREAKS_BIN_COUNT = 2048;
+/** Histogram refinement needs a normal-magnitude endpoint for nonconstant natural breaks. */
+const MINIMUM_NORMAL_FLOAT32_BITS = 0x00800000;
 /** Quantile parameter code for linear (R-7) interpolation, as numpy and mapclassify use. */
 const LINEAR_INTERPOLATION_CODE = 3;
 const INVALID_METHOD = 0xffffffff;
@@ -94,7 +100,7 @@ export type GPUClassBreaksOutput = {
    * `GPUColorScale` or any threshold scale directly as a domain.
    */
   breaks: GraphDataView<'float32'>;
-  /** One row receiving the produced class count `k` (0 when no finite value is selected). */
+  /** One row receiving `k`, or 0 when no finite value is selected or natural breaks is unsupported. */
   classCount: GraphDataView<'uint32'>;
   /**
    * Optional rows per class (`maximumClassCount` rows), counted with the stream's class rule: a
@@ -121,6 +127,9 @@ export type GPUClassBreaksProps = {
    * A `uint32` or `sint32` column (for example point counts) is also accepted: one internal pass
    * converts it to f32 (exact up to 2^24 in magnitude, rounded to nearest beyond) before the
    * classification, which then behaves as for the converted float column. Topology: the format.
+   * Approximate natural breaks requires a normal-magnitude endpoint for a nonconstant range.
+   * On a nonconstant range of only zeros and subnormals it publishes zero classes, NaN breaks
+   * and zero counts. A constant finite column needs no histogram and produces one class.
    */
   values: ClassificationRows<'float32' | 'uint32' | 'sint32'>;
   /** Optional row-aligned packed or chunked `uint32` mask; zero skips the row. */
@@ -130,7 +139,10 @@ export type GPUClassBreaksProps = {
    * written with `getGPUClassBreaksParameterValues`.
    */
   parameters: GraphDataView<'float32'>;
-  /** Compile-time class capacity, 1 to 64 (at least 6 when `'box-plot'` is compiled). */
+  /**
+   * Compile-time class capacity, 1 to 64. The divide-and-conquer route supports 1 to 128
+   * when only natural breaks is compiled.
+   */
   maximumClassCount: number;
   /**
    * Methods compiled into the graph; the per-frame method code chooses among them and every other
@@ -149,20 +161,20 @@ export type GPUClassBreaksProps = {
    */
   naturalBreaksBinCount?: number;
   /**
-   * Default approximate histogram/refinement; exact exhaustively optimizes the normalized f32
-   * recurrence (up to 8192 total packed rows when natural-breaks is enabled). Monotone uses
-   * full source-value boundaries with 20-bit positions and divide-and-conquer pruning
+   * Default approximate histogram/refinement. Exact uses the selected `naturalBreaksExactStorage`
+   * route. Monotone uses full source-value boundaries with 20-bit positions and divide-and-conquer pruning
    * (up to 262144 total packed rows when enabled). Quantization and rounded score
    * comparisons mean monotone is an approximation, not an exact-mode substitute.
    */
   naturalBreaksMode?: 'approximate' | 'exact' | 'monotone';
   /**
    * Exact mode only. Auto materializes interval costs through 1024 rows, otherwise recomputes
-   * them per DP layer. Recompute removes quadratic storage but retains O(k n²) work. Explicit
-   * With natural-breaks enabled, materialized storage supports at most 1024 total packed rows;
-   * recompute supports at most 8192. These route limits do not apply when natural-breaks is disabled.
+   * them per DP layer. Recompute removes quadratic storage but retains O(k n²) work. With
+   * natural-breaks enabled, materialized storage supports at most 1024 packed rows and recompute
+   * supports at most 8192. Choose `'divide-and-conquer'` for a double-single objective over up to
+   * 16384 packed rows. Class capacities above 64 require `methods: ['natural-breaks']`.
    */
-  naturalBreaksExactStorage?: 'auto' | 'materialized' | 'recompute';
+  naturalBreaksExactStorage?: NaturalBreaksExactStorage;
   /** Caller-owned outputs. */
   output: GPUClassBreaksOutput;
 };
@@ -246,8 +258,9 @@ const HEAD_TAIL_BREAKS_OFFSET = 4;
  * includes three coordinate/cut stages: with only that method, 18 classes and 660 nonempty
  * chunks estimate 32,771 nodes and are rejected (659 chunks estimate 32,725).
  *
- * Exact mode uses normalized f32 interval costs and exhaustive DP; see the API reference for
- * arithmetic and tie semantics. It is globally optimal for that recurrence, not f64 arithmetic.
+ * Exact mode defaults to exhaustive DP with normalized f32 interval costs. The opt-in
+ * divide-and-conquer storage option uses a dyadic summary table and exhaustive split tiles.
+ * It optimizes the double-single recurrence. Near ties are sensitive to rounding.
  *
  * Determinism (approximate mode): extremes, quantiles, counts, histograms, and sorts are integer-exact. Moments are
  * reduced in a fixed tree order and the natural-breaks sums are 64-bit integers, so every output
@@ -281,7 +294,15 @@ export class GPUClassBreaks implements GPUCommandNodeProducer {
     this.props = props;
     const id = this.id;
     const {maximumClassCount, output} = props;
-    validateCapacity(id, 'maximumClassCount', maximumClassCount, 1, MAXIMUM_CLASS_COUNT);
+    validateCapacity(
+      id,
+      'maximumClassCount',
+      maximumClassCount,
+      1,
+      maximumClassCount > MAXIMUM_CLASS_COUNT
+        ? getMaximumGPUClassBreaksClassCount(props)
+        : MAXIMUM_CLASS_COUNT
+    );
     this.methods = resolveClassBreaksMethods(id, props, isGraphVectorView(props.values));
     this.provenance = getClassBreaksProvenance({...props, methods: this.methods}, 'gpu');
     this.naturalBreaksBinCount = props.naturalBreaksBinCount ?? DEFAULT_NATURAL_BREAKS_BIN_COUNT;
@@ -413,10 +434,10 @@ export class GPUClassBreaks implements GPUCommandNodeProducer {
     const nodes: GPUCommandNode<Parameters>[] = [];
 
     const plan = getClassBreaksExecutionPlan(this.getExecutionShape(), graph.device.limits);
-    if (
-      methods.includes('natural-breaks') &&
-      (props.naturalBreaksMode ?? 'approximate') === 'approximate'
-    ) {
+    const usesNaturalHistogram = plan.route === 'approximate';
+    const usesSortedNaturalBreaks = plan.route !== 'non-natural' && !usesNaturalHistogram;
+    const usesDoubleSingleNaturalBreaks = plan.naturalBreaksExactStorage === 'divide-and-conquer';
+    if (usesNaturalHistogram) {
       validateGPUStorageBindingByteLength(
         graph.device,
         id,
@@ -604,12 +625,21 @@ export class GPUClassBreaks implements GPUCommandNodeProducer {
         variant: 'prepare',
         parameterValues: headTailDispatchValues,
         bindings: prepareBindings,
-        invocationCount: 1,
+        invocationCount: quantileParameters ? quantileCount : 1,
         declarations: `const COMPILED_METHODS: u32 = ${compiledMask}u;
 const MAXIMUM_CLASS_COUNT: u32 = ${maximumClassCount}u;
 const QUANTILE_COUNT: u32 = ${quantileCount}u;
 const HEADER: u32 = ${GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH}u;`,
-        body: `let methodValue = params[paramsOffset];
+        body: `${
+          quantileParameters
+            ? `// Each lane copies one probability. Lane zero also writes the disjoint header.
+  if (index < QUANTILE_COUNT) {
+    quantileParameters[quantileParametersOffset + 4u + index] = params[paramsOffset + HEADER + index];
+  }
+  if (index != 0u) { return; }
+  `
+            : ''
+        }let methodValue = params[paramsOffset];
   var method = ${INVALID_METHOD}u;
   if (methodValue >= 0.0 && methodValue < 32.0 && floor(methodValue) == methodValue) {
     let code = u32(methodValue);
@@ -642,10 +672,7 @@ const HEADER: u32 = ${GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH}u;`,
   quantileParameters[quantileParametersOffset] = ${LINEAR_INTERPOLATION_CODE}.0;
   quantileParameters[quantileParametersOffset + 1u] = 0.0;
   quantileParameters[quantileParametersOffset + 2u] = 1.0;
-  quantileParameters[quantileParametersOffset + 3u] = 0.0;
-  for (var slot = 0u; slot < QUANTILE_COUNT; slot = slot + 1u) {
-    quantileParameters[quantileParametersOffset + 4u + slot] = params[paramsOffset + HEADER + slot];
-  }`
+  quantileParameters[quantileParametersOffset + 3u] = 0.0;`
       : ''
   }
   ${
@@ -772,9 +799,7 @@ const HEADER: u32 = ${GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH}u;`,
     }
 
     // 6. Maximum breaks: sort the finite keys, sort the gaps between distinct neighbours.
-    const shareInputSort =
-      has('natural-breaks') &&
-      (props.naturalBreaksMode === 'exact' || props.naturalBreaksMode === 'monotone');
+    const shareInputSort = usesSortedNaturalBreaks;
     let sharedSortedKeys: GraphDataView<'uint32'> | undefined;
     if (has('maximum-breaks')) {
       const maximum = this.getMaximumBreaksNodes(graph, {
@@ -801,18 +826,21 @@ const HEADER: u32 = ${GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH}u;`,
         maximumClassCount,
         binCount: this.naturalBreaksBinCount
       };
-      if (props.naturalBreaksMode === 'exact' || props.naturalBreaksMode === 'monotone') {
+      if (usesSortedNaturalBreaks) {
         const getNodes =
-          props.naturalBreaksMode === 'exact'
-            ? getExactNaturalBreaksNodes<Parameters>
-            : getMonotoneNaturalBreaksNodes<Parameters>;
+          plan.naturalBreaksMode === 'monotone'
+            ? getMonotoneNaturalBreaksNodes<Parameters>
+            : usesDoubleSingleNaturalBreaks
+              ? getDivideAndConquerNaturalBreaksNodes<Parameters>
+              : getExactNaturalBreaksNodes<Parameters>;
+        const exactStorage = plan.naturalBreaksExactStorage;
         nodes.push(
           ...getNodes(graph, {
             ...shared,
             values: values as GraphDataView<'float32'>,
             mask: mask as GraphDataView<'uint32'> | undefined,
             sortedKeys: sharedSortedKeys,
-            exactStorage: props.naturalBreaksExactStorage
+            exactStorage: exactStorage === 'divide-and-conquer' ? undefined : exactStorage
           })
         );
       } else {
@@ -852,6 +880,8 @@ const HEADER: u32 = ${GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH}u;`,
     );
 
     // 9. Publish: clamp, fill the end edges, apply the degenerate-data rules, NaN the tail.
+    // One whole workgroup can validate every possible edge before any lane publishes a result.
+    const publishWorkgroupSize = 2 ** Math.ceil(Math.log2(maximumClassCount + 1));
     nodes.push(
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-publish`,
@@ -860,54 +890,76 @@ const HEADER: u32 = ${GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH}u;`,
         bindings: [
           read('state', state, 'u32'),
           read('extremes', extremes, 'u32'),
-          read('edges', edges, 'f32'),
+          read('edges', edges, 'u32'),
           read('edgeState', edgeState, 'u32'),
-          write('breaksOut', output.breaks, 'f32'),
+          write('breaksOut', output.breaks),
           write('classCountOut', output.classCount)
         ],
-        invocationCount: 1,
+        invocationCount: publishWorkgroupSize,
+        workgroupSize: publishWorkgroupSize,
+        workgroupCollective: true,
         declarations: `${COLUMN_ORDERED_KEY_WGSL}
-const MAXIMUM_CLASS_COUNT: u32 = ${maximumClassCount}u;`,
+const MAXIMUM_CLASS_COUNT: u32 = ${maximumClassCount}u;
+var<workgroup> hasInvalidEdge: atomic<u32>;`,
         body: `let method = ${methodRead};
   let finiteCount = extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.finiteCount}u];
   let minimum = decodeOrderedKey(extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.minimumKey}u]);
   let maximum = decodeOrderedKey(extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.maximumKey}u]);
+  let minimumWord = bitcast<u32>(minimum);
+  let maximumWord = bitcast<u32>(maximum);
   var classes = edgeState[edgeStateOffset];
   let isCustom = method == ${CODES.custom}u;
   if (method == ${INVALID_METHOD}u) {
     classes = 0u;
   } else if (!isCustom && finiteCount == 0u) {
     classes = 0u;
-  } else if (!isCustom && minimum == maximum) {
+  } else if (!isCustom && getComparisonKey(minimum) == getComparisonKey(maximum)) {
     classes = 1u;
+  }${
+    usesNaturalHistogram
+      ? ` else if (method == ${CODES['natural-breaks']}u) {
+    let maximumMagnitude = max(minimumWord & 0x7fffffffu, maximumWord & 0x7fffffffu);
+    if (maximumMagnitude < ${MINIMUM_NORMAL_FLOAT32_BITS}u) { classes = 0u; }
+  }`
+      : ''
   }
   classes = min(classes, MAXIMUM_CLASS_COUNT);
-  // A NaN edge (a hand-written parameter view with a NaN probability, hinge, interval or custom
-  // edge) makes the classification undefined: report 0 classes and NaN edges, the no-data result,
-  // instead of clamping NaN to an end edge and assigning a silent wrong class.
-  for (var edge = 0u; edge <= classes; edge = edge + 1u) {
-    let isComputedEnd = !isCustom && (edge == 0u || edge == classes);
-    if (!isComputedEnd && isNanBits(edges[edgesOffset + edge])) {
-      classes = 0u;
-    }
+  if (index == 0u) { atomicStore(&hasInvalidEdge, 0u); }
+  workgroupBarrier();
+  // A NaN edge in a hand-written parameter view invalidates the entire classification.
+  let isComputedEnd = !isCustom && (index == 0u || index == classes);
+  if (index <= classes && !isComputedEnd) {
+    let magnitude = edges[edgesOffset + index] & 0x7fffffffu;
+    if (magnitude > 0x7f800000u) { atomicOr(&hasInvalidEdge, 1u); }
   }
-  let nan = getNaN();
-  for (var edge = 0u; edge <= MAXIMUM_CLASS_COUNT; edge = edge + 1u) {
-    var value = nan;
-    if (classes > 0u && edge <= classes) {
-      if (isCustom) {
-        value = edges[edgesOffset + edge];
-      } else if (edge == 0u) {
-        value = minimum;
-      } else if (edge == classes) {
-        value = maximum;
+  workgroupBarrier();
+  if (atomicLoad(&hasInvalidEdge) != 0u) { classes = 0u; }
+  if (index == 0u) { classCountOut[classCountOutOffset] = classes; }
+  if (index > MAXIMUM_CLASS_COUNT) { return; }
+  var word = bitcast<u32>(getNaN());
+  if (classes > 0u && index <= classes) {
+    if (isCustom) {
+      word = edges[edgesOffset + index];
+    } else if (index == 0u) {
+      word = minimumWord;
+    } else if (index == classes) {
+      word = maximumWord;
+    } else {
+      let edgeWord = edges[edgesOffset + index];
+      ${
+        usesDoubleSingleNaturalBreaks
+          ? `if (method == ${CODES['natural-breaks']}u) {
+        // The exact split is already a selected in-range key.
+        word = edgeWord;
       } else {
-        value = clamp(edges[edgesOffset + edge], minimum, maximum);
+        word = bitcast<u32>(clamp(bitcast<f32>(edgeWord), minimum, maximum));
+      }`
+          : 'word = bitcast<u32>(clamp(bitcast<f32>(edgeWord), minimum, maximum));'
       }
     }
-    breaksOut[breaksOutOffset + edge] = value;
   }
-  classCountOut[classCountOutOffset] = classes;`
+  // Store encoded words so endpoint signs and subnormal bits survive publication.
+  breaksOut[breaksOutOffset + index] = word;`
       })
     );
 

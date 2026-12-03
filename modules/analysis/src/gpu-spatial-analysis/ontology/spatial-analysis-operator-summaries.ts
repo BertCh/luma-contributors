@@ -134,7 +134,7 @@ export const SPATIAL_ANALYSIS_OPERATOR_SUMMARIES: Readonly<Record<string, string
   GPUHuffTradeAreas:
     'Huff gravity-model trade areas on any GPUSpatialWeights: the probability that demand location `i` patronises facility `j`, `p_ij = A_j^alpha w_ij / sum_k A_k^alpha w_ik`, the modal facility per demand location (its trade area), and the expected demand captured by each facility.',
   GPUInhomogeneousPointPattern:
-    'GPU polygon-window intensity estimation and inhomogeneous border K.',
+    'Polygon-window intensity, inhomogeneous K and pair correlation with border, translation or isotropic correction.',
   GPUInstrumentalVariablesCovariance:
     "Centered and scaled IV sandwich covariance: A H' diag(u) K diag(u) H A', where A = (Z'P_H Z)^-1 Z'H(H'H)^-1.",
   GPUInverseDistanceWeighting:
@@ -217,7 +217,7 @@ export const SPATIAL_ANALYSIS_OPERATOR_SUMMARIES: Readonly<Record<string, string
   GPUMultipleTestingAdjustment:
     'Multiple-testing adjustment of per-row p-values on the GPU: Bonferroni, Holm, Benjamini-Hochberg and Benjamini-Yekutieli (see getMultipleTestingAdjustedPValues for the exact formulas, which match statsmodels `multipletests`).',
   GPUMultiscaleGeographicallyWeightedRegression:
-    'Gaussian-response multiscale GWR with per-variable distance bandwidths.',
+    'Gaussian-response multiscale GWR with per-variable distance bandwidths and optional AICc-weight intervals over the last completed sweep.',
   GPUMultivariateLocalGeary: 'Mean across variables of row-standardized local Geary.',
   GPUMultivariateLocalGearyPermutationTest:
     'Per-frame: values, mask, weights and parameter contents (seed and significance).',
@@ -257,7 +257,7 @@ export const SPATIAL_ANALYSIS_OPERATOR_SUMMARIES: Readonly<Record<string, string
     'Bins points into a square or hexagonal grid and writes per-cell count, sum, mean, a heatmap field, its extent and histogram, and an optional `r32float` texture, all on the GPU.',
   GPUPointInPolygonJoin: 'Joins planar points to the polygon features that contain them.',
   GPUPointPatternEnvelope:
-    'Pointwise order-statistic envelopes and a distinct global deviation test, composed over GPU simulation curves.',
+    'Pointwise envelopes and global deviation or extreme-rank tests, with optional extreme-rank-length tie breaking.',
   GPUPointToCell:
     'Converts longitude/latitude points to 64-bit discrete global grid cell keys, one row per row.',
   GPUPolygonOverlay: 'General polygon Boolean overlay over a snap-rounded planar arrangement.',
@@ -275,7 +275,7 @@ export const SPATIAL_ANALYSIS_OPERATOR_SUMMARIES: Readonly<Record<string, string
   GPURandomPointsOnLine:
     'Places `counts[line]` uniformly random points along each linestring, like GeoPandas `GeoSeries.sample_points(size)` on lines (uniform in arc length) and the line counterpart of GPURandomPointsInPolygon.',
   GPURankMarkov:
-    'Full-rank and geographic-rank transition matrices over common complete cases, with stable sorted ranking.',
+    'Counts full-rank and geographic-rank transitions across periods, with optional full-rank midranks and interior panel interpolation.',
   GPURatioConcaveHull: 'Edge-length-ratio hull from Delaunay border erosion.',
   GPURectangleClip:
     'Clips lines and polygon rings to an axis-aligned rectangle (turf `bboxClip`, Shapely `clip_by_rect`, PostGIS `ST_ClipByBox2D`), with the rectangle read per frame, so a viewport clip runs without recompiling.',

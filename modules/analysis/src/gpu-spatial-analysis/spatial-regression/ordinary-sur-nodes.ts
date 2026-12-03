@@ -31,7 +31,7 @@ import {
 import {getPairwiseSumWGSL} from './pairwise-sum-wgsl';
 import {validateMaximumCount} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getRegressionTileLayout, REGRESSION_TILE_MERGE_GROUP_SIZE} from './regression-row-tiles';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {LOCAL_REGRESSION_PAIRS_WGSL} from './local-regression-pairs-wgsl';
 import {createSURParameterNodes} from './seemingly-unrelated-regression-parameters';
 

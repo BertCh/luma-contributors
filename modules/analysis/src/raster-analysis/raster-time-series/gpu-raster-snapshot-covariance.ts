@@ -19,9 +19,11 @@ import {
 import {
   validateGraphPorts,
   validateCapacity,
+  validateCommandNodeBudget,
   validateFiniteNumber,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getRasterTemporalCenteringBody,
   RASTER_TEMPORAL_CENTERING_WGSL
@@ -34,6 +36,15 @@ import {
   validateRasterViews,
   type RasterScalarView
 } from '../remote-sensing/raster-kernel-utils';
+import {validateRasterStorageBindings} from '../remote-sensing/raster-binding-validation';
+import {validateRasterTimeSeriesViews} from './raster-time-series-chunks';
+import {
+  captureGPURasterIrregularDateAxis,
+  resolveGPURasterIrregularDateAxis,
+  validateGPURasterDateAxisGraph,
+  type GPURasterIrregularDateAxis
+} from './raster-irregular-date-axis';
+import {createGPURasterDateWeightNode} from './raster-date-weights';
 
 /** Slices: the dense temporal matrix grows with the square of the slice count. */
 export const MAXIMUM_SNAPSHOT_COVARIANCE_SLICE_COUNT = 256;
@@ -43,10 +54,12 @@ const SNAPSHOT_COVARIANCE_CELL_BLOCK = 256;
 const MAXIMUM_SNAPSHOT_COVARIANCE_INVOCATION_COUNT = 65535 * 256;
 /** Float32 elements of the per-frame parameters: fixed-point unit exponent and value bound. */
 export const GPU_RASTER_SNAPSHOT_COVARIANCE_PARAMETER_LENGTH = 2;
+/** Leaves float32 headroom for the product of two centered samples, each at most twice this bound. */
+export const MAXIMUM_RASTER_SNAPSHOT_COVARIANCE_VALUE_MAGNITUDE = 2 ** 62;
 
 /** Per-frame settings of {@link GPURasterSnapshotCovariance}. */
 export type GPURasterSnapshotCovarianceSettings = {
-  /** Largest absolute sample; a sample above it excludes its cell. Sets the fixed-point unit. */
+  /** Largest absolute sample, in [0, 2^62]. A sample above it excludes its cell. */
   maximumValueMagnitude: number;
 };
 
@@ -73,7 +86,13 @@ export function getGPURasterSnapshotCovarianceParameterValues(
     target.length >= GPU_RASTER_SNAPSHOT_COVARIANCE_PARAMETER_LENGTH,
     `target must hold at least ${GPU_RASTER_SNAPSHOT_COVARIANCE_PARAMETER_LENGTH} float32 words; received ${target.length}`
   );
-  validateFiniteNumber(id, 'maximumValueMagnitude', settings.maximumValueMagnitude, 0);
+  validateFiniteNumber(
+    id,
+    'maximumValueMagnitude',
+    settings.maximumValueMagnitude,
+    0,
+    MAXIMUM_RASTER_SNAPSHOT_COVARIANCE_VALUE_MAGNITUDE
+  );
   const magnitude = settings.maximumValueMagnitude;
   // Rounded up slightly so float32 rounding of a product cannot exceed the bound's exponent.
   const exponentBits = getExponentBits(4 * magnitude * magnitude * 1.0000005);
@@ -87,6 +106,8 @@ export type GPURasterSnapshotCovarianceProps = {
   id?: string;
   cellCount: number;
   sliceCount: number;
+  /** When supplied, use normalized trapezoidal time weights over the acquisition span. */
+  dateAxis?: GPURasterIrregularDateAxis;
   /** Cell-major `cell * sliceCount + slice`. A nonfinite or out-of-range sample excludes the whole cell. */
   values: GraphDataView<'float32'>;
   /** Per-observation QA; zero excludes the whole cell. */
@@ -117,20 +138,47 @@ export type GPURasterSnapshotCovarianceProps = {
  * is independent of thread order and accurate past float32. The eigenproblem is deliberately not
  * here: read `covarianceWords` back and call `getGPURasterSnapshotEOFDecomposition` on the CPU
  * (no contributor reads back), then upload the temporal modes to `GPURasterEOFProjection`.
+ * With `dateAxis`, the mean uses the normalized time weights and column `t` is scaled by
+ * `sqrt(timeWeight[t])` before forming the Gram matrix. Decode with `'normalized-quadrature'`
+ * and use the same dates for EOF projection. A magnitude bound outside [0, 2^62] excludes all cells.
  *
  * The GPU route accepts at most 256 slices per cell. Accumulation requires
  * `ceil(cellCount / 256) * sliceCount * (sliceCount + 1) / 2 <= 16,776,960` invocations.
  *
- * Per-frame: `parameters`. Compile-time: `cellCount`, `sliceCount`, which optional views exist.
+ * Per-frame: view contents. Compile-time: `cellCount`, `sliceCount`, date context and optional views.
  */
 export class GPURasterSnapshotCovariance implements GPUCommandNodeProducer {
   readonly id: string;
+  readonly estimatedCommandNodeCount: number;
   private readonly entryCount: number;
   private readonly blockCount: number;
 
   constructor(readonly props: GPURasterSnapshotCovarianceProps) {
-    const id = props.id ?? 'raster-snapshot-covariance';
+    const captured = captureConstructionFields(props, [
+      'id',
+      'cellCount',
+      'sliceCount',
+      'dateAxis',
+      'values',
+      'mask',
+      'weights',
+      'parameters',
+      'output'
+    ]);
+    const id = captured.id ?? 'raster-snapshot-covariance';
     this.id = id;
+    const dateAxis =
+      captured.dateAxis === undefined
+        ? undefined
+        : captureGPURasterIrregularDateAxis(id, captured.dateAxis);
+    props = Object.freeze({
+      ...captured,
+      dateAxis,
+      output:
+        captured.output &&
+        captureConstructionFields(captured.output, ['covarianceWords', 'keptCellCount'])
+    });
+    this.props = props;
     validateGraphPorts(id, props, {
       values: {required: true, viewType: 'data', formats: ['float32']},
       mask: {required: false, viewType: 'data', formats: ['uint32']},
@@ -139,12 +187,10 @@ export class GPURasterSnapshotCovariance implements GPUCommandNodeProducer {
       'output.covarianceWords': {required: true, viewType: 'data', formats: ['uint32']},
       'output.keptCellCount': {required: true, viewType: 'data', formats: ['uint32']}
     });
-    // Capture constructor options/maps while preserving graph resource identities.
-    props = {...props, output: {...props.output}};
-    this.props = props;
     const {cellCount, sliceCount} = props;
     validateCapacity(id, 'cellCount', cellCount);
     validateCapacity(id, 'sliceCount', sliceCount, 2, MAXIMUM_SNAPSHOT_COVARIANCE_SLICE_COUNT);
+    if (dateAxis) resolveGPURasterIrregularDateAxis(id, dateAxis, sliceCount);
     this.entryCount = (sliceCount * (sliceCount + 1)) / 2;
     this.blockCount = Math.ceil(cellCount / SNAPSHOT_COVARIANCE_CELL_BLOCK);
     validateRequirement(
@@ -179,7 +225,22 @@ export class GPURasterSnapshotCovariance implements GPUCommandNodeProducer {
       props.parameters.length >= GPU_RASTER_SNAPSHOT_COVARIANCE_PARAMETER_LENGTH,
       `parameters must hold ${GPU_RASTER_SNAPSHOT_COVARIANCE_PARAMETER_LENGTH} entries`
     );
-    validateRasterViews(id, this.getInputs(), this.getOutputs());
+    this.estimatedCommandNodeCount = 4 + Number(cellCount > 0) + Number(Boolean(dateAxis));
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+    if (dateAxis) {
+      const inputs = this.getInputs();
+      validateRasterTimeSeriesViews(id, [...inputs, dateAxis.acquisitionTimes], this.getOutputs(), [
+        {inputs: [dateAxis.acquisitionTimes], outputs: []},
+        {inputs, outputs: []},
+        {
+          inputs: [props.values, props.parameters, ...(props.weights ? [props.weights] : [])],
+          outputs: [props.output.covarianceWords]
+        },
+        {inputs: [], outputs: [props.output.keptCellCount]}
+      ]);
+    } else {
+      validateRasterViews(id, this.getInputs(), this.getOutputs());
+    }
   }
 
   private getInputs(): RasterScalarView[] {
@@ -196,13 +257,35 @@ export class GPURasterSnapshotCovariance implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {props, id, entryCount, blockCount} = this;
-    const {cellCount, sliceCount: slices, values, mask, weights, parameters, output} = props;
+    const {
+      cellCount,
+      sliceCount: slices,
+      values,
+      mask,
+      weights,
+      parameters,
+      output,
+      dateAxis
+    } = props;
     validateRasterGraph(id, graph, this.getInputs(), this.getOutputs());
+    if (dateAxis) {
+      validateGPURasterDateAxisGraph(id, graph, dateAxis);
+      validateRasterStorageBindings(graph, id, [dateAxis.acquisitionTimes], {
+        'cell centering scratch per binding': cellCount * Float32Array.BYTES_PER_ELEMENT
+      });
+    }
+    const dates = dateAxis
+      ? createGPURasterDateWeightNode(graph, id, 'GPURasterSnapshotCovariance', slices, dateAxis)
+      : undefined;
     const cellMeans = createTransientView(graph, `${id}-means`, 'float32', cellCount);
     const cellAnchors = createTransientView(graph, `${id}-anchors`, 'float32', cellCount);
     const cellKept = createTransientView(graph, `${id}-kept`, 'uint32', cellCount);
     const weightExpression = weights ? 'weights[weightsOffset + cell]' : '1.0';
+    const timeWeightBinding = dates
+      ? [rasterBinding('temporalWeights', dates.temporalWeights)]
+      : [];
     return [
+      ...(dates ? [dates.node] : []),
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-cell-means`,
         operation: 'GPURasterSnapshotCovariance',
@@ -213,6 +296,7 @@ export class GPURasterSnapshotCovariance implements GPUCommandNodeProducer {
           rasterBinding('parameters', parameters),
           ...(mask ? [rasterBinding('mask', mask)] : []),
           ...(weights ? [rasterBinding('weights', weights)] : []),
+          ...timeWeightBinding,
           rasterBinding('cellMeans', cellMeans, true),
           rasterBinding('cellAnchors', cellAnchors, true),
           rasterBinding('cellKept', cellKept, true)
@@ -221,8 +305,9 @@ export class GPURasterSnapshotCovariance implements GPUCommandNodeProducer {
 ${FIXED_POINT_WGSL}`,
         body: `let cell = index;
 let limit = parameters[parametersOffset + 1u];
-var kept = ${weightExpression} > 0.0 && ${weightExpression} <= 1.0;
-${getRasterTemporalCenteringBody(slices, 'cell', Boolean(mask))}
+var kept = finite(limit) && limit >= 0.0 && limit <= ${MAXIMUM_RASTER_SNAPSHOT_COVARIANCE_VALUE_MAGNITUDE}.0 &&
+  ${weightExpression} > 0.0 && ${weightExpression} <= 1.0;
+${getRasterTemporalCenteringBody(slices, 'cell', Boolean(mask), Boolean(dates))}
 cellMeans[cellMeansOffset + cell] = select(0.0, meanOffset, kept);
 cellAnchors[cellAnchorsOffset + cell] = anchor;
 cellKept[cellKeptOffset + cell] = select(0u, 1u, kept);`
@@ -241,6 +326,7 @@ cellKept[cellKeptOffset + cell] = select(0u, 1u, kept);`
           rasterBinding('values', values),
           rasterBinding('parameters', parameters),
           ...(weights ? [rasterBinding('weights', weights)] : []),
+          ...timeWeightBinding,
           rasterBinding('cellMeans', cellMeans),
           rasterBinding('cellAnchors', cellAnchors),
           rasterBinding('cellKept', cellKept),
@@ -271,7 +357,11 @@ for (var cell = firstCell; cell < endCell; cell++) {
   let anchor = cellAnchors[cellAnchorsOffset + cell];
   let rowAnomaly = getRasterTemporalCenteredValue(values[valuesOffset + cell * ${slices}u + row], anchor, meanOffset, meanUnitExponent);
   let columnAnomaly = getRasterTemporalCenteredValue(values[valuesOffset + cell * ${slices}u + column], anchor, meanOffset, meanUnitExponent);
-  let term = (${weightExpression}) * rowAnomaly * columnAnomaly;
+  let term = (${weightExpression}) * ${
+    dates
+      ? '(rowAnomaly * sqrt(temporalWeights[temporalWeightsOffset + row])) * (columnAnomaly * sqrt(temporalWeights[temporalWeightsOffset + column]))'
+      : 'rowAnomaly * columnAnomaly'
+  };
   total = addFixedPoint(total, quantizeFixedPoint(term, unitExponent));
 }
 addFixedPointToCovarianceWords(entry, total);`

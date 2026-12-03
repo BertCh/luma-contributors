@@ -16,7 +16,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {validateGeometryRetainedViews} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryRetainedViews} from '../../analysis-core/graph-support/geometry-storage-validation';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -30,7 +30,7 @@ import {
   validateWritableBuffersDisjointFromReadOnly,
   getNextPowerOfTwo
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
+import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 import {createSegmentTableNode} from '../segment-intersection/segment-table';
 import {
   getSegmentTableAccessorsWGSL,

@@ -29,6 +29,10 @@ import {
 } from './network-optimization-status';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   validateCapacity,
   validateMaximumCount,
   validateGPUStorageBindingByteLength,
@@ -42,17 +46,28 @@ import {
   MAXIMUM_TRANSITION_COUNT,
   MAXIMUM_SAMPLES_PER_TRANSITION,
   MAXIMUM_RELAXATIONS,
-  validateNetworkTimeRoutingOptions
+  getNetworkTimeRoutingCostRowsPerTransition,
+  getNetworkTimeRoutingScheduleCostRequirement,
+  snapshotNetworkTimeRoutingSchedule,
+  validateNetworkTimeRoutingBudget,
+  validateNetworkTimeRoutingOptions,
+  type NetworkTimeRoutingSchedule
 } from './network-time-routing-parameters';
 
 /** Rows of the `endpoints` view: initial state and physical destination vertex. */
 const ENDPOINT_COUNT = 2;
 /** Words of the `summary` view: valid, converged, target state, arrival time bits. */
 const SUMMARY_WORD_COUNT = 4;
+const ROUTING_STATUS_FIELDS = [
+  'invalidCount',
+  'iterationCount',
+  'converged',
+  'iterationLimitReached'
+] as const;
 
 export type GPUNetworkTimeRoutingOutput = {
   arrivals: GraphDataView<'float32'>;
-  /** Optional one elapsed duration per state, before rounding onto the public clock. */
+  /** Optional duration per state. Scheduled routes subtract departure from the arrival label. */
   elapsedTimes?: GraphDataView<'float32'>;
   /** Transition index per state; 0xffffffff for initial/unreached. */
   predecessorTransitions: GraphDataView<'uint32'>;
@@ -77,7 +92,12 @@ export type GPUNetworkTimeRoutingProps = {
   samplesPerTransition?: number;
   /** Piecewise mode waits until the first sample; after the last, its duration is held constant. */
   waitingPolicy?: 'wait-until-first-sample';
-  /** [base duration, slope] per transition, or transition-major piecewise samples. */
+  /** Opt into waiting for closed departure windows or discrete timetable legs. */
+  schedule?: NetworkTimeRoutingSchedule;
+  /**
+   * [base duration, slope] per transition, or transition-major [departure, arrival] pairs.
+   * A window uses two rows (opening and closing) and a timetable leg uses one row.
+   */
   costs: GraphDataView<'float32x2'>;
   /** [initial state, physical destination vertex]. */
   endpoints: GraphDataView<'uint32'>;
@@ -104,10 +124,14 @@ export function validateNetworkTimeRoutingInputs(
     | 'costModel'
     | 'samplesPerTransition'
     | 'waitingPolicy'
+    | 'schedule'
     | 'maximumRelaxations'
   >
 ): void {
   validateNetworkTimeRoutingOptions(id, props);
+  validateSinglePackedView(props.stateVertices, ['uint32'], `${id} stateVertices`, id);
+  validateSinglePackedView(props.transitions, ['uint32x2'], `${id} transitions`, id);
+  validateSinglePackedView(props.costs, ['float32x2'], `${id} costs`, id);
   validateCapacity(id, 'stateVertices rows', props.stateVertices.length, 1, MAXIMUM_STATE_COUNT);
   validateCapacity(id, 'transitions rows', props.transitions.length, 0, MAXIMUM_TRANSITION_COUNT);
   if (props.costModel === 'piecewise-arrival') {
@@ -119,57 +143,100 @@ export function validateNetworkTimeRoutingInputs(
       MAXIMUM_SAMPLES_PER_TRANSITION
     );
   }
-  validateCapacity(
-    id,
-    'maximumRelaxations',
-    props.maximumRelaxations ?? props.stateVertices.length,
-    0,
-    MAXIMUM_RELAXATIONS
-  );
-  validateSinglePackedView(props.stateVertices, ['uint32'], id);
-  validateSinglePackedView(props.transitions, ['uint32x2'], id);
-  validateSinglePackedView(props.costs, ['float32x2'], id);
+  validateNetworkTimeRoutingBudget(id, props, props.stateVertices.length, MAXIMUM_RELAXATIONS);
+  const costRowsPerTransition = getNetworkTimeRoutingCostRowsPerTransition(props);
   validateRequirement(
     id,
-    props.costs.length ===
-      props.transitions.length *
-        (props.costModel === 'piecewise-arrival' ? props.samplesPerTransition! : 1),
-    'costs must hold samplesPerTransition rows per transition (one for the affine model)'
+    props.costs.length === props.transitions.length * costRowsPerTransition,
+    props.schedule
+      ? getNetworkTimeRoutingScheduleCostRequirement(props.schedule.kind)
+      : 'costs must hold samplesPerTransition rows per transition (one for the affine model)'
   );
 }
 
 /**
- * FIFO earliest-arrival routing on caller-prepared restriction states. No waiting is necessary
- * for these everywhere-nondecreasing affine travel durations. State count <= 256, transitions <=
- * 4096. Unreached +Infinity is conclusive only when converged=1; exhausted labels are incumbents.
+ * Earliest-arrival routing on caller-prepared restriction states. Affine and piecewise modes
+ * retain FIFO semantics. Scheduled modes allow waiting at every state, with one time window or
+ * timetable leg per transition. Use parallel transitions for multiple windows or departures.
+ * A valid, converged result certifies reachability at the working clock precision.
+ * Exhausted labels are incumbents.
  *
  * Reference tier (contributor contract rule 2): one cooperative workgroup commits transitions
  * in scan order, with a barrier after each transition, O(rounds * transitions) barriers,
  * with at most 256 states, 4,096 transitions and 65,536 relaxation rounds (default: one per
- * state), enforced at construction. Labels store elapsed durations; absolute arrivals round only
- * at publication. Affine and piecewise models retain their original clock. A frontier relaxation with a time-dependent arrival function
- * on the reachability engine would replace it for larger networks.
- * Compile-time: view lengths, costModel, samplesPerTransition, waitingPolicy, maximumRelaxations
- * and optional status views. Per-frame: state vertices, transitions, costs, endpoints and departure.
+ * state), enforced at construction. FIFO labels store elapsed durations. Scheduled labels store
+ * arrivals on the declared clock, so boarding compares directly with the supplied departure times.
+ * Interpolated window arrivals round to float32 before boarding. A mathematically late arrival
+ * can board if it rounds to the connecting departure.
+ * Compile-time: view lengths, costModel, samplesPerTransition, waitingPolicy, maximumRelaxations,
+ * schedule and optional output views. Per-frame: state vertices, transitions, costs, endpoints and departure.
  * Every encoding rewrites the outputs.
  */
 export class GPUNetworkTimeRouting implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUNetworkTimeRoutingProps;
-  constructor(props: GPUNetworkTimeRoutingProps) {
-    this.id = props.id ?? 'network-time-routing';
-    this.props = props;
+  constructor(inputProps: GPUNetworkTimeRoutingProps) {
+    const fields = captureConstructionFields(inputProps, [
+      'id',
+      'stateVertices',
+      'transitions',
+      'costModel',
+      'samplesPerTransition',
+      'waitingPolicy',
+      'schedule',
+      'costs',
+      'endpoints',
+      'departure',
+      'maximumRelaxations',
+      'output'
+    ]);
+    this.id = fields.id ?? 'network-time-routing';
     const {id} = this;
+    validateRequirement(
+      id,
+      !!fields.output && typeof fields.output === 'object',
+      'output must provide arrivals, predecessorTransitions and summary'
+    );
+    const output = captureConstructionFields(fields.output, [
+      'arrivals',
+      'elapsedTimes',
+      'predecessorTransitions',
+      'summary',
+      'status'
+    ]);
+    if (output.status) {
+      for (const name of Object.keys(output.status)) {
+        validateRequirement(
+          id,
+          ROUTING_STATUS_FIELDS.some(field => field === name),
+          `output.status.${name} must be a supported field (${ROUTING_STATUS_FIELDS.join(', ')})`
+        );
+      }
+    }
+    const props = Object.freeze({
+      ...fields,
+      schedule:
+        fields.schedule === undefined
+          ? undefined
+          : snapshotNetworkTimeRoutingSchedule(id, fields.schedule),
+      output: Object.freeze({
+        ...output,
+        status:
+          output.status && captureWritableStatusFields(id, output.status, ROUTING_STATUS_FIELDS)
+      })
+    });
+    this.props = props;
     validateNetworkTimeRoutingInputs(id, props);
-    for (const view of [
-      props.stateVertices,
-      props.endpoints,
+    validateSinglePackedView(props.endpoints, ['uint32'], `${id} endpoints`, id);
+    validateSinglePackedView(
       props.output.predecessorTransitions,
-      props.output.summary
-    ])
-      validateSinglePackedView(view, ['uint32'], this.id);
-    for (const view of [props.departure, props.output.arrivals])
-      validateSinglePackedView(view, ['float32'], this.id);
+      ['uint32'],
+      `${id} output.predecessorTransitions`,
+      id
+    );
+    validateSinglePackedView(props.output.summary, ['uint32'], `${id} output.summary`, id);
+    validateSinglePackedView(props.departure, ['float32'], `${id} departure`, id);
+    validateSinglePackedView(props.output.arrivals, ['float32'], `${id} output.arrivals`, id);
     validateRequirement(
       id,
       props.endpoints.length === ENDPOINT_COUNT,
@@ -192,7 +259,12 @@ export class GPUNetworkTimeRouting implements GPUCommandNodeProducer {
       `output.summary must hold ${SUMMARY_WORD_COUNT} rows`
     );
     if (props.output.elapsedTimes) {
-      validateSinglePackedView(props.output.elapsedTimes, ['float32'], `${id} output.elapsedTimes`);
+      validateSinglePackedView(
+        props.output.elapsedTimes,
+        ['float32'],
+        `${id} output.elapsedTimes`,
+        id
+      );
       validateRequirement(
         id,
         props.output.elapsedTimes.length === props.stateVertices.length,
@@ -246,6 +318,7 @@ export class GPUNetworkTimeRouting implements GPUCommandNodeProducer {
         'omit output.status.iterationCount or request a larger binding limit'
       );
     }
+    preflightNetworkTimeRouting(graph, id, props);
     const summary = countsIterations
       ? createTransientView(
           graph,
@@ -254,17 +327,17 @@ export class GPUNetworkTimeRouting implements GPUCommandNodeProducer {
           SUMMARY_WORD_COUNT + 1
         )
       : props.output.summary;
-    preflightNetworkTimeRouting(graph, id, props, summary);
-    const elapsed =
-      props.output.elapsedTimes ??
-      createTransientView(graph, `${id}-elapsed-times`, 'float32', props.stateVertices.length);
+    const labels = props.schedule
+      ? props.output.arrivals
+      : (props.output.elapsedTimes ??
+        createTransientView(graph, `${id}-elapsed-times`, 'float32', props.stateVertices.length));
     const nodes = [
       createNetworkTimeRoutingElapsedNode(
         graph,
         id,
         props,
         props.output.predecessorTransitions,
-        elapsed,
+        labels,
         summary,
         countsIterations
       )
@@ -299,22 +372,34 @@ export class GPUNetworkTimeRouting implements GPUCommandNodeProducer {
         }
       )
     );
-    nodes.push(
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-publish-arrivals`,
-        operation: 'GPUNetworkTimeRouting',
-        variant: 'absolute-arrivals',
-        invocationCount: props.stateVertices.length,
-        bindings: [
-          {name: 'elapsed', view: elapsed, type: 'f32', access: 'read'},
-          {name: 'departure', view: props.departure, type: 'f32', access: 'read'},
-          {name: 'arrivals', view: props.output.arrivals, type: 'f32', access: 'read_write'}
-        ],
-        body: `let duration = elapsed[elapsedOffset + index];
+    const sourceName = props.schedule ? 'arrivals' : 'elapsed';
+    const destinationName = props.schedule ? 'elapsed' : 'arrivals';
+    const publishedTimes = props.schedule ? props.output.elapsedTimes : props.output.arrivals;
+    if (publishedTimes) {
+      nodes.push(
+        createWGSLKernelNode<Parameters>(graph, {
+          id: `${id}-publish-${destinationName}`,
+          operation: 'GPUNetworkTimeRouting',
+          variant: props.schedule ? 'scheduled-elapsed' : 'absolute-arrivals',
+          invocationCount: props.stateVertices.length,
+          bindings: [
+            {name: sourceName, view: labels, type: 'f32', access: 'read'},
+            {name: 'departure', view: props.departure, type: 'f32', access: 'read'},
+            {name: destinationName, view: publishedTimes, type: 'f32', access: 'read_write'}
+          ],
+          body: props.schedule
+            ? `let arrivalTime = arrivals[arrivalsOffset + index];
+if ((bitcast<u32>(arrivalTime) & 0x7f800000u) == 0x7f800000u) {
+  elapsed[elapsedOffset + index] = arrivalTime;
+} else {
+  elapsed[elapsedOffset + index] = max(0.0, arrivalTime - departure[departureOffset]);
+}`
+            : `let duration = elapsed[elapsedOffset + index];
 var missingBits = 0x7f800000u;
 arrivals[arrivalsOffset + index] = select(bitcast<f32>(missingBits), departure[departureOffset] + duration, (bitcast<u32>(duration) & 0x7f800000u) != 0x7f800000u);`
-      })
-    );
+        })
+      );
+    }
     return nodes;
   }
 }

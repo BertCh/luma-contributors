@@ -32,7 +32,7 @@ import {
 import {GPU_UPPER_INCOMPLETE_GAMMA_WGSL} from '../../analysis-core/kernels/incomplete-gamma-wgsl';
 import {getCholeskyWGSL, getPivotLimitedCholeskyWGSL} from './spatial-regression-solve';
 import {getRegimeMomentNodes, getRegimeMomentStride} from './regime-moments';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateRegressionOutputDispatches} from './regression-output-dispatches';
 import {validateGPUSpatialWeights} from '../spatial-weights/spatial-weights';
@@ -164,21 +164,51 @@ export class GPURestrictedRegimeRegression implements GPUCommandNodeProducer {
   readonly coefficientCount: number;
   readonly coefficientOffsets: readonly number[];
   constructor(readonly props: GPURestrictedRegimeRegressionProps) {
+    const {robust, output, ...otherProps} = props;
+    const {
+      coefficients,
+      covariance,
+      fitted,
+      chow,
+      stability,
+      status,
+      robust: robustDestination
+    } = output;
     this.props = {
-      ...props,
+      ...otherProps,
       common: [...props.common],
-      output: {...props.output, robust: props.output.robust ? {...props.output.robust} : undefined},
-      robust: props.robust ? {...props.robust} : undefined
+      output: {
+        coefficients,
+        covariance,
+        fitted,
+        chow,
+        stability,
+        status,
+        robust: robustDestination
+          ? {
+              covariance: robustDestination.covariance,
+              chow: robustDestination.chow,
+              stability: robustDestination.stability,
+              status: robustDestination.status
+            }
+          : undefined
+      },
+      robust: undefined
     };
     this.id = this.props.id ?? 'restricted-regime-regression';
-    if (this.props.robust?.type === 'hac') {
-      // Capture accessor values before validation; every later check and binding uses this copy.
-      const {offsets, neighbors, weights, distances, spatialContext, information, status} =
-        this.props.robust.kernelWeights;
-      this.props = {
-        ...this.props,
-        robust: {
-          ...this.props.robust,
+    if (robust) {
+      const {type} = robust;
+      validateRequirement(
+        this.id,
+        type === 'white' || type === 'hac',
+        "robust.type must be 'white' or 'hac'"
+      );
+      if (type === 'hac') {
+        // Capture accessor values before validation; every later check and binding uses this copy.
+        const {offsets, neighbors, weights, distances, spatialContext, information, status} =
+          robust.kernelWeights;
+        this.props.robust = {
+          type,
           kernelWeights: {
             offsets,
             neighbors,
@@ -188,8 +218,10 @@ export class GPURestrictedRegimeRegression implements GPUCommandNodeProducer {
             information: snapshotRestrictedRegimeKernelInformation(information),
             status: status && snapshotRestrictedRegimeKernelStatus(this.id, status)
           }
-        }
-      };
+        };
+      } else {
+        this.props.robust = {type, smallSample: robust.smallSample};
+      }
     }
     props = this.props;
     validateCapacity(this.id, 'predictorCount', props.predictorCount, 1, 7);
@@ -247,11 +279,6 @@ export class GPURestrictedRegimeRegression implements GPUCommandNodeProducer {
       'robust and output.robust must be supplied together'
     );
     if (props.robust) {
-      validateRequirement(
-        this.id,
-        props.robust.type === 'white' || props.robust.type === 'hac',
-        "robust.type must be 'white' or 'hac'"
-      );
       if (props.robust.type === 'white')
         validateRequirement(
           this.id,

@@ -21,7 +21,7 @@ import {
   resolveGPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import {GPUGroupConcaveHull, type GPUConcaveHullProps} from '../concave-hull/gpu-concave-hull';
-import {getDelaunayMaximumTriangleCount} from '../delaunay-tessellation/gpu-delaunay-tessellation';
+import {getDelaunayMaximumTriangleCount} from '../../analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUGeometryMeasures} from '../geometry-measures/index';
 import {GPUGroupConvexHull, GPUGroupGeometry} from '../group-geometry/index';

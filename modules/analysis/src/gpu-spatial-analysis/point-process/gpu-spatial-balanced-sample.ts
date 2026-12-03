@@ -18,6 +18,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {
   validateCapacity,
+  validateCommandNodeBudget,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
   validateRequirement,
@@ -31,6 +32,14 @@ import {createStableLexicographicIndexSortNodes} from '../../analysis-core/kerne
 import {PHILOX_PURPOSES, PHILOX_WGSL} from '../../analysis-core/kernels/philox-random';
 import {IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {validatePointProcessView} from './point-process-utils';
+import {
+  SURVEY_ROLE_PHASE_COUNTER_BASE,
+  validateSurveyReplacementCounts
+} from './survey-sample/survey-replacement-design';
+import {
+  createSurveyReplacementNode,
+  MAXIMUM_SURVEY_REPLACEMENT_POOL_COUNT
+} from './survey-sample/survey-replacement-nodes';
 
 /** Most rows: row validity and selection scan every row in one invocation per stratum. */
 const MAXIMUM_ROW_COUNT = 4096;
@@ -41,9 +50,20 @@ const MAXIMUM_STRATUM_ID_EXCLUSIVE = 16777216;
 /** Published auto sort uses local bitonic through 256 rows, then 16-bucket radix histograms. */
 const BALANCED_SAMPLE_SORT_WORKGROUP_SIZE = 256;
 const BALANCED_SAMPLE_SORT_BUCKET_COUNT = 16;
+/** Upper bounds for a published auto sort pass and segmented scan at the frame row cap. */
+const BALANCED_SAMPLE_SORT_NODE_ALLOWANCE = 128;
+const BALANCED_SAMPLE_SCAN_NODE_ALLOWANCE = 32;
 
 /** One stratum of the finite-point equal-probability design. */
 export type GPUSpatialSampleAllocation = {stratumId: number; sampleCount: number};
+
+/** Opt-in replacement for the finite sampling frame. */
+export type GPUSpatialSampleReplacement = {
+  /** One reservation count per allocation, in allocation order. */
+  oversampleCounts: readonly number[];
+  /** One word per frame row. Nonzero means the site can be used. Omit to plan the draw. */
+  mask?: GraphDataView<'uint32'>;
+};
 
 /** Randomized hierarchical order followed by circular systematic selection. */
 export type GPUSpatialBalancedSampleProps = {
@@ -56,8 +76,9 @@ export type GPUSpatialBalancedSampleProps = {
   /** Optional per-row strata. Omission means stratum 0. Every row must match an allocation. */
   strata?: GraphDataView<'uint32'>;
   allocations: readonly GPUSpatialSampleAllocation[];
-  /** Optional positive integer inclusion masses. Per-stratum sum must be divisible by sampleCount,
-   * at most 2^24, and each mass <= sum/sampleCount. Gives exact unequal inclusion mass/step. */
+  /** Optional positive integer inclusion masses. Per-stratum sum must be divisible by the
+   * combined draw count (sampleCount + oversample count), at most 2^24, and each mass
+   * <= sum/drawCount. Gives exact unequal pool inclusion mass/step. */
   inclusionTickets?: GraphDataView<'uint32'>;
   /** [minX, minY, maxX, maxY], finite positive extent enclosing the complete frame. */
   bounds: readonly [number, number, number, number];
@@ -67,11 +88,24 @@ export type GPUSpatialBalancedSampleProps = {
   parameters?: GraphDataView<'uint32'>;
   /** Independent survey replicate, default 0; reproducible regardless of dispatch partitioning. */
   replicate?: number;
+  replacement?: GPUSpatialSampleReplacement;
   output: {
     frameIds: GraphDataView<'uint32'>;
+    /** Optional frame row for each selected site, with 0xffffffff for an unfilled slot. */
+    sourceRows?: GraphDataView<'uint32'>;
+    /** Nominal base inclusion probabilities. A response loss withholds these for the stratum. */
     inclusionProbabilities: GraphDataView<'float32'>;
+    /** Reciprocals of the nominal base probabilities. */
     designWeights: GraphDataView<'float32'>;
-    /** Per stratum [selectedCount, status], status 0 success, 1 invalid frame/allocation, 2 RNG exhaustion. */
+    /** Optional combined-draw quantities for each live selected row. */
+    poolInclusionProbabilities?: GraphDataView<'float32'>;
+    poolDesignWeights?: GraphDataView<'float32'>;
+    /** Full ordered reserve list by allocation, including used or unavailable sites. Required
+     * when any oversample count is positive. Failed draws fill their segment with 0xffffffff. */
+    oversampleFrameIds?: GraphDataView<'uint32'>;
+    /** Per stratum [selectedCount, status]. Status codes are 0 full sample, 1 invalid frame or
+     * allocation, 2 random-draw exhaustion, and 3 too few available sites. Each stratum's live
+     * rows form a prefix of its sampleCount slots. Missing IDs are 0xffffffff, weights are NaN. */
     status: GraphDataView<'uint32'>;
   };
 };
@@ -88,6 +122,7 @@ const CONSTRUCTION_FIELDS = [
   'seed',
   'parameters',
   'replicate',
+  'replacement',
   'output'
 ] as const satisfies readonly (keyof GPUSpatialBalancedSampleProps)[];
 
@@ -98,16 +133,23 @@ const CONSTRUCTION_FIELDS = [
  * independently of coordinates, Morton collisions or random ordering. Rejection sampling
  * avoids modulo bias; 128 failed draws explicitly invalidate the stratum rather than bias it.
  *
- * This is a specified hierarchical circular-systematic design, not an assertion of GRTS parity.
- * Optional integer inclusion masses give exact unequal probabilities within each stratum. It excludes
- * continuous frames, replacement sites, minimum separation or Horvitz-Thompson variance estimates.
+ * This design uses the library's hierarchical circular-systematic draw. Optional integer
+ * inclusion masses give exact unequal probabilities within each stratum. With
+ * oversampling, reverse hierarchy orders one combined draw before the response mask is applied.
+ * A uniform role phase gives each pool member the same conditional chance to be in the base.
+ * Response loss withholds base weights for the stratum. Analyze realized sites with separately
+ * justified probabilities when response affects selection.
  * Invalid/out-of-bounds rows invalidate every stratum; they are never silently omitted. Ranks
  * come from a stable GPU sort by (stratum, code) plus a segmented prefix sum of tickets, so ties
  * break by row index; the per-stratum selection pass is serial, which bounds this implementation
  * to 4096 rows and 256 strata (reference tier, not a scaling tier). Inputs stay caller-owned.
+ * Compile-time: bounds, allocations, oversample counts, scalar seed/replicate and view topology.
+ * Per-frame: view contents, including resident seed/replicate and the response mask.
  */
 export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
   readonly id: string;
+  readonly estimatedCommandNodeCount: number;
+  private readonly oversampleCount: number;
   readonly props: Readonly<
     Pick<GPUSpatialBalancedSampleProps, (typeof CONSTRUCTION_FIELDS)[number]>
   >;
@@ -127,8 +169,27 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
   }>;
   constructor(inputProps: GPUSpatialBalancedSampleProps) {
     const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const id = captured.id ?? 'spatial-balanced-sample';
+    const replacement = captured.replacement
+      ? captureConstructionFields(captured.replacement, ['oversampleCounts', 'mask'])
+      : undefined;
+    if (replacement) {
+      validateRequirement(
+        id,
+        Array.isArray(replacement.oversampleCounts),
+        'replacement.oversampleCounts must be an array with one entry per allocation'
+      );
+    }
     const props = Object.freeze({
       ...captured,
+      ...(replacement
+        ? {
+            replacement: Object.freeze({
+              ...replacement,
+              oversampleCounts: Object.freeze([...replacement.oversampleCounts])
+            })
+          }
+        : {}),
       allocations: Object.freeze(
         captured.allocations.map(allocation =>
           captureConstructionFields(allocation, ['stratumId', 'sampleCount'])
@@ -137,12 +198,15 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
       bounds: Object.freeze([...captured.bounds]) as typeof captured.bounds,
       output: captureConstructionFields(captured.output, [
         'frameIds',
+        'sourceRows',
         'inclusionProbabilities',
         'designWeights',
+        'poolInclusionProbabilities',
+        'poolDesignWeights',
+        'oversampleFrameIds',
         'status'
       ])
     });
-    const id = props.id ?? 'spatial-balanced-sample';
     this.id = id;
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext);
@@ -165,6 +229,31 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
       sampleCount += allocation.sampleCount;
     }
     validateRequirement(id, sampleCount <= rows, 'allocations must not sample more than rows');
+    let oversampleCount = 0;
+    if (props.replacement) {
+      const {oversampleCounts, mask} = props.replacement;
+      oversampleCount = validateSurveyReplacementCounts(
+        id,
+        oversampleCounts,
+        props.allocations,
+        rows,
+        MAXIMUM_SURVEY_REPLACEMENT_POOL_COUNT
+      );
+      if (mask) validatePointProcessView(id, 'replacement.mask', mask, ['uint32'], rows);
+    }
+    this.oversampleCount = oversampleCount;
+    const hasReplacementPass = oversampleCount > 0 || props.replacement?.mask !== undefined;
+    this.estimatedCommandNodeCount =
+      3 +
+      (props.strata
+        ? 2 * BALANCED_SAMPLE_SORT_NODE_ALLOWANCE + 1
+        : BALANCED_SAMPLE_SORT_NODE_ALLOWANCE) +
+      (props.strata || props.inclusionTickets ? BALANCED_SAMPLE_SCAN_NODE_ALLOWANCE + 2 : 0) +
+      props.allocations.length * (hasReplacementPass ? 2 : 1) +
+      (props.replacement?.oversampleCounts.filter(count => count > 0).length ?? 0) +
+      (oversampleCount > 0 ? 1 : 0) +
+      (props.output.poolInclusionProbabilities || props.output.poolDesignWeights ? 1 : 0);
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     if (!props.strata) {
       validateRequirement(
         id,
@@ -197,6 +286,29 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
       validatePointProcessView(id, 'inclusionTickets', props.inclusionTickets, ['uint32'], rows);
     }
     validatePointProcessView(id, 'output.frameIds', props.output.frameIds, ['uint32'], sampleCount);
+    if (props.output.sourceRows) {
+      validatePointProcessView(
+        id,
+        'output.sourceRows',
+        props.output.sourceRows,
+        ['uint32'],
+        sampleCount
+      );
+    }
+    validateRequirement(
+      id,
+      (props.output.oversampleFrameIds !== undefined) === oversampleCount > 0,
+      'output.oversampleFrameIds must be supplied exactly when the total oversample count is positive'
+    );
+    if (props.output.oversampleFrameIds) {
+      validatePointProcessView(
+        id,
+        'output.oversampleFrameIds',
+        props.output.oversampleFrameIds,
+        ['uint32'],
+        oversampleCount
+      );
+    }
     validatePointProcessView(
       id,
       'output.inclusionProbabilities',
@@ -204,6 +316,12 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
       ['float32'],
       sampleCount
     );
+    for (const [name, view] of [
+      ['poolInclusionProbabilities', props.output.poolInclusionProbabilities],
+      ['poolDesignWeights', props.output.poolDesignWeights]
+    ] as const) {
+      if (view) validatePointProcessView(id, `output.${name}`, view, ['float32'], sampleCount);
+    }
     validatePointProcessView(
       id,
       'output.designWeights',
@@ -218,17 +336,24 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
       ['uint32'],
       props.allocations.length * 2
     );
-    validateGraphOutputsDisjointFromInputs(this.id, Object.values(props.output), [
-      props.positions,
-      props.frameIds,
-      props.strata,
-      props.inclusionTickets,
-      props.parameters
-    ]);
+    validateGraphOutputsDisjointFromInputs(id, props.output, {
+      positions: props.positions,
+      frameIds: props.frameIds,
+      strata: props.strata,
+      inclusionTickets: props.inclusionTickets,
+      parameters: props.parameters,
+      'replacement.mask': props.replacement?.mask
+    });
     // Status is written before publication, so graph hazards cannot reject cross-pass aliases.
-    const outputs = Object.values(props.output);
+    const outputs = Object.values(props.output).filter(view => view !== undefined);
     validateSpatialOutputViews(id, props.output, [
-      [props.output.frameIds, props.output.inclusionProbabilities, props.output.designWeights]
+      [
+        props.output.frameIds,
+        props.output.inclusionProbabilities,
+        props.output.designWeights,
+        props.output.sourceRows
+      ],
+      [props.output.poolInclusionProbabilities, props.output.poolDesignWeights]
     ]);
     for (const [index, output] of outputs.entries()) {
       validateRequirement(
@@ -264,12 +389,20 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
     const {id, props} = this;
     const rows = props.positions.length;
     const directSelection = !props.strata && !props.inclusionTickets;
+    const hasReplacementPass = this.oversampleCount > 0 || props.replacement?.mask !== undefined;
+    const publishesPool = Boolean(
+      props.output.poolInclusionProbabilities || props.output.poolDesignWeights
+    );
+    const poolProbabilityOffset =
+      hasReplacementPass && publishesPool ? props.output.frameIds.length : 0;
+    const poolCount = props.output.frameIds.length + this.oversampleCount;
     validateGraphViewsBelongToGraph(id, graph, [
       props.positions,
       props.frameIds,
       props.strata,
       props.inclusionTickets,
       props.parameters,
+      props.replacement?.mask,
       ...Object.values(props.output)
     ]);
     validateGraphChunkBindingRanges(graph, id, {
@@ -278,6 +411,7 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
       strata: props.strata,
       inclusionTickets: props.inclusionTickets,
       parameters: props.parameters,
+      'replacement.mask': props.replacement?.mask,
       ...Object.fromEntries(
         Object.entries(props.output).map(([name, view]) => [`output.${name}`, view])
       )
@@ -286,6 +420,15 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
     // GPUScan's recursive carry arrays are no larger than that plane.
     for (const [name, byteLength] of [
       ['row and selection scratch', rows * 4],
+      [
+        'replacement probability scratch',
+        hasReplacementPass
+          ? Math.max(
+              props.output.frameIds.length + poolProbabilityOffset,
+              poolCount + props.allocations.length
+            ) * 4
+          : 0
+      ],
       [
         'sort histogram',
         rows > BALANCED_SAMPLE_SORT_WORKGROUP_SIZE
@@ -316,8 +459,23 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
       graph,
       `${id}-selected-probabilities`,
       'float32',
-      props.output.frameIds.length
+      props.output.frameIds.length + poolProbabilityOffset
     );
+    const poolRows = hasReplacementPass
+      ? createTransientView(graph, `${id}-pool-rows`, 'uint32', poolCount)
+      : selectedRows;
+    const poolProbabilities = hasReplacementPass
+      ? createTransientView(
+          graph,
+          `${id}-pool-probabilities`,
+          'float32',
+          poolCount + props.allocations.length
+        )
+      : selectedProbabilities;
+    const oversampleRows =
+      this.oversampleCount > 0
+        ? createTransientView(graph, `${id}-oversample-rows`, 'uint32', this.oversampleCount)
+        : undefined;
     const ticketBindings = props.inclusionTickets
       ? [
           {
@@ -468,7 +626,14 @@ fn random(counter: vec4<u32>) -> u32 { return philox4x32(counter, vec2<u32>(${pr
       );
     }
     let firstOutput = 0;
-    for (const [allocationIndex, allocation] of props.allocations.entries()) {
+    let firstSelected = 0;
+    let firstOversample = 0;
+    for (const [allocationIndex, baseAllocation] of props.allocations.entries()) {
+      const oversampleCount = props.replacement?.oversampleCounts[allocationIndex] ?? 0;
+      const allocation = {
+        stratumId: baseAllocation.stratumId,
+        sampleCount: baseAllocation.sampleCount + oversampleCount
+      };
       nodes.push(
         createWGSLKernelNode(graph, {
           id: `${id}-select-${allocationIndex}`,
@@ -486,8 +651,8 @@ fn random(counter: vec4<u32>) -> u32 { return philox4x32(counter, vec2<u32>(${pr
             ...stratumBindings,
             ...ticketBindings,
             ...parameterBindings,
-            {name: 'selected', view: selectedRows, type: 'u32', access: 'read_write'},
-            {name: 'probabilities', view: selectedProbabilities, type: 'f32', access: 'read_write'},
+            {name: 'selected', view: poolRows, type: 'u32', access: 'read_write'},
+            {name: 'probabilities', view: poolProbabilities, type: 'f32', access: 'read_write'},
             {name: 'status', view: props.output.status, type: 'u32', access: 'read_write'}
           ],
           declarations: `${stratumDeclaration}\n${ticketDeclaration}\n${randomDeclaration}`,
@@ -545,8 +710,88 @@ fn random(counter: vec4<u32>) -> u32 { return philox4x32(counter, vec2<u32>(${pr
   status[statusOffset + ${2 * allocationIndex + 1}u] = select(1u, select(2u, 0u, found), valid);`
         })
       );
-      firstOutput += allocation.sampleCount;
+      if (oversampleCount > 0) {
+        nodes.push(
+          createWGSLKernelNode(graph, {
+            id: `${id}-role-phase-${allocationIndex}`,
+            operation: 'GPUSpatialBalancedSample',
+            variant: 'uniform-pool-role-phase',
+            // 128 rejection draws from a separate counter range.
+            // contract-allow: single-invocation
+            invocationCount: 1,
+            bindings: [
+              ...parameterBindings,
+              {
+                name: 'poolProbabilities',
+                view: poolProbabilities,
+                type: 'f32',
+                access: 'read_write'
+              },
+              {name: 'status', view: props.output.status, type: 'u32', access: 'read_write'}
+            ],
+            declarations: randomDeclaration,
+            body: `if (status[statusOffset + ${2 * allocationIndex + 1}u] != 0u) { return; }
+  let roleCount = ${allocation.sampleCount}u;
+  let threshold = (0u - roleCount) % roleCount;
+  for (var attempt = 0u; attempt < 128u; attempt++) {
+    let draw = random(vec4u(${allocation.stratumId}u, ${SURVEY_ROLE_PHASE_COUNTER_BASE}u | attempt, ${replicateExpression}, 0u));
+    if (draw >= threshold) {
+      poolProbabilities[poolProbabilitiesOffset + ${poolCount + allocationIndex}u] = f32(draw % roleCount);
+      return;
     }
+  }
+  status[statusOffset + ${2 * allocationIndex}u] = 0u;
+  status[statusOffset + ${2 * allocationIndex + 1}u] = 2u;`
+          })
+        );
+      }
+      if (hasReplacementPass) {
+        nodes.push(
+          createSurveyReplacementNode(graph, {
+            id: `${id}-replacement-${allocationIndex}`,
+            firstPool: firstOutput,
+            firstSelected,
+            firstOversample,
+            sampleCount: baseAllocation.sampleCount,
+            oversampleCount,
+            statusIndex: 2 * allocationIndex,
+            poolRows,
+            poolProbabilities,
+            rolePhaseIndex: poolCount + allocationIndex,
+            poolProbabilityOffset,
+            codes: oversampleCount > 0 && !props.inclusionTickets ? codes : undefined,
+            mask: props.replacement?.mask,
+            selectedRows,
+            selectedProbabilities,
+            oversampleRows: oversampleCount > 0 ? oversampleRows : undefined,
+            status: props.output.status
+          })
+        );
+      }
+      firstOutput += allocation.sampleCount;
+      firstSelected += baseAllocation.sampleCount;
+      firstOversample += oversampleCount;
+    }
+    if (oversampleRows && props.output.oversampleFrameIds) {
+      nodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-publish-oversample`,
+          operation: 'GPUSpatialBalancedSample',
+          variant: 'oversample-frame-ids',
+          invocationCount: this.oversampleCount,
+          bindings: [
+            {name: 'oversampleRows', view: oversampleRows, type: 'u32', access: 'read'},
+            {name: 'frameIds', view: props.frameIds, type: 'u32', access: 'read'},
+            {name: 'ids', view: props.output.oversampleFrameIds, type: 'u32', access: 'read_write'}
+          ],
+          body: `let row = oversampleRows[oversampleRowsOffset + index];
+  var frameId = 0xffffffffu;
+  if (row != 0xffffffffu) { frameId = frameIds[frameIdsOffset + row]; }
+  ids[idsOffset + index] = frameId;`
+        })
+      );
+    }
+    const sourceRows = props.output.sourceRows;
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-publish`,
@@ -557,6 +802,16 @@ fn random(counter: vec4<u32>) -> u32 { return philox4x32(counter, vec2<u32>(${pr
           {name: 'selected', view: selectedRows, type: 'u32', access: 'read'},
           {name: 'probabilities', view: selectedProbabilities, type: 'f32', access: 'read'},
           {name: 'frameIds', view: props.frameIds, type: 'u32', access: 'read'},
+          ...(sourceRows
+            ? [
+                {
+                  name: 'sourceRows',
+                  view: sourceRows,
+                  type: 'u32' as const,
+                  access: 'read_write' as const
+                }
+              ]
+            : []),
           {name: 'ids', view: props.output.frameIds, type: 'u32', access: 'read_write'},
           {
             name: 'inclusion',
@@ -566,15 +821,66 @@ fn random(counter: vec4<u32>) -> u32 { return philox4x32(counter, vec2<u32>(${pr
           },
           {name: 'weights', view: props.output.designWeights, type: 'f32', access: 'read_write'}
         ],
-        body: `let row = selected[selectedOffset + index];
-  var frameId = 0xffffffffu;
-  if (row != 0xffffffffu) { frameId = frameIds[frameIdsOffset + row]; }
+        body: `let row = selected[selectedOffset + index];${sourceRows ? '\n  sourceRows[sourceRowsOffset + index] = row;' : ''}
+  let missing = bitcast<f32>(0x7fc00000u | (index & 0u));
+  if (row == 0xffffffffu) {
+    ids[idsOffset + index] = 0xffffffffu;
+    inclusion[inclusionOffset + index] = missing;
+    weights[weightsOffset + index] = missing;
+    return;
+  }
   let probability = probabilities[probabilitiesOffset + index];
-  ids[idsOffset + index] = frameId;
+  ids[idsOffset + index] = frameIds[frameIdsOffset + row];
   inclusion[inclusionOffset + index] = probability;
-  weights[weightsOffset + index] = 1.0 / probability;`
+  weights[weightsOffset + index] = missing;
+  if ((bitcast<u32>(probability) & 0x7f800000u) != 0x7f800000u) {
+    weights[weightsOffset + index] = 1.0 / probability;
+  }`
       })
     );
+    if (publishesPool) {
+      const {poolInclusionProbabilities, poolDesignWeights} = props.output;
+      nodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-publish-pool`,
+          operation: 'GPUSpatialBalancedSample',
+          variant: 'selected-pool-quantities',
+          invocationCount: props.output.frameIds.length,
+          bindings: [
+            {name: 'selected', view: selectedRows, type: 'u32', access: 'read'},
+            {name: 'probabilities', view: selectedProbabilities, type: 'f32', access: 'read'},
+            ...(poolInclusionProbabilities
+              ? [
+                  {
+                    name: 'poolInclusion',
+                    view: poolInclusionProbabilities,
+                    type: 'f32' as const,
+                    access: 'read_write' as const
+                  }
+                ]
+              : []),
+            ...(poolDesignWeights
+              ? [
+                  {
+                    name: 'poolWeights',
+                    view: poolDesignWeights,
+                    type: 'f32' as const,
+                    access: 'read_write' as const
+                  }
+                ]
+              : [])
+          ],
+          body: `var probability = bitcast<f32>(0x7fc00000u | (index & 0u));
+  ${poolDesignWeights ? 'var weight = probability;' : ''}
+  if (selected[selectedOffset + index] != 0xffffffffu) {
+    probability = probabilities[probabilitiesOffset + ${poolProbabilityOffset}u + index];
+    ${poolDesignWeights ? 'weight = 1.0 / probability;' : ''}
+  }
+  ${poolInclusionProbabilities ? 'poolInclusion[poolInclusionOffset + index] = probability;' : ''}
+  ${poolDesignWeights ? 'poolWeights[poolWeightsOffset + index] = weight;' : ''}`
+        })
+      );
+    }
     return nodes;
   }
 }

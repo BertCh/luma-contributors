@@ -18,6 +18,7 @@ export type LineSimplificationOperationProps = Pick<
   GPULineSimplificationProps,
   | 'id'
   | 'spatialContext'
+  | 'temporalContext'
   | 'method'
   | 'metric'
   | 'neighborhoodRadius'
@@ -96,6 +97,7 @@ export class GPULineSimplificationOperation extends GPUContributorOperation {
           : new GPULineSimplification({
               id: props.id,
               spatialContext: props.spatialContext,
+              temporalContext: props.temporalContext,
               method: props.method,
               metric: props.metric,
               neighborhoodRadius: props.neighborhoodRadius,
@@ -106,7 +108,9 @@ export class GPULineSimplificationOperation extends GPUContributorOperation {
               lineOffsets: getView('lineOffsets', 'uint32'),
               importance: getView('importance', 'float32'),
               timestamps:
-                props.timestamps !== undefined ? getView('timestamps', 'float32') : undefined,
+                props.timestamps !== undefined
+                  ? getView('timestamps', ['float32', 'uint32x2'])
+                  : undefined,
               parameters:
                 props.parameters !== undefined ? getView('parameters', 'float32') : undefined,
               output: {

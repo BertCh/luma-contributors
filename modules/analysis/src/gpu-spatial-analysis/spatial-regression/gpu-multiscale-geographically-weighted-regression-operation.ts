@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import {validateMGWRBandwidthConfidenceIntervalSelection} from './mgwr-bandwidth-confidence-intervals/mgwr-bandwidth-confidence-interval-parameters';
 import {
   GPUMultiscaleGeographicallyWeightedRegression,
   type GPUMultiscaleGeographicallyWeightedRegressionProps
@@ -31,6 +34,10 @@ export type MultiscaleGeographicallyWeightedRegressionOperationProps = Pick<
   parameters: string;
   mask?: string;
   bandwidthCandidates?: string;
+  bandwidthConfidenceInterval?: {
+    parameters?: string;
+    output: {bounds: string; validity: string};
+  };
   noiseVariance?: string;
   inference?: {
     varianceConvention?: 'residual-df' | 'smoother-df';
@@ -41,27 +48,83 @@ export type MultiscaleGeographicallyWeightedRegressionOperationProps = Pick<
     fitted: string;
     status: {codes: string; iterationCount: string; componentSearchIterationLimitReached?: string};
     selectedBandwidths?: string;
+    /** Observation-major partial responses from the last completed sweep, intercept first. */
+    partialResponses?: string;
     conditionalStandardErrors?: string;
   };
 };
 
+/** @internal Snapshot named fit outputs, including inherited or non-enumerable graph names. */
+export function captureMGWRFitOperationOutput(
+  output: MultiscaleGeographicallyWeightedRegressionOperationProps['output']
+) {
+  const captured = captureConstructionFields(output, [
+    'coefficients',
+    'fitted',
+    'status',
+    'selectedBandwidths',
+    'partialResponses',
+    'conditionalStandardErrors'
+  ]);
+  return Object.freeze({
+    ...captured,
+    status: captureConstructionFields(captured.status, [
+      'codes',
+      'iterationCount',
+      'componentSearchIterationLimitReached'
+    ])
+  });
+}
+
+/** @internal Snapshot the named graph ports of the optional bandwidth interval. */
+export function captureMGWRBandwidthConfidenceIntervalOperation(
+  id: string,
+  interval: MultiscaleGeographicallyWeightedRegressionOperationProps['bandwidthConfidenceInterval']
+) {
+  if (!interval) return undefined;
+  const captured = captureConstructionFields(interval, ['parameters', 'output']);
+  validateRequirement(
+    id,
+    Boolean(captured.output),
+    'bandwidthConfidenceInterval.output requires bounds and validity graph values'
+  );
+  return Object.freeze({
+    ...captured,
+    output: captureConstructionFields(captured.output, ['bounds', 'validity'])
+  });
+}
+
 /**
  * MGWR graph operation. All props are compile-time; packed
- * tolerance/bandwidth parameters, candidates, noise variance and data contents change per frame.
+ * tolerance/bandwidth parameters, candidates, confidence level, noise variance and data change
+ * per frame.
  */
 export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUContributorOperation {
   constructor(props: MultiscaleGeographicallyWeightedRegressionOperationProps) {
+    const id = props.id ?? 'multiscale-geographically-weighted-regression';
+    const {bandwidthConfidenceInterval, ...fitProps} = props;
     props = {
-      ...props,
+      ...fitProps,
       maximumIterations: props.maximumIterations ?? 32,
       bandwidthSelection: props.bandwidthSelection ? {...props.bandwidthSelection} : undefined,
-      output: {...props.output, status: {...props.output.status}},
+      bandwidthConfidenceInterval: captureMGWRBandwidthConfidenceIntervalOperation(
+        id,
+        bandwidthConfidenceInterval
+      ),
+      output: captureMGWRFitOperationOutput(props.output),
       inference: props.inference
         ? {...props.inference, output: {...props.inference.output}}
         : undefined
     };
-    const id = props.id ?? 'multiscale-geographically-weighted-regression';
-    const coefficientCount = props.rowCount * (props.predictorCount + 1);
+    const columnCount = props.predictorCount + 1;
+    const coefficientCount = props.rowCount * columnCount;
+    const interval = props.bandwidthConfidenceInterval;
+    if (interval)
+      validateMGWRBandwidthConfidenceIntervalSelection(
+        id,
+        Boolean(props.bandwidthCandidates),
+        props.bandwidthSelection?.criterion
+      );
     super({
       id,
       inputs: {
@@ -71,6 +134,9 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
         parameters: props.parameters,
         ...(props.mask ? {mask: props.mask} : {}),
         ...(props.bandwidthCandidates ? {bandwidthCandidates: props.bandwidthCandidates} : {}),
+        ...(interval?.parameters !== undefined
+          ? {bandwidthConfidenceParameters: interval.parameters}
+          : {}),
         ...(props.noiseVariance ? {noiseVariance: props.noiseVariance} : {})
       },
       outputs: {
@@ -80,6 +146,15 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
           length: coefficientCount
         },
         fitted: {value: props.output.fitted, format: 'float32', length: props.rowCount},
+        ...(props.output.partialResponses !== undefined
+          ? {
+              partialResponses: {
+                value: props.output.partialResponses,
+                format: 'float32' as const,
+                length: coefficientCount
+              }
+            }
+          : {}),
         codes: {value: props.output.status.codes, format: 'uint32', length: props.rowCount},
         iterationCount: {value: props.output.status.iterationCount, format: 'uint32', length: 1},
         ...(props.output.status.componentSearchIterationLimitReached
@@ -106,6 +181,20 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
                 value: props.output.conditionalStandardErrors,
                 format: 'float32' as const,
                 length: coefficientCount
+              }
+            }
+          : {}),
+        ...(interval
+          ? {
+              bandwidthConfidenceBounds: {
+                value: interval.output.bounds,
+                format: 'float32x2' as const,
+                length: columnCount
+              },
+              bandwidthConfidenceValidity: {
+                value: interval.output.validity,
+                format: 'uint32' as const,
+                length: columnCount
               }
             }
           : {}),
@@ -146,6 +235,18 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
           bandwidthCandidates: props.bandwidthCandidates
             ? getView('bandwidthCandidates', 'float32')
             : undefined,
+          bandwidthConfidenceInterval: interval
+            ? {
+                parameters:
+                  interval.parameters !== undefined
+                    ? getView('bandwidthConfidenceParameters', 'float32')
+                    : undefined,
+                output: {
+                  bounds: getView<'float32x2'>('bandwidthConfidenceBounds'),
+                  validity: getView<'uint32'>('bandwidthConfidenceValidity')
+                }
+              }
+            : undefined,
           noiseVariance: props.noiseVariance ? getView('noiseVariance', 'float32') : undefined,
           inference: props.inference
             ? {
@@ -161,6 +262,10 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
           output: {
             coefficients: getView<'float32'>('coefficients'),
             fitted: getView<'float32'>('fitted'),
+            partialResponses:
+              props.output.partialResponses !== undefined
+                ? getView<'float32'>('partialResponses')
+                : undefined,
             status: {
               codes: getView<'uint32'>('codes'),
               iterationCount: getView<'uint32'>('iterationCount'),

@@ -36,7 +36,7 @@ import {
 } from './regression-row-tiles';
 import {getPairwiseSumWGSL} from './pairwise-sum-wgsl';
 import {LOCAL_REGRESSION_INTERCEPT_WGSL} from './local-regression-intercept-wgsl';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {
   validateGWRBindings,
   validateGWROutputs,

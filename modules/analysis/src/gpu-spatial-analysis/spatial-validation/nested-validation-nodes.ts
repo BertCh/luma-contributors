@@ -25,7 +25,7 @@ import {
 } from '../spatial-regression/regression-row-tiles';
 import {GPU_NESTED_VALIDATION_MAXIMUM_CANDIDATE_COUNT} from './nested-validation-limits';
 import {getPairwiseSumWGSL} from '../spatial-regression/pairwise-sum-wgsl';
-import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {validateRegressionAllocations} from '../spatial-regression/spatial-likelihood-allocations';
 import {GPUSpatialCrossValidation} from './gpu-spatial-cross-validation';
 import {

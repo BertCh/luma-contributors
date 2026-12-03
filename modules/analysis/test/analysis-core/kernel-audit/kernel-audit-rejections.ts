@@ -38,6 +38,7 @@ import {SPLAT_DEPTH_REJECTIONS} from './rejections-splat-depth';
 import {SPLAT_DSM_REJECTIONS} from './rejections-splat-dsm';
 import {SPLAT_FRAME_REJECTIONS} from './rejections-splat-frame';
 import {SPLAT_LIDAR_REJECTIONS} from './rejections-splat-lidar';
+import {SPLAT_MEASUREMENT_REJECTIONS} from './rejections-splat-measurement';
 import {SPLAT_MERGE_REJECTIONS} from './rejections-splat-merge';
 import {SPLAT_MESH_REJECTIONS} from './rejections-splat-mesh';
 import {SPLAT_NORMALS_REJECTIONS} from './rejections-splat-normals';
@@ -70,6 +71,14 @@ export type {KernelAuditRejection} from './kernel-audit-rejection-type';
  * sized to the core limits (128 MiB storage bindings, `capacity x lanes <= 2^32 - 1`).
  */
 const rejectionTables: readonly KernelAuditRejection[] = [
+  {
+    exportName: 'GPUCertifiedDecision',
+    name: 'threshold rows above the maximum',
+    kind: 'binding',
+    limit: 4_194_304,
+    rejects:
+      /^Error: certified-decision parameters\.length \/ 4 \(threshold row count\) must be an integer in \[0, 4194304\]$/
+  },
   ...DATAFRAME_REJECTIONS,
   ...COREGIONALIZATION_FIT_REJECTIONS,
   ...STX06_CHANGE_POINTS_STX07_SCAN_REJECTIONS,
@@ -103,6 +112,7 @@ const rejectionTables: readonly KernelAuditRejection[] = [
   ...SPLAT_DSM_REJECTIONS,
   ...SPLAT_FRAME_REJECTIONS,
   ...SPLAT_LIDAR_REJECTIONS,
+  ...SPLAT_MEASUREMENT_REJECTIONS,
   ...SPLAT_MERGE_REJECTIONS,
   ...SPLAT_MESH_REJECTIONS,
   ...SPLAT_NORMALS_REJECTIONS,

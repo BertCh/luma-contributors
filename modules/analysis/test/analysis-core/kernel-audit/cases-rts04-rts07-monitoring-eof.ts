@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  GPURasterBFASTBreakpoints,
   GPURasterBFASTMonitor,
   GPURasterCOLDMonitor,
   GPURasterEOFProjection,
@@ -228,6 +229,65 @@ export const RTS04_RTS07_MONITORING_EOF_AUDIT_CASES: readonly KernelAuditCase[] 
     build: context => bfastMonitor(context, 256, 200, 3)
   },
   {
+    exportName: 'GPURasterBFASTMonitor',
+    name: 'rts04-bfast-intercept-calibration-with-process-and-mask',
+    build: context => {
+      const {graph, view} = context;
+      const slices = 24;
+      const history = 12;
+      graph.add(
+        context.construct(GPURasterBFASTMonitor, {
+          cellCount: CELLS,
+          sliceCount: slices,
+          historySliceCount: history,
+          harmonicCount: 0,
+          includeTrend: false,
+          values: view('float32', CELLS * slices),
+          mask: view('uint32', CELLS * slices),
+          parameters: view('float32', 3),
+          mosumCalibration: view('float32', 8),
+          dateAxis: makeAxis(context, slices),
+          output: {
+            coefficients: view('float32', CELLS),
+            scores: view('float32', CELLS * 2),
+            cellSummary: view('uint32', CELLS * 3),
+            process: view('float32', CELLS * (slices - history)),
+            pValue: view('float32', CELLS)
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterBFASTBreakpoints',
+    name: 'rs11-bfast-breakpoints-maximum-history-model-and-breaks',
+    build: context => {
+      const {graph, view} = context;
+      const slices = 32;
+      const maximumBreakCount = 4;
+      graph.add(
+        context.construct(GPURasterBFASTBreakpoints, {
+          cellCount: 1,
+          sliceCount: slices,
+          historySliceCount: slices,
+          harmonicCount: 3,
+          includeTrend: true,
+          minimumSegmentLength: 9,
+          maximumBreakCount,
+          values: view('float32', slices),
+          mask: view('uint32', slices),
+          parameters: view('float32', 1),
+          dateAxis: makeAxis(context, slices),
+          output: {
+            breakCount: view('uint32', 1),
+            breakSlices: view('uint32', maximumBreakCount),
+            validity: view('uint32', 1)
+          }
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPURasterSnapshotCovariance',
     name: 'rts07-maximum-slices',
     build: context => snapshotCovariance(context, CELLS, 256)
@@ -256,5 +316,78 @@ export const RTS04_RTS07_MONITORING_EOF_AUDIT_CASES: readonly KernelAuditCase[] 
     exportName: 'GPURasterLaggedCorrelation',
     name: 'rts07-lags-above-maximum',
     build: context => laggedCorrelation(context, 256, 65)
+  },
+  {
+    exportName: 'GPURasterSnapshotCovariance',
+    name: 'rs06-dated-maximum-covariance-slices',
+    build: context => {
+      const {graph, view, construct} = context;
+      const sliceCount = 256;
+      graph.add(
+        construct(GPURasterSnapshotCovariance, {
+          cellCount: CELLS,
+          sliceCount,
+          values: view('float32', CELLS * sliceCount),
+          mask: view('uint32', CELLS * sliceCount),
+          weights: view('float32', CELLS),
+          parameters: view('float32', 2),
+          dateAxis: makeAxis(context, sliceCount),
+          output: {
+            covarianceWords: view('uint32', ((sliceCount * (sliceCount + 1)) / 2) * 3),
+            keptCellCount: view('uint32', 1)
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterEOFProjection',
+    name: 'rs06-dated-maximum-eof-modes',
+    build: context => {
+      const {graph, view, construct} = context;
+      const sliceCount = 256;
+      const modeCount = 32;
+      graph.add(
+        construct(GPURasterEOFProjection, {
+          cellCount: CELLS,
+          sliceCount,
+          modeCount,
+          values: view('float32', CELLS * sliceCount),
+          mask: view('uint32', CELLS * sliceCount),
+          weights: view('float32', CELLS),
+          parameters: view('float32', 2),
+          dateAxis: makeAxis(context, sliceCount),
+          temporalModes: view('float32', modeCount * sliceCount),
+          singularValues: view('float32', modeCount),
+          output: {eofs: view('float32', CELLS * modeCount), status: view('uint32', CELLS)}
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterLaggedCorrelation',
+    name: 'rs06-dated-maximum-lags',
+    build: context => {
+      const {graph, view, construct} = context;
+      const sliceCount = 256;
+      const lagCount = 64;
+      graph.add(
+        construct(GPURasterLaggedCorrelation, {
+          cellCount: CELLS,
+          sliceCount,
+          values: view('float32', CELLS * sliceCount),
+          mask: view('uint32', CELLS * sliceCount),
+          referenceIndex: view('float32', sliceCount),
+          parameters: view('float32', 1),
+          dateAxis: makeAxis(context, sliceCount),
+          lagTicks: view('uint32x2', lagCount),
+          output: {
+            correlations: view('float32', CELLS * lagCount),
+            status: view('uint32', CELLS * lagCount),
+            pairCount: view('uint32', CELLS * lagCount)
+          }
+        })
+      );
+    }
   }
 ];

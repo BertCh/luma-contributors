@@ -8,6 +8,7 @@ export {
   getGPURasterTicksPerYear
 } from './raster-irregular-date-axis';
 export type {GPURasterIrregularDateAxis} from './raster-irregular-date-axis';
+export type {GPURasterDateSlots} from './raster-date-slots';
 export {
   DEFAULT_MAXIMUM_RASTER_STREAM_SLICE_COUNT,
   GPURasterStreamingAccumulator,
@@ -30,7 +31,9 @@ export type {
 } from './gpu-raster-streaming-accumulator';
 export {
   GPURasterRollingMean,
-  MAXIMUM_ROLLING_WINDOW_LENGTH
+  GPU_RASTER_ROLLING_MEAN_DATE_PARAMETER_LENGTH,
+  MAXIMUM_ROLLING_WINDOW_LENGTH,
+  getGPURasterRollingMeanDateParameterValues
 } from './gpu-raster-rolling-mean';
 export type {GPURasterRollingMeanProps} from './gpu-raster-rolling-mean';
 export {
@@ -204,6 +207,7 @@ export type {
 export {
   GPURasterSnapshotCovariance,
   GPU_RASTER_SNAPSHOT_COVARIANCE_PARAMETER_LENGTH,
+  MAXIMUM_RASTER_SNAPSHOT_COVARIANCE_VALUE_MAGNITUDE,
   MAXIMUM_SNAPSHOT_COVARIANCE_SLICE_COUNT,
   getGPURasterSnapshotCovarianceParameterValues
 } from './gpu-raster-snapshot-covariance';
@@ -226,6 +230,7 @@ export {
   GPU_RASTER_LAGGED_CORRELATION_PARAMETER_LENGTH,
   MAXIMUM_LAGGED_CORRELATION_LAG_COUNT,
   MAXIMUM_LAGGED_CORRELATION_SLICE_COUNT,
+  getGPURasterLaggedCorrelationDateLagValues,
   getGPURasterLaggedCorrelationParameterValues
 } from './gpu-raster-lagged-correlation';
 export type {

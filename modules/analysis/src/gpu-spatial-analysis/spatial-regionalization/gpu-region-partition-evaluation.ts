@@ -43,7 +43,7 @@ import {
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGPUStatusPort} from '../../analysis-core/contracts/index';
-import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {REGIONAL_MOMENT_WGSL} from './regional-moment-wgsl';
 import {createRegionalMomentSumNodes} from './regional-moment-sums';
 

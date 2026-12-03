@@ -44,6 +44,17 @@ import {
 export type {GPURasterStreamFrameSettings} from './raster-stream-parameters';
 import {getRasterFixedPointStateWGSL} from './raster-fixed-point-state-wgsl';
 import {RASTER_FINITE_WGSL} from '../remote-sensing/raster-kernel-utils';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureGPURasterIrregularDateAxis,
+  resolveGPURasterIrregularDateAxis,
+  type GPURasterIrregularDateAxis
+} from './raster-irregular-date-axis';
+import {
+  captureGPURasterDateSlots,
+  createGPURasterDateSlotNode,
+  type GPURasterDateSlots
+} from './raster-date-slots';
 
 /** Slices per dispatch: one invocation per cell loops over the chunk, so this is a per-thread bound. */
 export const MAXIMUM_RASTER_STREAM_CHUNK_SLICE_COUNT = 256;
@@ -251,8 +262,8 @@ export type GPURasterStreamingState<View extends RasterScalarView = GraphDataVie
 /**
  * Properties of {@link GPURasterStreamingAccumulator}.
  *
- * Per-frame: the contents of `values`, `mask`, `slotIndices` and `parameters`. Compile-time:
- * `cellCount`, `chunkSliceCount`, `slotCount`, and which optional views and state fields exist.
+ * Per-frame: view contents. Compile-time: `cellCount`, `chunkSliceCount`, `slotCount`,
+ * date context, date-slot table shape, and which optional views and state fields exist.
  */
 export type GPURasterStreamingAccumulatorProps<Rows extends RasterScalarView = GraphDataView> = {
   id?: string;
@@ -265,8 +276,12 @@ export type GPURasterStreamingAccumulatorProps<Rows extends RasterScalarView = G
   values: RasterTimeSeriesView<'float32', Rows>;
   /** Per-observation QA, same layout as `values`; zero rejects the sample. */
   mask?: RasterTimeSeriesView<'uint32', Rows>;
-  /** Slot of each chunk slice, shared by all cells; required when `slotCount` exceeds 1. Slots out of range are skipped. */
+  /** Slot of each chunk slice without dateAxis; required when `slotCount` exceeds 1. */
   slotIndices?: GraphDataView<'uint32'>;
+  /** Dates of chunk slices. Supply dateSlots instead of per-slice slotIndices. */
+  dateAxis?: GPURasterIrregularDateAxis;
+  /** Shared calendar table, required with dateAxis. Unmapped dates are skipped. */
+  dateSlots?: GPURasterDateSlots;
   /** Float32, see {@link getGPURasterStreamingAccumulatorParameterValues}. */
   parameters: GraphDataView<'float32'>;
   state: GPURasterStreamingState<Rows>;
@@ -281,6 +296,7 @@ export type GPURasterStreamingAccumulatorProps<Rows extends RasterScalarView = G
  * totals over tens of thousands of slices stay exact to the declared unit. Each cell is one thread with fixed-order loops, so results do not depend on
  * scheduling. Squared deviations center in fixed-point units before float conversion and scale before
  * multiplication, retaining the same three-word moment encoding in squared observation units.
+ * Date-based batches use the mapped calendar slots and count each accepted observation once.
  *
  * At most 256 slices per submission; declared stream headroom defaults to 2^24 slices. Per-cell,
  * per-slot counts saturate at 2^32 - 1 rather than wrap. Supply state.status to detect loss on replay;
@@ -298,9 +314,44 @@ export class GPURasterStreamingAccumulator<Rows extends RasterScalarView = Graph
   readonly estimatedCommandNodeCount: number;
   readonly slotCount: number;
   constructor(props: GPURasterStreamingAccumulatorProps<Rows> & {values: Rows}) {
-    this.props = {...props, state: {...props.state}};
-    const id = props.id ?? 'raster-streaming-accumulator';
+    const captured = captureConstructionFields(props, [
+      'id',
+      'cellCount',
+      'chunkSliceCount',
+      'slotCount',
+      'values',
+      'mask',
+      'slotIndices',
+      'dateAxis',
+      'dateSlots',
+      'parameters',
+      'state'
+    ]);
+    const id = captured.id ?? 'raster-streaming-accumulator';
     this.id = id;
+    const dateAxis =
+      captured.dateAxis === undefined
+        ? undefined
+        : captureGPURasterIrregularDateAxis(id, captured.dateAxis);
+    const dateSlots =
+      captured.dateSlots === undefined
+        ? undefined
+        : captureGPURasterDateSlots(id, captured.dateSlots);
+    props = Object.freeze({
+      ...captured,
+      dateAxis,
+      dateSlots,
+      state:
+        captured.state &&
+        captureConstructionFields(captured.state, [
+          'counts',
+          'sums',
+          'moments',
+          'extrema',
+          'status'
+        ])
+    });
+    this.props = props;
     validateGraphPorts(id, props, {
       values: {required: true, viewType: 'either', formats: ['float32']},
       mask: {required: false, viewType: 'either', formats: ['uint32']},
@@ -329,6 +380,12 @@ export class GPURasterStreamingAccumulator<Rows extends RasterScalarView = Graph
       props.cellCount * props.chunkSliceCount
     );
     validateCapacity(id, 'cellCount times slotCount', props.cellCount * slotCount);
+    validateRequirement(
+      id,
+      !!dateAxis === !!dateSlots && (!dateAxis || props.slotIndices === undefined),
+      'dateAxis and dateSlots must be supplied together and exclude slotIndices'
+    );
+    if (dateAxis) resolveGPURasterIrregularDateAxis(id, dateAxis, props.chunkSliceCount);
     const entryCount = props.cellCount * slotCount;
     validateRequirement(
       id,
@@ -338,7 +395,9 @@ export class GPURasterStreamingAccumulator<Rows extends RasterScalarView = Graph
     );
     validateRequirement(
       id,
-      slotCount === 1 || (!!props.slotIndices && props.slotIndices.length >= props.chunkSliceCount),
+      slotCount === 1 ||
+        !!dateSlots ||
+        (!!props.slotIndices && props.slotIndices.length >= props.chunkSliceCount),
       'slotIndices must hold one entry per chunk slice when slotCount exceeds 1'
     );
     validateRequirement(
@@ -368,16 +427,19 @@ export class GPURasterStreamingAccumulator<Rows extends RasterScalarView = Graph
       'state.status': {view: props.state.status, entriesPerCell: props.slotCount ?? 1}
     });
     this.estimatedCommandNodeCount =
-      this.chunkPlan.estimatedCommandNodeCount * (props.state.status ? 2 : 1);
+      this.chunkPlan.estimatedCommandNodeCount * (props.state.status ? 2 : 1) +
+      Number(Boolean(dateSlots));
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
-    const inputs = this.getInputs();
+    const inputs = this.getAccumulationInputs();
+    const dateInputs = this.getDateInputs();
     const accumulationOutputs = [
       props.state.counts,
       props.state.sums,
       ...(props.state.moments ? [props.state.moments] : []),
       ...(props.state.extrema ? [props.state.extrema] : [])
     ];
-    validateRasterViews(this.id, inputs, this.getOutputs(), this.chunkPlan, [
+    validateRasterViews(this.id, [...inputs, ...dateInputs], this.getOutputs(), this.chunkPlan, [
+      ...(dateInputs.length ? [{inputs: dateInputs, outputs: []}] : []),
       ...(props.state.status
         ? [{inputs: [...inputs, props.state.counts], outputs: [props.state.status]}]
         : []),
@@ -385,14 +447,21 @@ export class GPURasterStreamingAccumulator<Rows extends RasterScalarView = Graph
     ]);
   }
 
-  private getInputs(): RasterScalarView[] {
+  private getAccumulationInputs(): RasterScalarView[] {
     const {values, mask, slotIndices, parameters} = this.props;
     return [
       values,
       parameters,
       ...(mask ? [mask] : []),
-      ...((this.props.slotCount ?? 1) > 1 && slotIndices ? [slotIndices] : [])
+      ...(this.slotCount > 1 && slotIndices ? [slotIndices] : [])
     ];
+  }
+
+  private getDateInputs(): RasterScalarView[] {
+    const {dateAxis, dateSlots} = this.props;
+    return dateAxis && dateSlots
+      ? [dateAxis.acquisitionTimes, dateSlots.boundaries, dateSlots.slotIndices]
+      : [];
   }
 
   private getOutputs(): RasterScalarView[] {
@@ -410,9 +479,27 @@ export class GPURasterStreamingAccumulator<Rows extends RasterScalarView = Graph
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {props, id, slotCount} = this;
-    const {values, mask, slotIndices, parameters, state, cellCount, chunkSliceCount} = props;
-    validateRasterGraph(id, graph, this.getInputs(), this.getOutputs());
-    const slotExpression = slotCount > 1 ? 'slotIndices[slotIndicesOffset + slice]' : '0u';
+    const {values, mask, parameters, state, cellCount, chunkSliceCount, dateAxis, dateSlots} =
+      props;
+    validateRasterGraph(
+      id,
+      graph,
+      [...this.getAccumulationInputs(), ...this.getDateInputs()],
+      this.getOutputs()
+    );
+    const calendar =
+      dateAxis && dateSlots
+        ? createGPURasterDateSlotNode(
+            graph,
+            id,
+            'GPURasterStreamingAccumulator',
+            chunkSliceCount,
+            dateAxis,
+            dateSlots
+          )
+        : undefined;
+    const slotIndices = calendar?.sliceSlots ?? (slotCount > 1 ? props.slotIndices : undefined);
+    const slotExpression = slotIndices ? 'slotIndices[slotIndicesOffset + slice]' : '0u';
     // A separate per-slot pass preserves the eight-storage-binding route when every optional
     // statistic is requested. It reads the prior count before the accumulation pass changes it.
     const statusNodes = state.status
@@ -425,7 +512,7 @@ export class GPURasterStreamingAccumulator<Rows extends RasterScalarView = Graph
             rasterBinding('values', values),
             rasterBinding('parameters', parameters),
             ...(mask ? [rasterBinding('mask', mask)] : []),
-            ...(slotCount > 1 && slotIndices ? [rasterBinding('slotIndices', slotIndices)] : []),
+            ...(slotIndices ? [rasterBinding('slotIndices', slotIndices)] : []),
             rasterBinding('counts', state.counts),
             rasterBinding('status', state.status, true)
           ],
@@ -461,7 +548,7 @@ status[statusOffset + index] = overflow;`
         rasterBinding('values', values),
         rasterBinding('parameters', parameters),
         ...(mask ? [rasterBinding('mask', mask)] : []),
-        ...(slotCount > 1 && slotIndices ? [rasterBinding('slotIndices', slotIndices)] : []),
+        ...(slotIndices ? [rasterBinding('slotIndices', slotIndices)] : []),
         rasterBinding('counts', state.counts, true),
         rasterBinding('sums', state.sums, true),
         ...(state.moments ? [rasterBinding('moments', state.moments, true)] : []),
@@ -511,6 +598,6 @@ for (var slice = 0u; slice < activeSliceCount; slice++) {
   }
 }`
     });
-    return [...statusNodes, ...accumulationNodes];
+    return [...(calendar ? [calendar.node] : []), ...statusNodes, ...accumulationNodes];
   }
 }

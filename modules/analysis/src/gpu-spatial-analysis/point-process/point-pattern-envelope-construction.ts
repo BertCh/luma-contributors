@@ -37,6 +37,7 @@ export function snapshotEnvelopeConstruction<Props extends EnvelopeConstructionP
     'simulationCount',
     'rank',
     'statistic',
+    'rankTieBreaker',
     'significanceLevel',
     'nullModel',
     'fittedParameters',
@@ -95,4 +96,34 @@ export function resolveEnvelopeStatistic(
     `statistic must be maximum-deviation, integrated-squared-deviation or extreme-rank; received ${statistic}`
   );
   return statistic;
+}
+
+/** Rank-length refinement is opt-in and only applies to the extreme-rank test. @internal */
+export function validateEnvelopeRankTieBreaker(
+  id: string,
+  statistic: PointPatternEnvelopeOperationProps['statistic'],
+  rankTieBreaker: PointPatternEnvelopeOperationProps['rankTieBreaker']
+): void {
+  if (rankTieBreaker === undefined) return;
+  validateRequirement(
+    id,
+    rankTieBreaker === 'extreme-rank-length',
+    "rankTieBreaker must be 'extreme-rank-length' when provided"
+  );
+  validateRequirement(
+    id,
+    statistic === 'extreme-rank',
+    "rankTieBreaker needs statistic 'extreme-rank'"
+  );
+}
+
+/** Validate the construction-time global rank level in every entry point. @internal */
+export function validateEnvelopeSignificanceLevel(
+  id: string,
+  statistic: PointPatternEnvelopeOperationProps['statistic'],
+  significanceLevel?: number
+): void {
+  if (statistic !== 'extreme-rank') return;
+  const level = significanceLevel ?? 0.05;
+  validateRequirement(id, level > 0 && level < 1, 'significanceLevel must lie in (0, 1)');
 }

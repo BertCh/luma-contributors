@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {Buffer} from '@luma.gl/core';
+
 import {
   GPUNormalizeGeometry,
   GPUCanonicalGeometryEquality,
@@ -20,19 +22,51 @@ import {
 } from '../../../src/gpu-spatial-analysis/geometry-refinement/index';
 import {
   DEFAULT_FLOW_CARTOGRAM_EDGE_SUBDIVISION_COUNT,
+  getMeshDifferentialEntryCapacity,
+  GPUMeshDifferentialOperators,
+  MESH_DIFFERENTIAL_MAXIMUM_ITERATIONS,
+  MESH_DIFFERENTIAL_MAXIMUM_TRIANGLE_COUNT,
+  MESH_DIFFERENTIAL_MAXIMUM_VERTEX_COUNT,
+  MESH_DIFFERENTIAL_PARAMETER_LENGTH,
+  GPUAntimeridianLineCut,
+  GPUPolygonOverlayWithMembership,
   GPUCartogramQualityReport,
+  GPUFeatureConflation,
   GPU_CARTOGRAM_QUALITY_PARAMETER_LENGTH,
   GPUFeatureDisplacement,
+  GPUPredictionReconciliation,
+  GPU_PREDICTION_RECONCILIATION_PARAMETER_LENGTH,
+  GPU_PREDICTION_RECONCILIATION_RASTER_PARAMETER_LENGTH,
+  type GPUPredictionReconciliationProps,
   GPUFlowCartogram,
+  GPUGeometryQuantization,
+  GPU_GEOMETRY_QUANTIZATION_MAXIMUM_BITS,
+  GPU_GEOMETRY_QUANTIZATION_MAXIMUM_LEVELS,
+  GPU_GEOMETRY_QUANTIZATION_MAXIMUM_VERTICES,
+  GPU_GEOMETRY_QUANTIZATION_WORDS_PER_VERTEX,
+  GPUMapGeneralization,
   GPULabelConflictGraph,
+  GPULinearNetworkConflation,
+  GPUObjectLineage,
   GPUPointLabelPlacement,
+  GPUProbabilisticGeometry,
+  PROBABILISTIC_GEOMETRY_PARAMETER_LENGTH,
+  type GPUProbabilisticGeometryOutput,
+  type GPUProbabilisticGeometryPredicate,
+  GPUTemporalLabelPlacement,
   GPUWindingNumber,
+  GPU_FEATURE_CONFLATION_PARAMETER_LENGTH,
   GPU_FEATURE_DISPLACEMENT_PARAMETER_LENGTH,
   GPU_FLOW_CARTOGRAM_PARAMETER_LENGTH,
   GPU_LABEL_CONFLICT_GRAPH_MAXIMUM_CANDIDATE_COUNT,
   GPU_LABEL_CONFLICT_GRAPH_MAXIMUM_PAIRS,
   GPU_LABEL_CONFLICT_GRAPH_PARAMETER_LENGTH,
+  GPU_MAP_GENERALIZATION_PARAMETER_LENGTH,
   GPU_POINT_LABEL_PLACEMENT_PARAMETER_LENGTH,
+  GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_ITERATIONS,
+  GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_LABEL_COUNT,
+  GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_OBSTACLE_COUNT,
+  GPU_TEMPORAL_LABEL_PLACEMENT_PARAMETER_LENGTH,
   GPU_WINDING_NUMBER_MAXIMUM_MESH_POSITION_COUNT,
   GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT,
   GPU_WINDING_NUMBER_MAXIMUM_QUERY_COUNT,
@@ -44,8 +78,34 @@ import {
   MAXIMUM_GPU_FEATURE_DISPLACEMENT_ROWS
 } from '../../../src/gpu-spatial-analysis/index';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+import {
+  MAXIMUM_EPOCH_COUNT as MAXIMUM_LINEAGE_EPOCH_COUNT,
+  MAXIMUM_EVENT_CAPACITY as MAXIMUM_LINEAGE_EVENT_CAPACITY,
+  MAXIMUM_EVENT_SLOT_COUNT as MAXIMUM_LINEAGE_EVENT_SLOT_COUNT,
+  MAXIMUM_OBSERVATION_COUNT as MAXIMUM_LINEAGE_OBSERVATION_COUNT,
+  MAXIMUM_TRANSITION_PAIR_CAPACITY as MAXIMUM_LINEAGE_TRANSITION_PAIR_CAPACITY
+} from '../../../src/gpu-spatial-analysis/object-lineage/object-lineage-parameters';
+import {
+  createLineageOutput,
+  createLineageProps,
+  type LineageTestView
+} from '../../gpu-spatial-analysis/object-lineage/object-lineage-fixture';
+import {
+  MAXIMUM_PROBABILISTIC_GEOMETRY_COPIED_ROWS,
+  MAXIMUM_PROBABILISTIC_GEOMETRY_DRAW_COUNT,
+  MAXIMUM_PROBABILISTIC_GEOMETRY_PAIR_COUNT,
+  MAXIMUM_PROBABILISTIC_GEOMETRY_POLYGONS_PER_PAIR,
+  MAXIMUM_PROBABILISTIC_GEOMETRY_RINGS_PER_PAIR,
+  MAXIMUM_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT
+} from '../../../src/gpu-spatial-analysis/probabilistic-geometry/probabilistic-geometry-parameters';
 import {createCartogramOutputViews} from '../../gpu-spatial-analysis/cartogram-quality/cartogram-quality-test-views';
+import {createCodecOutput} from '../../gpu-spatial-analysis/geometry-quantization/geometry-quantization-test-utils';
 import {createTopologyOutput} from '../../gpu-spatial-analysis/geometry-refinement/topology-output';
+import {createTemporalOutput} from '../../gpu-spatial-analysis/temporal-label-placement/temporal-label-placement-fixture';
+import {
+  makeCutOutput,
+  makeOverlayOutput
+} from '../../gpu-spatial-analysis/geometry-capabilities/geometry-capabilities-fixtures';
 
 const cases: KernelAuditCase[] = [];
 function add(exportName: string, name: string, build: KernelAuditCase['build']) {
@@ -437,6 +497,46 @@ add(
   }
 );
 
+for (const [labelCount, maximumIterations, name] of [
+  [
+    GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_LABEL_COUNT,
+    GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_ITERATIONS,
+    'maximum label, obstacle, grid and iteration capacities with mask and visibility'
+  ],
+  [0, 0, 'empty frame at zero rounds']
+] as const) {
+  add('GPUTemporalLabelPlacement', name, ({graph, view}) => {
+    const state = graph.createDataView(
+      graph.importBuffer({
+        id: 'temporal-state',
+        byteLength: Math.max(1, labelCount) * 16,
+        usage: Buffer.STORAGE
+      }),
+      {format: 'uint32x4', length: labelCount}
+    );
+    graph.add(
+      new GPUTemporalLabelPlacement({
+        anchors: view('float32x2', labelCount),
+        labelSizes: view('float32x2', labelCount),
+        priorityTiers: view('uint32', labelCount),
+        mask: labelCount ? view('uint32', labelCount) : undefined,
+        visibilityFractions: labelCount ? view('float32', labelCount) : undefined,
+        obstacleBoxes: labelCount
+          ? view('float32x4', GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_OBSTACLE_COUNT)
+          : undefined,
+        parameters: view('float32', GPU_TEMPORAL_LABEL_PLACEMENT_PARAMETER_LENGTH),
+        gridSize: labelCount ? 256 : 1,
+        maximumCellOccupancy: labelCount ? 256 : 1,
+        maximumIterations,
+        state,
+        output: createTemporalOutput(labelCount, (name, format, length) =>
+          view(format, length, name)
+        )
+      })
+    );
+  });
+}
+
 for (const {
   name,
   rowCount = 4096,
@@ -486,6 +586,127 @@ for (const {
   });
 }
 
+function reconciliationProps(
+  {view}: KernelAuditContext,
+  featureCount: number,
+  zoneKind?: 'raster' | 'polygons',
+  pixelInterpretation: 'area' | 'point' = 'area'
+): GPUPredictionReconciliationProps {
+  const geometry = (rows: number, verticesPerRow: number) => ({
+    kind: 'polygons' as const,
+    positions: view('float32x2', rows * verticesPerRow),
+    featureOffsets: view('uint32', rows + 1),
+    polygonOffsets: view('uint32', rows + 1),
+    ringOffsets: view('uint32', rows + 1)
+  });
+  const featureOutput = () => ({
+    matchRows: view('uint32', featureCount),
+    changeFlags: view('uint32', featureCount),
+    metrics: view('float32x3', featureCount),
+    distances: view('float32x2', featureCount),
+    zoneRows: view('uint32', featureCount),
+    validity: view('uint32', featureCount)
+  });
+  const summaryOutput = (rows: number) => ({
+    counts: view('uint32x3', rows),
+    changeCounts: view('uint32x2', rows),
+    metrics: view('float32x3', rows),
+    validity: view('uint32', rows)
+  });
+  const inputStatus = () => ({
+    complete: view('uint32', 1),
+    converged: view('uint32', 1),
+    overflow: view('uint32', 1),
+    candidateOverflow: view('uint32', 1),
+    invalidCount: view('uint32', 1),
+    unresolvedCount: view('uint32', 1),
+    iterationLimitReached: view('uint32', 1)
+  });
+  const zoneCount = 16384;
+  const rasterSide = 4096;
+  const cellCount = rasterSide * rasterSide;
+  const zones: GPUPredictionReconciliationProps['zones'] =
+    zoneKind === 'polygons'
+      ? {kind: 'polygons', geometry: geometry(zoneCount, 4), candidateCapacity: 262144}
+      : zoneKind === 'raster'
+        ? {
+            kind: 'raster',
+            grid: {width: rasterSide, height: rasterSide, pixelInterpretation},
+            band: {
+              id: 'zone-labels',
+              format: 'uint32',
+              storage: {kind: 'buffer', values: view('uint32', cellCount)},
+              validity: view('uint32', cellCount),
+              noDataValue: 0xffffffff
+            },
+            zoneCount,
+            parameters: view('float32', GPU_PREDICTION_RECONCILIATION_RASTER_PARAMETER_LENGTH)
+          }
+        : undefined;
+  return {
+    prediction: geometry(featureCount, 64),
+    reference: geometry(featureCount, 64),
+    predictionStatus: inputStatus(),
+    referenceStatus: inputStatus(),
+    parameters: view('float32', GPU_PREDICTION_RECONCILIATION_PARAMETER_LENGTH),
+    candidateCapacity: 262144,
+    maximumVerticesPerFeature: 64,
+    maximumIterations: 256,
+    zones,
+    output: {
+      prediction: featureOutput(),
+      reference: featureOutput(),
+      summary: summaryOutput(1),
+      zones: zones && summaryOutput(zoneCount),
+      status: {
+        complete: view('uint32', 1),
+        candidateOverflow: view('uint32', 1),
+        invalidCount: view('uint32', 1),
+        unresolvedCount: view('uint32', 1),
+        approximation: view('uint32', 1),
+        iterationCount: view('uint32', 1),
+        converged: view('uint32', 1),
+        iterationLimitReached: view('uint32', 1),
+        inputIncomplete: view('uint32', 1)
+      }
+    }
+  };
+}
+
+for (const configuration of [
+  {name: 'maximum 64-vertex preparation and polygon zone capacities', zoneKind: 'polygons'},
+  {name: 'maximum raster area zone grid with band validity', zoneKind: 'raster'},
+  {
+    name: 'maximum raster point zone grid with band validity',
+    zoneKind: 'raster',
+    pixelInterpretation: 'point'
+  }
+] as const) {
+  add('GPUPredictionReconciliation', configuration.name, context => {
+    const props = reconciliationProps(
+      context,
+      16384,
+      configuration.zoneKind,
+      'pixelInterpretation' in configuration ? configuration.pixelInterpretation : 'area'
+    );
+    context.graph.add(context.construct(GPUPredictionReconciliation, props));
+  });
+}
+add('GPUPredictionReconciliation', 'candidate capacity above the maximum', context => {
+  const props = reconciliationProps(context, 1);
+  props.candidateCapacity = 262145;
+  context.graph.add(context.construct(GPUPredictionReconciliation, props));
+});
+add('GPUPredictionReconciliation', 'vertex bound above the maximum', context => {
+  const props = reconciliationProps(context, 1);
+  props.maximumVerticesPerFeature = 65;
+  context.graph.add(context.construct(GPUPredictionReconciliation, props));
+});
+add('GPUPredictionReconciliation', 'insufficient storage bindings', context => {
+  const props = reconciliationProps(context, 1);
+  context.device.limits.maxStorageBuffersPerShaderStage = 7;
+  context.graph.add(context.construct(GPUPredictionReconciliation, props));
+});
 for (const {name, width, height, vertexCount, crossingCapacity, callerBand} of [
   {name: 'fractional coverage with a correction', width: 4, height: 4, vertexCount: 32},
   {
@@ -641,6 +862,427 @@ add(
           true,
           true
         )
+      })
+    );
+  }
+);
+
+add(
+  'GPUFeatureConflation',
+  'maximum feature and pair capacities with all overlap component rounds',
+  ({graph, view}) => {
+    const featureCount = 16384;
+    const maximumVerticesPerFeature = 64;
+    const pairCapacity = 262144;
+    const geometry = () => ({
+      kind: 'polygons' as const,
+      positions: view('float32x2', featureCount * maximumVerticesPerFeature),
+      featureOffsets: view('uint32', featureCount + 1),
+      polygonOffsets: view('uint32', featureCount + 1),
+      ringOffsets: view('uint32', featureCount + 1)
+    });
+    const features = () => ({
+      matchRows: view('uint32', featureCount),
+      componentRows: view('uint32', featureCount),
+      changeClasses: view('uint32', featureCount),
+      validity: view('uint32', featureCount)
+    });
+    graph.add(
+      new GPUFeatureConflation({
+        left: geometry(),
+        right: geometry(),
+        parameters: view('float32', GPU_FEATURE_CONFLATION_PARAMETER_LENGTH),
+        maximumVerticesPerFeature,
+        maximumIterations: 256,
+        output: {
+          leftRows: view('uint32', pairCapacity),
+          rightRows: view('uint32', pairCapacity),
+          distances: view('float32x4', pairCapacity),
+          scores: view('float32x3', pairCapacity),
+          left: features(),
+          right: features(),
+          status: {
+            count: view('uint32', 1),
+            requiredCount: view('uint32', 1),
+            overflow: view('uint32', 1),
+            invalidCount: view('uint32', 1),
+            unresolvedCount: view('uint32', 1),
+            complete: view('uint32', 1),
+            approximation: view('uint32', 1),
+            iterationCount: view('uint32', 1),
+            converged: view('uint32', 1),
+            iterationLimitReached: view('uint32', 1)
+          }
+        }
+      })
+    );
+  }
+);
+for (const {name, featureCount, positionCount, candidateCapacity} of [
+  {
+    name: 'maximum packed networks and candidate capacity with transfer and compact pairs',
+    featureCount: 65535,
+    positionCount: 1048576,
+    candidateCapacity: 1048576
+  },
+  {
+    name: 'empty networks with fully wired status and compact pairs',
+    featureCount: 0,
+    positionCount: 0,
+    candidateCapacity: 1
+  }
+]) {
+  add('GPULinearNetworkConflation', name, ({graph, view, construct}) => {
+    const geometry = () => ({
+      positions: view('float32x2', positionCount),
+      lineOffsets: view('uint32', featureCount + 1)
+    });
+    graph.add(
+      construct(GPULinearNetworkConflation, {
+        source: geometry(),
+        target: geometry(),
+        parameters: view('float32', 3),
+        candidateCapacity,
+        sourceAttribute: view('uint32', featureCount),
+        output: {
+          matchedSourceRows: view('uint32', featureCount),
+          matchedLength: view('float32', featureCount),
+          coveredFraction: view('float32', featureCount),
+          matchedSourceInterval: view('float32x2', featureCount),
+          maximumDeviation: view('float32', featureCount),
+          validity: view('uint32', featureCount),
+          attribute: view('uint32', featureCount),
+          status: {
+            complete: view('uint32', 1),
+            candidateOverflow: view('uint32', 1),
+            requiredCandidateCount: view('uint32', 1),
+            invalidCount: view('uint32', 1),
+            unresolvedCount: view('uint32', 1)
+          },
+          segmentPairs: {
+            targetSegmentRows: view('uint32', candidateCapacity),
+            sourceSegmentRows: view('uint32', candidateCapacity),
+            overlapLength: view('float32', candidateCapacity),
+            directionAgreement: view('float32', candidateCapacity),
+            maximumDeviation: view('float32', candidateCapacity),
+            status: {
+              count: view('uint32', 1),
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1)
+            }
+          }
+        }
+      })
+    );
+  });
+}
+
+for (const mode of ['typification', 'aggregation', 'collapse'] as const) {
+  add(
+    'GPUMapGeneralization',
+    `${mode} with 32 features and 16 vertices per ring`,
+    ({graph, view}) => {
+      const featureCount = 32;
+      const vertexCount = featureCount * 16;
+      graph.add(
+        new GPUMapGeneralization({
+          mode,
+          positions: view('float32x2', vertexCount),
+          ringOffsets: view('uint32', featureCount + 1),
+          parameters: view('float32', GPU_MAP_GENERALIZATION_PARAMETER_LENGTH),
+          output: {
+            positions: view('float32x2', vertexCount),
+            geometryOffsets: view('uint32', featureCount + 1),
+            geometryTypes: view('uint32', featureCount),
+            sourceFeatureRows: view('uint32', featureCount),
+            representativeRows: view('uint32', featureCount),
+            status: {
+              count: view('uint32', 1),
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              unresolvedCount: view('uint32', 1),
+              approximation: view('uint32', 1),
+              complete: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  );
+}
+const probabilisticGeometryCases = [
+  {kind: 'distance', name: 'distance at maximum pair count'},
+  {kind: 'half-plane', name: 'half-plane at maximum pair count'},
+  {kind: 'segment-buffer', name: 'segment buffer at maximum pair count'},
+  {kind: 'polygon', name: 'polygon at maximum draw and copied vertex counts'},
+  {
+    kind: 'polygon',
+    name: 'polygon intersection at maximum draw and copied vertex counts',
+    intersection: true
+  },
+  {kind: 'half-plane', name: 'scalar probability interval destination', malformedInterval: true}
+] as const;
+
+for (const auditCase of probabilisticGeometryCases) {
+  add('GPUProbabilisticGeometry', auditCase.name, context => {
+    const {graph, view} = context;
+    const {kind} = auditCase;
+    const malformedInterval = 'malformedInterval' in auditCase;
+    const sampleCount = MAXIMUM_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT;
+    const pairCount = malformedInterval
+      ? 1
+      : kind === 'polygon'
+        ? MAXIMUM_PROBABILISTIC_GEOMETRY_DRAW_COUNT / sampleCount
+        : MAXIMUM_PROBABILISTIC_GEOMETRY_PAIR_COUNT;
+    let predicate: GPUProbabilisticGeometryPredicate;
+    switch (kind) {
+      case 'distance':
+        predicate = {
+          kind,
+          otherPoints: view('float32x2', pairCount),
+          otherStandardDeviation: view('float32', pairCount),
+          radii: view('float32', pairCount)
+        };
+        break;
+      case 'half-plane':
+        predicate = {
+          kind,
+          lineStarts: view('float32x2', pairCount),
+          lineEnds: view('float32x2', pairCount)
+        };
+        break;
+      case 'segment-buffer':
+        predicate = {
+          kind,
+          lineStarts: view('float32x2', pairCount),
+          lineEnds: view('float32x2', pairCount),
+          radii: view('float32', pairCount)
+        };
+        break;
+      case 'polygon': {
+        const polygon = () => ({
+          geometryOffsets: view('uint32', pairCount + 1),
+          polygonOffsets: view('uint32', MAXIMUM_PROBABILISTIC_GEOMETRY_POLYGONS_PER_PAIR + 1),
+          ringOffsets: view('uint32', MAXIMUM_PROBABILISTIC_GEOMETRY_RINGS_PER_PAIR + 1),
+          positions: view('float32x2', MAXIMUM_PROBABILISTIC_GEOMETRY_COPIED_ROWS / sampleCount)
+        });
+        predicate = {
+          kind,
+          polygon: polygon(),
+          ...('intersection' in auditCase ? {intersection: polygon()} : {}),
+          sampleCount,
+          parameters: view('uint32', PROBABILISTIC_GEOMETRY_PARAMETER_LENGTH)
+        };
+        break;
+      }
+    }
+    graph.add(
+      context.construct(GPUProbabilisticGeometry, {
+        spatialContext: {coordinateSpace: 'planar', metric: 'native'},
+        points: view('float32x2', pairCount),
+        standardDeviation: view('float32', pairCount),
+        predicate,
+        output: {
+          probability: view('float32', pairCount),
+          probabilityInterval: malformedInterval
+            ? (view(
+                'float32',
+                pairCount
+              ) as unknown as GPUProbabilisticGeometryOutput['probabilityInterval'])
+            : view('float32x2', pairCount),
+          validity: view('uint32', pairCount),
+          status: {approximation: view('uint32', 1), unresolvedCount: view('uint32', 1)}
+        }
+      })
+    );
+  });
+}
+add(
+  'GPUGeometryQuantization',
+  'maximum vertex, level and bit capacities with error reports',
+  ({graph, view}) => {
+    const vertexCount = GPU_GEOMETRY_QUANTIZATION_MAXIMUM_VERTICES;
+    const levelBits = Array<number>(GPU_GEOMETRY_QUANTIZATION_MAXIMUM_LEVELS).fill(
+      GPU_GEOMETRY_QUANTIZATION_MAXIMUM_BITS
+    );
+    graph.add(
+      new GPUGeometryQuantization({
+        positions: view('float32x2', vertexCount),
+        featureOffsets: view('uint32', vertexCount + 1),
+        partOffsets: view('uint32', vertexCount + 1),
+        partKinds: view('uint32', vertexCount),
+        parameters: view('float32', 4 + levelBits.length),
+        output: createCodecOutput(
+          (name, format, length) => view(format, length, name),
+          vertexCount,
+          vertexCount,
+          vertexCount,
+          levelBits
+        )
+      })
+    );
+  }
+);
+add(
+  'GPUGeometryQuantization',
+  'decode saved words at maximum live vertex and bit capacities',
+  ({graph, view}) => {
+    const vertexCount = GPU_GEOMETRY_QUANTIZATION_MAXIMUM_VERTICES;
+    graph.add(
+      new GPUGeometryQuantization({
+        mode: 'decode',
+        bits: GPU_GEOMETRY_QUANTIZATION_MAXIMUM_BITS,
+        featureOffsets: view('uint32', vertexCount + 1),
+        partOffsets: view('uint32', vertexCount + 1),
+        wordOffsets: view('uint32', vertexCount + 1),
+        byteCounts: view('uint32', vertexCount),
+        words: view('uint32', GPU_GEOMETRY_QUANTIZATION_WORDS_PER_VERTEX * vertexCount),
+        parameters: view('float32', 4 + GPU_GEOMETRY_QUANTIZATION_MAXIMUM_LEVELS),
+        output: {
+          positions: view('float32x2', vertexCount),
+          validity: view('uint32', vertexCount),
+          sourceFeatureRows: view('uint32', vertexCount),
+          status: {invalidCount: view('uint32', 1), complete: view('uint32', 1)}
+        }
+      })
+    );
+  }
+);
+add('GPUObjectLineage', 'ordinary move, modification, split and merge', ({graph, view}) => {
+  const fixtureView: LineageTestView = (name, format, length) => view(format, length, name);
+  graph.add(new GPUObjectLineage(createLineageProps(fixtureView, fixtureView)));
+});
+
+add('GPUObjectLineage', 'maximum epochs, observations and event slots', ({graph, view}) => {
+  const rowsPerEpoch = MAXIMUM_LINEAGE_OBSERVATION_COUNT / MAXIMUM_LINEAGE_EPOCH_COUNT;
+  const epochs = Array.from({length: MAXIMUM_LINEAGE_EPOCH_COUNT}, () => ({
+    areas: view('float32', rowsPerEpoch),
+    lengths: view('float32', rowsPerEpoch)
+  }));
+  // Each observation except those in the last epoch contributes two feature slots.
+  const remainingPairSlots =
+    MAXIMUM_LINEAGE_EVENT_SLOT_COUNT - (2 * MAXIMUM_LINEAGE_OBSERVATION_COUNT - rowsPerEpoch);
+  const features = () => ({
+    matchRows: view('uint32', rowsPerEpoch),
+    componentRows: view('uint32', rowsPerEpoch),
+    changeClasses: view('uint32', rowsPerEpoch),
+    validity: view('uint32', rowsPerEpoch)
+  });
+  const scalar = () => view('uint32', 1);
+  const transitions = epochs.slice(1).map((_, transition) => {
+    const pairCapacity = Math.max(
+      0,
+      Math.min(
+        MAXIMUM_LINEAGE_TRANSITION_PAIR_CAPACITY,
+        remainingPairSlots - transition * MAXIMUM_LINEAGE_TRANSITION_PAIR_CAPACITY
+      )
+    );
+    return {
+      parameters: view('float32', GPU_FEATURE_CONFLATION_PARAMETER_LENGTH),
+      conflation: {
+        leftRows: view('uint32', pairCapacity),
+        rightRows: view('uint32', pairCapacity),
+        scores: view('float32x3', pairCapacity),
+        left: features(),
+        right: features(),
+        status: {
+          count: scalar(),
+          requiredCount: scalar(),
+          overflow: scalar(),
+          complete: scalar(),
+          approximation: scalar()
+        }
+      }
+    };
+  });
+  const output = createLineageOutput(
+    MAXIMUM_LINEAGE_OBSERVATION_COUNT,
+    MAXIMUM_LINEAGE_EVENT_CAPACITY,
+    (name, format, length) => view(format, length, name)
+  );
+  graph.add(new GPUObjectLineage({epochs, transitions, output}));
+});
+add(
+  'GPUMeshDifferentialOperators',
+  'maximum mesh capacity with gradient, divergence and both heat-method solves',
+  ({graph, view}) => {
+    const vertexCount = MESH_DIFFERENTIAL_MAXIMUM_VERTEX_COUNT;
+    const triangleCount = MESH_DIFFERENTIAL_MAXIMUM_TRIANGLE_COUNT;
+    const entryCapacity = getMeshDifferentialEntryCapacity(vertexCount, triangleCount);
+    graph.add(
+      new GPUMeshDifferentialOperators({
+        positions: view('float32x3', vertexCount),
+        triangles: view('uint32x3', triangleCount),
+        vertexValues: view('float32', vertexCount),
+        faceVectors: view('float32x3', triangleCount),
+        geodesic: {
+          parameters: view('float32', MESH_DIFFERENTIAL_PARAMETER_LENGTH),
+          maximumIterations: MESH_DIFFERENTIAL_MAXIMUM_ITERATIONS
+        },
+        output: {
+          laplacian: {
+            rowOffsets: view('uint32', vertexCount + 1),
+            columnIndices: view('uint32', entryCapacity),
+            values: view('float32', entryCapacity)
+          },
+          mass: view('float32', vertexCount),
+          gradient: view('float32x3', triangleCount),
+          divergence: view('float32', vertexCount),
+          status: {
+            code: view('uint32', 1),
+            complete: view('uint32', 1),
+            invalidCount: view('uint32', 1)
+          },
+          geodesic: {
+            distance: view('float32', vertexCount),
+            validity: view('uint32', vertexCount),
+            status: {
+              code: view('uint32', 1),
+              complete: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1),
+              approximation: view('uint32', 1)
+            }
+          }
+        }
+      })
+    );
+  }
+);
+add('GPUPolygonOverlayWithMembership', 'binary overlay with two pages per operand', context => {
+  const packed = () => ({...polygons(context, 8), kind: 'polygons' as const});
+  const allocate = <Format extends 'uint32' | 'float32x2' | 'float32x4'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => context.view(format, length, name);
+  context.graph.add(
+    context.construct(GPUPolygonOverlayWithMembership, {
+      left: packed(),
+      right: packed(),
+      operation: 'intersection',
+      vertexTolerance: 1 / 64,
+      capacity: {intersections: 128, nodedSegments: 256},
+      candidateCapacity: {left: 4097, right: 4097},
+      output: makeOverlayOutput(allocate, 16)
+    })
+  );
+});
+add(
+  'GPUAntimeridianLineCut',
+  'packed line cutting with hierarchical scans and bounded outputs',
+  context => {
+    const allocate = <Format extends 'uint32' | 'float32x2' | 'float32x4'>(
+      name: string,
+      format: Format,
+      length: number
+    ) => context.view(format, length, name);
+    context.graph.add(
+      context.construct(GPUAntimeridianLineCut, {
+        positions: context.view('float32x2', 257, 'positions'),
+        lineOffsets: context.view('uint32', 8, 'line-offsets'),
+        output: makeCutOutput(allocate, 64, 128)
       })
     );
   }

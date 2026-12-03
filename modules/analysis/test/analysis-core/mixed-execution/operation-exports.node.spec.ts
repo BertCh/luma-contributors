@@ -33,19 +33,20 @@ const FAMILIES: Record<string, Record<string, unknown>> = {
 // the merged SpatialPanelErrorMaximumLikelihood family. Do not derive this list from exports:
 // deleting every form of a subject must still fail. Case is part of each public name.
 const COMPLETE_FORMS: Record<string, readonly string[]> = {
-  'analysis-core': [],
+  'analysis-core': ['EnsembleCMAESBatch'],
   'geospatial-analysis': [],
   'pointcloud-analysis': [],
   'splat-analysis': [],
   'dataframe-analysis': `
     ClassBreaks ColumnQuantiles CoregionalizationFit Inequality RipleyEnvelope SpaceTimeDiggleTest
+    ParetoRanking
     VariogramModelFit
   `
     .trim()
     .split(/\s+/),
   'gpu-network': `
     AlternativeRoutes KShortestPaths MapMatching NetworkCentrality NetworkCostMatrix
-    NetworkCostTable NetworkFlow NetworkLouvain NetworkPathExtraction NetworkPointRouting
+    NetworkCirculation NetworkCostTable NetworkFlow NetworkLouvain NetworkPathExtraction NetworkPointRouting
     NetworkRationalAccess NetworkReachability NetworkServiceAreas NetworkStructure
     NetworkTimeRouting NetworkTravelTimePercentiles RadiationFlowModel
   `
@@ -55,7 +56,8 @@ const COMPLETE_FORMS: Record<string, readonly string[]> = {
     AZPRegions BrownianBridgeUtilization CellMeasures ConditionalGaussianSimulation
     ConstrainedDelaunayTriangulation ContiguityWeights ContinuousSpatialSample
     ConvexStraightSkeleton DelaunayTessellation EnsembleScores GeodesicPairs HealpixPointToCell
-    LabelPoint LineLoopRemoval LineSimplification LocalFrameProjection LocationAllocation
+    KrigingVarianceReduction
+    LabelPoint LineLoopRemoval LineSimplification LocalFrameProjection LocalRegressionPrediction LocationAllocation
     LocationChangePoints MantelTest MapColoring MaxPRegions MaximumInscribedCircle MinimumBounds
     MobilityIndicators ModalSplit MultipleTestingAdjustment
     MultiscaleGeographicallyWeightedRegression NeighborhoodSummary NestedInterpolationValidation
@@ -65,7 +67,10 @@ const COMPLETE_FORMS: Record<string, readonly string[]> = {
     S2PolygonCovering SeeminglyUnrelatedRegression SegmentSnap ShapeDescriptors SinkhornDivergence
     SkaterRegions SpaceTimeHawkes SpatialBalancedSample SpatialCrossValidation SpatialErrorGM
     SpatialErrorMaximumLikelihood SpatialInteraction SpatialLagImpacts SpatialLagMaximumLikelihood
-    SpatialPanelErrorMaximumLikelihood SpatialPanelLagMaximumLikelihood SpatialRegressionDiagnostics
+    SpatialPanelErrorMaximumLikelihood SpatialPanelErrorRandomEffectsMaximumLikelihood
+    SpatialPanelLagMaximumLikelihood SpatialRegressionDiagnostics
+    SpatialSampleLocalVariance
+    SpatialSyntheticControl
     SpatialTwoStageLeastSquares SpatialWeightsAlgebra SpatialWeightsTraces SpatialWeightsValidation
     SphericalArcOverlay TrackSimilarity TrajectoryKalman TrajectoryLocations TrajectoryRecursions
     TrajectoryRestriction TrajectorySegments TrajectorySplit TrajectoryStaypoints TrajectoryThinning
@@ -115,21 +120,34 @@ const PREPARED_ONLY_FORMS = [
 // Public graph adapters for GPU workloads without a supported CPU operation. Keep these
 // independent of the live exports so either a missing adapter or an unreviewed twin fails.
 const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
-  'gpu-spatial-analysis': ['FlowCartogram', 'PoissonDiskSample'],
+  'geospatial-analysis': ['A5CellAggregation'],
+  'gpu-spatial-analysis': ['FlowCartogram', 'MeshDifferentialOperators', 'PoissonDiskSample'],
   'raster-analysis': [
+    'CrowdSimulation',
     'ImageDenseFeatures',
     'ImageFeatureMatch',
     'ImageGeometryEstimate',
+    'ImageObjectDetection',
+    'ImageMultiviewDepth',
     'ImageSegmentAnything',
+    'ImageSegmentAnything2',
     'RasterBlockCodec',
+    'RasterGalileoEncoder',
+    'RasterBlockCompressedStatistics',
+    'RasterEmbeddingChangeClassifier',
     'RasterMonocularDepth',
     'RasterOpticalFlow',
+    'RasterPrithviEncoder',
+    'RasterStructureTensor',
     'RasterTravelTime',
     'RepresentationErrorReport',
     'ScalarFieldPersistence',
+    'SegmentationTopologyCleanup',
     'SignedDistanceField',
     'TensorFieldEigen',
-    'TesseraNanoEncoder'
+    'TesseraNanoEncoder',
+    'VideoPointTracking',
+    'VariationalHyperbolicLCS'
   ]
 };
 
@@ -139,6 +157,7 @@ function qualifyForm(family: string, name: string): string {
 
 function getExpectedForms(): Set<string> {
   const expected = new Set<string>();
+  expected.add(qualifyForm('analysis-core', 'computeEnsembleCMAESOnCPU'));
   for (const [family, stems] of Object.entries(COMPLETE_FORMS)) {
     for (const stem of stems) {
       for (const name of [
@@ -156,11 +175,33 @@ function getExpectedForms(): Set<string> {
   for (const name of [...PARTIAL_FORMS.flat(), ...PREPARED_ONLY_FORMS]) {
     expected.add(qualifyForm('gpu-spatial-analysis', name));
   }
+  expected.add(qualifyForm('gpu-spatial-analysis', 'computeSpatialDifferenceInDifferencesOnCPU'));
   for (const [family, stems] of Object.entries(GPU_ONLY_FORMS)) {
     for (const stem of stems) {
       expected.add(qualifyForm(family, `GPU${stem}`));
       expected.add(qualifyForm(family, `GPU${stem}Operation`));
     }
+  }
+  for (const name of [
+    'GPUInstanceDeduplication',
+    'GPUInstanceDeduplicationOperation',
+    'CPUInstanceDeduplicationOperation',
+    'computeBoxInstanceDeduplicationOnCPU'
+  ]) {
+    expected.add(qualifyForm('raster-analysis', name));
+  }
+  for (const name of [
+    'GPUAdaptiveS2PredicateFilter',
+    'createAdaptiveS2PredicateOperations',
+    'CPUAdaptiveS2PredicateOperation',
+    'computeAdaptiveS2PredicatesOnCPU',
+    'CPUS2CoveringMinimizationOperation',
+    'computeS2CoveringMinimizationOnCPU'
+  ]) {
+    expected.add(qualifyForm('geospatial-analysis', name));
+  }
+  for (const name of ['CPUA5PointToCellOperation', 'computeA5PointToCellOnCPU']) {
+    expected.add(qualifyForm('geospatial-analysis', name));
   }
   return expected;
 }
