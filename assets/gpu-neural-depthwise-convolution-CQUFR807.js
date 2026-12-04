@@ -1,0 +1,1 @@
+import{i as e,n as t,o as n,r}from"./gpu-neural-convolution-DS14Q7wQ.js";import{r as i}from"./neural-kernel-D38m0asm.js";var a=class extends i{constructor(i){let a=e(i),o=a.id??`neural-depthwise-convolution`,s=n(o,a.shape,r);super(o,a.device,a.output,s.outputLength,t(o,a,s,`depthwise`))}};export{a as t};

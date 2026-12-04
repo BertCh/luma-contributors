@@ -1,0 +1,715 @@
+<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/tokens-DUsD-MQQ.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/base-Btcfj7He.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/components-Bq5SRdyd.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/home-BkA-QKrg.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/docs-CWchvtmE.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/meta-B_Dmt1iz.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/catalog-CYkRsGfy.css" data-precedence="default"/><title>Wave refraction and breaking | Gridlight</title><meta name="description" content="Browse GPU spatial analysis operations by data type, use case and domain, each drawn live with luma.gl."/><link rel="modulepreload" href="/luma-contributors/assets/index-DsJJbdKh.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/rolldown-runtime-XKyaHtl9.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/react-DlmbjZJV.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/matchContext-BZe79Vhs.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/__root-CXhrKyVZ.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/link-D9V6xy_k.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/jsx-runtime-LKYXHABd.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/Match-BKOyhIem.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/page-header-CLRw2j5k.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/catalog-2kPEXcpl.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/preload-helper-Ehsq8Wa4.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/parameters-CuJ8ejtu.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/highlight-code-BubDramB.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/meta-BAX6f896.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/topics-gU1fXEjo.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/data-vCRSOhtB.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/_-BDb2-50y.js" fetchPriority="low"/><link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous"/><script>try{var t=localStorage.getItem('gridlight-theme');if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script></head><body><header class="site-header"><div class="site-header__inner"><a class="brand-link" aria-label="Gridlight home" href="/luma-contributors/"><svg width="26" height="26" viewBox="0 0 32 32" role="img" aria-label="Gridlight" fill="none"><rect x="2.5" y="2.5" width="27" height="27" rx="5" stroke="currentColor" stroke-opacity="0.45"></rect><path d="M12 3v26M21 3v26M3 12h26M3 21h26" stroke="currentColor" stroke-opacity="0.22"></path><path d="M3 21c4-1 5-6 9-6s5 5 9 3 4-6 8-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path><rect x="12.8" y="3.8" width="7.4" height="7.4" rx="1.5" fill="currentColor" fill-opacity="0.9"></rect><circle cx="24.5" cy="24.5" r="2.4" fill="var(--color-signal)"></circle></svg><span class="brand-link__text">grid<span style="color:var(--color-accent)">light</span></span></a><nav class="site-nav" aria-label="Main"><a href="/luma-contributors/explore">Explore</a><a href="/luma-contributors/how-it-works"><span class="site-nav__long">How it works</span><span class="site-nav__short">How</span></a><a class="active" href="/luma-contributors/docs" data-status="active" aria-current="page">Reference</a><a class="site-nav__github" href="https://github.com/BertCh/luma-contributors">GitHub</a><button type="button" class="theme-toggle" aria-label="Toggle light and dark theme"><svg class="theme-toggle__sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg><svg class="theme-toggle__moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"></path></svg></button></nav></div></header><!--$--><div class="docs-layout"><aside class="docs-sidebar"><ul><li><details open=""><summary>@luma-contributors/analysis</summary><ul><li><details open=""><summary>Start and choose</summary><ul><li><a href="/luma-contributors/docs/api/model">Analysis model</a></li></ul></details></li><li><a href="/luma-contributors/docs/api">Analysis modules</a></li><li><a href="/luma-contributors/docs/api/operation-forms-and-cpu-twins">Operation forms and CPU twins</a></li><li><a href="/luma-contributors/docs/api/analysis-catalog">Analysis catalog</a></li><li><a href="/luma-contributors/docs/api/reused-analysis-preparation">Source topology and wide numeric profiling</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis-cross-reference">GPU spatial analysis cross-reference</a></li><li><details open=""><summary>Analysis core</summary><ul><li><a href="/luma-contributors/docs/api/analysis-core/active-sets">GPU active sets</a></li><li><a href="/luma-contributors/docs/api/analysis-core/certified-decision">Certified float32 decisions</a></li><li><a href="/luma-contributors/docs/api/analysis-core/fitting-kernels">Shared fitting kernels</a></li><li><a href="/luma-contributors/docs/api/analysis-core/dirty-region-invalidation">Dirty-region invalidation</a></li><li><a href="/luma-contributors/docs/api/analysis-core/ensemble-kalman-filter">Ensemble Kalman filter</a></li><li><a href="/luma-contributors/docs/api/analysis-core/neural-kernels">Neural compute kernels</a></li></ul></details></li><li><details open=""><summary>Spatial analysis</summary><ul><li><details open=""><summary>Start and choose</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis">GPU Spatial Analysis</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/concepts">GPU Spatial Analysis concepts</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/analysis-experience">Analysis experience vocabulary</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators">GPU Spatial Analysis operators</a></li></ul></details></li><li><details open=""><summary>Join and select</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-joins">GPU Spatial Analysis: Spatial joins</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-validity">GPU Spatial Analysis: Geometry validity &amp; intersections</a></li></ul></details></li><li><details open=""><summary>Measure and construct geometry</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-geometry">GPU Spatial Analysis: Geometry utilities</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/winding-number">Winding number</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-lines">GPU Spatial Analysis: Lines &amp; trajectories</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/geodesic-precision">Geodesic precision (CR01)</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/global-coordinates">Global coordinates, spherical geometry and S2 analysis</a></li><li><a href="/luma-contributors/docs/api/gpu-geometry-refinement">GPU geometry refinement</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/geometry-refinement-lenses">Geometry refinement computation lenses</a></li></ul></details></li><li><details open=""><summary>Build neighborhoods and cells</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-weights">GPU Spatial Analysis: Spatial weights</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/gpu-analysis-contiguity-statistics">GPUAnalysisContiguityStatistics</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/chunked-spatial-weights-transpose">GPUChunkedSpatialWeightsTranspose</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/spatial-weights-audit">Spatial weights helper conventions</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-cells">GPU Spatial Analysis: Cells (DGGS)</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/healpix-cells-dggs-json">HEALPix cells and DGGS-JSON zone data</a></li></ul></details></li><li><details open=""><summary>Test spatial patterns</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-statistics">GPU Spatial Analysis: Spatial statistics</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/quantile-lisa">GPUQuantileLISA</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/geographical-detector-redcap-entropy">Geographical detector, constrained single linkage, spatial entropy and the contiguity-order correlogram</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/colocation-category-dependence-adaptive-density">Colocation quotient, local category dependence and adaptive-bandwidth density</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/losh-residual-permutation">Conditional LOSH residual inference</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/gpu-dorling-cartogram">GPUDorlingCartogram</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/gpu-flow-cartogram">GPUFlowCartogram</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/gpu-cartogram-quality-report">GPUCartogramQualityReport</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/rate-mapping">Rate mapping recipes</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/point-process">Point process contributors</a></li></ul></details></li><li><details open=""><summary>Estimate and validate</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-density">GPU Spatial Analysis: Density &amp; interpolation</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-regression">GPU Spatial Analysis: Regression</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/adaptive-generalized-gwr">Adaptive generalized geographically weighted regression</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/panel-fixed-effects">Spatial panel unit fixed effects</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/instrumental-variables-covariance">Instrumental-variable robust covariance</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/scoring-rules">Proper scoring rules</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/sinkhorn-divergence">Sinkhorn divergence between spatial distributions (STM-09)</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/interpolation-expansion">Interpolation and simulation</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/vecchia-likelihood">Vecchia likelihood (STM-07)</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/gaussian-random-field">Gaussian random fields</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/coverage-statistics">Bounded statistical estimation and validation</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/spatial-validation-advanced">Spatial fold designs and nested interpolation validation</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/interpolation-lenses">Executable interpolation lenses</a></li></ul></details></li><li><details open=""><summary>Analyze change over time</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/temporal-context">Temporal context</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/space-time-statistics">Space-time weights, lagged and differential local Moran, cross-correlation</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/space-time-clustering">Space-time clustering</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/space-time-density-and-k-function">Space-time kernel density, relative risk, K function and Diggle test</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/change-points-and-expectation-based-scan">Change points and the expectation-based scan</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/space-time-hawkes">Space-time Hawkes process (STM-08)</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-dynamics">GPU Spatial Analysis: Distribution dynamics &amp; space-time tests</a></li></ul></details></li><li><details open=""><summary>Analyze tracks and accessibility</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/movement-semantics">Movement semantics</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/finite-size-lyapunov">Finite-size Lyapunov exponent</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/track-similarity-measures">Track similarity: EDR, ERP, SSPD and bounded search</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/movement-coverage">Trajectory estimation, restriction and search</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-accessibility">GPU Spatial Analysis: Accessibility &amp; change of support</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/home-ranges-and-recursions">Home ranges and recursions</a></li></ul></details></li><li><details open=""><summary>Compose urban and landscape workflows</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/recipes">GPU Spatial Analysis: Recipes</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/expansion-recipes">Geospatial workflow recipes</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/dasymetric-redistribution">Dasymetric redistribution</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/urban-morphology">Urban morphology recipes</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/landscape-ecology">Landscape ecology recipes</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/urban-ecology-lenses">Urban morphology and landscape ecology computation lenses</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/expansion-lenses">Geospatial expansion computation lenses</a></li></ul></details></li><li><details open=""><summary>Coordinate and capability coverage</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/spatial-frames">Spatial frames</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/coverage-expansion">Geospatial coverage expansion</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/statistical-expansion">Local variability, point patterns and spatial regression extensions</a></li></ul></details></li></ul></details></li><li><details open=""><summary>Network</summary><ul><li><details open=""><summary>Start and choose</summary><ul><li><a href="/luma-contributors/docs/api/gpu-network">GPU Network</a></li><li><a href="/luma-contributors/docs/api/gpu-network/concepts">GPU Network concepts</a></li><li><a href="/luma-contributors/docs/api/gpu-network/operators">GPU Network operators</a></li></ul></details></li><li><details open=""><summary>Route and measure access</summary><ul><li><a href="/luma-contributors/docs/api/gpu-network/alternative-routes">Alternative routes</a></li><li><a href="/luma-contributors/docs/api/gpu-network/overture-transportation-extract">Overture transportation extracts</a></li><li><a href="/luma-contributors/docs/api/gpu-network/k-shortest-paths">K-shortest simple paths</a></li><li><a href="/luma-contributors/docs/api/gpu-network/network-time-geography">Network time geography</a></li></ul></details></li><li><details open=""><summary>Analyze topology and spatial patterns</summary><ul><li><a href="/luma-contributors/docs/api/gpu-network/louvain">GPUNetworkLouvain</a></li><li><a href="/luma-contributors/docs/api/gpu-network/visibility-graph">Visibility graph and network centrality</a></li><li><a href="/luma-contributors/docs/api/gpu-network/expansion">Network structure, routes and spatial topology extensions</a></li><li><a href="/luma-contributors/docs/api/gpu-network/point-process">Network point processes</a></li></ul></details></li><li><details open=""><summary>Analyze movement and flows</summary><ul><li><a href="/luma-contributors/docs/api/gpu-network/network-movement-coverage">Bounded network optimization and trajectory analysis</a></li><li><a href="/luma-contributors/docs/api/gpu-network/network-movement-benchmarks">Network and movement measurements</a></li><li><a href="/luma-contributors/docs/api/gpu-network/origin-destination-flow-models">Flow models on origin-destination aggregation</a></li><li><a href="/luma-contributors/docs/api/gpu-network/map-matched-edge-volumes">Edge volumes of map-matched tracks</a></li></ul></details></li><li><details open=""><summary>Inspect recorded outputs and status</summary><ul><li><a href="/luma-contributors/docs/api/gpu-network/status-oracles">Network status and count checks</a></li></ul></details></li></ul></details></li><li><details open=""><summary>Terrain</summary><ul><li><details open=""><summary>Start and choose</summary><ul><li><a href="/luma-contributors/docs/api/gpu-terrain">GPU Terrain</a></li><li><a href="/luma-contributors/docs/api/gpu-terrain/concepts">GPU Terrain concepts</a></li><li><a href="/luma-contributors/docs/api/gpu-terrain/operators">GPU Terrain operators</a></li></ul></details></li><li><details open=""><summary>Route water and compare surfaces</summary><ul><li><a href="/luma-contributors/docs/api/gpu-terrain/height-above-drainage">Height above drainage over D-infinity flow</a></li><li><a href="/luma-contributors/docs/api/gpu-terrain/terrain-processing">Terrain processing</a></li><li><a href="/luma-contributors/docs/api/gpu-terrain/expansion-lenses">Terrain hydrology recordings</a></li></ul></details></li><li><details open=""><summary>Inspect recorded outputs and status</summary><ul><li><a href="/luma-contributors/docs/api/gpu-terrain/output-oracles">Terrain output oracles</a></li><li><a href="/luma-contributors/docs/api/gpu-terrain/status-and-count-evidence">Terrain status and count evidence</a></li></ul></details></li></ul></details></li><li><details open=""><summary>Raster analysis</summary><ul><li><details open=""><summary>Start and choose</summary><ul><li><a href="/luma-contributors/docs/api/gpu-raster">Raster analysis</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/operations">Raster analysis operations</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/operations-analysis">GPURaster analysis contributors</a></li></ul></details></li><li><details open=""><summary>Prepare surfaces and geometry</summary><ul><li><a href="/luma-contributors/docs/api/gpu-raster/expansion">Raster, terrain and geometry expansion</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/contrast-equalization">Raster contrast equalization</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/fill-nodata">Nodata filling</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/tile-reprojection">GPURasterTileReprojection</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/label-surface-nets">Label surface nets</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/expansion-lenses">Raster operation recordings</a></li></ul></details></li><li><details open=""><summary>Summarize zones and local structure</summary><ul><li><a href="/luma-contributors/docs/api/gpu-raster/fractional-zonal-distribution">GPURasterFractionalZonalDistribution</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/fractional-categorical-statistics">GPURasterFractionalCategoricalStatistics</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/focal-pairs">Focal cross-band statistics</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-patches">Raster patch metrics and sieving</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/isolines-tiles">GPUIsolines: seam-safe tiles and vector overlays</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/spectral-filter">Spectral raster filtering</a></li></ul></details></li><li><details open=""><summary>Compare spectra and embeddings</summary><ul><li><a href="/luma-contributors/docs/api/gpu-raster/spectral-indices">Calibrated spectral indices</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-embedding-codecs">Embedding raster codecs</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-embeddings">Embedding rasters</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/training-samples">Spatially blocked raster training samples</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/neural-field">Raster neural fields</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/representation-error">Raster reconstruction error</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/remote-sensing">Bounded remote-sensing contributors</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/monocular-depth">Monocular depth</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/multiview-depth">Multiview depth</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/plane-sweep-depth">Calibrated plane-sweep depth</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/segment-anything">Promptable image segmentation</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/segment-anything-2">SAM 2.1 promptable image segmentation</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/image-feature-match">Sparse image feature matching</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/depth-odometry">Depth-assisted frame odometry</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/image-geometry">Monocular metric image geometry</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/image-dense-features">Dense image features</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/model-tensor">Raster model tensor I/O</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/image-skyline">Image skyline detection</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/sky-segmentation">Sky segmentation and guided filtering</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/image-haze-fit">Depth-guided image dehazing</a></li></ul></details></li><li><details open=""><summary>Analyze time and transport</summary><ul><li><a href="/luma-contributors/docs/api/gpu-raster/raster-time-series">Raster time series</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-change-monitoring">Raster change monitoring</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-eof-analysis">Raster EOF analysis and lagged correlation</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-diffusion">Raster diffusion</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/acoustic-wave-field">Acoustic wave propagation</a></li><li><a class="active" href="/luma-contributors/docs/api/gpu-raster/wave-refraction" data-status="active" aria-current="page">Wave refraction and breaking</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/nearshore-waves">Phase-resolving nearshore waves</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/spectral-poisson">Spectral raster Poisson solve</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/terrain-wind">Terrain wind projection</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/view-factor-radiosity">View-factor radiosity</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/physarum-network">Physarum transport network</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/optical-flow">Raster optical flow</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/video-point-tracking">BootsTAPIR video point tracking</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/flow-map-and-particle-diagnostics">Flow-map and particle diagnostics</a></li></ul></details></li></ul></details></li><li><details open=""><summary>Dataframe analysis</summary><ul><li><a href="/luma-contributors/docs/api/gpu-dataframe-analysis">GPU Dataframe analysis contributors</a></li><li><a href="/luma-contributors/docs/api/dataframe-analysis/coregionalization-fit">GPUCoregionalizationFit</a></li><li><a href="/luma-contributors/docs/api/forest-inference">Forest inference</a></li><li><a href="/luma-contributors/docs/api/variable-standardization">GPUVariableStandardization</a></li></ul></details></li><li><details open=""><summary>Geospatial</summary><ul><li><a href="/luma-contributors/docs/api/geospatial">Geospatial analysis</a></li></ul></details></li><li><details open=""><summary>Point cloud analysis</summary><ul><li><a href="/luma-contributors/docs/api/pointcloud-analysis">Point cloud analysis</a></li></ul></details></li><li><details open=""><summary>Gaussian splat analysis</summary><ul><li><a href="/luma-contributors/docs/api/splat-analysis">Gaussian splat analysis</a></li></ul></details></li><li><details open=""><summary>Computation records and views</summary><ul><li><a href="/luma-contributors/docs/api/computation-record">Computation record</a></li><li><a href="/luma-contributors/docs/api/computation-views">Computation views authoring guide</a></li></ul></details></li></ul></details></li></ul></aside><article class="docs-content"><h1 id="wave-refraction-and-breaking">Wave refraction and breaking</h1>
+<p>Four contributors from <code>@luma-contributors/analysis/raster-analysis</code> turn an offshore sea state
+and a bed elevation raster into nearshore wave fields. <code>GPUWaveRefraction</code> carries one wave train
+from the open boundary to the shore. <code>GPUWaveBreaking</code> adds the trains and limits their height by
+depth. <code>GPUSurfZoneMetrics</code> describes how they break. <code>GPUWaveKinematicBathymetry</code> inverts the
+problem: it estimates the depth from the observed motion of the waves.
+Both are stationary and phase-averaged: they describe wave energy and direction, not the surface
+of individual waves.</p>
+<h2 id="gpuwaverefraction"><code>GPUWaveRefraction</code></h2>
+<p>{/* lens:GPUWaveRefraction */}</p>
+<p>Rays (wave orthogonals) start on the open boundary and turn toward lower phase speed:</p>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0"><code><span class="line"><span>dx/ds = d,   dd/ds = -((grad c . n) / c) n</span></span></code></pre>
+<p>Here <code>d</code> is the unit direction, <code>n</code> its normal, and <code>c</code> the phase speed of linear wave theory for
+the local depth, from <code>omega^2 = g k tanh(k h)</code>. The energy flux between two neighbouring rays is
+conserved. Each ray step distributes flux to the four nearest cells with bilinear weights.
+The local group speed converts each period's flux into energy. Crossing rays add their energy,
+which stays finite at caustics at the resolution of the grid. Direction bins follow a <code>cos^2s</code>
+distribution about the mean direction. Period bins use their own phase and group speeds, so a
+shoal can focus different parts of a train's spectrum in different places.</p>
+<table>
+<thead>
+<tr>
+<th>Port</th>
+<th>Packed layout and behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>elevation</code></td>
+<td>Bed elevation in metres, positive up, one float32 per cell in a buffer band with identity calibration. Validity zero or NaN marks a cell without data, which is treated as dry.</td>
+</tr>
+<tr>
+<td><code>parameters</code></td>
+<td><code>GPU_WAVE_REFRACTION_PARAMETER_LENGTH</code> (92) float32 values from <code>getGPUWaveRefractionParameterValues(settings, grid)</code>. The single-period uniform launch also accepts the original 56-value view.</td>
+</tr>
+<tr>
+<td><code>boundary.energyRatio</code>, <code>boundary.directionFromDegrees</code></td>
+<td>Optional packed float32 views with one word per perimeter cell in each view. Energy is relative to the train's reference energy. Direction is where the waves come from in degrees clockwise from grid north, the convention used by forecasts and buoys.</td>
+</tr>
+<tr>
+<td><code>output.energyRatio</code></td>
+<td>float32 per cell. Local energy over the train's reference energy (the square of the height ratio). Zero on dry cells and where no ray arrives.</td>
+</tr>
+<tr>
+<td><code>output.direction</code></td>
+<td>Optional float32x2 per cell: energy-weighted mean of the unit directions of travel, in grid axes <code>[column, row]</code>. Its length is the directional concentration: one where all the energy travels one way, shorter where rays of different directions meet. Zero where no ray arrives.</td>
+</tr>
+<tr>
+<td><code>output.rayDensity</code></td>
+<td>Optional float32 per cell. Geometric ray density, weighted by the direction and period bins and projected edge spacing, independent of boundary height and shoaling.</td>
+</tr>
+<tr>
+<td><code>output.boundaryShare</code></td>
+<td>Optional float32 per cell: share of the energy, 0 to 1, that entered through boundary cells shallower than <code>deepWaterDepth</code>.</td>
+</tr>
+<tr>
+<td><code>output.arrivalTime</code></td>
+<td>Optional float32 per cell. The earliest crest travel time in seconds for the direction bin nearest the mean and the period bin nearest the spectral peak. The uniform launch times a plane wave from the first grid corner it reaches. A varying boundary starts each ray's clock at entry. NaN on dry or unreached cells.</td>
+</tr>
+<tr>
+<td><code>output.validity</code></td>
+<td>uint32 per cell: one where the depth exceeds <code>minimumDepth</code>.</td>
+</tr>
+<tr>
+<td><code>output.status.converged</code>, <code>output.status.iterationLimitReached</code></td>
+<td>Optional uint32 each. <code>iterationLimitReached</code> is one when any ray used its whole step capacity, and <code>converged</code> is one when none did. The fields hold what the rays deposited either way.</td>
+</tr>
+<tr>
+<td><code>output.status.overflow</code></td>
+<td>Optional uint32. For extended routes, one when the energy-to-density cap is exceeded beyond the float32 roundoff allowance.</td>
+</tr>
+<tr>
+<td><code>output.status.inputIncomplete</code></td>
+<td>Optional uint32. One when a varying-boundary or multi-period solve receives packed counts that disagree with the compiled counts. That frame publishes an invalid raster with zero energy, density and direction, NaN arrivals and <code>converged = 0</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The grid must be axis aligned with square cells in metres and columns advancing east. Only
+uniform cell sizes are supported. On a Web Mercator tile grid, pass the ground cell size at the
+latitude of the area; Mercator is conformal, so directions are preserved.
+When the CRS identifies horizontal units they must be Cartesian metres. For compound CRS
+definitions the solver checks the horizontal component. For bound CRS definitions it checks
+the source. Explicit height axes may use a different unit. A recognised CRS must supply a
+horizontal component. Opaque or absent metadata leaves the metre coordinate contract with the caller.</p>
+<p>Compile-time props are the grid dimensions, <code>raysPerCell</code> (1 to 8, default 2), <code>directionBinCount</code>
+(1 to 16, default 1), <code>periodBinCount</code> (1 to <code>GPU_WAVE_REFRACTION_MAXIMUM_PERIOD_BINS</code>, 8,
+default 1), <code>maximumSteps</code> (default <code>4 * (width + height)</code>, at most 65,536), boundary presence
+and the optional outputs. Match both bin counts in the settings to the compiled props. Parameter
+and boundary values can be rewritten between encodings of the same compiled graph. The
+multi-period medium uses four float32 values per cell per period, so the storage binding limit
+can constrain the grid size.</p>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0"><code><span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">import</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {GPUParameterBuffer} </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">from</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> '@luma-contributors/analysis/analysis-core'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">;</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">import</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  getGPUWaveRefractionParameterValues,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  GPU_WAVE_REFRACTION_PARAMETER_LENGTH,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  GPUWaveRefraction,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  makeGPURasterMetadata</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">} </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">from</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> '@luma-contributors/analysis/raster-analysis'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">;</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">import</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> type</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {GraphDataView} </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">from</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> '@luma.gl/graph'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">;</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">import</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> type</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {GPUCommandGraph} </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">from</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> '@luma.gl/graph/gpu-core'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">;</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">import</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> type</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {GPURasterBand} </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">from</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> '@luma.gl/graph/gpu-raster'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">;</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">declare</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> const</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> graph</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">:</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> GPUCommandGraph</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">;</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">declare</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> const</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> elevation</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">:</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> GPURasterBand</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">;</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">declare</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> const</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> energyRatio</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">:</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> GraphDataView</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">&#x3C;</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">'float32'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">>;</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">declare</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> const</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> validity</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">:</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> GraphDataView</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">&#x3C;</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">'uint32'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">>;</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">const</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> grid</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> =</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> makeGPURasterMetadata</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">({width: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">512</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, height: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">512</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, cellSize: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">120</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">});</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">const</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> settings</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> =</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  period: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">14</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  directionFromDegrees: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">285</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  spreadingExponent: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">30</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  directionBinCount: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">11</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  directionWeighting: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">'integrated'</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> as</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> const</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  periodBinCount: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">5</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">};</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">const</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> parameters</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> =</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> new</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> GPUParameterBuffer</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(graph.device, {</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  id: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">'wave-refraction-parameters'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  format: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">'float32'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  length: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">GPU_WAVE_REFRACTION_PARAMETER_LENGTH</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  values: </span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">getGPUWaveRefractionParameterValues</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(settings, grid)</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">});</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">graph.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">add</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">  new</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> GPUWaveRefraction</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">({</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    grid,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    elevation,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    parameters: parameters.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">importToGraph</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(graph),</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    directionBinCount: settings.directionBinCount,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    periodBinCount: settings.periodBinCount,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    output: {energyRatio, validity}</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  })</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">);</span></span>
+<span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">// Later, for another tide or swell:</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">parameters.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">write</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">getGPUWaveRefractionParameterValues</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">({</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">...</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">settings, waterLevel: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">1.2</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}, grid));</span></span></code></pre>
+<p>See the <a href="/luma-contributors/docs/api/operation-forms-and-cpu-twins">operation walkthrough</a> for device creation,
+submission, readback and cleanup.</p>
+<h3 id="direction-bins">Direction bins</h3>
+<p><code>getWaveDirectionBins(spreadingExponent, binCount, directionWeighting?)</code> returns bin-centre
+offsets in radians and their normalised weights. Both weighting modes cover 2.5 standard
+deviations on either side of the mean, up to a quarter turn. The default <code>'centre'</code> samples
+the directional density at each centre. Set <code>directionWeighting: 'integrated'</code> to assign each
+bin the integral of that density over its angular width. The packer uses eight-point
+Gauss–Legendre quadrature for the smooth <code>cos^2s</code> profile, with a fixed number of evaluations
+per bin. It writes the weights into the existing parameter slots, so the weighting can change
+between solves on the same compiled graph.</p>
+<p>Use 11 to 15 direction bins for spreading exponents above 20. At an exponent of 30 this
+gives bins about 5–7° wide, roughly one third of the narrow end of the 20–40° swell shadow
+transitions measured at Waimea Bay. The 3–4° wind-sea transition can still be narrower than a
+bin. At seven bins and three rays per cell, individual energy ratios near shelf caustics
+varied by about 0.05, with some cases reaching 0.09. Where the single-cell value matters,
+report the interval between results at 11 and 15 bins as a measure of sensitivity to sampling.</p>
+<h3 id="period-spectrum">Period spectrum</h3>
+<p><code>getWavePeriodBins(period, binCount, peakEnhancement?, frequencyRange?)</code> returns angular
+frequencies in radians per second and their energy weights. It samples the midpoints of
+equal-width frequency bins and normalises the weights to sum to one. With multiple bins,
+<code>period</code> is the peak period. The default band covers 0.7 to 1.5 times the peak frequency, holding
+about 85% of standard JONSWAP energy and 78% of Pierson–Moskowitz energy before normalisation.
+Choose a narrower band to concentrate the frequencies around the peak, or adjust
+<code>peakEnhancement</code> between 1 and 10 to change the weight near the peak. The default
+<code>deepWaterDepth</code> uses the wavelength of the period supplied in settings. With one period
+bin, its frequency is exactly the supplied period's frequency.
+The packer accepts the float32 angular frequency band from <code>1e-4</code> through <code>1e4</code> radians
+per second for the peak and every sampled bin. This corresponds to about 0.628 ms to 17.45 h
+for a single period. With eight bins over the default range, the longest peak period is
+about 13.09 h. The solver models wind waves and swell. Tidal periods are outside its scope.
+If two period bins are equally close to the peak, crest arrival uses the lower-frequency bin.</p>
+<h3 id="open-boundary-and-nested-grids">Open boundary and nested grids</h3>
+<p>The default launch spaces rays evenly across a uniform sea. With <code>boundary</code> supplied, use
+<code>getWaveBoundaryCellIndices(grid)</code> to allocate both views and map each slot to a row-major raster
+cell. The <code>2 * (width + height) - 4</code> slots run along the first row toward increasing columns,
+down the last column, back along the last row and up the first column, starting at cell
+<code>(0, 0)</code>. Each corner supplies both adjoining edges.</p>
+<p>Each edge cell has <code>raysPerCell</code> evenly spaced starts per direction and period pair. Each ray
+uses the cell's bearing plus the direction-bin offset. The flux at launch is proportional to
+the local group speed, the supplied relative energy, and the edge spacing projected across
+the travel direction by the inward cosine. Rays with an inward cosine of at most <code>1e-6</code>
+contribute no inflow at that edge. Cells with non-positive or non-finite energy or a non-finite bearing launch
+nothing. To supply a boundary height <code>H</code>, write <code>(H / Href)²</code> and give <code>Href</code> to
+<code>GPUWaveBreaking</code> for that train. A uniform sea is expressible in the two views. On the CPU
+flat-bed and shoal fixtures, the edge launch differs from the uniform front by less than 1%
+and 7.5%, respectively, relative to unit incoming energy or the local uniform-front
+prediction when larger. These tolerances cover the different subcell sampling of the same
+front, with stronger differences around the shoal's focus.</p>
+<p><code>sampleWaveBoundaryFromParent({grid, energyRatio, direction, validity?}, childGrid)</code> returns
+the two float32 arrays for a child boundary. Supply the parent's packed <code>energyRatio</code> and
+float32x2 <code>direction</code> readbacks. The helper bilinearly samples energy and the directional
+moments (energy times the mean travel vector) at each child perimeter cell centre and converts
+the sampled direction to a from-bearing. Dry cells and cells with non-finite energy or
+direction contribute zero. A finite zero moment still contributes energy. A sampled moment
+no larger than <code>2^-20</code> times the sampled energy plus up to two legacy fixed-point units
+(<code>2^-29</code>) yields zero boundary energy. The fixed-point allowance is capped at <code>1/1024</code>
+of sampled energy so weak, coherent waves keep their bearing.
+The two metre grids must share the CRS and axis orientation. If both CRS fields are omitted,
+the helper assumes a shared local metre frame. The entire child pixel footprint must be inside
+the parent. The helper rejects grids when estimated float64 coordinate uncertainty is greater
+than 1/64 of the smaller cell on either axis. Samples in an outer half-cell of the parent use
+its nearest cell centre. The same
+arrays can go directly to <code>computeWaveRefractionOnCPU</code> or be uploaded to the two GPU views for
+the next solve.</p>
+<h3 id="model-limits">Model limits</h3>
+<ul>
+<li>The model omits diffraction, reflection, wave-current interaction, wind input, bottom
+friction and breaking. The sharpness of a geometric shadow depends on refraction over the bed.</li>
+<li>A uniform boundary assumes offshore wave direction even at shallow edge cells. A high
+<code>boundaryShare</code> identifies cells where that assumption matters. A varying boundary can carry
+the energy and direction already refracted by a parent grid.</li>
+<li>The solver traces rays until they exit or run aground. Edge coverage depends on the incoming
+directions and the launch spacing.</li>
+<li><code>arrivalTime</code> is the travel time of a crest, which moves at the phase speed. The energy of a
+newly arriving swell moves at the group speed and takes up to twice as long. Behind a caustic
+two sheets of the front overlap and the later one is not reported.</li>
+<li>With multiple periods or a varying boundary, a ray stops at the first crossing of
+<code>minimumDepth</code>. A footprint with four wet corners is fully wet. In other footprints,
+the solver checks the quadratic depth along the ray. It takes the deep-water limit before
+a large relative-depth product. Spectral uniform-front rays check depth at the physical
+entrance. At a grazing face where a small inset rounds away, the first step starts on the
+face and tracks normal displacement locally.
+The legacy single-period uniform route checks depth at endpoints and cell-centre lines.
+That route can step across a dry pocket within a bilinear footprint, and float32 can lose
+uniform inflow at a far face or near a tangent. <code>minimumDepth</code> is at least 0.05 m.</li>
+<li><code>stepSize</code> is at most one cell and at least the longer grid side over 131072, so that a step
+still moves a float32 grid coordinate at the far edge.</li>
+<li>The bed is sampled bilinearly, so the speed gradient is only as smooth as the elevation raster.
+Smooth a noisy bathymetry first.</li>
+</ul>
+<p>The legacy route uses 64-bit integer accumulation with 30 fractional bits. With several
+periods or a varying boundary, accumulation uses 96 bits with 48 fractional bits for energy,
+both direction moments, geometric density and shallow-boundary energy. The extended grid
+side is limited to 131,072 cells. Even if all steps revisit the same cell, normalised bin
+weights give a geometric density bound of <code>2^35</code> and an energy bound of <code>2^45</code>, with
+headroom for rounding. The physical energy-to-density cap is 1024, independent of the step
+budget. Read <code>output.status.overflow</code> to detect clipping beyond float32 roundoff at the cap.
+Individual shares below half a fixed-point unit round to zero. Quantisation loss does not set
+<code>output.status.overflow</code>. A deposit whose footprint reaches past the grid edge gives that part
+to the edge cell. A step that leaves the grid deposits only the part inside. One invocation
+traces one ray with at most <code>maximumSteps</code> steps.</p>
+<p><strong>Whole-sea resolution.</strong> On a flat, deep bed with a normally incident uniform boundary sea,
+no corner deposit can exceed the incoming relative energy times <code>stepSize</code> times the largest
+direction and period weights divided by <code>raysPerCell</code>. A sea below <code>2^-49</code> divided by that
+coefficient rounds to zero in every deposit. For eight default period bins, sixteen equally
+weighted coincident directions, eight rays per cell and a 1/16384-cell step, this lower bound
+is about <code>1.24e-8</code> relative energy. The practical threshold can be higher because of bilinear
+weights and oblique incidence. Changes in group speed can also change the receiving energy.
+The CPU twin does not quantise individual deposits.</p>
+<p><code>computeWaveRefractionOnCPU</code> uses the same settings and boundary arrays and integrates in
+float64. The Node specs check Snell's law, flux conservation, the frequency spectrum and nested
+boundaries. The GPU specs compare beach, shoal and headland runs with the CPU reference.</p>
+<h3 id="waimea-bay-validation">Waimea Bay validation</h3>
+<p>On the 512 × 512 Waimea Bay grid, GPU and CPU energy ratios agreed within <code>2e-4</code> at the
+buoy across 12 trains. Grid-wide RMS differences were at most <code>1e-3</code> and validity matched in
+every cell. Energy-ratio differences above the <code>5e-3</code> comparison tolerance occurred on the
+shallow shelf.</p>
+<p>At the buoy, about 15 km from Kahuku Point, the swell shadow widened to 20–40° through
+refraction over the shelf. The corresponding Fresnel zone spans only a few degrees. A
+half-plane estimate suggested that the omitted diffraction could add at most about 0.01
+to the energy ratio in this case. Grid padding shifted buoy energy ratios by about 0.05 or
+less in the ordinary comparisons. The one larger shift coincided with an artificial shelf
+ridge created by replicating the eastern edge.</p>
+<p>{/* parameters: GPUWaveRefraction generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}</p>
+<h3 id="gpuwaverefraction-parameters"><code>GPUWaveRefraction</code> parameters</h3>
+<p>Import from <code>@luma-contributors/analysis/raster-analysis</code>: <code>GPUWaveRefraction</code>.</p>
+<ul>
+<li>Packer: <code>getGPUWaveRefractionParameterValues(settings, grid)</code>, writes <code>GPU_WAVE_REFRACTION_PARAMETER_LENGTH</code> <code>float32</code> values.
+<ul>
+<li><code>grid</code> (<code>GPURasterMetadata</code>): the frame grid, which supplies the cell size and row edges</li>
+</ul>
+</li>
+</ul>
+<p>Parameter-buffer settings packed by <code>getGPUWaveRefractionParameterValues</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>period</code></td>
+<td><code>number</code></td>
+<td>Wave period in seconds. With multiple period bins this is the spectral peak period.</td>
+</tr>
+<tr>
+<td><code>directionFromDegrees</code></td>
+<td><code>number</code></td>
+<td>Direction the waves come from on a uniform open boundary, in degrees clockwise from grid north (the convention of wave forecasts and buoys). Grid north is the direction of decreasing rows when the grid's rows advance south, and of increasing rows otherwise.</td>
+</tr>
+<tr>
+<td><code>spreadingExponent</code> (optional)</td>
+<td><code>number</code></td>
+<td>Exponent <code>s</code> of a <code>cos^2s</code> directional distribution about the mean direction. Omit it for a single direction. Long swell is narrow (25 to 75) and wind sea is broad (about 5).</td>
+</tr>
+<tr>
+<td><code>directionBinCount</code> (optional)</td>
+<td><code>number</code></td>
+<td>Must equal the contributor's compiled <code>directionBinCount</code>. Defaults to 1.</td>
+</tr>
+<tr>
+<td><code>directionWeighting</code> (optional)</td>
+<td><code>'centre' | 'integrated'</code></td>
+<td>Weights from the bin centre or its integrated energy. Defaults to <code>'centre'</code>.</td>
+</tr>
+<tr>
+<td><code>periodBinCount</code> (optional)</td>
+<td><code>number</code></td>
+<td>Must equal the contributor's compiled <code>periodBinCount</code>. Defaults to 1.</td>
+</tr>
+<tr>
+<td><code>peakEnhancement</code> (optional)</td>
+<td><code>number</code></td>
+<td>JONSWAP peak enhancement from 1 (Pierson–Moskowitz) to 10. Defaults to 3.3.</td>
+</tr>
+<tr>
+<td><code>frequencyRange</code> (optional)</td>
+<td><code>readonly [number, number]</code></td>
+<td>Lower and upper frequency bounds as multiples of the peak frequency. Bounds must be distinct, straddle or touch the peak, and lie in [0.5, 2]. Defaults to [0.7, 1.5].</td>
+</tr>
+<tr>
+<td><code>waterLevel</code> (optional)</td>
+<td><code>number</code></td>
+<td>Still-water level in the units and datum of the elevation band. Defaults to 0.</td>
+</tr>
+<tr>
+<td><code>minimumDepth</code> (optional)</td>
+<td><code>number</code></td>
+<td>Water depth at which a ray stops and below which a cell is dry, at least 0.05 m: the dispersion solver does not go shallower. Defaults to 0.25.</td>
+</tr>
+<tr>
+<td><code>stepSize</code> (optional)</td>
+<td><code>number</code></td>
+<td>Ray step in cells, at most 1 and at least the longer grid side over 131072, so a step still moves a float32 grid coordinate. Defaults to 0.5.</td>
+</tr>
+<tr>
+<td><code>deepWaterDepth</code> (optional)</td>
+<td><code>number</code></td>
+<td>Depth below which an open-boundary cell counts as shallow for <code>boundaryShare</code>. Defaults to 0.2 of the deep-water wavelength.</td>
+</tr>
+</tbody>
+</table>
+<p>{/* /parameters */}</p>
+<h2 id="gpuwavebreaking"><code>GPUWaveBreaking</code></h2>
+<p>{/* lens:GPUWaveBreaking */}</p>
+<p>Trains differ in frequency or direction, so their energies add. The unbroken significant height
+is <code>sqrt(sum(height_i^2 * energyRatio_i))</code>. Breaking follows Thornton and Guza (1983): the
+root-mean-square height <code>Hrms = Hs / sqrt(2)</code> cannot exceed <code>breakerIndex * depth</code>, and the
+fraction of waves breaking is <code>min(1, (Hrms / (breakerIndex * depth))^4)</code> of the unbroken height.</p>
+<table>
+<thead>
+<tr>
+<th>Port</th>
+<th>Packed layout and behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>elevation</code></td>
+<td>The same band as <code>GPUWaveRefraction</code>.</td>
+</tr>
+<tr>
+<td><code>components</code></td>
+<td>One to four wave trains. Each supplies <code>energyRatio</code> (float32 per cell) and optionally <code>direction</code> (float32x2 per cell), the mean travel vector <code>GPUWaveRefraction</code> writes. A train without energy in a cell adds nothing there, whatever its direction holds.</td>
+</tr>
+<tr>
+<td><code>parameters</code></td>
+<td><code>GPU_WAVE_BREAKING_PARAMETER_LENGTH</code> (8) float32 values from <code>getGPUWaveBreakingParameterValues(settings)</code>: water level, minimum depth, breaker index and one boundary significant height per component.</td>
+</tr>
+<tr>
+<td><code>output.significantHeight</code></td>
+<td>float32 per cell: significant height after saturation, in metres.</td>
+</tr>
+<tr>
+<td><code>output.breakingFraction</code></td>
+<td>float32 per cell: fraction of waves breaking, 0 to 1.</td>
+</tr>
+<tr>
+<td><code>output.unbrokenHeight</code></td>
+<td>Optional float32 per cell: significant height before breaking.</td>
+</tr>
+<tr>
+<td><code>output.direction</code></td>
+<td>Optional float32x2 per cell: energy-weighted mean direction over the components. Its length is the directional concentration of the combined sea, which carries the spread inside each train. Zero on dry cells. Needs a direction from every component.</td>
+</tr>
+<tr>
+<td><code>output.validity</code></td>
+<td>uint32 per cell: one where the depth exceeds <code>minimumDepth</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The number of components and the set of optional ports are compile-time. Heights, water level,
+minimum depth and breaker index are per-frame. A zero height removes a component without
+recompiling.</p>
+<p>This is a local saturation rule, not an integration of dissipation along the wave path. The height
+seaward of the saturated zone is not reduced, and there is no wave set-up, no reformation over
+troughs and no dependence on bed slope. <code>computeWaveBreakingOnCPU</code> is the CPU reference.</p>
+<p>{/* parameters: GPUWaveBreaking generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}</p>
+<h3 id="gpuwavebreaking-parameters"><code>GPUWaveBreaking</code> parameters</h3>
+<p>Import from <code>@luma-contributors/analysis/raster-analysis</code>: <code>GPUWaveBreaking</code>.</p>
+<ul>
+<li>Packer: <code>getGPUWaveBreakingParameterValues(settings)</code>, writes <code>GPU_WAVE_BREAKING_PARAMETER_LENGTH</code> <code>float32</code> values.</li>
+</ul>
+<p>Parameter-buffer settings packed by <code>getGPUWaveBreakingParameterValues</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>heights</code></td>
+<td><code>readonly number[]</code></td>
+<td>Significant height of each component on the open boundary, in metres, in component order. A zero height removes a component.</td>
+</tr>
+<tr>
+<td><code>waterLevel</code> (optional)</td>
+<td><code>number</code></td>
+<td>Still-water level in the units and datum of the elevation band. Defaults to 0.</td>
+</tr>
+<tr>
+<td><code>minimumDepth</code> (optional)</td>
+<td><code>number</code></td>
+<td>Water depth below which a cell is dry. Defaults to 0.25.</td>
+</tr>
+<tr>
+<td><code>breakerIndex</code> (optional)</td>
+<td><code>number</code></td>
+<td>Saturated ratio of root-mean-square height to depth. Defaults to 0.42.</td>
+</tr>
+</tbody>
+</table>
+<p>{/* /parameters */}</p>
+<h2 id="gpusurfzonemetrics"><code>GPUSurfZoneMetrics</code></h2>
+<p>{/* lens:GPUSurfZoneMetrics */}</p>
+<p>Describes how the waves break once <code>GPUWaveBreaking</code> has combined them. It answers three
+questions per cell: is the sea saturated here, what kind of breaker does the bed produce, and does
+the wave break along its whole crest at once or peel along it.</p>
+<table>
+<thead>
+<tr>
+<th>Port</th>
+<th>Packed layout and behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>elevation</code></td>
+<td>The same band as <code>GPUWaveRefraction</code>.</td>
+</tr>
+<tr>
+<td><code>unbrokenHeight</code></td>
+<td>float32 per cell: significant height before breaking, from <code>GPUWaveBreaking</code>.</td>
+</tr>
+<tr>
+<td><code>direction</code></td>
+<td>Optional float32x2 per cell: direction of travel. Needed for <code>output.peelAngle</code>.</td>
+</tr>
+<tr>
+<td><code>parameters</code></td>
+<td><code>GPU_SURF_ZONE_METRICS_PARAMETER_LENGTH</code> (8) float32 values from <code>getGPUSurfZoneMetricsParameterValues(settings, grid)</code>: cell size, water level, minimum depth, breaker index and the deep-water wavelength of <code>settings.period</code>.</td>
+</tr>
+<tr>
+<td><code>output.saturation</code></td>
+<td>float32 per cell: <code>unbrokenHeight / sqrt(2) / (breakerIndex * depth)</code>. One and above is the saturated surf zone.</td>
+</tr>
+<tr>
+<td><code>output.iribarren</code></td>
+<td>Optional float32 per cell: <code>bedSlope / sqrt(height / deepWaterWavelength)</code> with the local height after saturation. Below about 0.4 waves spill, up to about 2 they plunge, above that they surge (Battjes 1974).</td>
+</tr>
+<tr>
+<td><code>output.peelAngle</code></td>
+<td>Optional float32 per cell, radians from 0 to pi/2: the angle between the wave crest and the depth contour. Zero is a crest that breaks along its whole length at once. NaN where the direction or the bed slope is zero.</td>
+</tr>
+<tr>
+<td><code>output.validity</code></td>
+<td>uint32 per cell: one where the depth exceeds <code>minimumDepth</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Gradients are central differences over wet neighbours and one-sided beside dry cells and grid
+edges, so the bed slope is that of the submerged bed. The peel angle (Walker 1974) takes the
+depth contour as the breaker line. That neglects the variation of wave height along the shore,
+which ray tracing renders too noisily to differentiate. It describes one direction of travel;
+with crossing trains use the direction of the dominant one. The Iribarren number and the peel
+angle use the slope of the cell, so they are as rough as the elevation raster. <code>computeSurfZoneMetricsOnCPU</code> is
+the CPU reference.</p>
+<p>{/* parameters: GPUSurfZoneMetrics generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}</p>
+<h3 id="gpusurfzonemetrics-parameters"><code>GPUSurfZoneMetrics</code> parameters</h3>
+<p>Import from <code>@luma-contributors/analysis/raster-analysis</code>: <code>GPUSurfZoneMetrics</code>.</p>
+<ul>
+<li>Packer: <code>getGPUSurfZoneMetricsParameterValues(settings, grid)</code>, writes <code>GPU_SURF_ZONE_METRICS_PARAMETER_LENGTH</code> (8) <code>float32</code> values.
+<ul>
+<li><code>grid</code> (<code>GPURasterMetadata</code>): the frame grid, which supplies the cell size and row edges</li>
+</ul>
+</li>
+</ul>
+<p>Parameter-buffer settings packed by <code>getGPUSurfZoneMetricsParameterValues</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>period</code></td>
+<td><code>number</code></td>
+<td>Wave period in seconds that sets the deep-water wavelength of the Iribarren number.</td>
+</tr>
+<tr>
+<td><code>waterLevel</code> (optional)</td>
+<td><code>number</code></td>
+<td>Still-water level in the units and datum of the elevation band. Defaults to 0.</td>
+</tr>
+<tr>
+<td><code>minimumDepth</code> (optional)</td>
+<td><code>number</code></td>
+<td>Water depth below which a cell is dry. Defaults to 0.25.</td>
+</tr>
+<tr>
+<td><code>breakerIndex</code> (optional)</td>
+<td><code>number</code></td>
+<td>Ratio of root-mean-square wave height to depth at saturation. Defaults to 0.42.</td>
+</tr>
+</tbody>
+</table>
+<p>{/* /parameters */}</p>
+<h2 id="gpuwavekinematicbathymetry"><code>GPUWaveKinematicBathymetry</code></h2>
+<p>{/* lens:GPUWaveKinematicBathymetry */}</p>
+<p>Works the other way round: it reads the waves and returns the depth. Given two images of the sea
+taken a moment apart, such as two bands of one satellite pass, it measures how far the dominant
+wave moved in each window and finds the depth that explains that speed.</p>
+<table>
+<thead>
+<tr>
+<th>Port or prop</th>
+<th>Packed layout and behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>grid</code></td>
+<td>Image grid: axis-aligned square pixels in metres.</td>
+</tr>
+<tr>
+<td><code>first</code>, <code>second</code></td>
+<td>float32 per pixel, co-registered, <code>timeLag</code> seconds apart. NaN marks land, cloud and missing pixels. Any linear brightness unit, at any level and scale.</td>
+</tr>
+<tr>
+<td><code>firstValidity</code>, <code>secondValidity</code></td>
+<td>Optional uint32 per pixel: zero marks a pixel of that image as no data, as NaN does.</td>
+</tr>
+<tr>
+<td><code>windowSize</code>, <code>windowStride</code></td>
+<td>Compile-time, in pixels. A window should hold at least three waves. The outputs lie on <code>getWaveKinematicBathymetryWindowGrid(grid, windowSize, windowStride)</code>, also published as <code>contributor.windowGrid</code>.</td>
+</tr>
+<tr>
+<td><code>directionCount</code>, <code>wavelengthCount</code></td>
+<td>Compile-time candidate counts. Default 24 each; directions cover the half plane and wavelengths are spaced by a constant ratio.</td>
+</tr>
+<tr>
+<td><code>parameters</code></td>
+<td><code>GPU_WAVE_KINEMATIC_BATHYMETRY_PARAMETER_LENGTH</code> (8) float32 values from <code>getGPUWaveKinematicBathymetryParameterValues(settings, grid)</code>: pixel size, time lag, wavelength range and the three thresholds.</td>
+</tr>
+<tr>
+<td><code>output.depth</code></td>
+<td>float32 per window: depth in metres below the water surface the images show. NaN where a threshold fails or the waves do not feel the bed.</td>
+</tr>
+<tr>
+<td><code>output.wavelength</code>, <code>output.celerity</code></td>
+<td>Optional float32 per window: wavelength in metres and phase speed in metres per second of the peak wave. Zero where the window fails; the speed is also zero where the lag is too long to tell how far the wave moved.</td>
+</tr>
+<tr>
+<td><code>output.direction</code></td>
+<td>Optional float32x2 per window: <code>[column, row]</code> unit vector of travel, with its sense taken from the sign of the phase advance. Zero where the wave did not move or the lag is too long to tell which way it moved.</td>
+</tr>
+<tr>
+<td><code>output.quality</code></td>
+<td>Optional float32 per window: share of the image variance the peak wave carries, corrected for the smoothing of the projection. Zero where fewer than <code>minimumValidFraction</code> of the pixels hold data.</td>
+</tr>
+<tr>
+<td><code>output.validity</code></td>
+<td>uint32 per window: one where <code>depth</code> holds a depth.</td>
+</tr>
+</tbody>
+</table>
+<p>Each window is tapered with a Hann window and projected on every candidate direction; by the
+projection-slice theorem the transform of that projection is the transform of the window along the
+direction. The cross-spectrum of the two projections is evaluated at every candidate wavelength,
+and its strongest value over all candidates picks the wave. A parabola through the neighbouring
+candidates refines the wavelength and the direction. The phase of the cross-spectrum is how far the
+wave advanced, <code>omega * timeLag</code>, so the phase speed is <code>phase / (k * timeLag)</code>, and linear
+dispersion gives <code>depth = atanh(c^2 k / g) / k</code>.</p>
+<p>Limits to keep in view:</p>
+<ul>
+<li>
+<p>Two images fix the phase advance only up to a whole turn. The advance is taken as the smallest
+one, which is right when <code>timeLag</code> is shorter than half the wave period. Where the wave could
+also have gone the other way round without exceeding its deep-water speed, the window reports
+its wavelength and quality and no speed, direction or depth. With a lag of a second this never
+happens for waves longer than a few metres; with a lag of several seconds it does.</p>
+</li>
+<li>
+<p>Depth is resolved only where the waves feel the bed. <code>maximumCelerityRatio</code> (default 0.9) stops
+at a depth of 0.23 wavelengths; deeper windows still report wavelength, celerity and direction.</p>
+</li>
+<li>
+<p>The inversion amplifies error. Near the default limit a 5% celerity error is about 30% of depth;
+in water a tenth of a wavelength deep it is about 12%. Raising <code>maximumCelerityRatio</code> extends
+the range and the amplification with it: at 0.99 the depth is 0.42 wavelengths and a celerity
+error is amplified nearly forty times.</p>
+</li>
+<li>
+<p>The depth is under the water level at the time of the images, tide and surge included.</p>
+</li>
+<li>
+<p>A current along the waves and the extra speed of steep waves near breaking both raise the
+measured celerity and deepen the estimate.</p>
+</li>
+<li>
+<p>One wave per window. Crossing seas give the stronger train.</p>
+</li>
+<li>
+<p>A window whose spectrum peaks at the first or last candidate wavelength has not resolved its
+wave. It reports <code>quality</code> and nothing else. Widen the wavelength range if many windows do so.</p>
+</li>
+<li>
+<p>A pattern that does not move between the images, such as the bed seen through clear water or
+sensor striping, pulls the phase toward zero and the depth shallow. Where the depth is known to
+exceed half a wavelength, the measured celerity should equal <code>sqrt(g wavelength / (2 pi))</code>;
+check that before trusting a scene.</p>
+</li>
+<li>
+<p>With satellite bands the lag is about a second, so a wave moves about one pixel. Band
+misregistration of a few tenths of a pixel is a first-order error.</p>
+</li>
+</ul>
+<p><code>computeWaveKinematicBathymetryOnCPU</code> is the CPU reference.</p>
+<p>{/* parameters: GPUWaveKinematicBathymetry generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}</p>
+<h3 id="gpuwavekinematicbathymetry-parameters"><code>GPUWaveKinematicBathymetry</code> parameters</h3>
+<p>Import from <code>@luma-contributors/analysis/raster-analysis</code>: <code>GPUWaveKinematicBathymetry</code>.</p>
+<ul>
+<li>Packer: <code>getGPUWaveKinematicBathymetryParameterValues(settings, grid)</code>, writes <code>GPU_WAVE_KINEMATIC_BATHYMETRY_PARAMETER_LENGTH</code> (8) <code>float32</code> values.
+<ul>
+<li><code>grid</code> (<code>GPURasterMetadata</code>): the frame grid, which supplies the cell size and row edges</li>
+</ul>
+</li>
+</ul>
+<p>Parameter-buffer settings packed by <code>getGPUWaveKinematicBathymetryParameterValues</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>timeLag</code></td>
+<td><code>number</code></td>
+<td>Seconds from the first image to the second. Must be positive.</td>
+</tr>
+<tr>
+<td><code>windowSize</code></td>
+<td><code>number</code></td>
+<td>Must equal the contributor's compiled <code>windowSize</code>, in pixels.</td>
+</tr>
+<tr>
+<td><code>minimumWavelength</code> (optional)</td>
+<td><code>number</code></td>
+<td>Shortest candidate wavelength in metres. Defaults to six pixels.</td>
+</tr>
+<tr>
+<td><code>maximumWavelength</code> (optional)</td>
+<td><code>number</code></td>
+<td>Longest candidate wavelength in metres. Defaults to half the window side.</td>
+</tr>
+<tr>
+<td><code>minimumQuality</code> (optional)</td>
+<td><code>number</code></td>
+<td>Smallest share of the window's image variance, 0 to 1, that the peak wave must carry for the window to count. Defaults to 0.05.</td>
+</tr>
+<tr>
+<td><code>minimumValidFraction</code> (optional)</td>
+<td><code>number</code></td>
+<td>Smallest share of window pixels with data in both images. Defaults to 0.9.</td>
+</tr>
+<tr>
+<td><code>maximumCelerityRatio</code> (optional)</td>
+<td><code>number</code></td>
+<td>Largest ratio of the measured to the deep-water squared phase speed, <code>c^2 k / g</code>, at which a depth is reported. The ratio equals <code>tanh(k depth)</code>. Defaults to 0.9.</td>
+</tr>
+</tbody>
+</table>
+<p>{/* /parameters */}</p>
+<h2 id="references">References</h2>
+<ul>
+<li>Hasselmann, K. et al. (1973). Measurements of wind-wave growth and swell decay during the
+Joint North Sea Wave Project. <a href="https://airsea.ucsd.edu/wp-content/uploads/sites/10/2019/10/Jonswap-Hasselmann1973.pdf#page=45">JONSWAP final report</a>.</li>
+<li>Munk, W. H. and Arthur, R. S. (1952). Wave intensity along a refracted ray. <em>Gravity Waves</em>,
+NBS Circular 521.</li>
+<li>Bergsma, E. W. J., Almar, R. and Maisongrande, P. (2019). Radon-augmented Sentinel-2 satellite
+imagery to derive wave-patterns and regional bathymetry. <em>Remote Sensing</em> 11(16), 1918.</li>
+<li>Battjes, J. A. (1974). Surf similarity. <em>Proceedings of the 14th Conference on Coastal
+Engineering</em>.</li>
+<li>Walker, J. R. (1974). Recreational surf parameters. University of Hawaii, Look Laboratory
+Technical Report 30.</li>
+<li>Thornton, E. B. and Guza, R. T. (1983). Transformation of wave height distribution.
+<em>Journal of Geophysical Research</em> 88 (C10).</li>
+</ul></article></div><script>(function(a,f){let l;try{l=JSON.parse(sessionStorage.getItem(a)||"{}")}catch{return}const n=l?.[f||history.state?.__TSR_key];let c=!1;for(const t in n){const e=n[t],o=e?.scrollX,s=e?.scrollY;if(Number.isFinite(o)&&Number.isFinite(s)){if(t==="window")scrollTo(o,s),c=!0;else if(t)try{const r=document.querySelector(t);r&&(r.scrollLeft=o,r.scrollTop=s)}catch{}}}if(c)return;const i=location.hash.slice(1);if(i){const t=history.state?.__hashScrollIntoViewOptions??!0;if(t){const e=document.getElementById(i);e&&e.scrollIntoView(t)}return}scrollTo(0,0)})("tsr-scroll-restoration-v1_3");document.currentScript.remove()</script><!--/$--><footer class="site-footer"><div class="site-footer__inner"><span>Gridlight · GPU geospatial analysis on luma.gl. Code licensed under MIT.</span><nav class="site-footer__links" aria-label="Footer"><a href="/luma-contributors/explore">Explore</a><a href="/luma-contributors/how-it-works">How it works</a><a href="/luma-contributors/demo-data">Demo data</a><a class="active" href="/luma-contributors/docs" data-status="active" aria-current="page">Reference</a><a href="https://github.com/BertCh/luma-contributors">GitHub</a><a href="https://luma.gl">luma.gl</a></nav></div></footer><script data-tsr-stream-part="">(self.$R=self.$R||{})["tsr"]=[];self.$_TSR={h(){this.hydrated=!0,this.c()},e(){this.streamEnded=!0,this.c()},c(){this.hydrated&&this.streamEnded&&(delete self.$_TSR,delete self.$R.tsr)},p(e){this.initialized?e():this.buffer.push(e)},buffer:[]}</script><script data-tsr-stream-part="">$_TSR.router=($R=>$R[0]={manifest:$R[1]={routes:$R[2]={__root__:$R[3]={preloads:$R[4]=["/luma-contributors/assets/index-DsJJbdKh.js","/luma-contributors/assets/rolldown-runtime-XKyaHtl9.js","/luma-contributors/assets/react-DlmbjZJV.js","/luma-contributors/assets/matchContext-BZe79Vhs.js","/luma-contributors/assets/__root-CXhrKyVZ.js","/luma-contributors/assets/link-D9V6xy_k.js","/luma-contributors/assets/jsx-runtime-LKYXHABd.js","/luma-contributors/assets/Match-BKOyhIem.js","/luma-contributors/assets/page-header-CLRw2j5k.js","/luma-contributors/assets/catalog-2kPEXcpl.js","/luma-contributors/assets/preload-helper-Ehsq8Wa4.js","/luma-contributors/assets/parameters-CuJ8ejtu.js","/luma-contributors/assets/highlight-code-BubDramB.js","/luma-contributors/assets/meta-BAX6f896.js","/luma-contributors/assets/topics-gU1fXEjo.js","/luma-contributors/assets/data-vCRSOhtB.js"],scripts:$R[5]=[$R[6]={attrs:$R[7]={type:"module",async:!0,src:"/luma-contributors/assets/index-DsJJbdKh.js"}}],css:$R[8]=["/luma-contributors/assets/meta-B_Dmt1iz.css","/luma-contributors/assets/catalog-CYkRsGfy.css"]},"/docs/$":$R[9]={preloads:$R[10]=["/luma-contributors/assets/_-BDb2-50y.js"]}}},matches:$R[11]=[$R[12]={i:"__root__#",u:1796428550074,s:"success",ssr:!0},$R[13]={i:"#docs#$#docs#api#gpu-raster#wave-refraction",u:1796428550074,s:"success",l:$R[14]={slug:"api/gpu-raster/wave-refraction",title:"Wave refraction and breaking",html:"\x3Ch1 id=\"wave-refraction-and-breaking\">Wave refraction and breaking\x3C/h1>\n\x3Cp>Four contributors from \x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code> turn an offshore sea state\nand a bed elevation raster into nearshore wave fields. \x3Ccode>GPUWaveRefraction\x3C/code> carries one wave train\nfrom the open boundary to the shore. \x3Ccode>GPUWaveBreaking\x3C/code> adds the trains and limits their height by\ndepth. \x3Ccode>GPUSurfZoneMetrics\x3C/code> describes how they break. \x3Ccode>GPUWaveKinematicBathymetry\x3C/code> inverts the\nproblem: it estimates the depth from the observed motion of the waves.\nBoth are stationary and phase-averaged: they describe wave energy and direction, not the surface\nof individual waves.\x3C/p>\n\x3Ch2 id=\"gpuwaverefraction\">\x3Ccode>GPUWaveRefraction\x3C/code>\x3C/h2>\n\x3Cp>{/* lens:GPUWaveRefraction */}\x3C/p>\n\x3Cp>Rays (wave orthogonals) start on the open boundary and turn toward lower phase speed:\x3C/p>\n\x3Cpre class=\"shiki shiki-themes github-light github-dark\" style=\"--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e\" tabindex=\"0\">\x3Ccode>\x3Cspan class=\"line\">\x3Cspan>dx/ds = d,   dd/ds = -((grad c . n) / c) n\x3C/span>\x3C/span>\x3C/code>\x3C/pre>\n\x3Cp>Here \x3Ccode>d\x3C/code> is the unit direction, \x3Ccode>n\x3C/code> its normal, and \x3Ccode>c\x3C/code> the phase speed of linear wave theory for\nthe local depth, from \x3Ccode>omega^2 = g k tanh(k h)\x3C/code>. The energy flux between two neighbouring rays is\nconserved. Each ray step distributes flux to the four nearest cells with bilinear weights.\nThe local group speed converts each period's flux into energy. Crossing rays add their energy,\nwhich stays finite at caustics at the resolution of the grid. Direction bins follow a \x3Ccode>cos^2s\x3C/code>\ndistribution about the mean direction. Period bins use their own phase and group speeds, so a\nshoal can focus different parts of a train's spectrum in different places.\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Port\x3C/th>\n\x3Cth>Packed layout and behavior\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>elevation\x3C/code>\x3C/td>\n\x3Ctd>Bed elevation in metres, positive up, one float32 per cell in a buffer band with identity calibration. Validity zero or NaN marks a cell without data, which is treated as dry.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>parameters\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>GPU_WAVE_REFRACTION_PARAMETER_LENGTH\x3C/code> (92) float32 values from \x3Ccode>getGPUWaveRefractionParameterValues(settings, grid)\x3C/code>. The single-period uniform launch also accepts the original 56-value view.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>boundary.energyRatio\x3C/code>, \x3Ccode>boundary.directionFromDegrees\x3C/code>\x3C/td>\n\x3Ctd>Optional packed float32 views with one word per perimeter cell in each view. Energy is relative to the train's reference energy. Direction is where the waves come from in degrees clockwise from grid north, the convention used by forecasts and buoys.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.energyRatio\x3C/code>\x3C/td>\n\x3Ctd>float32 per cell. Local energy over the train's reference energy (the square of the height ratio). Zero on dry cells and where no ray arrives.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.direction\x3C/code>\x3C/td>\n\x3Ctd>Optional float32x2 per cell: energy-weighted mean of the unit directions of travel, in grid axes \x3Ccode>[column, row]\x3C/code>. Its length is the directional concentration: one where all the energy travels one way, shorter where rays of different directions meet. Zero where no ray arrives.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.rayDensity\x3C/code>\x3C/td>\n\x3Ctd>Optional float32 per cell. Geometric ray density, weighted by the direction and period bins and projected edge spacing, independent of boundary height and shoaling.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.boundaryShare\x3C/code>\x3C/td>\n\x3Ctd>Optional float32 per cell: share of the energy, 0 to 1, that entered through boundary cells shallower than \x3Ccode>deepWaterDepth\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.arrivalTime\x3C/code>\x3C/td>\n\x3Ctd>Optional float32 per cell. The earliest crest travel time in seconds for the direction bin nearest the mean and the period bin nearest the spectral peak. The uniform launch times a plane wave from the first grid corner it reaches. A varying boundary starts each ray's clock at entry. NaN on dry or unreached cells.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.validity\x3C/code>\x3C/td>\n\x3Ctd>uint32 per cell: one where the depth exceeds \x3Ccode>minimumDepth\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.status.converged\x3C/code>, \x3Ccode>output.status.iterationLimitReached\x3C/code>\x3C/td>\n\x3Ctd>Optional uint32 each. \x3Ccode>iterationLimitReached\x3C/code> is one when any ray used its whole step capacity, and \x3Ccode>converged\x3C/code> is one when none did. The fields hold what the rays deposited either way.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.status.overflow\x3C/code>\x3C/td>\n\x3Ctd>Optional uint32. For extended routes, one when the energy-to-density cap is exceeded beyond the float32 roundoff allowance.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.status.inputIncomplete\x3C/code>\x3C/td>\n\x3Ctd>Optional uint32. One when a varying-boundary or multi-period solve receives packed counts that disagree with the compiled counts. That frame publishes an invalid raster with zero energy, density and direction, NaN arrivals and \x3Ccode>converged = 0\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>The grid must be axis aligned with square cells in metres and columns advancing east. Only\nuniform cell sizes are supported. On a Web Mercator tile grid, pass the ground cell size at the\nlatitude of the area; Mercator is conformal, so directions are preserved.\nWhen the CRS identifies horizontal units they must be Cartesian metres. For compound CRS\ndefinitions the solver checks the horizontal component. For bound CRS definitions it checks\nthe source. Explicit height axes may use a different unit. A recognised CRS must supply a\nhorizontal component. Opaque or absent metadata leaves the metre coordinate contract with the caller.\x3C/p>\n\x3Cp>Compile-time props are the grid dimensions, \x3Ccode>raysPerCell\x3C/code> (1 to 8, default 2), \x3Ccode>directionBinCount\x3C/code>\n(1 to 16, default 1), \x3Ccode>periodBinCount\x3C/code> (1 to \x3Ccode>GPU_WAVE_REFRACTION_MAXIMUM_PERIOD_BINS\x3C/code>, 8,\ndefault 1), \x3Ccode>maximumSteps\x3C/code> (default \x3Ccode>4 * (width + height)\x3C/code>, at most 65,536), boundary presence\nand the optional outputs. Match both bin counts in the settings to the compiled props. Parameter\nand boundary values can be rewritten between encodings of the same compiled graph. The\nmulti-period medium uses four float32 values per cell per period, so the storage binding limit\ncan constrain the grid size.\x3C/p>\n\x3Cpre class=\"shiki shiki-themes github-light github-dark\" style=\"--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e\" tabindex=\"0\">\x3Ccode>\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">import\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> {GPUParameterBuffer} \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">from\x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\"> '@luma-contributors/analysis/analysis-core'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">import\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> {\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  getGPUWaveRefractionParameterValues,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  GPU_WAVE_REFRACTION_PARAMETER_LENGTH,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  GPUWaveRefraction,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  makeGPURasterMetadata\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">} \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">from\x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\"> '@luma-contributors/analysis/raster-analysis'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">import\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> type\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> {GraphDataView} \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">from\x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\"> '@luma.gl/graph'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">import\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> type\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> {GPUCommandGraph} \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">from\x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\"> '@luma.gl/graph/gpu-core'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">import\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> type\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> {GPURasterBand} \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">from\x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\"> '@luma.gl/graph/gpu-raster'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">declare\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> const\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> graph\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">:\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\"> GPUCommandGraph\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">declare\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> const\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> elevation\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">:\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\"> GPURasterBand\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">declare\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> const\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> energyRatio\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">:\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\"> GraphDataView\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">&#x3C;\x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\">'float32'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">>;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">declare\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> const\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> validity\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">:\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\"> GraphDataView\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">&#x3C;\x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\">'uint32'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">>;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">const\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> grid\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> =\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\"> makeGPURasterMetadata\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">({width: \x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\">512\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">, height: \x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\">512\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">, cellSize: \x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\">120\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">});\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">const\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> settings\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> =\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> {\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  period: \x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\">14\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  directionFromDegrees: \x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\">285\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  spreadingExponent: \x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\">30\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  directionBinCount: \x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\">11\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  directionWeighting: \x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\">'integrated'\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> as\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> const\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  periodBinCount: \x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\">5\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">};\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">const\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> parameters\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> =\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> new\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\"> GPUParameterBuffer\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">(graph.device, {\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  id: \x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\">'wave-refraction-parameters'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  format: \x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\">'float32'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  length: \x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\">GPU_WAVE_REFRACTION_PARAMETER_LENGTH\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  values: \x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\">getGPUWaveRefractionParameterValues\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">(settings, grid)\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">});\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">graph.\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\">add\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">(\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">  new\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\"> GPUWaveRefraction\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">({\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">    grid,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">    elevation,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">    parameters: parameters.\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\">importToGraph\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">(graph),\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">    directionBinCount: settings.directionBinCount,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">    periodBinCount: settings.periodBinCount,\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">    output: {energyRatio, validity}\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  })\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">);\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#6A737D;--shiki-dark:#6A737D\">// Later, for another tide or swell:\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">parameters.\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\">write\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">(\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\">getGPUWaveRefractionParameterValues\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">({\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">...\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">settings, waterLevel: \x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\">1.2\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">}, grid));\x3C/span>\x3C/span>\x3C/code>\x3C/pre>\n\x3Cp>See the \x3Ca href=\"/luma-contributors/docs/api/operation-forms-and-cpu-twins\">operation walkthrough\x3C/a> for device creation,\nsubmission, readback and cleanup.\x3C/p>\n\x3Ch3 id=\"direction-bins\">Direction bins\x3C/h3>\n\x3Cp>\x3Ccode>getWaveDirectionBins(spreadingExponent, binCount, directionWeighting?)\x3C/code> returns bin-centre\noffsets in radians and their normalised weights. Both weighting modes cover 2.5 standard\ndeviations on either side of the mean, up to a quarter turn. The default \x3Ccode>'centre'\x3C/code> samples\nthe directional density at each centre. Set \x3Ccode>directionWeighting: 'integrated'\x3C/code> to assign each\nbin the integral of that density over its angular width. The packer uses eight-point\nGauss–Legendre quadrature for the smooth \x3Ccode>cos^2s\x3C/code> profile, with a fixed number of evaluations\nper bin. It writes the weights into the existing parameter slots, so the weighting can change\nbetween solves on the same compiled graph.\x3C/p>\n\x3Cp>Use 11 to 15 direction bins for spreading exponents above 20. At an exponent of 30 this\ngives bins about 5–7° wide, roughly one third of the narrow end of the 20–40° swell shadow\ntransitions measured at Waimea Bay. The 3–4° wind-sea transition can still be narrower than a\nbin. At seven bins and three rays per cell, individual energy ratios near shelf caustics\nvaried by about 0.05, with some cases reaching 0.09. Where the single-cell value matters,\nreport the interval between results at 11 and 15 bins as a measure of sensitivity to sampling.\x3C/p>\n\x3Ch3 id=\"period-spectrum\">Period spectrum\x3C/h3>\n\x3Cp>\x3Ccode>getWavePeriodBins(period, binCount, peakEnhancement?, frequencyRange?)\x3C/code> returns angular\nfrequencies in radians per second and their energy weights. It samples the midpoints of\nequal-width frequency bins and normalises the weights to sum to one. With multiple bins,\n\x3Ccode>period\x3C/code> is the peak period. The default band covers 0.7 to 1.5 times the peak frequency, holding\nabout 85% of standard JONSWAP energy and 78% of Pierson–Moskowitz energy before normalisation.\nChoose a narrower band to concentrate the frequencies around the peak, or adjust\n\x3Ccode>peakEnhancement\x3C/code> between 1 and 10 to change the weight near the peak. The default\n\x3Ccode>deepWaterDepth\x3C/code> uses the wavelength of the period supplied in settings. With one period\nbin, its frequency is exactly the supplied period's frequency.\nThe packer accepts the float32 angular frequency band from \x3Ccode>1e-4\x3C/code> through \x3Ccode>1e4\x3C/code> radians\nper second for the peak and every sampled bin. This corresponds to about 0.628 ms to 17.45 h\nfor a single period. With eight bins over the default range, the longest peak period is\nabout 13.09 h. The solver models wind waves and swell. Tidal periods are outside its scope.\nIf two period bins are equally close to the peak, crest arrival uses the lower-frequency bin.\x3C/p>\n\x3Ch3 id=\"open-boundary-and-nested-grids\">Open boundary and nested grids\x3C/h3>\n\x3Cp>The default launch spaces rays evenly across a uniform sea. With \x3Ccode>boundary\x3C/code> supplied, use\n\x3Ccode>getWaveBoundaryCellIndices(grid)\x3C/code> to allocate both views and map each slot to a row-major raster\ncell. The \x3Ccode>2 * (width + height) - 4\x3C/code> slots run along the first row toward increasing columns,\ndown the last column, back along the last row and up the first column, starting at cell\n\x3Ccode>(0, 0)\x3C/code>. Each corner supplies both adjoining edges.\x3C/p>\n\x3Cp>Each edge cell has \x3Ccode>raysPerCell\x3C/code> evenly spaced starts per direction and period pair. Each ray\nuses the cell's bearing plus the direction-bin offset. The flux at launch is proportional to\nthe local group speed, the supplied relative energy, and the edge spacing projected across\nthe travel direction by the inward cosine. Rays with an inward cosine of at most \x3Ccode>1e-6\x3C/code>\ncontribute no inflow at that edge. Cells with non-positive or non-finite energy or a non-finite bearing launch\nnothing. To supply a boundary height \x3Ccode>H\x3C/code>, write \x3Ccode>(H / Href)²\x3C/code> and give \x3Ccode>Href\x3C/code> to\n\x3Ccode>GPUWaveBreaking\x3C/code> for that train. A uniform sea is expressible in the two views. On the CPU\nflat-bed and shoal fixtures, the edge launch differs from the uniform front by less than 1%\nand 7.5%, respectively, relative to unit incoming energy or the local uniform-front\nprediction when larger. These tolerances cover the different subcell sampling of the same\nfront, with stronger differences around the shoal's focus.\x3C/p>\n\x3Cp>\x3Ccode>sampleWaveBoundaryFromParent({grid, energyRatio, direction, validity?}, childGrid)\x3C/code> returns\nthe two float32 arrays for a child boundary. Supply the parent's packed \x3Ccode>energyRatio\x3C/code> and\nfloat32x2 \x3Ccode>direction\x3C/code> readbacks. The helper bilinearly samples energy and the directional\nmoments (energy times the mean travel vector) at each child perimeter cell centre and converts\nthe sampled direction to a from-bearing. Dry cells and cells with non-finite energy or\ndirection contribute zero. A finite zero moment still contributes energy. A sampled moment\nno larger than \x3Ccode>2^-20\x3C/code> times the sampled energy plus up to two legacy fixed-point units\n(\x3Ccode>2^-29\x3C/code>) yields zero boundary energy. The fixed-point allowance is capped at \x3Ccode>1/1024\x3C/code>\nof sampled energy so weak, coherent waves keep their bearing.\nThe two metre grids must share the CRS and axis orientation. If both CRS fields are omitted,\nthe helper assumes a shared local metre frame. The entire child pixel footprint must be inside\nthe parent. The helper rejects grids when estimated float64 coordinate uncertainty is greater\nthan 1/64 of the smaller cell on either axis. Samples in an outer half-cell of the parent use\nits nearest cell centre. The same\narrays can go directly to \x3Ccode>computeWaveRefractionOnCPU\x3C/code> or be uploaded to the two GPU views for\nthe next solve.\x3C/p>\n\x3Ch3 id=\"model-limits\">Model limits\x3C/h3>\n\x3Cul>\n\x3Cli>The model omits diffraction, reflection, wave-current interaction, wind input, bottom\nfriction and breaking. The sharpness of a geometric shadow depends on refraction over the bed.\x3C/li>\n\x3Cli>A uniform boundary assumes offshore wave direction even at shallow edge cells. A high\n\x3Ccode>boundaryShare\x3C/code> identifies cells where that assumption matters. A varying boundary can carry\nthe energy and direction already refracted by a parent grid.\x3C/li>\n\x3Cli>The solver traces rays until they exit or run aground. Edge coverage depends on the incoming\ndirections and the launch spacing.\x3C/li>\n\x3Cli>\x3Ccode>arrivalTime\x3C/code> is the travel time of a crest, which moves at the phase speed. The energy of a\nnewly arriving swell moves at the group speed and takes up to twice as long. Behind a caustic\ntwo sheets of the front overlap and the later one is not reported.\x3C/li>\n\x3Cli>With multiple periods or a varying boundary, a ray stops at the first crossing of\n\x3Ccode>minimumDepth\x3C/code>. A footprint with four wet corners is fully wet. In other footprints,\nthe solver checks the quadratic depth along the ray. It takes the deep-water limit before\na large relative-depth product. Spectral uniform-front rays check depth at the physical\nentrance. At a grazing face where a small inset rounds away, the first step starts on the\nface and tracks normal displacement locally.\nThe legacy single-period uniform route checks depth at endpoints and cell-centre lines.\nThat route can step across a dry pocket within a bilinear footprint, and float32 can lose\nuniform inflow at a far face or near a tangent. \x3Ccode>minimumDepth\x3C/code> is at least 0.05 m.\x3C/li>\n\x3Cli>\x3Ccode>stepSize\x3C/code> is at most one cell and at least the longer grid side over 131072, so that a step\nstill moves a float32 grid coordinate at the far edge.\x3C/li>\n\x3Cli>The bed is sampled bilinearly, so the speed gradient is only as smooth as the elevation raster.\nSmooth a noisy bathymetry first.\x3C/li>\n\x3C/ul>\n\x3Cp>The legacy route uses 64-bit integer accumulation with 30 fractional bits. With several\nperiods or a varying boundary, accumulation uses 96 bits with 48 fractional bits for energy,\nboth direction moments, geometric density and shallow-boundary energy. The extended grid\nside is limited to 131,072 cells. Even if all steps revisit the same cell, normalised bin\nweights give a geometric density bound of \x3Ccode>2^35\x3C/code> and an energy bound of \x3Ccode>2^45\x3C/code>, with\nheadroom for rounding. The physical energy-to-density cap is 1024, independent of the step\nbudget. Read \x3Ccode>output.status.overflow\x3C/code> to detect clipping beyond float32 roundoff at the cap.\nIndividual shares below half a fixed-point unit round to zero. Quantisation loss does not set\n\x3Ccode>output.status.overflow\x3C/code>. A deposit whose footprint reaches past the grid edge gives that part\nto the edge cell. A step that leaves the grid deposits only the part inside. One invocation\ntraces one ray with at most \x3Ccode>maximumSteps\x3C/code> steps.\x3C/p>\n\x3Cp>\x3Cstrong>Whole-sea resolution.\x3C/strong> On a flat, deep bed with a normally incident uniform boundary sea,\nno corner deposit can exceed the incoming relative energy times \x3Ccode>stepSize\x3C/code> times the largest\ndirection and period weights divided by \x3Ccode>raysPerCell\x3C/code>. A sea below \x3Ccode>2^-49\x3C/code> divided by that\ncoefficient rounds to zero in every deposit. For eight default period bins, sixteen equally\nweighted coincident directions, eight rays per cell and a 1/16384-cell step, this lower bound\nis about \x3Ccode>1.24e-8\x3C/code> relative energy. The practical threshold can be higher because of bilinear\nweights and oblique incidence. Changes in group speed can also change the receiving energy.\nThe CPU twin does not quantise individual deposits.\x3C/p>\n\x3Cp>\x3Ccode>computeWaveRefractionOnCPU\x3C/code> uses the same settings and boundary arrays and integrates in\nfloat64. The Node specs check Snell's law, flux conservation, the frequency spectrum and nested\nboundaries. The GPU specs compare beach, shoal and headland runs with the CPU reference.\x3C/p>\n\x3Ch3 id=\"waimea-bay-validation\">Waimea Bay validation\x3C/h3>\n\x3Cp>On the 512 × 512 Waimea Bay grid, GPU and CPU energy ratios agreed within \x3Ccode>2e-4\x3C/code> at the\nbuoy across 12 trains. Grid-wide RMS differences were at most \x3Ccode>1e-3\x3C/code> and validity matched in\nevery cell. Energy-ratio differences above the \x3Ccode>5e-3\x3C/code> comparison tolerance occurred on the\nshallow shelf.\x3C/p>\n\x3Cp>At the buoy, about 15 km from Kahuku Point, the swell shadow widened to 20–40° through\nrefraction over the shelf. The corresponding Fresnel zone spans only a few degrees. A\nhalf-plane estimate suggested that the omitted diffraction could add at most about 0.01\nto the energy ratio in this case. Grid padding shifted buoy energy ratios by about 0.05 or\nless in the ordinary comparisons. The one larger shift coincided with an artificial shelf\nridge created by replicating the eastern edge.\x3C/p>\n\x3Cp>{/* parameters: GPUWaveRefraction generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}\x3C/p>\n\x3Ch3 id=\"gpuwaverefraction-parameters\">\x3Ccode>GPUWaveRefraction\x3C/code> parameters\x3C/h3>\n\x3Cp>Import from \x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code>: \x3Ccode>GPUWaveRefraction\x3C/code>.\x3C/p>\n\x3Cul>\n\x3Cli>Packer: \x3Ccode>getGPUWaveRefractionParameterValues(settings, grid)\x3C/code>, writes \x3Ccode>GPU_WAVE_REFRACTION_PARAMETER_LENGTH\x3C/code> \x3Ccode>float32\x3C/code> values.\n\x3Cul>\n\x3Cli>\x3Ccode>grid\x3C/code> (\x3Ccode>GPURasterMetadata\x3C/code>): the frame grid, which supplies the cell size and row edges\x3C/li>\n\x3C/ul>\n\x3C/li>\n\x3C/ul>\n\x3Cp>Parameter-buffer settings packed by \x3Ccode>getGPUWaveRefractionParameterValues\x3C/code>:\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Field\x3C/th>\n\x3Cth>Type\x3C/th>\n\x3Cth>Description\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>period\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Wave period in seconds. With multiple period bins this is the spectral peak period.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>directionFromDegrees\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Direction the waves come from on a uniform open boundary, in degrees clockwise from grid north (the convention of wave forecasts and buoys). Grid north is the direction of decreasing rows when the grid's rows advance south, and of increasing rows otherwise.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>spreadingExponent\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Exponent \x3Ccode>s\x3C/code> of a \x3Ccode>cos^2s\x3C/code> directional distribution about the mean direction. Omit it for a single direction. Long swell is narrow (25 to 75) and wind sea is broad (about 5).\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>directionBinCount\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Must equal the contributor's compiled \x3Ccode>directionBinCount\x3C/code>. Defaults to 1.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>directionWeighting\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>'centre' | 'integrated'\x3C/code>\x3C/td>\n\x3Ctd>Weights from the bin centre or its integrated energy. Defaults to \x3Ccode>'centre'\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>periodBinCount\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Must equal the contributor's compiled \x3Ccode>periodBinCount\x3C/code>. Defaults to 1.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>peakEnhancement\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>JONSWAP peak enhancement from 1 (Pierson–Moskowitz) to 10. Defaults to 3.3.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>frequencyRange\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>readonly [number, number]\x3C/code>\x3C/td>\n\x3Ctd>Lower and upper frequency bounds as multiples of the peak frequency. Bounds must be distinct, straddle or touch the peak, and lie in [0.5, 2]. Defaults to [0.7, 1.5].\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>waterLevel\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Still-water level in the units and datum of the elevation band. Defaults to 0.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>minimumDepth\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Water depth at which a ray stops and below which a cell is dry, at least 0.05 m: the dispersion solver does not go shallower. Defaults to 0.25.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>stepSize\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Ray step in cells, at most 1 and at least the longer grid side over 131072, so a step still moves a float32 grid coordinate. Defaults to 0.5.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>deepWaterDepth\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Depth below which an open-boundary cell counts as shallow for \x3Ccode>boundaryShare\x3C/code>. Defaults to 0.2 of the deep-water wavelength.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>{/* /parameters */}\x3C/p>\n\x3Ch2 id=\"gpuwavebreaking\">\x3Ccode>GPUWaveBreaking\x3C/code>\x3C/h2>\n\x3Cp>{/* lens:GPUWaveBreaking */}\x3C/p>\n\x3Cp>Trains differ in frequency or direction, so their energies add. The unbroken significant height\nis \x3Ccode>sqrt(sum(height_i^2 * energyRatio_i))\x3C/code>. Breaking follows Thornton and Guza (1983): the\nroot-mean-square height \x3Ccode>Hrms = Hs / sqrt(2)\x3C/code> cannot exceed \x3Ccode>breakerIndex * depth\x3C/code>, and the\nfraction of waves breaking is \x3Ccode>min(1, (Hrms / (breakerIndex * depth))^4)\x3C/code> of the unbroken height.\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Port\x3C/th>\n\x3Cth>Packed layout and behavior\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>elevation\x3C/code>\x3C/td>\n\x3Ctd>The same band as \x3Ccode>GPUWaveRefraction\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>components\x3C/code>\x3C/td>\n\x3Ctd>One to four wave trains. Each supplies \x3Ccode>energyRatio\x3C/code> (float32 per cell) and optionally \x3Ccode>direction\x3C/code> (float32x2 per cell), the mean travel vector \x3Ccode>GPUWaveRefraction\x3C/code> writes. A train without energy in a cell adds nothing there, whatever its direction holds.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>parameters\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>GPU_WAVE_BREAKING_PARAMETER_LENGTH\x3C/code> (8) float32 values from \x3Ccode>getGPUWaveBreakingParameterValues(settings)\x3C/code>: water level, minimum depth, breaker index and one boundary significant height per component.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.significantHeight\x3C/code>\x3C/td>\n\x3Ctd>float32 per cell: significant height after saturation, in metres.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.breakingFraction\x3C/code>\x3C/td>\n\x3Ctd>float32 per cell: fraction of waves breaking, 0 to 1.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.unbrokenHeight\x3C/code>\x3C/td>\n\x3Ctd>Optional float32 per cell: significant height before breaking.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.direction\x3C/code>\x3C/td>\n\x3Ctd>Optional float32x2 per cell: energy-weighted mean direction over the components. Its length is the directional concentration of the combined sea, which carries the spread inside each train. Zero on dry cells. Needs a direction from every component.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.validity\x3C/code>\x3C/td>\n\x3Ctd>uint32 per cell: one where the depth exceeds \x3Ccode>minimumDepth\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>The number of components and the set of optional ports are compile-time. Heights, water level,\nminimum depth and breaker index are per-frame. A zero height removes a component without\nrecompiling.\x3C/p>\n\x3Cp>This is a local saturation rule, not an integration of dissipation along the wave path. The height\nseaward of the saturated zone is not reduced, and there is no wave set-up, no reformation over\ntroughs and no dependence on bed slope. \x3Ccode>computeWaveBreakingOnCPU\x3C/code> is the CPU reference.\x3C/p>\n\x3Cp>{/* parameters: GPUWaveBreaking generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}\x3C/p>\n\x3Ch3 id=\"gpuwavebreaking-parameters\">\x3Ccode>GPUWaveBreaking\x3C/code> parameters\x3C/h3>\n\x3Cp>Import from \x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code>: \x3Ccode>GPUWaveBreaking\x3C/code>.\x3C/p>\n\x3Cul>\n\x3Cli>Packer: \x3Ccode>getGPUWaveBreakingParameterValues(settings)\x3C/code>, writes \x3Ccode>GPU_WAVE_BREAKING_PARAMETER_LENGTH\x3C/code> \x3Ccode>float32\x3C/code> values.\x3C/li>\n\x3C/ul>\n\x3Cp>Parameter-buffer settings packed by \x3Ccode>getGPUWaveBreakingParameterValues\x3C/code>:\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Field\x3C/th>\n\x3Cth>Type\x3C/th>\n\x3Cth>Description\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>heights\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>readonly number[]\x3C/code>\x3C/td>\n\x3Ctd>Significant height of each component on the open boundary, in metres, in component order. A zero height removes a component.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>waterLevel\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Still-water level in the units and datum of the elevation band. Defaults to 0.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>minimumDepth\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Water depth below which a cell is dry. Defaults to 0.25.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>breakerIndex\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Saturated ratio of root-mean-square height to depth. Defaults to 0.42.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>{/* /parameters */}\x3C/p>\n\x3Ch2 id=\"gpusurfzonemetrics\">\x3Ccode>GPUSurfZoneMetrics\x3C/code>\x3C/h2>\n\x3Cp>{/* lens:GPUSurfZoneMetrics */}\x3C/p>\n\x3Cp>Describes how the waves break once \x3Ccode>GPUWaveBreaking\x3C/code> has combined them. It answers three\nquestions per cell: is the sea saturated here, what kind of breaker does the bed produce, and does\nthe wave break along its whole crest at once or peel along it.\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Port\x3C/th>\n\x3Cth>Packed layout and behavior\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>elevation\x3C/code>\x3C/td>\n\x3Ctd>The same band as \x3Ccode>GPUWaveRefraction\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>unbrokenHeight\x3C/code>\x3C/td>\n\x3Ctd>float32 per cell: significant height before breaking, from \x3Ccode>GPUWaveBreaking\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>direction\x3C/code>\x3C/td>\n\x3Ctd>Optional float32x2 per cell: direction of travel. Needed for \x3Ccode>output.peelAngle\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>parameters\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>GPU_SURF_ZONE_METRICS_PARAMETER_LENGTH\x3C/code> (8) float32 values from \x3Ccode>getGPUSurfZoneMetricsParameterValues(settings, grid)\x3C/code>: cell size, water level, minimum depth, breaker index and the deep-water wavelength of \x3Ccode>settings.period\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.saturation\x3C/code>\x3C/td>\n\x3Ctd>float32 per cell: \x3Ccode>unbrokenHeight / sqrt(2) / (breakerIndex * depth)\x3C/code>. One and above is the saturated surf zone.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.iribarren\x3C/code>\x3C/td>\n\x3Ctd>Optional float32 per cell: \x3Ccode>bedSlope / sqrt(height / deepWaterWavelength)\x3C/code> with the local height after saturation. Below about 0.4 waves spill, up to about 2 they plunge, above that they surge (Battjes 1974).\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.peelAngle\x3C/code>\x3C/td>\n\x3Ctd>Optional float32 per cell, radians from 0 to pi/2: the angle between the wave crest and the depth contour. Zero is a crest that breaks along its whole length at once. NaN where the direction or the bed slope is zero.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.validity\x3C/code>\x3C/td>\n\x3Ctd>uint32 per cell: one where the depth exceeds \x3Ccode>minimumDepth\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>Gradients are central differences over wet neighbours and one-sided beside dry cells and grid\nedges, so the bed slope is that of the submerged bed. The peel angle (Walker 1974) takes the\ndepth contour as the breaker line. That neglects the variation of wave height along the shore,\nwhich ray tracing renders too noisily to differentiate. It describes one direction of travel;\nwith crossing trains use the direction of the dominant one. The Iribarren number and the peel\nangle use the slope of the cell, so they are as rough as the elevation raster. \x3Ccode>computeSurfZoneMetricsOnCPU\x3C/code> is\nthe CPU reference.\x3C/p>\n\x3Cp>{/* parameters: GPUSurfZoneMetrics generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}\x3C/p>\n\x3Ch3 id=\"gpusurfzonemetrics-parameters\">\x3Ccode>GPUSurfZoneMetrics\x3C/code> parameters\x3C/h3>\n\x3Cp>Import from \x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code>: \x3Ccode>GPUSurfZoneMetrics\x3C/code>.\x3C/p>\n\x3Cul>\n\x3Cli>Packer: \x3Ccode>getGPUSurfZoneMetricsParameterValues(settings, grid)\x3C/code>, writes \x3Ccode>GPU_SURF_ZONE_METRICS_PARAMETER_LENGTH\x3C/code> (8) \x3Ccode>float32\x3C/code> values.\n\x3Cul>\n\x3Cli>\x3Ccode>grid\x3C/code> (\x3Ccode>GPURasterMetadata\x3C/code>): the frame grid, which supplies the cell size and row edges\x3C/li>\n\x3C/ul>\n\x3C/li>\n\x3C/ul>\n\x3Cp>Parameter-buffer settings packed by \x3Ccode>getGPUSurfZoneMetricsParameterValues\x3C/code>:\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Field\x3C/th>\n\x3Cth>Type\x3C/th>\n\x3Cth>Description\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>period\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Wave period in seconds that sets the deep-water wavelength of the Iribarren number.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>waterLevel\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Still-water level in the units and datum of the elevation band. Defaults to 0.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>minimumDepth\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Water depth below which a cell is dry. Defaults to 0.25.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>breakerIndex\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Ratio of root-mean-square wave height to depth at saturation. Defaults to 0.42.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>{/* /parameters */}\x3C/p>\n\x3Ch2 id=\"gpuwavekinematicbathymetry\">\x3Ccode>GPUWaveKinematicBathymetry\x3C/code>\x3C/h2>\n\x3Cp>{/* lens:GPUWaveKinematicBathymetry */}\x3C/p>\n\x3Cp>Works the other way round: it reads the waves and returns the depth. Given two images of the sea\ntaken a moment apart, such as two bands of one satellite pass, it measures how far the dominant\nwave moved in each window and finds the depth that explains that speed.\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Port or prop\x3C/th>\n\x3Cth>Packed layout and behavior\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>grid\x3C/code>\x3C/td>\n\x3Ctd>Image grid: axis-aligned square pixels in metres.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>first\x3C/code>, \x3Ccode>second\x3C/code>\x3C/td>\n\x3Ctd>float32 per pixel, co-registered, \x3Ccode>timeLag\x3C/code> seconds apart. NaN marks land, cloud and missing pixels. Any linear brightness unit, at any level and scale.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>firstValidity\x3C/code>, \x3Ccode>secondValidity\x3C/code>\x3C/td>\n\x3Ctd>Optional uint32 per pixel: zero marks a pixel of that image as no data, as NaN does.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>windowSize\x3C/code>, \x3Ccode>windowStride\x3C/code>\x3C/td>\n\x3Ctd>Compile-time, in pixels. A window should hold at least three waves. The outputs lie on \x3Ccode>getWaveKinematicBathymetryWindowGrid(grid, windowSize, windowStride)\x3C/code>, also published as \x3Ccode>contributor.windowGrid\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>directionCount\x3C/code>, \x3Ccode>wavelengthCount\x3C/code>\x3C/td>\n\x3Ctd>Compile-time candidate counts. Default 24 each; directions cover the half plane and wavelengths are spaced by a constant ratio.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>parameters\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>GPU_WAVE_KINEMATIC_BATHYMETRY_PARAMETER_LENGTH\x3C/code> (8) float32 values from \x3Ccode>getGPUWaveKinematicBathymetryParameterValues(settings, grid)\x3C/code>: pixel size, time lag, wavelength range and the three thresholds.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.depth\x3C/code>\x3C/td>\n\x3Ctd>float32 per window: depth in metres below the water surface the images show. NaN where a threshold fails or the waves do not feel the bed.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.wavelength\x3C/code>, \x3Ccode>output.celerity\x3C/code>\x3C/td>\n\x3Ctd>Optional float32 per window: wavelength in metres and phase speed in metres per second of the peak wave. Zero where the window fails; the speed is also zero where the lag is too long to tell how far the wave moved.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.direction\x3C/code>\x3C/td>\n\x3Ctd>Optional float32x2 per window: \x3Ccode>[column, row]\x3C/code> unit vector of travel, with its sense taken from the sign of the phase advance. Zero where the wave did not move or the lag is too long to tell which way it moved.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.quality\x3C/code>\x3C/td>\n\x3Ctd>Optional float32 per window: share of the image variance the peak wave carries, corrected for the smoothing of the projection. Zero where fewer than \x3Ccode>minimumValidFraction\x3C/code> of the pixels hold data.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output.validity\x3C/code>\x3C/td>\n\x3Ctd>uint32 per window: one where \x3Ccode>depth\x3C/code> holds a depth.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>Each window is tapered with a Hann window and projected on every candidate direction; by the\nprojection-slice theorem the transform of that projection is the transform of the window along the\ndirection. The cross-spectrum of the two projections is evaluated at every candidate wavelength,\nand its strongest value over all candidates picks the wave. A parabola through the neighbouring\ncandidates refines the wavelength and the direction. The phase of the cross-spectrum is how far the\nwave advanced, \x3Ccode>omega * timeLag\x3C/code>, so the phase speed is \x3Ccode>phase / (k * timeLag)\x3C/code>, and linear\ndispersion gives \x3Ccode>depth = atanh(c^2 k / g) / k\x3C/code>.\x3C/p>\n\x3Cp>Limits to keep in view:\x3C/p>\n\x3Cul>\n\x3Cli>\n\x3Cp>Two images fix the phase advance only up to a whole turn. The advance is taken as the smallest\none, which is right when \x3Ccode>timeLag\x3C/code> is shorter than half the wave period. Where the wave could\nalso have gone the other way round without exceeding its deep-water speed, the window reports\nits wavelength and quality and no speed, direction or depth. With a lag of a second this never\nhappens for waves longer than a few metres; with a lag of several seconds it does.\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>Depth is resolved only where the waves feel the bed. \x3Ccode>maximumCelerityRatio\x3C/code> (default 0.9) stops\nat a depth of 0.23 wavelengths; deeper windows still report wavelength, celerity and direction.\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>The inversion amplifies error. Near the default limit a 5% celerity error is about 30% of depth;\nin water a tenth of a wavelength deep it is about 12%. Raising \x3Ccode>maximumCelerityRatio\x3C/code> extends\nthe range and the amplification with it: at 0.99 the depth is 0.42 wavelengths and a celerity\nerror is amplified nearly forty times.\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>The depth is under the water level at the time of the images, tide and surge included.\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>A current along the waves and the extra speed of steep waves near breaking both raise the\nmeasured celerity and deepen the estimate.\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>One wave per window. Crossing seas give the stronger train.\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>A window whose spectrum peaks at the first or last candidate wavelength has not resolved its\nwave. It reports \x3Ccode>quality\x3C/code> and nothing else. Widen the wavelength range if many windows do so.\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>A pattern that does not move between the images, such as the bed seen through clear water or\nsensor striping, pulls the phase toward zero and the depth shallow. Where the depth is known to\nexceed half a wavelength, the measured celerity should equal \x3Ccode>sqrt(g wavelength / (2 pi))\x3C/code>;\ncheck that before trusting a scene.\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>With satellite bands the lag is about a second, so a wave moves about one pixel. Band\nmisregistration of a few tenths of a pixel is a first-order error.\x3C/p>\n\x3C/li>\n\x3C/ul>\n\x3Cp>\x3Ccode>computeWaveKinematicBathymetryOnCPU\x3C/code> is the CPU reference.\x3C/p>\n\x3Cp>{/* parameters: GPUWaveKinematicBathymetry generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}\x3C/p>\n\x3Ch3 id=\"gpuwavekinematicbathymetry-parameters\">\x3Ccode>GPUWaveKinematicBathymetry\x3C/code> parameters\x3C/h3>\n\x3Cp>Import from \x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code>: \x3Ccode>GPUWaveKinematicBathymetry\x3C/code>.\x3C/p>\n\x3Cul>\n\x3Cli>Packer: \x3Ccode>getGPUWaveKinematicBathymetryParameterValues(settings, grid)\x3C/code>, writes \x3Ccode>GPU_WAVE_KINEMATIC_BATHYMETRY_PARAMETER_LENGTH\x3C/code> (8) \x3Ccode>float32\x3C/code> values.\n\x3Cul>\n\x3Cli>\x3Ccode>grid\x3C/code> (\x3Ccode>GPURasterMetadata\x3C/code>): the frame grid, which supplies the cell size and row edges\x3C/li>\n\x3C/ul>\n\x3C/li>\n\x3C/ul>\n\x3Cp>Parameter-buffer settings packed by \x3Ccode>getGPUWaveKinematicBathymetryParameterValues\x3C/code>:\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Field\x3C/th>\n\x3Cth>Type\x3C/th>\n\x3Cth>Description\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>timeLag\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Seconds from the first image to the second. Must be positive.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>windowSize\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Must equal the contributor's compiled \x3Ccode>windowSize\x3C/code>, in pixels.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>minimumWavelength\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Shortest candidate wavelength in metres. Defaults to six pixels.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>maximumWavelength\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Longest candidate wavelength in metres. Defaults to half the window side.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>minimumQuality\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Smallest share of the window's image variance, 0 to 1, that the peak wave must carry for the window to count. Defaults to 0.05.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>minimumValidFraction\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Smallest share of window pixels with data in both images. Defaults to 0.9.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>maximumCelerityRatio\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Largest ratio of the measured to the deep-water squared phase speed, \x3Ccode>c^2 k / g\x3C/code>, at which a depth is reported. The ratio equals \x3Ccode>tanh(k depth)\x3C/code>. Defaults to 0.9.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>{/* /parameters */}\x3C/p>\n\x3Ch2 id=\"references\">References\x3C/h2>\n\x3Cul>\n\x3Cli>Hasselmann, K. et al. (1973). Measurements of wind-wave growth and swell decay during the\nJoint North Sea Wave Project. \x3Ca href=\"https://airsea.ucsd.edu/wp-content/uploads/sites/10/2019/10/Jonswap-Hasselmann1973.pdf#page=45\">JONSWAP final report\x3C/a>.\x3C/li>\n\x3Cli>Munk, W. H. and Arthur, R. S. (1952). Wave intensity along a refracted ray. \x3Cem>Gravity Waves\x3C/em>,\nNBS Circular 521.\x3C/li>\n\x3Cli>Bergsma, E. W. J., Almar, R. and Maisongrande, P. (2019). Radon-augmented Sentinel-2 satellite\nimagery to derive wave-patterns and regional bathymetry. \x3Cem>Remote Sensing\x3C/em> 11(16), 1918.\x3C/li>\n\x3Cli>Battjes, J. A. (1974). Surf similarity. \x3Cem>Proceedings of the 14th Conference on Coastal\nEngineering\x3C/em>.\x3C/li>\n\x3Cli>Walker, J. R. (1974). Recreational surf parameters. University of Hawaii, Look Laboratory\nTechnical Report 30.\x3C/li>\n\x3Cli>Thornton, E. B. and Guza, R. T. (1983). Transformation of wave height distribution.\n\x3Cem>Journal of Geophysical Research\x3C/em> 88 (C10).\x3C/li>\n\x3C/ul>"},ssr:!0}]})($R["tsr"])</script><script data-tsr-stream-part="">$_TSR.e();{let s=document.currentScript,p;while((p=s.previousElementSibling)&&p.hasAttribute('data-tsr-stream-part'))p.remove();s.remove()}</script><script type="module" async="" src="/luma-contributors/assets/index-DsJJbdKh.js"></script><script>document.currentScript.remove();/*$tsr-stream-boundary*/</script></body></html>

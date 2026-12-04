@@ -1,0 +1,1 @@
+var e=1024,t=.99;function n(e){let n=t=>t**(e+1)/((e+1)*(1-t));if(n(.99)<=1e-5)return t;let r=0,i=t;for(let e=0;e<60;e++){let e=.5*(r+i);n(e)<=1e-5?r=e:i=e}return r}export{e as n,n as r,t};

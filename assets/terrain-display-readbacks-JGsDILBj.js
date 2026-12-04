@@ -1,0 +1,1 @@
+function e(e){let{byteOffset:t,length:n,rowByteLength:r}=e.view;return{byteOffset:t,byteLength:n*r}}async function t(t,n){let{byteOffset:r,byteLength:i}=e(n),a=await t(n,r,i);return new Uint32Array(a.buffer,a.byteOffset,a.byteLength/Uint32Array.BYTES_PER_ELEMENT)}function n(t,n){return t(n,e(n))}export{t as n,n as t};

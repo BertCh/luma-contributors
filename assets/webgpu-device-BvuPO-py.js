@@ -1,0 +1,1 @@
+export{WebGPUDevice}from"./webgpu-B_YcKYci.js";

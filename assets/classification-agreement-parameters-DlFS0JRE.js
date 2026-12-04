@@ -1,0 +1,1 @@
+var e=2**24,t=2**-32,n=2**32,r=Object.freeze({precision:1,recall:2,f1:4,intersectionOverUnion:8}),i=Object.freeze({success:0,empty:1,undefinedKappa:2,nonFiniteWeightSum:3});export{r as a,i,n,t as r,e as t};

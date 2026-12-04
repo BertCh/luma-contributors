@@ -1,0 +1,28 @@
+import{i as e}from"./gpu-dispatch-utils-Bq7ZJYzD.js";import{g as t,m as n}from"./construction-snapshot-DoJVhTks.js";import{f as r,h as i,n as a,r as o,s,u as c}from"./raster-utils-D69jkzq-.js";var l=class{id;availablePixelBounds;corePixelBounds;input;output;outputValidity;width;height;constructor(e){if(this.id=e.id??`gpu-raster-tile-core-extract`,this.availablePixelBounds=p(e.availablePixelBounds,`${this.id} available bounds`),this.corePixelBounds=p(e.corePixelBounds,`${this.id} core bounds`),this.corePixelBounds[0]<this.availablePixelBounds[0]||this.corePixelBounds[1]<this.availablePixelBounds[1]||this.corePixelBounds[2]>this.availablePixelBounds[2]||this.corePixelBounds[3]>this.availablePixelBounds[3])throw Error(`${this.id} owned core must lie inside its assembled coverage`);this.width=this.corePixelBounds[2]-this.corePixelBounds[0],this.height=this.corePixelBounds[3]-this.corePixelBounds[1],this.input=e.input,this.output=e.output,this.outputValidity=e.outputValidity;let t=this.availablePixelBounds[2]-this.availablePixelBounds[0],n=this.availablePixelBounds[3]-this.availablePixelBounds[1];m(t,n,`${this.id} available coverage`);let a=c(this.input,{width:t,height:n},`${this.id} input`),o=m(this.width,this.height,this.id);if(r(this.output,this.input.format,o,`${this.id} output`),i(this.outputValidity,o,`${this.id} output validity`),this.output.buffer.graph!==a||this.outputValidity.buffer.graph!==a)throw Error(`${this.id} resources must belong to the same graph`);if(this.output.buffer===this.outputValidity.buffer)throw Error(`${this.id} output samples and validity must use separate buffers`);f(this.input,this.output,this.outputValidity,this.id)}addToGraph(e){u(e,{id:this.id,source:this.input,sourceWidth:this.availablePixelBounds[2]-this.availablePixelBounds[0],sourceHeight:this.availablePixelBounds[3]-this.availablePixelBounds[1],sourceOrigin:[this.corePixelBounds[0]-this.availablePixelBounds[0],this.corePixelBounds[1]-this.availablePixelBounds[1]],destinationWidth:this.width,destinationOrigin:[0,0],width:this.width,height:this.height,output:this.output,outputValidity:this.outputValidity})}};function u(t,r){let i=[r.source.storage.values,r.output,r.outputValidity,...r.source.validity?[r.source.validity]:[]];for(let e of i){if(e.buffer.graph!==t)throw Error(`${r.id} resources must belong to the target graph`);a(t.device,e,`${r.id} ${e.buffer.id}`)}if(i.length>t.device.limits.maxStorageBuffersPerShaderStage)throw Error(`${r.id} exceeds the device storage binding count`);let s=o(t.device,r.width,r.height,r.id),c=[{buffer:r.source.storage.values,usage:`storage-read`},{buffer:r.output,usage:`storage-write`},{buffer:r.outputValidity,usage:`storage-write`}];r.source.validity&&c.push({buffer:r.source.validity,usage:`storage-read`}),t.addComputePass({id:r.id,resources:c,compile:({device:t})=>{let i=[{name:`sourceValues`,type:`read-only-storage`,group:0,location:0},{name:`outputValues`,type:`storage`,group:0,location:1},{name:`outputValidity`,type:`storage`,group:0,location:2}];r.source.validity&&i.push({name:`sourceValidity`,type:`read-only-storage`,group:0,location:3});let a=new e(t,{id:r.id,source:d(r),shaderLayout:{bindings:i}});return{encode:({computePass:e,getBuffer:t})=>{let i={sourceValues:n(r.source.storage.values,t),outputValues:n(r.output,t),outputValidity:n(r.outputValidity,t)};r.source.validity&&(i.sourceValidity=n(r.source.validity,t));let o=i;a.dispatch(e,{bindings:o,x:s[0],y:s[1]})},destroy:()=>a.destroy()}}})}function d(e){let n=s(e.source.format),r=e.source.validity?`@group(0) @binding(3) var<storage, read> sourceValidity: array<u32>;
+const SOURCE_VALIDITY_OFFSET: u32 = ${t(e.source.validity)}u;`:``,i=e.source.validity?`sourceValidity[SOURCE_VALIDITY_OFFSET + sourceIndex]`:`1u`;return`
+const WIDTH: u32 = ${e.width}u;
+const HEIGHT: u32 = ${e.height}u;
+const SOURCE_WIDTH: u32 = ${e.sourceWidth}u;
+const SOURCE_ORIGIN_X: u32 = ${e.sourceOrigin[0]}u;
+const SOURCE_ORIGIN_Y: u32 = ${e.sourceOrigin[1]}u;
+const OUTPUT_WIDTH: u32 = ${e.destinationWidth}u;
+const OUTPUT_ORIGIN_X: u32 = ${e.destinationOrigin[0]}u;
+const OUTPUT_ORIGIN_Y: u32 = ${e.destinationOrigin[1]}u;
+const SOURCE_OFFSET: u32 = ${t(e.source.storage.values)}u;
+const OUTPUT_OFFSET: u32 = ${t(e.output)}u;
+const OUTPUT_VALIDITY_OFFSET: u32 = ${t(e.outputValidity)}u;
+@group(0) @binding(0) var<storage, read> sourceValues: array<${n}>;
+@group(0) @binding(1) var<storage, read_write> outputValues: array<${n}>;
+@group(0) @binding(2) var<storage, read_write> outputValidity: array<u32>;
+${r}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) globalId: vec3<u32>) {
+  if (globalId.x >= WIDTH || globalId.y >= HEIGHT) { return; }
+  let sourceIndex =
+    (SOURCE_ORIGIN_Y + globalId.y) * SOURCE_WIDTH + SOURCE_ORIGIN_X + globalId.x;
+  let outputIndex =
+    (OUTPUT_ORIGIN_Y + globalId.y) * OUTPUT_WIDTH + OUTPUT_ORIGIN_X + globalId.x;
+  outputValues[OUTPUT_OFFSET + outputIndex] = sourceValues[SOURCE_OFFSET + sourceIndex];
+  outputValidity[OUTPUT_VALIDITY_OFFSET + outputIndex] = ${i};
+}`}function f(e,t,n,r){if(e.storage.values.buffer===t.buffer||e.storage.values.buffer===n.buffer||e.validity?.buffer===t.buffer||e.validity?.buffer===n.buffer)throw Error(`${r} source and destination buffers must remain separate`)}function p(e,t){if(!Array.isArray(e)||e.length!==4||!e.every(e=>Number.isSafeInteger(e)&&e>=0)||e[0]>=e[2]||e[1]>=e[3])throw Error(`${t} must be a nonempty half-open pixel rectangle`);return Object.freeze([...e])}function m(e,t,n){let r=e*t;if(!Number.isSafeInteger(e)||!Number.isSafeInteger(t)||e<=0||t<=0||!Number.isSafeInteger(r)||r>4294967295)throw Error(`${n} pixel count must be positive and fit in uint32`);return r}export{l as t};

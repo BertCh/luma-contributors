@@ -1,0 +1,1 @@
+var e=`scenario-ensemble`,t=65535,n=[`iterationCount`,`iterationLimitReached`,`complete`,`approximation`];function r(e,t){return Uint32Array.of(e,t)}export{r as i,e as n,n as r,t};

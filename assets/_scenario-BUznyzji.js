@@ -1,0 +1,1 @@
+import{t as e}from"./lens-graph-panel-DIDo3WJq.js";import{i as t}from"./index-DsJJbdKh.js";import{t as n}from"./jsx-runtime-LKYXHABd.js";var r=n();function i(){let n=t.useLoaderData();return(0,r.jsxs)(`main`,{className:`page`,children:[(0,r.jsx)(`h1`,{children:n.title.replaceAll(`-`,` `)}),(0,r.jsx)(e,{scenario:n})]})}export{i as component};

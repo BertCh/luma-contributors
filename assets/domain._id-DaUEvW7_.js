@@ -1,0 +1,1 @@
+import{t as e}from"./facet-page-B3QKknAa.js";import{n as t}from"./index-DsJJbdKh.js";import{t as n}from"./jsx-runtime-LKYXHABd.js";var r=n();function i(){let{id:n}=t.useParams();return(0,r.jsx)(e,{kind:`domain`,id:n})}export{i as component};

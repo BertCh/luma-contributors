@@ -1,0 +1,26 @@
+import{b as e,s as t,u as n}from"./wgsl-kernel-nodes-fscJqtt3.js";import{F as r,j as i}from"./gpu-contributor-utils-OuVhDNj4.js";import{a,i as o}from"./graph-chunk-dispatch-DLy3DHz3.js";import{h as s}from"./construction-snapshot-DoJVhTks.js";import{f as c,r as l}from"./analysis-validation-error-CvcPbFHS.js";import{p as u,r as d}from"./wgsl-common-BKrfDSni.js";import{r as f,s as p}from"./raster-grid-004g_EJ0.js";import{a as m}from"./raster-kernel-utils-DFXVd3el.js";function h(e){return e.buffer.defaultBuffer?r(e.buffer.defaultBuffer):e.buffer}function g(e,t,n,r){let i=new Map;for(let[e,a]of[[t,!1],[n,!0]])for(let t of e){if(!r&&t.length===0)continue;let e=s(t),n=r?e.offset:t.byteOffset,o=r?n+e.size:n+(t.length-1)*t.byteStride+t.rowByteLength,c=h(t),l=i.get(c)??{reads:[],writes:[]};(a?l.writes:l.reads).push({start:n,end:o}),i.set(c,l)}for(let t of i.values()){if(r){l(e,t.reads.length===0||t.writes.length===0,`input and output aligned binding usage scopes must not overlap one physical buffer: read-only and writable storage require separate buffers in the same dispatch`);continue}let n=t.reads.sort((e,t)=>e.start-t.start),i=t.writes.sort((e,t)=>e.start-t.start),a=0;for(let t of i){for(;a<n.length&&n[a].end<=t.start;)a++;l(e,a===n.length||t.end<=n[a].start,`input and output logical byte ranges must not overlap, including separately imported physical aliases`)}}}function _(e,t,n){let r={};for(let e of new Set(t.map(e=>e.format))){let n=t.find(t=>t.format===e),i=n.buffer.graph.createDataView(n.buffer,{format:e,length:0}),a=t.map(t=>t.format===e?t:i),o=a.reduce((e,t)=>e+t.length,0);r[e]=new c({id:e,name:e,format:e,length:o,valueLength:o,stride:1,byteStride:n.byteStride,rowByteLength:n.rowByteLength,data:a})}o(e,r);for(let t of n)o(e,Object.fromEntries(t.writes.map((e,t)=>[`output[${t}]`,e])),{strictAlignedBindings:!0}),g(e,t.reads??[],t.writes,!0)}function v(e,t,n,r=[{reads:t,writes:n}]){for(let r of[...t,...n])i(r,[`float32`,`uint32`,`sint32`],e);g(e,t,n,!1),_(e,n,r)}function y(e,t,n){a(t,e,Object.fromEntries(n.map((e,t)=>[`view[${t}]`,e])))}function b(e,t,n=`read`){return m(e,t,n===`read_write`)}var x=`${u}${d}
+fn infinity() -> f32 { var bits = 0x7f800000u; return bitcast<f32>(bits); }`;function S(e,t=`uniform`,r=!0){let i=`fn getTerrainCoordinateDifference(first: u32, second: u32) -> f32 {
+ return select(-f32(second - first), f32(first - second), first >= second);
+}`;if(t===`uniform`){let[t,a,o,s]=[e.affine[0],e.affine[1],e.affine[3],e.affine[4]].map(n),c=r?n(Math.abs(e.affine[0]*e.affine[4]-e.affine[1]*e.affine[3])):``;return`${i}
+fn getGroundEdgeLength(cell: u32, other: u32) -> f32 {
+ let delta = vec2<f32>(getTerrainCoordinateDifference(other % GRID_WIDTH, cell % GRID_WIDTH), getTerrainCoordinateDifference(other / GRID_WIDTH, cell / GRID_WIDTH));
+ return length(vec2<f32>(${t} * delta.x + ${a} * delta.y, ${o} * delta.x + ${s} * delta.y));
+}
+${r?`fn getGroundCellArea(cell: u32) -> f32 { return ${c}; }`:``}`}let a=f(e);return`${i}
+fn getGroundCellSizeAtRow(rowCoordinate: f32) -> vec2<f32> {
+ let edge = mix(${n(a.northEdge)}, ${n(a.southEdge)}, rowCoordinate / f32(GRID_HEIGHT));
+ ${p(t)}
+ return vec2<f32>(${n(a.cellSize[0])}, ${n(a.cellSize[1])}) * groundScale;
+}
+fn getGroundEdgeLength(cell: u32, other: u32) -> f32 {
+ let cellRow = f32(cell / GRID_WIDTH); let otherRow = f32(other / GRID_WIDTH);
+ let ground = getGroundCellSizeAtRow((cellRow + otherRow + 1.0) * 0.5);
+ let columns = abs(getTerrainCoordinateDifference(other % GRID_WIDTH, cell % GRID_WIDTH));
+ let rows = abs(getTerrainCoordinateDifference(other / GRID_WIDTH, cell / GRID_WIDTH));
+ return length(vec2<f32>(ground.x * columns, ground.y * rows));
+}
+${r?`fn getGroundCellArea(cell: u32) -> f32 {
+ let ground = getGroundCellSizeAtRow(f32(cell / GRID_WIDTH) + 0.5);
+ return ground.x * ground.y;
+}`:``}`}function C(e,t,n){l(e,!t||t.length===n,`validity must hold one uint32 word per grid cell (nonzero is valid)`)}function w(n,r){let{validity:i}=r;if(!i)return{values:r.values,nodes:[]};let a=e(n,`${r.id}-masked`,`float32`,r.values.length);return{values:a,nodes:[t(n,{id:`${r.id}-mask`,operation:r.operation,variant:`validity-mask`,invocationCount:r.values.length,declarations:x,bindings:[b(`source`,r.values),b(`validity`,i),b(`masked`,a,`read_write`)],body:`masked[maskedOffset + index] = select(getNaN(), source[sourceOffset + index], validity[validityOffset + index] != 0u);`})]}}function T(e){return Math.max(1,Math.ceil(Math.log2(Math.max(e,1))))}function E(e,n){let r=n.ports.filter(e=>e.view);return r.length===0?[]:[t(e,{id:`${n.id}-status-ports`,operation:n.operation,variant:`status-ports`,invocationCount:1,bindings:[b(`source`,n.source),...r.map(e=>b(e.name,e.view,`read_write`))],body:r.map(e=>`${e.name}[${e.name}Offset] = ${e.expression};`).join(`
+  `)})]}function D(e,t,n=`output.status`){for(let[r,i]of Object.entries(t))i&&l(e,i.length===1&&i.format===`uint32`,`${n}.${r} must be one uint32 row`)}export{w as a,b as c,E as i,D as l,y as n,S as o,v as r,T as s,x as t,C as u};

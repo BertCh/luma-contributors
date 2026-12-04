@@ -1,0 +1,1 @@
+import{N as e,j as t}from"./gpu-contributor-utils-OuVhDNj4.js";function n(n,r,i,a,o){t(i,[a],`${n} ${r}`,n),o!==void 0&&e(n,r,i,o)}export{n as t};

@@ -1,0 +1,1 @@
+import{n as e}from"./analysis-validation-error-CvcPbFHS.js";function t(t,n){e(t,`operation`,n,[`intersection`,`union`,`difference`,`symmetric-difference`])}export{t};

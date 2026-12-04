@@ -1,0 +1,85 @@
+import{r as e}from"./analysis-validation-error-CvcPbFHS.js";import{d as t,n,r}from"./construction-snapshot-DoJVhTks.js";import{i}from"./graph-chunk-dispatch-DLy3DHz3.js";import{D as a,N as o,O as s,_ as c,j as l,v as u,w as d}from"./gpu-contributor-utils-OuVhDNj4.js";import{d as f,m as p,o as m,s as h,t as g}from"./wgsl-kernel-nodes-fscJqtt3.js";import{a as _,n as v}from"./raster-grid-metadata-DO6MhI3g.js";import{r as y}from"./raster-storage-preflight-7PdhsIKy.js";import{a as b,i as x,n as S,t as C}from"./tile-seam-layout-CS7Ne6sN.js";import{t as w}from"./stable-lexicographic-index-sort-ClOq9Obb.js";var T=1024,E=4294967295,D=2147483648,O=2147483648,k=768;function A(e){return 2*Math.ceil(Math.log2(e)/2)}function j(e,t,n,r,i){return 5+3*t+n+r+(r>0?1+4*i+A(e):0)+k}var M=`${E}u`;function N(e,n){let{id:r,operation:i,tiles:a,cellCount:o,pairCount:s,status:c}=n,l=t(e,`${r}-local-labels`,`uint32`,o),u=t(e,`${r}-categories`,`uint32`,o),d=t(e,`${r}-tile-indices`,`uint32`,o),p=t(e,`${r}-identity`,`uint32`,o),m=t(e,`${r}-anchors`,`uint32`,o),_=s>0?t(e,`${r}-edges`,`uint32x2`,s):void 0,v=t(e,`${r}-global-minimums`,`uint32`,o),y=t(e,`${r}-input-incomplete`,`uint32`,1),b=t(e,`${r}-solver-converged`,`uint32`,1),x=a.map(t=>{let{labels:n,classes:a,parameters:o,cellOffset:s,tileIndex:c}=t,p=`inputClasses[inputClassesOffset + index]`,m=a.values.format===`sint32`?`bitcast<u32>(${p})`:p,g=[`label != ${M}`,...a.values.format===`uint32`?[`category != ${M}`]:[],...o?[`((flags & 1u) == 0u || label != settings[settingsOffset + 1u])`,`((flags & 2u) == 0u || category != settings[settingsOffset + 2u])`]:[...n.noDataValue===void 0?[]:[`label != ${n.noDataValue}u`],...a.noDataValue===void 0?[]:[`category != ${a.noDataValue>>>0}u`]],...n.validity?[`labelValidity[labelValidityOffset + index] != 0u`]:[],...a.validity?[`classValidity[classValidityOffset + index] != 0u`]:[]].join(` && `);return h(e,{id:`${r}-pack-tile-${c}`,operation:i,variant:`pack-tile-labels-and-classes`,bindings:[f(`inputLabels`,n.values),f(`inputClasses`,a.values),...n.validity?[f(`labelValidity`,n.validity)]:[],...a.validity?[f(`classValidity`,a.validity)]:[],...o?[f(`settings`,o)]:[],f(`localLabels`,l,`read_write`),f(`categories`,u,`read_write`),f(`tileIndices`,d,`read_write`)],invocationCount:t.width*t.height,body:`let cell = ${s}u + index;
+  let label = inputLabels[inputLabelsOffset + index];
+  let category = ${m};
+  ${o?`let flags = settings[settingsOffset];`:``}
+  localLabels[localLabelsOffset + cell] = select(${M}, label, ${g});
+  categories[categoriesOffset + cell] = category;
+  tileIndices[tileIndicesOffset + cell] = ${c}u;`})});x.push(h(e,{id:`${r}-identity`,operation:i,variant:`stable-cell-order`,bindings:[f(`identity`,p,`read_write`)],invocationCount:o,body:`identity[identityOffset + index] = index;`}));let S=n.localRegionKey===`label-and-class`,{nodes:C,sortedIndices:T}=w(e,{id:`${r}-sort-local-regions`,operation:i,indices:p,indicesAreIdentity:!0,keys:[{view:d,keyBits:8},...S?[{view:u}]:[],{view:l}]});if(x.push(...C),x.push(h(e,{id:`${r}-local-topology`,operation:i,variant:`local-region-anchors`,bindings:[f(`sortedIndices`,T),f(`localLabels`,l),...S?[f(`categories`,u)]:[],f(`tileIndices`,d),f(`anchors`,m,`read_write`)],invocationCount:o,declarations:`fn sameRegion(firstCell: u32, secondCell: u32) -> bool {
+  return tileIndices[tileIndicesOffset + firstCell] == tileIndices[tileIndicesOffset + secondCell] &&
+    localLabels[localLabelsOffset + firstCell] == localLabels[localLabelsOffset + secondCell]${S?` &&
+    categories[categoriesOffset + firstCell] == categories[categoriesOffset + secondCell]`:``};
+}`,body:`let cell = sortedIndices[sortedIndicesOffset + index];
+  var anchor = ${M};
+  if (localLabels[localLabelsOffset + cell] != ${M}) {
+    var lower = 0u;
+    var upper = index;
+    if (index > 0u && sameRegion(cell, sortedIndices[sortedIndicesOffset + index - 1u])) {
+      for (var step = 0u; step < 32u && lower < upper; step++) {
+        let middle = lower + (upper - lower) / 2u;
+        if (sameRegion(cell, sortedIndices[sortedIndicesOffset + middle])) {
+          upper = middle;
+        } else {
+          lower = middle + 1u;
+        }
+      }
+    } else {
+      lower = index;
+    }
+    anchor = sortedIndices[sortedIndicesOffset + lower];
+  }
+  anchors[anchorsOffset + cell] = anchor;`})),_)for(let[t,o]of n.seams.entries()){let n=a[o.firstTileIndex],s=a[o.secondTileIndex],c=n.seamEvidence,d=[],p=``;if(c){d.push(f(`firstEvidence`,c.values));let e=`firstEvidence[firstEvidenceOffset + (firstCell - ${n.cellOffset}u)]`;c.kind===`neighbor-mask`?p=` && (${e} & ${o.directionBit}u) != 0u`:(d.push(f(`secondEvidence`,s.seamEvidence.values)),p=` && ${e} != ${M} && ${e} == ${`secondEvidence[secondEvidenceOffset + (secondCell - ${s.cellOffset}u)]`}`)}x.push(h(e,{id:`${r}-border-${t}`,operation:i,variant:c?.kind??`equal-class-border-pairs`,bindings:[f(`localLabels`,l),f(`categories`,u),f(`anchors`,m),...d,f(`edges`,_,`read_write`)],invocationCount:o.length,body:`let firstCell = ${o.firstCell}u + index * ${o.firstStride}u;
+  let secondCell = ${o.secondCell}u + index * ${o.secondStride}u;
+  let eligible = localLabels[localLabelsOffset + firstCell] != ${M} &&
+      localLabels[localLabelsOffset + secondCell] != ${M} &&
+      categories[categoriesOffset + firstCell] == categories[categoriesOffset + secondCell]${p};
+  let pairWord = edgesOffset + (${o.pairOffset}u + index) * 2u;
+  edges[pairWord] = select(${M}, anchors[anchorsOffset + firstCell], eligible);
+  edges[pairWord + 1u] = select(${M}, anchors[anchorsOffset + secondCell], eligible);`}))}let{nodes:E,parents:D}=P(e,n,_,b,y);x.push(...E),x.push(g(e,{id:`${r}-clear-global-minimums`,operation:i,view:v,type:`u32`,value:M}));for(let t of a){let{tileIndex:a,cellOffset:o,pixelBounds:s,width:c,height:l,inputComplete:u}=t;x.push(h(e,{id:`${r}-minimum-tile-${a}`,operation:i,variant:`offer-global-minimum`,bindings:[f(`anchors`,m),...D?[f(`parents`,D)]:[],f(`minimums`,v,`atomic`)],invocationCount:c*l,body:`let cell = ${o}u + index;
+  if (anchors[anchorsOffset + cell] != cell) { return; }
+  let root = ${D?`parents[parentsOffset + cell]`:`cell`};
+  let column = ${s[0]}u + index % ${c}u;
+  let row = ${s[1]}u + index / ${c}u;
+  atomicMin(&minimums[minimumsOffset + root], row * ${n.gridWidth}u + column);`})),u&&x.push(h(e,{id:`${r}-certificate-tile-${a}`,operation:i,variant:`propagate-tile-completeness`,bindings:[f(`tileComplete`,u),f(`inputIncomplete`,y,`read_write`)],invocationCount:1,body:`if (tileComplete[tileCompleteOffset] == 0u) {
+    inputIncomplete[inputIncompleteOffset] = 1u;
+  }`}))}for(let{tileIndex:t,cellOffset:n,width:o,height:s,output:c}of a)x.push(h(e,{id:`${r}-publish-tile-${t}`,operation:i,variant:`minimum-cell-ids`,bindings:[f(`anchors`,m),...D?[f(`parents`,D)]:[],f(`minimums`,v),f(`outputLabels`,c.labels,`read_write`),f(`validity`,c.validity,`read_write`)],invocationCount:o*s,body:`let anchor = anchors[anchorsOffset + ${n}u + index];
+  var label = ${M};
+  if (anchor != ${M}) {
+    label = minimums[minimumsOffset + ${D?`parents[parentsOffset + anchor]`:`anchor`}];
+  }
+  outputLabels[outputLabelsOffset + index] = label;
+  validity[validityOffset + index] = u32(label != ${M});`}));return x.push(h(e,{id:`${r}-publish-status`,operation:i,variant:`seam-result-status`,bindings:[f(`solverConverged`,b),f(`inputIncomplete`,y),f(`converged`,c.converged,`read_write`),f(`iterationLimitReached`,c.iterationLimitReached,`read_write`),f(`complete`,c.complete,`read_write`),f(`outputInputIncomplete`,c.inputIncomplete,`read_write`)],invocationCount:1,body:`let finished = solverConverged[solverConvergedOffset] != 0u;
+  let incomplete = inputIncomplete[inputIncompleteOffset] != 0u;
+  converged[convergedOffset] = u32(finished);
+  iterationLimitReached[iterationLimitReachedOffset] = u32(!finished);
+  complete[completeOffset] = u32(finished && !incomplete);
+  outputInputIncomplete[outputInputIncompleteOffset] = u32(incomplete);`})),x}function P(e,n,r,i,a){let{id:o,operation:s,maximumIterations:c,cellCount:l,pairCount:u}=n,{iterationCount:d}=n.status,p=r&&m(e,{id:`${o}-iteration-dispatch`,operation:s,shapes:[[u,256],[l,256]]}),g=[h(e,{id:`${o}-initialize-control`,operation:s,variant:`initialize-seam-control`,bindings:[...p?[p.binding]:[],f(`converged`,i,`read_write`),f(`iterationCount`,d,`read_write`),f(`inputIncomplete`,a,`read_write`)],invocationCount:1,body:`iterationCount[iterationCountOffset] = 0u;
+  inputIncomplete[inputIncompleteOffset] = 0u;
+  converged[convergedOffset] = ${+!r}u;
+  ${p?.armWGSL??``}`})];if(!r||!p)return{nodes:g};let _=t(e,`${o}-parents`,`uint32`,l),v=t(e,`${o}-previous-parents`,`uint32`,l),y=t(e,`${o}-proposals`,`uint32`,l);g.push(h(e,{id:`${o}-initialize-forest`,operation:s,variant:`initialize-seam-forest`,bindings:[f(`parents`,_,`read_write`),f(`proposals`,y,`read_write`)],invocationCount:l,body:`parents[parentsOffset + index] = index;
+  proposals[proposalsOffset + index] = ${M};`}));let b=p.getGate(0),x=p.getGate(1);for(let t=0;t<c;t++)g.push(h(e,{id:`${o}-iteration-${t}-snapshot`,operation:s,variant:`snapshot-seam-parents-and-reset-convergence`,bindings:[f(`parents`,_),f(`previousParents`,v,`read_write`),f(`converged`,i,`read_write`)],invocationCount:l,workgroupSize:256,...x,body:`previousParents[previousParentsOffset + index] = parents[parentsOffset + index];
+  if (index == 0u) { converged[convergedOffset] = 1u; }`}),h(e,{id:`${o}-iteration-${t}-propose`,operation:s,variant:`propose-root-unions`,bindings:[f(`edges`,r),f(`parents`,_),f(`proposals`,y,`atomic`),f(`converged`,i,`atomic`)],invocationCount:u,workgroupSize:256,...b,body:`let pairWord = edgesOffset + index * 2u;
+  let firstAnchor = edges[pairWord];
+  if (firstAnchor == ${M}) { return; }
+  let secondAnchor = edges[pairWord + 1u];
+  let firstRoot = parents[parentsOffset + firstAnchor];
+  let secondRoot = parents[parentsOffset + secondAnchor];
+  if (parents[parentsOffset + firstRoot] != firstRoot ||
+      parents[parentsOffset + secondRoot] != secondRoot) {
+    atomicStore(&converged[convergedOffset], 0u);
+    return;
+  }
+  if (firstRoot != secondRoot) {
+    atomicMin(&proposals[proposalsOffset + max(firstRoot, secondRoot)], min(firstRoot, secondRoot));
+    atomicStore(&converged[convergedOffset], 0u);
+  }`}),h(e,{id:`${o}-iteration-${t}-commit`,operation:s,variant:`commit-root-unions-and-shorten-paths`,bindings:[f(`previousParents`,v),f(`parents`,_,`read_write`),f(`proposals`,y,`read_write`)],invocationCount:l,workgroupSize:256,...x,body:`let offer = proposals[proposalsOffset + index];
+  proposals[proposalsOffset + index] = ${M};
+  let parent = previousParents[previousParentsOffset + index];
+  if (parent == index) {
+    parents[parentsOffset + index] = select(parent, offer, offer != ${M});
+  } else {
+    parents[parentsOffset + index] = previousParents[previousParentsOffset + parent];
+  }`}),h(e,{id:`${o}-advance-${t}`,operation:s,variant:`advance-seam-iteration`,bindings:[f(`converged`,i),f(`iterationCount`,d,`read_write`),p.binding],invocationCount:1,body:`if (dispatch[dispatchOffset] != 0u) {
+    iterationCount[iterationCountOffset] += 1u;
+    if (converged[convergedOffset] != 0u) { ${p.disarmWGSL} }
+  }`}));let S=A(l);if(S>0)for(let t=0;t<S;t++){let[n,r]=t%2==0?[_,v]:[v,_];g.push(h(e,{id:`${o}-flatten-${t}`,operation:s,variant:`normalize-partial-parents`,bindings:[f(`source`,n),f(`destination`,r,`read_write`)],invocationCount:l,workgroupSize:256,...x,body:`let parent = source[sourceOffset + index];
+  destination[destinationOffset + index] = source[sourceOffset + parent];`}))}return{nodes:g,parents:_}}var F=`GPUTileSeamReconciliation`,I=[`iterationCount`,`converged`,`iterationLimitReached`,`complete`,`inputIncomplete`],L=class{id;estimatedCommandNodeCount;gridWidth;tiles;seams;status;maximumIterations;localRegionKey;cellCount;pairCount;views;constructor(t){let a=n(t,[`id`,`grid`,`tiles`,`connectivity`,`localRegionKey`,`maximumIterations`,`output`]),o=a.id??`tile-seam-reconciliation`,l=a.connectivity??4,f=a.localRegionKey??`label-and-class`,p=a.maximumIterations??32;e(o,l===4||l===8,`connectivity must be 4 or 8`),c(o,`maximumIterations`,p,1,T),e(o,f===`label-and-class`||f===`label`,`localRegionKey must be label-and-class or label`),e(o,a.grid!=null,`grid must include dimensions and a six-value affine`);let m=n(a.grid,[`width`,`height`,`affine`,`pixelInterpretation`]);e(o,Array.isArray(m.affine),`grid affine must be six finite values`);let h=v(m);_(o,h),e(o,Array.isArray(a.tiles),`tiles must be an array of tile cores`);let g=[...a.tiles];c(o,`tiles.length`,g.length,1,256),e(o,a.output!=null,`output must contain tiles and status`);let y=n(a.output,[`tiles`,`status`]);e(o,Array.isArray(y.tiles),`output.tiles must be an array of tile destinations`);let w=[...y.tiles];c(o,`output.tiles.length`,w.length,g.length,g.length),e(o,y.status!=null,`output.status must contain one-row uint32 views`);let E=r(o,y.status,I),k=0,A,M={},N={};for(let e of I){let t=`output.status.${e}`;R(o,t,E[e],[`uint32`],1),N[t]=E[e]}let P=g.map((t,r)=>{let a=`tiles[${r}]`;e(o,typeof t==`object`&&!!t,`${a} must describe a raster tile core`);let c=n(t,[`pixelBounds`,`labels`,`classes`,`parameters`,`inputComplete`,`seamEvidence`]),l=z(o,a,c.pixelBounds,h),u=l[2]-l[0],d=l[3]-l[1],f=u*d,p=k;k+=f,s(o,`tiles cell count`,k,D);let m=B(o,`${a}.labels`,c.labels,[`uint32`],f),g=B(o,`${a}.classes`,c.classes,A?[A]:[`uint32`,`sint32`],f);A=g.values.format;let{inputComplete:_,parameters:v}=c;v!==void 0&&R(o,`${a}.parameters`,v,[`uint32`],3),_!==void 0&&R(o,`${a}.inputComplete`,_,[`uint32`],1);let y=c.seamEvidence===void 0?void 0:x(o,`${a}.seamEvidence`,c.seamEvidence,f),b=w[r],S=`output.tiles[${r}]`;e(o,b!=null,`${S} must contain labels and validity`);let C=n(b,[`labels`,`validity`]);return R(o,`${S}.labels`,C.labels,[`uint32`],f),R(o,`${S}.validity`,C.validity,[`uint32`],f),i(o,{[`${S}.labels`]:C.labels,[`${S}.validity`]:C.validity},{strictAlignedBindings:!0}),M[`${a}.labels.storage.values`]=m.values,M[`${a}.labels.validity`]=m.validity,M[`${a}.classes.storage.values`]=g.values,M[`${a}.classes.validity`]=g.validity,M[`${a}.parameters`]=v,M[`${a}.inputComplete`]=_,M[`${a}.seamEvidence.values`]=y?.values,N[`${S}.labels`]=C.labels,N[`${S}.validity`]=C.validity,{tileIndex:r,width:u,height:d,pixelBounds:l,cellOffset:p,labels:m,classes:g,parameters:v,inputComplete:_,seamEvidence:y,output:C}});b(o,P),S(o,P),d(o,N,M),i(o,N,{separateDispatches:!0}),i(o,{"output.status.converged":E.converged,"output.status.iterationLimitReached":E.iterationLimitReached,"output.status.complete":E.complete,"output.status.inputIncomplete":E.inputIncomplete},{strictAlignedBindings:!0});let F=C(P,l),L=F.reduce((e,t)=>e+t.length,0);s(o,`tiles seam pair count`,L,O),this.estimatedCommandNodeCount=j(k,g.length,P.filter(e=>e.inputComplete).length,F.length,p),u(o,this.estimatedCommandNodeCount),this.id=o,this.gridWidth=h.width,this.tiles=P,this.seams=F,this.status=E,this.maximumIterations=p,this.localRegionKey=f,this.cellCount=k,this.pairCount=L,this.views=[...Object.values(M),...Object.values(N)]}getCommandNodes(t){let{id:n,cellCount:r,pairCount:i}=this;a(n,t,this.views),e(n,t.device.type===`webgpu`,`device must support WebGPU`),y(t,n,this.views,{"tile cell plane":r*4,"seam candidate pairs":i*8,"iteration dispatch gate":i>0?24:0}),s(n,`storage bindings per shader stage`,8,t.device.limits.maxStorageBuffersPerShaderStage);for(let[e,a]of[[`cells`,r],[`pairs`,i]])a>0&&p(t,{id:`${n}-${e}-shape`,operation:F,bindings:[],invocationCount:a,workgroupSize:256});return N(t,{id:n,operation:F,gridWidth:this.gridWidth,tiles:this.tiles,seams:this.seams,status:this.status,maximumIterations:this.maximumIterations,localRegionKey:this.localRegionKey,cellCount:r,pairCount:i})}};function R(e,t,n,r,i){l(n,r,{id:e,contributor:F},t),o(e,t,n,i)}function z(t,n,r,i){e(t,Array.isArray(r)&&r.length===4,`${n}.pixelBounds must contain four integer coordinates`);let[a,o,s,l]=r;return c(t,`${n}.pixelBounds minimumColumn`,a,0,i.width-1),c(t,`${n}.pixelBounds minimumRow`,o,0,i.height-1),c(t,`${n}.pixelBounds maximumColumn`,s,a+1,i.width),c(t,`${n}.pixelBounds maximumRow`,l,o+1,i.height),[a,o,s,l]}function B(t,r,i,a,o){e(t,i!=null,`${r} must be a buffer-backed raster band`);let{format:s,storage:l,validity:u,noDataValue:d,scale:f,offset:p}=n(i,[`format`,`storage`,`validity`,`noDataValue`,`scale`,`offset`]);if(e(t,a.includes(s),`${r}.format must be ${a.join(` or `)}`),e(t,l?.kind===`buffer`,`${r}.storage.kind must be buffer`),e(t,(f??1)===1&&(p??0)===0,`${r}.scale and offset must be identity (1 and 0)`),d!==void 0){let e=s===`sint32`;c(t,`${r}.noDataValue`,d,e?-2147483648:0,e?2147483647:E)}let{values:m}=n(l,[`values`]);return R(t,`${r}.storage.values`,m,[s],o),u!==void 0&&R(t,`${r}.validity`,u,[`uint32`],o),{values:m,validity:u,noDataValue:d}}export{j as i,z as n,E as r,L as t};

@@ -1,0 +1,1 @@
+import{n as e}from"./triangulation-DW5B9j1U.js";import{wf as t}from"./entry-preview-BpX85BBF.js";var n=e({parameters:t,constrained:!1,caption:`Concave polygons (with holes) triangulated on the GPU; fill is the output triangles.`});export{n as default};

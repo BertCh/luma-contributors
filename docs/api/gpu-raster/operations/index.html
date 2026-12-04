@@ -1,0 +1,704 @@
+<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/tokens-DUsD-MQQ.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/base-Btcfj7He.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/components-Bq5SRdyd.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/home-BkA-QKrg.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/docs-CWchvtmE.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/meta-B_Dmt1iz.css" data-precedence="default"/><link rel="stylesheet" href="/luma-contributors/assets/catalog-CYkRsGfy.css" data-precedence="default"/><title>Raster analysis operations | Gridlight</title><meta name="description" content="Browse GPU spatial analysis operations by data type, use case and domain, each drawn live with luma.gl."/><link rel="modulepreload" href="/luma-contributors/assets/index-DsJJbdKh.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/rolldown-runtime-XKyaHtl9.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/react-DlmbjZJV.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/matchContext-BZe79Vhs.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/__root-CXhrKyVZ.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/link-D9V6xy_k.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/jsx-runtime-LKYXHABd.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/Match-BKOyhIem.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/page-header-CLRw2j5k.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/catalog-2kPEXcpl.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/preload-helper-Ehsq8Wa4.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/parameters-CuJ8ejtu.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/highlight-code-BubDramB.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/meta-BAX6f896.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/topics-gU1fXEjo.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/data-vCRSOhtB.js" fetchPriority="low"/><link rel="modulepreload" href="/luma-contributors/assets/_-BDb2-50y.js" fetchPriority="low"/><link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous"/><script>try{var t=localStorage.getItem('gridlight-theme');if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script></head><body><header class="site-header"><div class="site-header__inner"><a class="brand-link" aria-label="Gridlight home" href="/luma-contributors/"><svg width="26" height="26" viewBox="0 0 32 32" role="img" aria-label="Gridlight" fill="none"><rect x="2.5" y="2.5" width="27" height="27" rx="5" stroke="currentColor" stroke-opacity="0.45"></rect><path d="M12 3v26M21 3v26M3 12h26M3 21h26" stroke="currentColor" stroke-opacity="0.22"></path><path d="M3 21c4-1 5-6 9-6s5 5 9 3 4-6 8-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path><rect x="12.8" y="3.8" width="7.4" height="7.4" rx="1.5" fill="currentColor" fill-opacity="0.9"></rect><circle cx="24.5" cy="24.5" r="2.4" fill="var(--color-signal)"></circle></svg><span class="brand-link__text">grid<span style="color:var(--color-accent)">light</span></span></a><nav class="site-nav" aria-label="Main"><a href="/luma-contributors/explore">Explore</a><a href="/luma-contributors/how-it-works"><span class="site-nav__long">How it works</span><span class="site-nav__short">How</span></a><a class="active" href="/luma-contributors/docs" data-status="active" aria-current="page">Reference</a><a class="site-nav__github" href="https://github.com/BertCh/luma-contributors">GitHub</a><button type="button" class="theme-toggle" aria-label="Toggle light and dark theme"><svg class="theme-toggle__sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg><svg class="theme-toggle__moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"></path></svg></button></nav></div></header><!--$--><div class="docs-layout"><aside class="docs-sidebar"><ul><li><details open=""><summary>@luma-contributors/analysis</summary><ul><li><details open=""><summary>Start and choose</summary><ul><li><a href="/luma-contributors/docs/api/model">Analysis model</a></li></ul></details></li><li><a href="/luma-contributors/docs/api">Analysis modules</a></li><li><a href="/luma-contributors/docs/api/operation-forms-and-cpu-twins">Operation forms and CPU twins</a></li><li><a href="/luma-contributors/docs/api/analysis-catalog">Analysis catalog</a></li><li><a href="/luma-contributors/docs/api/reused-analysis-preparation">Source topology and wide numeric profiling</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis-cross-reference">GPU spatial analysis cross-reference</a></li><li><details open=""><summary>Analysis core</summary><ul><li><a href="/luma-contributors/docs/api/analysis-core/active-sets">GPU active sets</a></li><li><a href="/luma-contributors/docs/api/analysis-core/certified-decision">Certified float32 decisions</a></li><li><a href="/luma-contributors/docs/api/analysis-core/fitting-kernels">Shared fitting kernels</a></li><li><a href="/luma-contributors/docs/api/analysis-core/dirty-region-invalidation">Dirty-region invalidation</a></li><li><a href="/luma-contributors/docs/api/analysis-core/ensemble-kalman-filter">Ensemble Kalman filter</a></li><li><a href="/luma-contributors/docs/api/analysis-core/neural-kernels">Neural compute kernels</a></li></ul></details></li><li><details open=""><summary>Spatial analysis</summary><ul><li><details open=""><summary>Start and choose</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis">GPU Spatial Analysis</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/concepts">GPU Spatial Analysis concepts</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/analysis-experience">Analysis experience vocabulary</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators">GPU Spatial Analysis operators</a></li></ul></details></li><li><details open=""><summary>Join and select</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-joins">GPU Spatial Analysis: Spatial joins</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-validity">GPU Spatial Analysis: Geometry validity &amp; intersections</a></li></ul></details></li><li><details open=""><summary>Measure and construct geometry</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-geometry">GPU Spatial Analysis: Geometry utilities</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/winding-number">Winding number</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-lines">GPU Spatial Analysis: Lines &amp; trajectories</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/geodesic-precision">Geodesic precision (CR01)</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/global-coordinates">Global coordinates, spherical geometry and S2 analysis</a></li><li><a href="/luma-contributors/docs/api/gpu-geometry-refinement">GPU geometry refinement</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/geometry-refinement-lenses">Geometry refinement computation lenses</a></li></ul></details></li><li><details open=""><summary>Build neighborhoods and cells</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-weights">GPU Spatial Analysis: Spatial weights</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/gpu-analysis-contiguity-statistics">GPUAnalysisContiguityStatistics</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/chunked-spatial-weights-transpose">GPUChunkedSpatialWeightsTranspose</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/spatial-weights-audit">Spatial weights helper conventions</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-cells">GPU Spatial Analysis: Cells (DGGS)</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/healpix-cells-dggs-json">HEALPix cells and DGGS-JSON zone data</a></li></ul></details></li><li><details open=""><summary>Test spatial patterns</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-statistics">GPU Spatial Analysis: Spatial statistics</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/quantile-lisa">GPUQuantileLISA</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/geographical-detector-redcap-entropy">Geographical detector, constrained single linkage, spatial entropy and the contiguity-order correlogram</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/colocation-category-dependence-adaptive-density">Colocation quotient, local category dependence and adaptive-bandwidth density</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/losh-residual-permutation">Conditional LOSH residual inference</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/gpu-dorling-cartogram">GPUDorlingCartogram</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/gpu-flow-cartogram">GPUFlowCartogram</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/gpu-cartogram-quality-report">GPUCartogramQualityReport</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/rate-mapping">Rate mapping recipes</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/point-process">Point process contributors</a></li></ul></details></li><li><details open=""><summary>Estimate and validate</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-density">GPU Spatial Analysis: Density &amp; interpolation</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-regression">GPU Spatial Analysis: Regression</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/adaptive-generalized-gwr">Adaptive generalized geographically weighted regression</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/panel-fixed-effects">Spatial panel unit fixed effects</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/instrumental-variables-covariance">Instrumental-variable robust covariance</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/scoring-rules">Proper scoring rules</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/sinkhorn-divergence">Sinkhorn divergence between spatial distributions (STM-09)</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/interpolation-expansion">Interpolation and simulation</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/vecchia-likelihood">Vecchia likelihood (STM-07)</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/gaussian-random-field">Gaussian random fields</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/coverage-statistics">Bounded statistical estimation and validation</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/spatial-validation-advanced">Spatial fold designs and nested interpolation validation</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/interpolation-lenses">Executable interpolation lenses</a></li></ul></details></li><li><details open=""><summary>Analyze change over time</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/temporal-context">Temporal context</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/space-time-statistics">Space-time weights, lagged and differential local Moran, cross-correlation</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/space-time-clustering">Space-time clustering</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/space-time-density-and-k-function">Space-time kernel density, relative risk, K function and Diggle test</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/change-points-and-expectation-based-scan">Change points and the expectation-based scan</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/space-time-hawkes">Space-time Hawkes process (STM-08)</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-dynamics">GPU Spatial Analysis: Distribution dynamics &amp; space-time tests</a></li></ul></details></li><li><details open=""><summary>Analyze tracks and accessibility</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/movement-semantics">Movement semantics</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/finite-size-lyapunov">Finite-size Lyapunov exponent</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/track-similarity-measures">Track similarity: EDR, ERP, SSPD and bounded search</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/movement-coverage">Trajectory estimation, restriction and search</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-accessibility">GPU Spatial Analysis: Accessibility &amp; change of support</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/home-ranges-and-recursions">Home ranges and recursions</a></li></ul></details></li><li><details open=""><summary>Compose urban and landscape workflows</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/recipes">GPU Spatial Analysis: Recipes</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/expansion-recipes">Geospatial workflow recipes</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/dasymetric-redistribution">Dasymetric redistribution</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/urban-morphology">Urban morphology recipes</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/landscape-ecology">Landscape ecology recipes</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/urban-ecology-lenses">Urban morphology and landscape ecology computation lenses</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/expansion-lenses">Geospatial expansion computation lenses</a></li></ul></details></li><li><details open=""><summary>Coordinate and capability coverage</summary><ul><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/spatial-frames">Spatial frames</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/coverage-expansion">Geospatial coverage expansion</a></li><li><a href="/luma-contributors/docs/api/gpu-spatial-analysis/statistical-expansion">Local variability, point patterns and spatial regression extensions</a></li></ul></details></li></ul></details></li><li><details open=""><summary>Network</summary><ul><li><details open=""><summary>Start and choose</summary><ul><li><a href="/luma-contributors/docs/api/gpu-network">GPU Network</a></li><li><a href="/luma-contributors/docs/api/gpu-network/concepts">GPU Network concepts</a></li><li><a href="/luma-contributors/docs/api/gpu-network/operators">GPU Network operators</a></li></ul></details></li><li><details open=""><summary>Route and measure access</summary><ul><li><a href="/luma-contributors/docs/api/gpu-network/alternative-routes">Alternative routes</a></li><li><a href="/luma-contributors/docs/api/gpu-network/overture-transportation-extract">Overture transportation extracts</a></li><li><a href="/luma-contributors/docs/api/gpu-network/k-shortest-paths">K-shortest simple paths</a></li><li><a href="/luma-contributors/docs/api/gpu-network/network-time-geography">Network time geography</a></li></ul></details></li><li><details open=""><summary>Analyze topology and spatial patterns</summary><ul><li><a href="/luma-contributors/docs/api/gpu-network/louvain">GPUNetworkLouvain</a></li><li><a href="/luma-contributors/docs/api/gpu-network/visibility-graph">Visibility graph and network centrality</a></li><li><a href="/luma-contributors/docs/api/gpu-network/expansion">Network structure, routes and spatial topology extensions</a></li><li><a href="/luma-contributors/docs/api/gpu-network/point-process">Network point processes</a></li></ul></details></li><li><details open=""><summary>Analyze movement and flows</summary><ul><li><a href="/luma-contributors/docs/api/gpu-network/network-movement-coverage">Bounded network optimization and trajectory analysis</a></li><li><a href="/luma-contributors/docs/api/gpu-network/network-movement-benchmarks">Network and movement measurements</a></li><li><a href="/luma-contributors/docs/api/gpu-network/origin-destination-flow-models">Flow models on origin-destination aggregation</a></li><li><a href="/luma-contributors/docs/api/gpu-network/map-matched-edge-volumes">Edge volumes of map-matched tracks</a></li></ul></details></li><li><details open=""><summary>Inspect recorded outputs and status</summary><ul><li><a href="/luma-contributors/docs/api/gpu-network/status-oracles">Network status and count checks</a></li></ul></details></li></ul></details></li><li><details open=""><summary>Terrain</summary><ul><li><details open=""><summary>Start and choose</summary><ul><li><a href="/luma-contributors/docs/api/gpu-terrain">GPU Terrain</a></li><li><a href="/luma-contributors/docs/api/gpu-terrain/concepts">GPU Terrain concepts</a></li><li><a href="/luma-contributors/docs/api/gpu-terrain/operators">GPU Terrain operators</a></li></ul></details></li><li><details open=""><summary>Route water and compare surfaces</summary><ul><li><a href="/luma-contributors/docs/api/gpu-terrain/height-above-drainage">Height above drainage over D-infinity flow</a></li><li><a href="/luma-contributors/docs/api/gpu-terrain/terrain-processing">Terrain processing</a></li><li><a href="/luma-contributors/docs/api/gpu-terrain/expansion-lenses">Terrain hydrology recordings</a></li></ul></details></li><li><details open=""><summary>Inspect recorded outputs and status</summary><ul><li><a href="/luma-contributors/docs/api/gpu-terrain/output-oracles">Terrain output oracles</a></li><li><a href="/luma-contributors/docs/api/gpu-terrain/status-and-count-evidence">Terrain status and count evidence</a></li></ul></details></li></ul></details></li><li><details open=""><summary>Raster analysis</summary><ul><li><details open=""><summary>Start and choose</summary><ul><li><a href="/luma-contributors/docs/api/gpu-raster">Raster analysis</a></li><li><a class="active" href="/luma-contributors/docs/api/gpu-raster/operations" data-status="active" aria-current="page">Raster analysis operations</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/operations-analysis">GPURaster analysis contributors</a></li></ul></details></li><li><details open=""><summary>Prepare surfaces and geometry</summary><ul><li><a href="/luma-contributors/docs/api/gpu-raster/expansion">Raster, terrain and geometry expansion</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/contrast-equalization">Raster contrast equalization</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/fill-nodata">Nodata filling</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/tile-reprojection">GPURasterTileReprojection</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/label-surface-nets">Label surface nets</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/expansion-lenses">Raster operation recordings</a></li></ul></details></li><li><details open=""><summary>Summarize zones and local structure</summary><ul><li><a href="/luma-contributors/docs/api/gpu-raster/fractional-zonal-distribution">GPURasterFractionalZonalDistribution</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/fractional-categorical-statistics">GPURasterFractionalCategoricalStatistics</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/focal-pairs">Focal cross-band statistics</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-patches">Raster patch metrics and sieving</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/isolines-tiles">GPUIsolines: seam-safe tiles and vector overlays</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/spectral-filter">Spectral raster filtering</a></li></ul></details></li><li><details open=""><summary>Compare spectra and embeddings</summary><ul><li><a href="/luma-contributors/docs/api/gpu-raster/spectral-indices">Calibrated spectral indices</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-embedding-codecs">Embedding raster codecs</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-embeddings">Embedding rasters</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/training-samples">Spatially blocked raster training samples</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/neural-field">Raster neural fields</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/representation-error">Raster reconstruction error</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/remote-sensing">Bounded remote-sensing contributors</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/monocular-depth">Monocular depth</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/multiview-depth">Multiview depth</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/plane-sweep-depth">Calibrated plane-sweep depth</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/segment-anything">Promptable image segmentation</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/segment-anything-2">SAM 2.1 promptable image segmentation</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/image-feature-match">Sparse image feature matching</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/depth-odometry">Depth-assisted frame odometry</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/image-geometry">Monocular metric image geometry</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/image-dense-features">Dense image features</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/model-tensor">Raster model tensor I/O</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/image-skyline">Image skyline detection</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/sky-segmentation">Sky segmentation and guided filtering</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/image-haze-fit">Depth-guided image dehazing</a></li></ul></details></li><li><details open=""><summary>Analyze time and transport</summary><ul><li><a href="/luma-contributors/docs/api/gpu-raster/raster-time-series">Raster time series</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-change-monitoring">Raster change monitoring</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-eof-analysis">Raster EOF analysis and lagged correlation</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/raster-diffusion">Raster diffusion</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/acoustic-wave-field">Acoustic wave propagation</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/wave-refraction">Wave refraction and breaking</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/nearshore-waves">Phase-resolving nearshore waves</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/spectral-poisson">Spectral raster Poisson solve</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/terrain-wind">Terrain wind projection</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/view-factor-radiosity">View-factor radiosity</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/physarum-network">Physarum transport network</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/optical-flow">Raster optical flow</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/video-point-tracking">BootsTAPIR video point tracking</a></li><li><a href="/luma-contributors/docs/api/gpu-raster/flow-map-and-particle-diagnostics">Flow-map and particle diagnostics</a></li></ul></details></li></ul></details></li><li><details open=""><summary>Dataframe analysis</summary><ul><li><a href="/luma-contributors/docs/api/gpu-dataframe-analysis">GPU Dataframe analysis contributors</a></li><li><a href="/luma-contributors/docs/api/dataframe-analysis/coregionalization-fit">GPUCoregionalizationFit</a></li><li><a href="/luma-contributors/docs/api/forest-inference">Forest inference</a></li><li><a href="/luma-contributors/docs/api/variable-standardization">GPUVariableStandardization</a></li></ul></details></li><li><details open=""><summary>Geospatial</summary><ul><li><a href="/luma-contributors/docs/api/geospatial">Geospatial analysis</a></li></ul></details></li><li><details open=""><summary>Point cloud analysis</summary><ul><li><a href="/luma-contributors/docs/api/pointcloud-analysis">Point cloud analysis</a></li></ul></details></li><li><details open=""><summary>Gaussian splat analysis</summary><ul><li><a href="/luma-contributors/docs/api/splat-analysis">Gaussian splat analysis</a></li></ul></details></li><li><details open=""><summary>Computation records and views</summary><ul><li><a href="/luma-contributors/docs/api/computation-record">Computation record</a></li><li><a href="/luma-contributors/docs/api/computation-views">Computation views authoring guide</a></li></ul></details></li></ul></details></li></ul></aside><article class="docs-content"><h1 id="raster-analysis-reference">Raster analysis reference</h1>
+<p><code>@luma-contributors/analysis/raster-analysis</code> holds the raster analysis contributors that luma.gl
+does not provide. Raster storage and residency, analytical overviews, pixel operations, statistics,
+filters and morphology, connected components, region measurements and contours are owned by
+luma.gl: see <a href="https://luma.gl/docs/api-reference/experimental/gpu-raster"><code>@luma.gl/graph/gpu-raster</code></a>.
+This entry composes with those operations through <code>GPUCommandGraph</code>; it does not wrap or replace them.</p>
+<p>Each contributor declares work into a caller-owned graph and never compiles, submits or reads back.</p>
+<h2 id="choose-a-neighborhood-statistic">Choose a neighborhood statistic</h2>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0"><code><span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">import</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {GPUFocalStatistics} </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">from</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> '@luma-contributors/analysis/gpu-spatial-analysis'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">;</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">import</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {GPURasterFocalPairs, GPURasterRankFilter} </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">from</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> '@luma-contributors/analysis/raster-analysis'</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">;</span></span></code></pre>
+<table>
+<thead>
+<tr>
+<th>Task and import above</th>
+<th>Missing center</th>
+<th>Physical edge and support</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Moving mean, sum, extrema or population standard deviation: <code>GPUFocalStatistics</code></td>
+<td>Can fill a missing center from valid neighbors; center propagation is a per-frame option</td>
+<td>Clips the window and skips invalid neighbors</td>
+</tr>
+<tr>
+<td>Covariance, correlation or regression: <code>GPURasterFocalPairs</code></td>
+<td>Can fill by default; <code>propagateCenterNoData: true</code> requires both center values</td>
+<td>Clips by default (<code>borderMode: 'nodata'</code>, <code>noDataPolicy: 'ignore'</code>); only jointly valid pairs participate</td>
+</tr>
+<tr>
+<td>Median or rank: <code>GPURasterRankFilter</code></td>
+<td>Preserves a missing center even with <code>noDataPolicy: 'ignore'</code></td>
+<td>Clamps by default, repeating physical-edge samples</td>
+</tr>
+</tbody>
+</table>
+<p>For predictor <code>[1,NaN,3]</code>, radius 1 and omitted invalid neighbors, the center moving mean is 2;
+the center rank stays invalid. Paired with response <code>[2,NaN,6]</code>, the two surviving pairs give
+sample covariance 4 and regression slope 2 (center propagation disabled). A paired statistic
+is not a moving mean of a single band.</p>
+<p><code>GPUFocalStatistics.maximumRadius</code> is a construction-time pixel radius in 0–64; its per-frame
+<code>radius</code> is clamped to that maximum. <code>requiredHalo</code> is the maximum, even when today's radius is
+smaller. Focal pairs and rank filters instead fix <code>radius</code> at construction in 0–8 and advertise
+that radius as <code>requiredHalo</code>. Expand every input band and mask by the advertised halo,
+execute on the expanded tile, and crop to the core. Apply border policies only at the physical
+domain edge; clamping at internal tile boundaries changes the statistic.
+See <a href="/luma-contributors/docs/api/gpu-spatial-analysis/operators-statistics#gpufocalstatistics">spatial focal parameters</a>,
+<a href="/luma-contributors/docs/api/gpu-raster/focal-pairs">paired statistics</a>, and <a href="/luma-contributors/docs/api/gpu-raster/expansion#operations-and-contracts">rank filtering</a>.</p>
+<h2 id="planrasterwindows"><code>planRasterWindows</code></h2>
+<p>Import <code>planRasterWindows</code> from <code>@luma-contributors/analysis/raster-analysis</code> to divide one affine
+raster level into disjoint output cores under a declared byte budget. The helper plans on the
+host. The caller owns window reads, padding, allocation, graph execution and result publication.
+Set <code>halo</code> to the complete receptive field in level pixels, as one radius or
+<code>[horizontal, vertical]</code>. For sequential stencil passes, add their radii along each axis.</p>
+<p>The planner grows the largest fitting square within the grid and optional axis caps, then grows
+width and height in that order. It retries height-first when the first shape yields an unsafe
+window count. The slot reservation uses a conservative footprint that can exceed any actual
+window's charge when the lattice intersects the raster edges. The final row and column shrink
+to the edge. Call <code>getWindow(index)</code> with row-major indices from zero to <code>windowCount - 1</code>.</p>
+<p>Read the half-open <code>availablePixelBounds</code> and write only the half-open <code>corePixelBounds</code>.
+<code>paddedPixelBounds</code> describes the full halo and can extend beyond the raster. <code>padding</code> is
+<code>[left, top, right, bottom]</code> in cells, and <code>coreOffsetInInput</code> locates the core inside the
+selected input allocation. <code>inputLayout: 'clipped'</code> is the default. Use <code>'padded'</code> to allocate
+the virtual halo and fill it according to the operation's border policy.</p>
+<p>To compose with luma.gl's <code>GPURasterTileHaloAssembler</code>, declare one unique <code>input.bandIds</code> entry
+per <code>input.bandByteWidths</code> entry in the same order. Then pass <code>window.haloRequest</code> to
+<code>assembler.plan()</code>. With band IDs omitted, use the window geometry directly. The source level
+must share the grid's level-pixel domain and origin, and its selected bands must match the
+declared sample and validity widths. The source's tiles can have different dimensions from the
+planned cores.</p>
+<p>The translated grids retain the affine basis, pixel interpretation and frozen CRS metadata.
+The basis can be rotated, sheared or signed. At level zero, <code>levelZeroOrigin</code> is translated
+from the supplied origin or <code>[0, 0]</code>. At an overview level the value is cleared for windows
+that move the origin. Derive it using the source's explicit downsample if a later operation
+requires it.</p>
+<h3 id="byte-budget">Byte budget</h3>
+<table>
+<thead>
+<tr>
+<th>Charge</th>
+<th>Footprint</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>input</code></td>
+<td>Packed band values and declared validity over the clipped or padded input allocation.</td>
+</tr>
+<tr>
+<td><code>output</code></td>
+<td>Packed band values and declared validity over the owned core.</td>
+</tr>
+<tr>
+<td><code>scratch</code></td>
+<td>Fixed bytes per slot, plus declared rates per input cell, clipped input cell or core cell.</td>
+</tr>
+<tr>
+<td><code>readback</code></td>
+<td>Packed staging values and their own declared validity over the owned core.</td>
+</tr>
+<tr>
+<td><code>sharedByteLength</code></td>
+<td>Live bytes charged once across all slots.</td>
+</tr>
+</tbody>
+</table>
+<p>Each validity plane costs four bytes per cell. A numeric plane count can describe layouts
+where only some bands carry separate validity. Declare full-window intermediates and
+coexisting decoded copies as scratch. Include alignment and transfer padding in scratch or
+shared bytes. <code>reservedByteLength</code> is <code>sharedByteLength</code> plus <code>reservedSlotByteLengths.totalByteLength</code>
+times <code>concurrentSlots</code>, even if there are fewer windows. Each window reports its own exact
+declared charges. Keep a slot reserved until all of its charged work and transfers release it.
+The caller checks device binding limits and manages source-cache residency, transport and
+submission.</p>
+<p>On a 7 × 5 grid, a <code>[2, 1]</code> halo, one float32 band and one shared validity plane for input,
+output and readback, and <code>scratch.bytesPerInputCell: 8</code>, a budget of 1,088 bytes across two
+slots gives 3 × 2 cores and nine windows. Each slot reserves 544 bytes for up to 28 input
+cells at 16 bytes each and six core cells at 16 bytes each.</p>
+<p>Grid axes and halo radii must fit uint32, and each materialized input is limited to
+4,294,967,295 cells. The byte budget and window count must fit JavaScript's safe-integer range.
+The affine must have a finite nonzero determinant and yield finite window origins. Planning
+throws if the requested slots cannot each accommodate a one-cell core under the conservative
+reservation.</p>
+<h2 id="choose-a-page">Choose a page</h2>
+<table>
+<thead>
+<tr>
+<th>Page</th>
+<th>Use it for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/operations-analysis">Analysis contributors</a></td>
+<td>Zonal statistics, stretches, isolines, distance and cost surfaces, rasterization, change detection, and flow textures.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/raster-patches">Patch metrics and sieving</a></td>
+<td>Per-patch area and perimeter, and small-patch removal over dense labels.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/expansion">Raster, terrain and geometry expansion</a></td>
+<td>Continuous-surface preparation, reprojection, directed walking cost and bounded topology.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/fill-nodata">Fill nodata</a></td>
+<td>Four-quadrant nodata filling.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/tile-reprojection">Tile reprojection</a></td>
+<td>Explicit tile reprojection.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/fractional-zonal-distribution">Fractional zonal distribution</a> and <a href="/luma-contributors/docs/api/gpu-raster/fractional-categorical-statistics">categorical statistics</a></td>
+<td>Weighted distributions and composition with observed support.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/focal-pairs">Focal pairs</a></td>
+<td>Paired-valid covariance, correlation and local regression.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/label-surface-nets">Label surface nets</a></td>
+<td>Shared triangle interfaces between labels in a 3D categorical lattice.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/raster-diffusion">Raster diffusion</a></td>
+<td>Explicit or implicit diffusion of a persistent scalar field with optional sources and sinks.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/acoustic-wave-field">Acoustic wave propagation</a></td>
+<td>Pressure and velocity on a planar sound-speed raster with optional receiver traces.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/physarum-network">Physarum transport network</a></td>
+<td>Agents deposit and reinforce a shared trail raster across time steps.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/spectral-indices">Spectral indices</a></td>
+<td>Calibrated NDWI, NBR, EVI and SAVI.</td>
+</tr>
+<tr>
+<td><a href="/luma-contributors/docs/api/gpu-raster/remote-sensing">Remote sensing</a></td>
+<td>Remote-sensing contributors.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="choose-a-task">Choose a task</h2>
+<h3 id="raster-analysis-start-and-choose">Raster analysis: Start and choose</h3>
+<ul>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/operations">Raster analysis operations</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/operations-analysis">GPURaster analysis contributors</a></p>
+</li>
+</ul>
+<h3 id="raster-analysis-prepare-surfaces-and-geometry">Raster analysis: Prepare surfaces and geometry</h3>
+<ul>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/expansion">Raster, terrain and geometry expansion</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/contrast-equalization">Raster contrast equalization</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/fill-nodata">Nodata filling</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/tile-reprojection">GPURasterTileReprojection</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/label-surface-nets">Label surface nets</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/expansion-lenses">Raster operation recordings</a></p>
+</li>
+</ul>
+<h3 id="raster-analysis-summarize-zones-and-local-structure">Raster analysis: Summarize zones and local structure</h3>
+<ul>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/fractional-zonal-distribution">GPURasterFractionalZonalDistribution</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/fractional-categorical-statistics">GPURasterFractionalCategoricalStatistics</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/focal-pairs">Focal cross-band statistics</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/raster-patches">Raster patch metrics and sieving</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/remote-sensing#addrasterobjectclassificationrecipe">Raster object classification</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/isolines-tiles">GPUIsolines: seam-safe tiles and vector overlays</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/spectral-filter">Spectral raster filtering</a></p>
+</li>
+</ul>
+<h3 id="raster-analysis-compare-spectra-and-embeddings">Raster analysis: Compare spectra and embeddings</h3>
+<ul>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/spectral-indices">Calibrated spectral indices</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/raster-embedding-codecs">Embedding raster codecs</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/raster-embeddings">Embedding rasters</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/remote-sensing">Bounded remote-sensing contributors</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/remote-sensing#gpurastercloudmask">Raster cloud masking</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/monocular-depth">Monocular depth</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/multiview-depth">Multiview depth</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/plane-sweep-depth">Calibrated plane-sweep depth</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/segment-anything">Promptable image segmentation</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/segment-anything-2">SAM 2.1 promptable image segmentation</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/segment-anything-2#gpuvideosegmentanything2">SAM 2.1 promptable video segmentation</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/segment-anything#gpuvideosegmentanything">Promptable video segmentation</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/segment-anything#addinstancesegmentationrecipe">Tiled instance segmentation</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/segment-anything#gputinyclipencoder">TinyCLIP text and image embeddings</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/segment-anything#addtinyclippromptextractionrecipe">Text-grounded instance extraction</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/image-feature-match">Sparse image feature matching</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/depth-odometry">Depth-assisted frame odometry</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/image-geometry">Monocular metric image geometry</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/image-dense-features">Dense image features</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/image-skyline">Image skyline detection</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/image-haze-fit">Depth-guided image dehazing</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/sky-segmentation">Sky segmentation and guided filtering</a></p>
+</li>
+</ul>
+<h3 id="raster-analysis-compress-surfaces">Raster analysis: Compress surfaces</h3>
+<ul>
+<li><a href="#gpurasterblockcodec">Raster block compression</a></li>
+<li><a href="/luma-contributors/docs/api/gpu-raster/operations-analysis#gpurasterwavelettransform">Raster wavelet transform</a></li>
+<li><a href="/luma-contributors/docs/api/gpu-raster/neural-field">Raster neural fields</a></li>
+<li><a href="/luma-contributors/docs/api/gpu-raster/representation-error">Raster reconstruction error</a></li>
+</ul>
+<h3 id="raster-analysis-analyze-time-and-transport">Raster analysis: Analyze time and transport</h3>
+<ul>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/raster-time-series">Raster time series</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/raster-change-monitoring">Raster change monitoring</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/raster-eof-analysis">Raster EOF analysis and lagged correlation</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/optical-flow">Raster optical flow</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/video-point-tracking">BootsTAPIR video point tracking</a></p>
+</li>
+<li>
+<p><a href="/luma-contributors/docs/api/gpu-raster/flow-map-and-particle-diagnostics">Flow-map and particle diagnostics</a></p>
+</li>
+</ul>
+<h2 id="related-pages">Related pages</h2>
+<ul>
+<li><a href="/luma-contributors/docs/api/gpu-raster">Raster analysis overview</a></li>
+<li><a href="/luma-contributors/docs/api/gpu-terrain">GPU Terrain</a></li>
+<li><a href="https://luma.gl/docs/api-reference/experimental/gpu-core">luma.gl GPU Core</a></li>
+</ul>
+<h2 id="gpurasterblockcodec"><code>GPURasterBlockCodec</code></h2>
+<p>Import <code>GPURasterBlockCodec</code> from <code>@luma-contributors/analysis/raster-analysis</code>. Use
+<code>getGPURasterBlockCodecLayout({width, height})</code> to size the caller-owned views. Add the codec with <code>mode: 'encode'</code> to the command graph to write <code>output.compressed</code> and
+<code>output.maximumError</code>. Add one with <code>mode: 'decode'</code> to consume the compressed view and write
+<code>output.values</code> and <code>output.validity</code>. Both modes can share a command graph with their default IDs.
+Reuse the original width and height on decode, and retain the original affine, pixel interpretation,
+and other grid metadata when attaching the decoded band. The codec consumes only dimensions and
+keeps source row order. Per-frame updates change view contents, including the sentinel word. Mode,
+dimensions, view layouts, and optional port presence are fixed at construction. Encode and decode
+each use one dispatch with no scratch.</p>
+<p>To use a finite raw sentinel, allocate a <code>GPUParameterBuffer</code> with format <code>'uint32'</code>, length
+<code>GPU_RASTER_BLOCK_CODEC_PARAMETER_LENGTH</code>, and values from
+<code>getGPURasterBlockCodecParameterValues({noDataValue})</code>. Pass its imported view as <code>parameters</code>. For
+a band with a finite metadata sentinel, initialize the parameter from <code>band.noDataValue</code>. Update the
+same buffer with the packer to change the sentinel on replay. With no parameter view, zero validity
+and nonfinite samples still mark NoData. An omitted packer setting or a NaN sentinel disables
+finite-sentinel matching.</p>
+<h3 id="gpurasterblockcodecoperation"><code>GPURasterBlockCodecOperation</code></h3>
+<p>For a <code>GPUGraph</code>, use <code>GPURasterBlockCodecOperation</code> with logical names in place of input and output
+views. Encode publishes the named block words and per-block error, and optionally a named one-row
+approximation flag. Decode consumes the same block value and publishes named values and validity.
+Each port uses a single packed chunk. The graph declares the exact output lengths from the raster
+dimensions.</p>
+<h3 id="block-layout-and-sampling">Block layout and sampling</h3>
+<p>The codec uses 16 bytes per 4×4 block. A full block occupies one quarter of its original 64 float32
+value bytes before accounting for the separate error view. Edge blocks still use 16 bytes, so the
+ratio depends on the raster dimensions. The two stored values are binary32 extrema in raster units,
+and the explicit mode comes from a header bit. The variant uses its own storage layout and requires
+ordinary GPU storage buffers. The endpoint and index organization is based on BC4. <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d10/d3d10-graphics-programming-guide-resources-block-compression#bc4">Direct3D BC4 format reference</a></p>
+<table>
+<thead>
+<tr>
+<th>Word</th>
+<th>Field</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Minimum valid input value as binary32 bits</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Maximum valid input value as binary32 bits</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Index bits 0–31</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Index bits 32–47 in bits 0–15, six-level flag in bit 16, refinement selector in bits 17–18, and zero in bits 19–31</td>
+</tr>
+</tbody>
+</table>
+<p>Blocks and slots are stored in row-major order. Slot <code>s</code> uses index bits <code>3s</code> through <code>3s + 2</code>,
+least significant bit first. Selector 0 uses the stored extrema. Selector 1 moves the lower
+endpoint toward the upper endpoint by 1/32 of the span. Selector 2 moves the upper endpoint toward
+the lower endpoint by the same fraction. Each move performs a binary32 blend of 1/8 of the span
+followed by a 1/4 blend of that shift. Selector 3 is reserved. Each blend rounds the exact weighted
+sum once to nearest-even binary32.</p>
+<ul>
+<li>Eight-level blocks use codes 0 and 1 for the effective low and high endpoints. Codes 2–7 are the
+six interior levels at fractions 1/7 through 6/7.</li>
+<li>Six-level blocks use codes 0 and 1 for the effective endpoints and codes 2–5 for the four interior
+levels at fractions 1/5 through 4/5. Code 6 stores the exact source extremum displaced by the
+trim. With selector 0 it duplicates the source minimum. The untrimmed endpoint retains the other
+exact source extremum. Code 7 represents NoData.</li>
+<li>Zero validity, nonfinite source values, and matches to the optional raw sentinel are NoData.
+Signed zeros canonicalize to positive zero. Missing cells decode to quiet NaN bits <code>0x7fc00000</code>
+and validity 0. All other cells decode with validity 1. An all-NoData block has both endpoint
+words zero, all codes 7, and maximum error zero.</li>
+<li>Edge padding uses code 0 in eight-level mode and code 7 in six-level mode. Padding never affects
+the mode, extrema, or error. The caller keeps the original raster dimensions.</li>
+<li>Each cell takes the code with the smallest exact absolute distance to the binary32 palette levels.
+Exact ties go to the smaller code. The encoder chooses the candidate with the smallest maximum
+exact distance across valid cells. Ties prefer the baseline, then the lower trim, then the upper
+trim. The encoder rounds the published maximum error upward to binary32, so it bounds the error
+for every valid cell in the block. If supplied, <code>output.status.approximation</code> is set to 1 on
+each encode even when the block stream happens to be exact.</li>
+<li>The integer arithmetic implements binary32 rounding, preserving subnormal values in storage and
+keeping the result independent of shader float fusion and flushing. A shader that converts
+returned bits to <code>f32</code> for subsequent calculations follows its device's float execution rules.
+<a href="https://www.w3.org/TR/2026/CRD-WGSL-20261021/#floating-point-evaluation">WGSL floating-point evaluation</a></li>
+</ul>
+<p>For one in-bounds sample, include <code>RASTER_BLOCK_CODEC_SAMPLE_WGSL</code> in a compute kernel. The address
+helper returns the block index and the cell's slot. Read the four words once and decode the
+requested slot.</p>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0"><code><span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">let</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> address </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">=</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> getRasterBlockCodecAddress</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(column, row, blockColumns);</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">let</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> base </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">=</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> wordsOffset </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">+</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 4u</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> *</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> address</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">.</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">x;</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">let</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> result </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">=</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> sampleRasterBlockCodec</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">  vec4</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">&#x3C;</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">u32</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">>(words[base], words[base </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">+</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 1u</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">], words[base </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">+</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 2u</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">], words[base </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">+</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 3u</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">]),</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  address</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">.</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">y</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">);</span></span></code></pre>
+<p>The function returns <code>valueBits</code> and <code>validity</code>. The full decode route uses the same function.
+Decode expects words from this codec with the matching dimensions. The format carries no grid
+metadata or integrity check.</p>
+<p>Use <a href="/luma-contributors/docs/api/gpu-raster/operations-analysis#gpurasterblockcompressedstatistics"><code>GPURasterBlockCompressedStatistics</code></a>
+for zonal and focal summaries or bilinear samples of an encoded raster.</p>
+<p>The grid needs positive integer dimensions and at most 1,073,741,823 cells. The device can impose
+lower storage-binding, allocation and dispatch limits. The input band must use identity calibration
+(<code>scale = 1</code>, <code>offset = 0</code> if supplied). Views may contain trailing capacity, which remains
+untouched. Read inputs and write outputs use distinct physical buffers within each operation. Output
+binding ranges must be disjoint. One device storage binding must cover each view including its
+aligned prefix. Use independent tiles for rasters that exceed a binding limit.</p>
+<p>The <a href="/luma-contributors/docs/api/gpu-raster/representation-error#comparing-codec-size-and-error">reconstruction error lens</a>
+compares block and neural tile codec payload sizes and reconstruction error on one synthetic
+raster.</p>
+<p>{/* lens:GPURasterBlockCodec */}</p>
+<p>{/* parameters: GPURasterBlockCodec generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}</p>
+<h3 id="gpurasterblockcodec-parameters"><code>GPURasterBlockCodec</code> parameters</h3>
+<p>Import from <code>@luma-contributors/analysis/raster-analysis</code>: <code>GPURasterBlockCodec</code>.</p>
+<ul>
+<li>Packer: <code>getGPURasterBlockCodecParameterValues(settings?)</code>, writes <code>GPU_RASTER_BLOCK_CODEC_PARAMETER_LENGTH</code> (1) <code>uint32</code> values.</li>
+</ul>
+<p>Parameter-buffer settings packed by <code>getGPURasterBlockCodecParameterValues</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>noDataValue</code> (optional)</td>
+<td><code>number</code></td>
+<td>A raw sentinel rounded to float32. Omit it or use NaN to filter only nonfinite values.</td>
+</tr>
+</tbody>
+</table>
+<p>{/* /parameters */}</p>
+<h2 id="gpuanalysisawarecodecselection"><code>GPUAnalysisAwareCodecSelection</code></h2>
+<p>Import <code>GPUAnalysisAwareCodecSelection</code> from <code>@luma-contributors/analysis/raster-analysis</code>. It
+runs a caller-defined task on the source raster and the reconstructed candidates. The smallest
+payload whose measured task error meets the inclusive tolerance wins. Candidate order breaks ties.</p>
+<p>Supply the source grid and one identity-calibrated packed <code>float32</code> buffer band. Its values and
+optional <code>uint32</code> validity each have exactly <code>width * height</code> rows. The grid affine must be finite
+and invertible and passes through unchanged. An optional overview level is a nonnegative integer
+and an optional level-zero origin has two finite coordinates. Use the validity mask for finite
+NoData sentinels. Nonfinite samples are missing.</p>
+<table>
+<thead>
+<tr>
+<th>Candidate kind</th>
+<th>Source of reconstruction</th>
+<th>Payload bytes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>'bc4'</code></td>
+<td>Built-in BC4-style round trip</td>
+<td>Full padded 4 × 4 blocks</td>
+</tr>
+<tr>
+<td><code>'decoded'</code></td>
+<td>Caller-supplied band from the same source frame and grid</td>
+<td>Caller-supplied <code>encodedByteLength</code>, including required decoder data</td>
+</tr>
+<tr>
+<td><code>'uncompressed'</code></td>
+<td>Reuses the reference task result</td>
+<td>Packed samples and any explicit validity mask</td>
+</tr>
+</tbody>
+</table>
+<p>For <code>'decoded'</code>, declare the round trip before the selector in the same graph and supply the
+decoder's one-row <code>uint32</code> <code>status.complete</code>. Write it on each submission. The payload counts
+exclude grid and container metadata. Use <code>'uncompressed'</code> when a raw fallback is acceptable.</p>
+<p>The task adapter declares its result kind, fixed row count and upper command-node count. Its
+<code>getCommandNodes</code> method receives the graph, a dedicated scratch ID prefix, the grid, the band,
+declared read-only side inputs and the result destinations. Side inputs use packed, fixed-width
+formats with four-byte-aligned offsets. The method runs with the captured task as its receiver.
+Return nodes that respect band validity, preserve result row identity, and write the result
+values, validity and <code>status.complete</code> on each submission, including incomplete downstream work.
+Result destinations support storage writes and buffer copies. Set <code>task.copyRaster</code> when the
+adapter copies from raster views and give caller-owned raster values and validity views
+<code>Buffer.COPY_SRC</code>. The selector adds that usage to its BC4 decoded views in this mode.</p>
+<table>
+<thead>
+<tr>
+<th>Task kind</th>
+<th>Error metric</th>
+<th>Missing rows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>'statistic'</code></td>
+<td>Maximum absolute difference between float32 statistic values, in the task's units</td>
+<td>Nonfinite values or zero validity are missing. A row present on only one side gives infinite error.</td>
+</tr>
+<tr>
+<td><code>'classification'</code></td>
+<td>Mismatched labels divided by the number of rows present in either result</td>
+<td>Label <code>0xffffffff</code> or zero validity marks a missing row. A row present on only one side counts as a mismatch.</td>
+</tr>
+</tbody>
+</table>
+<p>Rows missing on both sides are excluded. Consult <code>table.withinTolerance</code> for the exact comparison
+against the packed float32 tolerance. The displayed <code>table.error</code> is rounded to float32.</p>
+<table>
+<thead>
+<tr>
+<th>Output</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>table.encodedByteLength</code></td>
+<td>Payload bytes for each candidate, in input order.</td>
+</tr>
+<tr>
+<td><code>table.error</code></td>
+<td>Rounded task error. An unscorable comparison has NaN error.</td>
+</tr>
+<tr>
+<td><code>table.count</code>, <code>table.validity</code></td>
+<td>Compared rows and score validity. Empty unions and incomplete task or codec results set both fields to zero.</td>
+</tr>
+<tr>
+<td><code>table.withinTolerance</code></td>
+<td>One when the candidate has a valid score within the packed tolerance.</td>
+</tr>
+<tr>
+<td><code>selectedCandidateIndex</code></td>
+<td>Candidate index or <code>0xffffffff</code> when no measured candidate passes.</td>
+</tr>
+<tr>
+<td><code>status.complete</code></td>
+<td>One when the tolerance is valid and every candidate was scored.</td>
+</tr>
+<tr>
+<td><code>status.validity</code></td>
+<td>One when a measured passing candidate was selected. A passing candidate can coexist with an incomplete table.</td>
+</tr>
+<tr>
+<td><code>status.approximation</code></td>
+<td>One when the selected candidate is lossy.</td>
+</tr>
+</tbody>
+</table>
+<p>All table columns are packed <code>uint32</code> except <code>table.error</code>, which is <code>float32</code>. Size each column
+for at least <code>candidates.length</code> rows. The index and status views are one-row <code>uint32</code> buffers.
+Each submission rewrites the reported rows and leaves any trailing capacity untouched. The selector
+supports 1–16 candidates, up to 8,388,608 raster cells and up to 8,388,608 task rows. Device binding
+and command-node limits also apply. Grid, candidate layout, payload sizes and adapter topology are
+fixed. Raster content, task input values and tolerance may change between submissions. Results apply
+to the supplied raster and task.</p>
+<p>Selector-owned transient buffers prefer the <code>&#x3C;selector-id>-internal-</code> prefix and use the first
+free numbered suffix when a preferred ID is occupied. Task adapters receive their dedicated
+invocation IDs. Published reductions and adapters manage their own resource IDs. If one of those
+declarations fails, use a fresh graph because earlier transients may already be reserved.</p>
+<h3 id="score-a-tile-core">Score a tile core</h3>
+<p>Set <code>task.core</code> to <code>{column, row, width, height}</code> to score a half-open rectangle in the supplied
+grid. Use integer grid-local coordinates and extents. The core covers columns <code>[column, column + width)</code>
+and rows <code>[row, row + height)</code> and must fit within the grid. An origin at <code>grid.width</code> or
+<code>grid.height</code> requires zero extent on that axis.</p>
+<p>Set <code>task.rowCount</code> to <code>grid.width * grid.height</code>. The adapter writes one result row per cell in
+full-grid row-major order and publishes its completion certificate. The selector compares source
+and candidate rows at the same core coordinates for direct BC4 and decoded candidates. Focal
+windows still read the full supplied raster, including halo cells outside the core. Encoded byte
+lengths still account for the full raster. Omit <code>task.core</code> to score every task row.</p>
+<p>When all required completion certificates pass, <code>table.count</code> includes core rows present on either
+side of the comparison. If the core has zero width or height, every candidate has NaN <code>table.error</code>
+and zero <code>table.count</code>, <code>table.validity</code> and <code>table.withinTolerance</code>. The selected index is
+<code>0xffffffff</code> and all three selection status words are zero.</p>
+<p>The selector captures the entire core rectangle as part of the task row mapping. Changing the
+origin or extent requires graph redeclaration. Tolerance remains a per-frame parameter.</p>
+<h3 id="direct-bc4-focal-tasks">Direct BC4 focal tasks</h3>
+<p>Set <code>task.compressedFocal</code> to <code>{radius: 1, statistic: 'minimum'}</code> or choose <code>'maximum'</code> to
+score BC4 candidates directly from their encoded blocks. Set <code>task.kind</code> to <code>'statistic'</code> and
+<code>task.rowCount</code> to <code>grid.width * grid.height</code>. The radius and statistic are fixed at graph
+construction. The integer radius ranges from 0 to 8 pixels, for up to 289 cells per window.
+Omitting <code>task.compressedFocal</code> selects the decode-then-evaluate route for BC4.</p>
+<p>Write one result per grid cell in row-major order. The square window clips to the supplied grid's
+outer boundary and skips cells with zero validity or nonfinite values. A missing center can have a
+valid extremum when a neighbor participates. An empty window has zero validity.</p>
+<p>Keep <code>task.getCommandNodes</code> for the dense source and any caller-supplied decoded candidates.
+Evaluate the same statistic over the same windows, preserve the original binary32 extrema
+including subnormals, and publish <code>result.status.complete</code> each submission. A dense GPU adapter
+can preserve subnormal extrema by comparing ordered integer keys and writing the selected word.</p>
+<p>Give each direct BC4 candidate its own packed one-row <code>uint32</code> <code>status.complete</code>. Publish it
+before the selector reads it on each submission. Write 1 when the dense adapter would complete
+on that candidate's decoded band and 0 otherwise. A fixed 1 works for an adapter guaranteed to
+complete. This certificate is separate from the source task's completion word and also gates
+scoring on the decode-then-evaluate route when supplied. A failed certificate yields NaN task
+error and zero count, validity and <code>withinTolerance</code> for that candidate.</p>
+<p>The selector passes the encoded words and per-block error evidence to
+<a href="/luma-contributors/docs/api/gpu-raster/operations-analysis#gpurasterblockcompressedstatistics"><code>GPURasterBlockCompressedStatistics</code></a>.
+It scores the requested extremum and row validity against the dense task result using the same
+exact tolerance comparison, candidate order and selection status as on the decode route.
+The measured task error comes from comparing the task results. The direct route skips allocating
+a decoded band and allocates all six full-grid focal summary views. It requires eight storage
+buffer bindings per shader stage and is subject to the selector's cell, row, candidate,
+storage and command-node limits above.</p>
+<p>{/* lens:GPUAnalysisAwareCodecSelection */}</p>
+<p>{/* parameters: GPUAnalysisAwareCodecSelection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}</p>
+<h3 id="gpuanalysisawarecodecselection-parameters"><code>GPUAnalysisAwareCodecSelection</code> parameters</h3>
+<p>Import from <code>@luma-contributors/analysis/raster-analysis</code>: <code>GPUAnalysisAwareCodecSelection</code>.</p>
+<ul>
+<li>Packer: <code>getGPUAnalysisAwareCodecParameterValues({tolerance})</code>, writes <code>GPU_ANALYSIS_AWARE_CODEC_PARAMETER_LENGTH</code> (1) <code>float32</code> values.
+<ul>
+<li>Input port: <code>parameters</code>.</li>
+<li>This consumer reads only <code>tolerance</code>; other settings in the shared layout are ignored.</li>
+</ul>
+</li>
+</ul>
+<p>Parameter-buffer settings packed by <code>getGPUAnalysisAwareCodecParameterValues</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tolerance</code></td>
+<td><code>number</code></td>
+<td>Inclusive finite nonnegative tolerance. Classification requires a packed value in <code>[0, 1]</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>{/* /parameters */}</p>
+<h2 id="geographic-area-models">Geographic area models</h2>
+<p>Whole-cell <code>GPURasterZonalStatistics</code> geographic outputs use the authalic-sphere latitude-strip
+formula <code>R² |Δlongitude (sin(latitudeTop) - sin(latitudeBottom))|</code>, with
+<code>R = 6371007.180918475</code> meters. <code>sum</code>, <code>mean</code>, and <code>sampleVariance</code> use those square-meter weights.
+<code>weightSum</code> reports the total weight. <code>cellCount</code> reports the number of assigned cells.</p>
+<p>Grid-derived fractional area uses WGS84 ellipsoidal meters per degree at the row center:
+<code>|det(affine)| × (N cos(latitude) π/180) × (M π/180)</code>, where <code>N</code> and <code>M</code> are the prime-vertical
+and meridional radii of curvature. A fully covered cell can therefore have a different area from
+whole-cell zonal weighting. For a .001° square centered at 0° or 80°, fractional divided by
+whole-cell area is approximately 0.995530 or 1.008584, respectively. Both formulas are preserved.
+The seven-word geographic layout evaluates thin strips relative to the nearer pole at each row,
+including rows near the pole opposite the grid origin. Explicit layout 1 needs at least four words;
+explicit layout 2 needs at least seven. Omitting the version requires exactly seven words, and
+padding never selects a layout.</p>
+<p>Caller-supplied <code>cellAreas</code> instead define the full-cell area directly, in caller-declared area units
+(use square meters when ground area is wanted); the fractional contributors multiply that supplied area by coverage without deriving it from the grid. Covered
+and valid areas retain those units, and density/intensive integrals use input units times area.</p>
+<h2 id="rasterization-composition">Rasterization composition</h2>
+<p>To consume a possibly overflowing polygon rasterization on the same graph, pass its
+<code>output.status.overflow</code> as <code>producerOverflow</code> to <code>GPURasterJoin</code> or
+<code>GPURasterZonalStatistics</code>, and provide the new <code>output.status.incomplete</code> one-word uint32 view.
+The guarded route reports 1 for a failed producer frame and suppresses every requested result
+column: float columns become NaN and uint32 columns become <code>0xffffffff</code>. This includes counts-only
+and per-point routes. Empty, complete input keeps ordinary empty-zone results and incomplete 0.
+Both the results and incomplete flag reset on subsequent complete encodings. Existing callers
+without <code>producerOverflow</code> keep their existing route; supplying the guard requires its new status
+output so a suppressed per-point assignment cannot be mistaken for an ordinary unassigned point.</p>
+<p>Polygon rasterization and join reject overlapping writable result ranges, including scalar status
+words and distinct handles importing one physical buffer. Import each physical buffer once.
+Aligned, disjoint outputs may share that handle when their dispatch bindings permit it; a join's
+point-zone input to aggregation cannot share a physical buffer with its writable count columns.</p></article></div><script>(function(a,f){let l;try{l=JSON.parse(sessionStorage.getItem(a)||"{}")}catch{return}const n=l?.[f||history.state?.__TSR_key];let c=!1;for(const t in n){const e=n[t],o=e?.scrollX,s=e?.scrollY;if(Number.isFinite(o)&&Number.isFinite(s)){if(t==="window")scrollTo(o,s),c=!0;else if(t)try{const r=document.querySelector(t);r&&(r.scrollLeft=o,r.scrollTop=s)}catch{}}}if(c)return;const i=location.hash.slice(1);if(i){const t=history.state?.__hashScrollIntoViewOptions??!0;if(t){const e=document.getElementById(i);e&&e.scrollIntoView(t)}return}scrollTo(0,0)})("tsr-scroll-restoration-v1_3");document.currentScript.remove()</script><!--/$--><footer class="site-footer"><div class="site-footer__inner"><span>Gridlight · GPU geospatial analysis on luma.gl. Code licensed under MIT.</span><nav class="site-footer__links" aria-label="Footer"><a href="/luma-contributors/explore">Explore</a><a href="/luma-contributors/how-it-works">How it works</a><a href="/luma-contributors/demo-data">Demo data</a><a class="active" href="/luma-contributors/docs" data-status="active" aria-current="page">Reference</a><a href="https://github.com/BertCh/luma-contributors">GitHub</a><a href="https://luma.gl">luma.gl</a></nav></div></footer><script data-tsr-stream-part="">(self.$R=self.$R||{})["tsr"]=[];self.$_TSR={h(){this.hydrated=!0,this.c()},e(){this.streamEnded=!0,this.c()},c(){this.hydrated&&this.streamEnded&&(delete self.$_TSR,delete self.$R.tsr)},p(e){this.initialized?e():this.buffer.push(e)},buffer:[]}</script><script data-tsr-stream-part="">$_TSR.router=($R=>$R[0]={manifest:$R[1]={routes:$R[2]={__root__:$R[3]={preloads:$R[4]=["/luma-contributors/assets/index-DsJJbdKh.js","/luma-contributors/assets/rolldown-runtime-XKyaHtl9.js","/luma-contributors/assets/react-DlmbjZJV.js","/luma-contributors/assets/matchContext-BZe79Vhs.js","/luma-contributors/assets/__root-CXhrKyVZ.js","/luma-contributors/assets/link-D9V6xy_k.js","/luma-contributors/assets/jsx-runtime-LKYXHABd.js","/luma-contributors/assets/Match-BKOyhIem.js","/luma-contributors/assets/page-header-CLRw2j5k.js","/luma-contributors/assets/catalog-2kPEXcpl.js","/luma-contributors/assets/preload-helper-Ehsq8Wa4.js","/luma-contributors/assets/parameters-CuJ8ejtu.js","/luma-contributors/assets/highlight-code-BubDramB.js","/luma-contributors/assets/meta-BAX6f896.js","/luma-contributors/assets/topics-gU1fXEjo.js","/luma-contributors/assets/data-vCRSOhtB.js"],scripts:$R[5]=[$R[6]={attrs:$R[7]={type:"module",async:!0,src:"/luma-contributors/assets/index-DsJJbdKh.js"}}],css:$R[8]=["/luma-contributors/assets/meta-B_Dmt1iz.css","/luma-contributors/assets/catalog-CYkRsGfy.css"]},"/docs/$":$R[9]={preloads:$R[10]=["/luma-contributors/assets/_-BDb2-50y.js"]}}},matches:$R[11]=[$R[12]={i:"__root__#",u:1796428549990,s:"success",ssr:!0},$R[13]={i:"#docs#$#docs#api#gpu-raster#operations",u:1796428549990,s:"success",l:$R[14]={slug:"api/gpu-raster/operations",title:"Raster analysis operations",html:"\x3Ch1 id=\"raster-analysis-reference\">Raster analysis reference\x3C/h1>\n\x3Cp>\x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code> holds the raster analysis contributors that luma.gl\ndoes not provide. Raster storage and residency, analytical overviews, pixel operations, statistics,\nfilters and morphology, connected components, region measurements and contours are owned by\nluma.gl: see \x3Ca href=\"https://luma.gl/docs/api-reference/experimental/gpu-raster\">\x3Ccode>@luma.gl/graph/gpu-raster\x3C/code>\x3C/a>.\nThis entry composes with those operations through \x3Ccode>GPUCommandGraph\x3C/code>; it does not wrap or replace them.\x3C/p>\n\x3Cp>Each contributor declares work into a caller-owned graph and never compiles, submits or reads back.\x3C/p>\n\x3Ch2 id=\"choose-a-neighborhood-statistic\">Choose a neighborhood statistic\x3C/h2>\n\x3Cpre class=\"shiki shiki-themes github-light github-dark\" style=\"--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e\" tabindex=\"0\">\x3Ccode>\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">import\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> {GPUFocalStatistics} \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">from\x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\"> '@luma-contributors/analysis/gpu-spatial-analysis'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">import\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> {GPURasterFocalPairs, GPURasterRankFilter} \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">from\x3C/span>\x3Cspan style=\"--shiki-light:#032F62;--shiki-dark:#9ECBFF\"> '@luma-contributors/analysis/raster-analysis'\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">;\x3C/span>\x3C/span>\x3C/code>\x3C/pre>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Task and import above\x3C/th>\n\x3Cth>Missing center\x3C/th>\n\x3Cth>Physical edge and support\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>Moving mean, sum, extrema or population standard deviation: \x3Ccode>GPUFocalStatistics\x3C/code>\x3C/td>\n\x3Ctd>Can fill a missing center from valid neighbors; center propagation is a per-frame option\x3C/td>\n\x3Ctd>Clips the window and skips invalid neighbors\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>Covariance, correlation or regression: \x3Ccode>GPURasterFocalPairs\x3C/code>\x3C/td>\n\x3Ctd>Can fill by default; \x3Ccode>propagateCenterNoData: true\x3C/code> requires both center values\x3C/td>\n\x3Ctd>Clips by default (\x3Ccode>borderMode: 'nodata'\x3C/code>, \x3Ccode>noDataPolicy: 'ignore'\x3C/code>); only jointly valid pairs participate\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>Median or rank: \x3Ccode>GPURasterRankFilter\x3C/code>\x3C/td>\n\x3Ctd>Preserves a missing center even with \x3Ccode>noDataPolicy: 'ignore'\x3C/code>\x3C/td>\n\x3Ctd>Clamps by default, repeating physical-edge samples\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>For predictor \x3Ccode>[1,NaN,3]\x3C/code>, radius 1 and omitted invalid neighbors, the center moving mean is 2;\nthe center rank stays invalid. Paired with response \x3Ccode>[2,NaN,6]\x3C/code>, the two surviving pairs give\nsample covariance 4 and regression slope 2 (center propagation disabled). A paired statistic\nis not a moving mean of a single band.\x3C/p>\n\x3Cp>\x3Ccode>GPUFocalStatistics.maximumRadius\x3C/code> is a construction-time pixel radius in 0–64; its per-frame\n\x3Ccode>radius\x3C/code> is clamped to that maximum. \x3Ccode>requiredHalo\x3C/code> is the maximum, even when today's radius is\nsmaller. Focal pairs and rank filters instead fix \x3Ccode>radius\x3C/code> at construction in 0–8 and advertise\nthat radius as \x3Ccode>requiredHalo\x3C/code>. Expand every input band and mask by the advertised halo,\nexecute on the expanded tile, and crop to the core. Apply border policies only at the physical\ndomain edge; clamping at internal tile boundaries changes the statistic.\nSee \x3Ca href=\"/luma-contributors/docs/api/gpu-spatial-analysis/operators-statistics#gpufocalstatistics\">spatial focal parameters\x3C/a>,\n\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/focal-pairs\">paired statistics\x3C/a>, and \x3Ca href=\"/luma-contributors/docs/api/gpu-raster/expansion#operations-and-contracts\">rank filtering\x3C/a>.\x3C/p>\n\x3Ch2 id=\"planrasterwindows\">\x3Ccode>planRasterWindows\x3C/code>\x3C/h2>\n\x3Cp>Import \x3Ccode>planRasterWindows\x3C/code> from \x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code> to divide one affine\nraster level into disjoint output cores under a declared byte budget. The helper plans on the\nhost. The caller owns window reads, padding, allocation, graph execution and result publication.\nSet \x3Ccode>halo\x3C/code> to the complete receptive field in level pixels, as one radius or\n\x3Ccode>[horizontal, vertical]\x3C/code>. For sequential stencil passes, add their radii along each axis.\x3C/p>\n\x3Cp>The planner grows the largest fitting square within the grid and optional axis caps, then grows\nwidth and height in that order. It retries height-first when the first shape yields an unsafe\nwindow count. The slot reservation uses a conservative footprint that can exceed any actual\nwindow's charge when the lattice intersects the raster edges. The final row and column shrink\nto the edge. Call \x3Ccode>getWindow(index)\x3C/code> with row-major indices from zero to \x3Ccode>windowCount - 1\x3C/code>.\x3C/p>\n\x3Cp>Read the half-open \x3Ccode>availablePixelBounds\x3C/code> and write only the half-open \x3Ccode>corePixelBounds\x3C/code>.\n\x3Ccode>paddedPixelBounds\x3C/code> describes the full halo and can extend beyond the raster. \x3Ccode>padding\x3C/code> is\n\x3Ccode>[left, top, right, bottom]\x3C/code> in cells, and \x3Ccode>coreOffsetInInput\x3C/code> locates the core inside the\nselected input allocation. \x3Ccode>inputLayout: 'clipped'\x3C/code> is the default. Use \x3Ccode>'padded'\x3C/code> to allocate\nthe virtual halo and fill it according to the operation's border policy.\x3C/p>\n\x3Cp>To compose with luma.gl's \x3Ccode>GPURasterTileHaloAssembler\x3C/code>, declare one unique \x3Ccode>input.bandIds\x3C/code> entry\nper \x3Ccode>input.bandByteWidths\x3C/code> entry in the same order. Then pass \x3Ccode>window.haloRequest\x3C/code> to\n\x3Ccode>assembler.plan()\x3C/code>. With band IDs omitted, use the window geometry directly. The source level\nmust share the grid's level-pixel domain and origin, and its selected bands must match the\ndeclared sample and validity widths. The source's tiles can have different dimensions from the\nplanned cores.\x3C/p>\n\x3Cp>The translated grids retain the affine basis, pixel interpretation and frozen CRS metadata.\nThe basis can be rotated, sheared or signed. At level zero, \x3Ccode>levelZeroOrigin\x3C/code> is translated\nfrom the supplied origin or \x3Ccode>[0, 0]\x3C/code>. At an overview level the value is cleared for windows\nthat move the origin. Derive it using the source's explicit downsample if a later operation\nrequires it.\x3C/p>\n\x3Ch3 id=\"byte-budget\">Byte budget\x3C/h3>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Charge\x3C/th>\n\x3Cth>Footprint\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>input\x3C/code>\x3C/td>\n\x3Ctd>Packed band values and declared validity over the clipped or padded input allocation.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>output\x3C/code>\x3C/td>\n\x3Ctd>Packed band values and declared validity over the owned core.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>scratch\x3C/code>\x3C/td>\n\x3Ctd>Fixed bytes per slot, plus declared rates per input cell, clipped input cell or core cell.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>readback\x3C/code>\x3C/td>\n\x3Ctd>Packed staging values and their own declared validity over the owned core.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>sharedByteLength\x3C/code>\x3C/td>\n\x3Ctd>Live bytes charged once across all slots.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>Each validity plane costs four bytes per cell. A numeric plane count can describe layouts\nwhere only some bands carry separate validity. Declare full-window intermediates and\ncoexisting decoded copies as scratch. Include alignment and transfer padding in scratch or\nshared bytes. \x3Ccode>reservedByteLength\x3C/code> is \x3Ccode>sharedByteLength\x3C/code> plus \x3Ccode>reservedSlotByteLengths.totalByteLength\x3C/code>\ntimes \x3Ccode>concurrentSlots\x3C/code>, even if there are fewer windows. Each window reports its own exact\ndeclared charges. Keep a slot reserved until all of its charged work and transfers release it.\nThe caller checks device binding limits and manages source-cache residency, transport and\nsubmission.\x3C/p>\n\x3Cp>On a 7 × 5 grid, a \x3Ccode>[2, 1]\x3C/code> halo, one float32 band and one shared validity plane for input,\noutput and readback, and \x3Ccode>scratch.bytesPerInputCell: 8\x3C/code>, a budget of 1,088 bytes across two\nslots gives 3 × 2 cores and nine windows. Each slot reserves 544 bytes for up to 28 input\ncells at 16 bytes each and six core cells at 16 bytes each.\x3C/p>\n\x3Cp>Grid axes and halo radii must fit uint32, and each materialized input is limited to\n4,294,967,295 cells. The byte budget and window count must fit JavaScript's safe-integer range.\nThe affine must have a finite nonzero determinant and yield finite window origins. Planning\nthrows if the requested slots cannot each accommodate a one-cell core under the conservative\nreservation.\x3C/p>\n\x3Ch2 id=\"choose-a-page\">Choose a page\x3C/h2>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Page\x3C/th>\n\x3Cth>Use it for\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/operations-analysis\">Analysis contributors\x3C/a>\x3C/td>\n\x3Ctd>Zonal statistics, stretches, isolines, distance and cost surfaces, rasterization, change detection, and flow textures.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/raster-patches\">Patch metrics and sieving\x3C/a>\x3C/td>\n\x3Ctd>Per-patch area and perimeter, and small-patch removal over dense labels.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/expansion\">Raster, terrain and geometry expansion\x3C/a>\x3C/td>\n\x3Ctd>Continuous-surface preparation, reprojection, directed walking cost and bounded topology.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/fill-nodata\">Fill nodata\x3C/a>\x3C/td>\n\x3Ctd>Four-quadrant nodata filling.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/tile-reprojection\">Tile reprojection\x3C/a>\x3C/td>\n\x3Ctd>Explicit tile reprojection.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/fractional-zonal-distribution\">Fractional zonal distribution\x3C/a> and \x3Ca href=\"/luma-contributors/docs/api/gpu-raster/fractional-categorical-statistics\">categorical statistics\x3C/a>\x3C/td>\n\x3Ctd>Weighted distributions and composition with observed support.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/focal-pairs\">Focal pairs\x3C/a>\x3C/td>\n\x3Ctd>Paired-valid covariance, correlation and local regression.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/label-surface-nets\">Label surface nets\x3C/a>\x3C/td>\n\x3Ctd>Shared triangle interfaces between labels in a 3D categorical lattice.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/raster-diffusion\">Raster diffusion\x3C/a>\x3C/td>\n\x3Ctd>Explicit or implicit diffusion of a persistent scalar field with optional sources and sinks.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/acoustic-wave-field\">Acoustic wave propagation\x3C/a>\x3C/td>\n\x3Ctd>Pressure and velocity on a planar sound-speed raster with optional receiver traces.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/physarum-network\">Physarum transport network\x3C/a>\x3C/td>\n\x3Ctd>Agents deposit and reinforce a shared trail raster across time steps.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/spectral-indices\">Spectral indices\x3C/a>\x3C/td>\n\x3Ctd>Calibrated NDWI, NBR, EVI and SAVI.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/remote-sensing\">Remote sensing\x3C/a>\x3C/td>\n\x3Ctd>Remote-sensing contributors.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Ch2 id=\"choose-a-task\">Choose a task\x3C/h2>\n\x3Ch3 id=\"raster-analysis-start-and-choose\">Raster analysis: Start and choose\x3C/h3>\n\x3Cul>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/operations\">Raster analysis operations\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/operations-analysis\">GPURaster analysis contributors\x3C/a>\x3C/p>\n\x3C/li>\n\x3C/ul>\n\x3Ch3 id=\"raster-analysis-prepare-surfaces-and-geometry\">Raster analysis: Prepare surfaces and geometry\x3C/h3>\n\x3Cul>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/expansion\">Raster, terrain and geometry expansion\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/contrast-equalization\">Raster contrast equalization\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/fill-nodata\">Nodata filling\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/tile-reprojection\">GPURasterTileReprojection\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/label-surface-nets\">Label surface nets\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/expansion-lenses\">Raster operation recordings\x3C/a>\x3C/p>\n\x3C/li>\n\x3C/ul>\n\x3Ch3 id=\"raster-analysis-summarize-zones-and-local-structure\">Raster analysis: Summarize zones and local structure\x3C/h3>\n\x3Cul>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/fractional-zonal-distribution\">GPURasterFractionalZonalDistribution\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/fractional-categorical-statistics\">GPURasterFractionalCategoricalStatistics\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/focal-pairs\">Focal cross-band statistics\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/raster-patches\">Raster patch metrics and sieving\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/remote-sensing#addrasterobjectclassificationrecipe\">Raster object classification\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/isolines-tiles\">GPUIsolines: seam-safe tiles and vector overlays\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/spectral-filter\">Spectral raster filtering\x3C/a>\x3C/p>\n\x3C/li>\n\x3C/ul>\n\x3Ch3 id=\"raster-analysis-compare-spectra-and-embeddings\">Raster analysis: Compare spectra and embeddings\x3C/h3>\n\x3Cul>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/spectral-indices\">Calibrated spectral indices\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/raster-embedding-codecs\">Embedding raster codecs\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/raster-embeddings\">Embedding rasters\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/remote-sensing\">Bounded remote-sensing contributors\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/remote-sensing#gpurastercloudmask\">Raster cloud masking\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/monocular-depth\">Monocular depth\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/multiview-depth\">Multiview depth\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/plane-sweep-depth\">Calibrated plane-sweep depth\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/segment-anything\">Promptable image segmentation\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/segment-anything-2\">SAM 2.1 promptable image segmentation\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/segment-anything-2#gpuvideosegmentanything2\">SAM 2.1 promptable video segmentation\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/segment-anything#gpuvideosegmentanything\">Promptable video segmentation\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/segment-anything#addinstancesegmentationrecipe\">Tiled instance segmentation\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/segment-anything#gputinyclipencoder\">TinyCLIP text and image embeddings\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/segment-anything#addtinyclippromptextractionrecipe\">Text-grounded instance extraction\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/image-feature-match\">Sparse image feature matching\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/depth-odometry\">Depth-assisted frame odometry\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/image-geometry\">Monocular metric image geometry\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/image-dense-features\">Dense image features\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/image-skyline\">Image skyline detection\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/image-haze-fit\">Depth-guided image dehazing\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/sky-segmentation\">Sky segmentation and guided filtering\x3C/a>\x3C/p>\n\x3C/li>\n\x3C/ul>\n\x3Ch3 id=\"raster-analysis-compress-surfaces\">Raster analysis: Compress surfaces\x3C/h3>\n\x3Cul>\n\x3Cli>\x3Ca href=\"#gpurasterblockcodec\">Raster block compression\x3C/a>\x3C/li>\n\x3Cli>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/operations-analysis#gpurasterwavelettransform\">Raster wavelet transform\x3C/a>\x3C/li>\n\x3Cli>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/neural-field\">Raster neural fields\x3C/a>\x3C/li>\n\x3Cli>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/representation-error\">Raster reconstruction error\x3C/a>\x3C/li>\n\x3C/ul>\n\x3Ch3 id=\"raster-analysis-analyze-time-and-transport\">Raster analysis: Analyze time and transport\x3C/h3>\n\x3Cul>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/raster-time-series\">Raster time series\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/raster-change-monitoring\">Raster change monitoring\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/raster-eof-analysis\">Raster EOF analysis and lagged correlation\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/optical-flow\">Raster optical flow\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/video-point-tracking\">BootsTAPIR video point tracking\x3C/a>\x3C/p>\n\x3C/li>\n\x3Cli>\n\x3Cp>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/flow-map-and-particle-diagnostics\">Flow-map and particle diagnostics\x3C/a>\x3C/p>\n\x3C/li>\n\x3C/ul>\n\x3Ch2 id=\"related-pages\">Related pages\x3C/h2>\n\x3Cul>\n\x3Cli>\x3Ca href=\"/luma-contributors/docs/api/gpu-raster\">Raster analysis overview\x3C/a>\x3C/li>\n\x3Cli>\x3Ca href=\"/luma-contributors/docs/api/gpu-terrain\">GPU Terrain\x3C/a>\x3C/li>\n\x3Cli>\x3Ca href=\"https://luma.gl/docs/api-reference/experimental/gpu-core\">luma.gl GPU Core\x3C/a>\x3C/li>\n\x3C/ul>\n\x3Ch2 id=\"gpurasterblockcodec\">\x3Ccode>GPURasterBlockCodec\x3C/code>\x3C/h2>\n\x3Cp>Import \x3Ccode>GPURasterBlockCodec\x3C/code> from \x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code>. Use\n\x3Ccode>getGPURasterBlockCodecLayout({width, height})\x3C/code> to size the caller-owned views. Add the codec with \x3Ccode>mode: 'encode'\x3C/code> to the command graph to write \x3Ccode>output.compressed\x3C/code> and\n\x3Ccode>output.maximumError\x3C/code>. Add one with \x3Ccode>mode: 'decode'\x3C/code> to consume the compressed view and write\n\x3Ccode>output.values\x3C/code> and \x3Ccode>output.validity\x3C/code>. Both modes can share a command graph with their default IDs.\nReuse the original width and height on decode, and retain the original affine, pixel interpretation,\nand other grid metadata when attaching the decoded band. The codec consumes only dimensions and\nkeeps source row order. Per-frame updates change view contents, including the sentinel word. Mode,\ndimensions, view layouts, and optional port presence are fixed at construction. Encode and decode\neach use one dispatch with no scratch.\x3C/p>\n\x3Cp>To use a finite raw sentinel, allocate a \x3Ccode>GPUParameterBuffer\x3C/code> with format \x3Ccode>'uint32'\x3C/code>, length\n\x3Ccode>GPU_RASTER_BLOCK_CODEC_PARAMETER_LENGTH\x3C/code>, and values from\n\x3Ccode>getGPURasterBlockCodecParameterValues({noDataValue})\x3C/code>. Pass its imported view as \x3Ccode>parameters\x3C/code>. For\na band with a finite metadata sentinel, initialize the parameter from \x3Ccode>band.noDataValue\x3C/code>. Update the\nsame buffer with the packer to change the sentinel on replay. With no parameter view, zero validity\nand nonfinite samples still mark NoData. An omitted packer setting or a NaN sentinel disables\nfinite-sentinel matching.\x3C/p>\n\x3Ch3 id=\"gpurasterblockcodecoperation\">\x3Ccode>GPURasterBlockCodecOperation\x3C/code>\x3C/h3>\n\x3Cp>For a \x3Ccode>GPUGraph\x3C/code>, use \x3Ccode>GPURasterBlockCodecOperation\x3C/code> with logical names in place of input and output\nviews. Encode publishes the named block words and per-block error, and optionally a named one-row\napproximation flag. Decode consumes the same block value and publishes named values and validity.\nEach port uses a single packed chunk. The graph declares the exact output lengths from the raster\ndimensions.\x3C/p>\n\x3Ch3 id=\"block-layout-and-sampling\">Block layout and sampling\x3C/h3>\n\x3Cp>The codec uses 16 bytes per 4×4 block. A full block occupies one quarter of its original 64 float32\nvalue bytes before accounting for the separate error view. Edge blocks still use 16 bytes, so the\nratio depends on the raster dimensions. The two stored values are binary32 extrema in raster units,\nand the explicit mode comes from a header bit. The variant uses its own storage layout and requires\nordinary GPU storage buffers. The endpoint and index organization is based on BC4. \x3Ca href=\"https://learn.microsoft.com/en-us/windows/win32/direct3d10/d3d10-graphics-programming-guide-resources-block-compression#bc4\">Direct3D BC4 format reference\x3C/a>\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Word\x3C/th>\n\x3Cth>Field\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>0\x3C/td>\n\x3Ctd>Minimum valid input value as binary32 bits\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>1\x3C/td>\n\x3Ctd>Maximum valid input value as binary32 bits\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>2\x3C/td>\n\x3Ctd>Index bits 0–31\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>3\x3C/td>\n\x3Ctd>Index bits 32–47 in bits 0–15, six-level flag in bit 16, refinement selector in bits 17–18, and zero in bits 19–31\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>Blocks and slots are stored in row-major order. Slot \x3Ccode>s\x3C/code> uses index bits \x3Ccode>3s\x3C/code> through \x3Ccode>3s + 2\x3C/code>,\nleast significant bit first. Selector 0 uses the stored extrema. Selector 1 moves the lower\nendpoint toward the upper endpoint by 1/32 of the span. Selector 2 moves the upper endpoint toward\nthe lower endpoint by the same fraction. Each move performs a binary32 blend of 1/8 of the span\nfollowed by a 1/4 blend of that shift. Selector 3 is reserved. Each blend rounds the exact weighted\nsum once to nearest-even binary32.\x3C/p>\n\x3Cul>\n\x3Cli>Eight-level blocks use codes 0 and 1 for the effective low and high endpoints. Codes 2–7 are the\nsix interior levels at fractions 1/7 through 6/7.\x3C/li>\n\x3Cli>Six-level blocks use codes 0 and 1 for the effective endpoints and codes 2–5 for the four interior\nlevels at fractions 1/5 through 4/5. Code 6 stores the exact source extremum displaced by the\ntrim. With selector 0 it duplicates the source minimum. The untrimmed endpoint retains the other\nexact source extremum. Code 7 represents NoData.\x3C/li>\n\x3Cli>Zero validity, nonfinite source values, and matches to the optional raw sentinel are NoData.\nSigned zeros canonicalize to positive zero. Missing cells decode to quiet NaN bits \x3Ccode>0x7fc00000\x3C/code>\nand validity 0. All other cells decode with validity 1. An all-NoData block has both endpoint\nwords zero, all codes 7, and maximum error zero.\x3C/li>\n\x3Cli>Edge padding uses code 0 in eight-level mode and code 7 in six-level mode. Padding never affects\nthe mode, extrema, or error. The caller keeps the original raster dimensions.\x3C/li>\n\x3Cli>Each cell takes the code with the smallest exact absolute distance to the binary32 palette levels.\nExact ties go to the smaller code. The encoder chooses the candidate with the smallest maximum\nexact distance across valid cells. Ties prefer the baseline, then the lower trim, then the upper\ntrim. The encoder rounds the published maximum error upward to binary32, so it bounds the error\nfor every valid cell in the block. If supplied, \x3Ccode>output.status.approximation\x3C/code> is set to 1 on\neach encode even when the block stream happens to be exact.\x3C/li>\n\x3Cli>The integer arithmetic implements binary32 rounding, preserving subnormal values in storage and\nkeeping the result independent of shader float fusion and flushing. A shader that converts\nreturned bits to \x3Ccode>f32\x3C/code> for subsequent calculations follows its device's float execution rules.\n\x3Ca href=\"https://www.w3.org/TR/2026/CRD-WGSL-20261021/#floating-point-evaluation\">WGSL floating-point evaluation\x3C/a>\x3C/li>\n\x3C/ul>\n\x3Cp>For one in-bounds sample, include \x3Ccode>RASTER_BLOCK_CODEC_SAMPLE_WGSL\x3C/code> in a compute kernel. The address\nhelper returns the block index and the cell's slot. Read the four words once and decode the\nrequested slot.\x3C/p>\n\x3Cpre class=\"shiki shiki-themes github-light github-dark\" style=\"--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e\" tabindex=\"0\">\x3Ccode>\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">let\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> address \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">=\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\"> getRasterBlockCodecAddress\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">(column, row, blockColumns);\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">let\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> base \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">=\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> wordsOffset \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">+\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> 4u\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\"> *\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> address\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">.\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">x;\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">let\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\"> result \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">=\x3C/span>\x3Cspan style=\"--shiki-light:#6F42C1;--shiki-dark:#B392F0\"> sampleRasterBlockCodec\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">(\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">  vec4\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">&#x3C;\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">u32\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">>(words[base], words[base \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">+\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> 1u\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">], words[base \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">+\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> 2u\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">], words[base \x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">+\x3C/span>\x3Cspan style=\"--shiki-light:#005CC5;--shiki-dark:#79B8FF\"> 3u\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">]),\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">  address\x3C/span>\x3Cspan style=\"--shiki-light:#D73A49;--shiki-dark:#F97583\">.\x3C/span>\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">y\x3C/span>\x3C/span>\n\x3Cspan class=\"line\">\x3Cspan style=\"--shiki-light:#24292E;--shiki-dark:#E1E4E8\">);\x3C/span>\x3C/span>\x3C/code>\x3C/pre>\n\x3Cp>The function returns \x3Ccode>valueBits\x3C/code> and \x3Ccode>validity\x3C/code>. The full decode route uses the same function.\nDecode expects words from this codec with the matching dimensions. The format carries no grid\nmetadata or integrity check.\x3C/p>\n\x3Cp>Use \x3Ca href=\"/luma-contributors/docs/api/gpu-raster/operations-analysis#gpurasterblockcompressedstatistics\">\x3Ccode>GPURasterBlockCompressedStatistics\x3C/code>\x3C/a>\nfor zonal and focal summaries or bilinear samples of an encoded raster.\x3C/p>\n\x3Cp>The grid needs positive integer dimensions and at most 1,073,741,823 cells. The device can impose\nlower storage-binding, allocation and dispatch limits. The input band must use identity calibration\n(\x3Ccode>scale = 1\x3C/code>, \x3Ccode>offset = 0\x3C/code> if supplied). Views may contain trailing capacity, which remains\nuntouched. Read inputs and write outputs use distinct physical buffers within each operation. Output\nbinding ranges must be disjoint. One device storage binding must cover each view including its\naligned prefix. Use independent tiles for rasters that exceed a binding limit.\x3C/p>\n\x3Cp>The \x3Ca href=\"/luma-contributors/docs/api/gpu-raster/representation-error#comparing-codec-size-and-error\">reconstruction error lens\x3C/a>\ncompares block and neural tile codec payload sizes and reconstruction error on one synthetic\nraster.\x3C/p>\n\x3Cp>{/* lens:GPURasterBlockCodec */}\x3C/p>\n\x3Cp>{/* parameters: GPURasterBlockCodec generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}\x3C/p>\n\x3Ch3 id=\"gpurasterblockcodec-parameters\">\x3Ccode>GPURasterBlockCodec\x3C/code> parameters\x3C/h3>\n\x3Cp>Import from \x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code>: \x3Ccode>GPURasterBlockCodec\x3C/code>.\x3C/p>\n\x3Cul>\n\x3Cli>Packer: \x3Ccode>getGPURasterBlockCodecParameterValues(settings?)\x3C/code>, writes \x3Ccode>GPU_RASTER_BLOCK_CODEC_PARAMETER_LENGTH\x3C/code> (1) \x3Ccode>uint32\x3C/code> values.\x3C/li>\n\x3C/ul>\n\x3Cp>Parameter-buffer settings packed by \x3Ccode>getGPURasterBlockCodecParameterValues\x3C/code>:\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Field\x3C/th>\n\x3Cth>Type\x3C/th>\n\x3Cth>Description\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>noDataValue\x3C/code> (optional)\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>A raw sentinel rounded to float32. Omit it or use NaN to filter only nonfinite values.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>{/* /parameters */}\x3C/p>\n\x3Ch2 id=\"gpuanalysisawarecodecselection\">\x3Ccode>GPUAnalysisAwareCodecSelection\x3C/code>\x3C/h2>\n\x3Cp>Import \x3Ccode>GPUAnalysisAwareCodecSelection\x3C/code> from \x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code>. It\nruns a caller-defined task on the source raster and the reconstructed candidates. The smallest\npayload whose measured task error meets the inclusive tolerance wins. Candidate order breaks ties.\x3C/p>\n\x3Cp>Supply the source grid and one identity-calibrated packed \x3Ccode>float32\x3C/code> buffer band. Its values and\noptional \x3Ccode>uint32\x3C/code> validity each have exactly \x3Ccode>width * height\x3C/code> rows. The grid affine must be finite\nand invertible and passes through unchanged. An optional overview level is a nonnegative integer\nand an optional level-zero origin has two finite coordinates. Use the validity mask for finite\nNoData sentinels. Nonfinite samples are missing.\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Candidate kind\x3C/th>\n\x3Cth>Source of reconstruction\x3C/th>\n\x3Cth>Payload bytes\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>'bc4'\x3C/code>\x3C/td>\n\x3Ctd>Built-in BC4-style round trip\x3C/td>\n\x3Ctd>Full padded 4 × 4 blocks\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>'decoded'\x3C/code>\x3C/td>\n\x3Ctd>Caller-supplied band from the same source frame and grid\x3C/td>\n\x3Ctd>Caller-supplied \x3Ccode>encodedByteLength\x3C/code>, including required decoder data\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>'uncompressed'\x3C/code>\x3C/td>\n\x3Ctd>Reuses the reference task result\x3C/td>\n\x3Ctd>Packed samples and any explicit validity mask\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>For \x3Ccode>'decoded'\x3C/code>, declare the round trip before the selector in the same graph and supply the\ndecoder's one-row \x3Ccode>uint32\x3C/code> \x3Ccode>status.complete\x3C/code>. Write it on each submission. The payload counts\nexclude grid and container metadata. Use \x3Ccode>'uncompressed'\x3C/code> when a raw fallback is acceptable.\x3C/p>\n\x3Cp>The task adapter declares its result kind, fixed row count and upper command-node count. Its\n\x3Ccode>getCommandNodes\x3C/code> method receives the graph, a dedicated scratch ID prefix, the grid, the band,\ndeclared read-only side inputs and the result destinations. Side inputs use packed, fixed-width\nformats with four-byte-aligned offsets. The method runs with the captured task as its receiver.\nReturn nodes that respect band validity, preserve result row identity, and write the result\nvalues, validity and \x3Ccode>status.complete\x3C/code> on each submission, including incomplete downstream work.\nResult destinations support storage writes and buffer copies. Set \x3Ccode>task.copyRaster\x3C/code> when the\nadapter copies from raster views and give caller-owned raster values and validity views\n\x3Ccode>Buffer.COPY_SRC\x3C/code>. The selector adds that usage to its BC4 decoded views in this mode.\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Task kind\x3C/th>\n\x3Cth>Error metric\x3C/th>\n\x3Cth>Missing rows\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>'statistic'\x3C/code>\x3C/td>\n\x3Ctd>Maximum absolute difference between float32 statistic values, in the task's units\x3C/td>\n\x3Ctd>Nonfinite values or zero validity are missing. A row present on only one side gives infinite error.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>'classification'\x3C/code>\x3C/td>\n\x3Ctd>Mismatched labels divided by the number of rows present in either result\x3C/td>\n\x3Ctd>Label \x3Ccode>0xffffffff\x3C/code> or zero validity marks a missing row. A row present on only one side counts as a mismatch.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>Rows missing on both sides are excluded. Consult \x3Ccode>table.withinTolerance\x3C/code> for the exact comparison\nagainst the packed float32 tolerance. The displayed \x3Ccode>table.error\x3C/code> is rounded to float32.\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Output\x3C/th>\n\x3Cth>Meaning\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>table.encodedByteLength\x3C/code>\x3C/td>\n\x3Ctd>Payload bytes for each candidate, in input order.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>table.error\x3C/code>\x3C/td>\n\x3Ctd>Rounded task error. An unscorable comparison has NaN error.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>table.count\x3C/code>, \x3Ccode>table.validity\x3C/code>\x3C/td>\n\x3Ctd>Compared rows and score validity. Empty unions and incomplete task or codec results set both fields to zero.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>table.withinTolerance\x3C/code>\x3C/td>\n\x3Ctd>One when the candidate has a valid score within the packed tolerance.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>selectedCandidateIndex\x3C/code>\x3C/td>\n\x3Ctd>Candidate index or \x3Ccode>0xffffffff\x3C/code> when no measured candidate passes.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>status.complete\x3C/code>\x3C/td>\n\x3Ctd>One when the tolerance is valid and every candidate was scored.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>status.validity\x3C/code>\x3C/td>\n\x3Ctd>One when a measured passing candidate was selected. A passing candidate can coexist with an incomplete table.\x3C/td>\n\x3C/tr>\n\x3Ctr>\n\x3Ctd>\x3Ccode>status.approximation\x3C/code>\x3C/td>\n\x3Ctd>One when the selected candidate is lossy.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>All table columns are packed \x3Ccode>uint32\x3C/code> except \x3Ccode>table.error\x3C/code>, which is \x3Ccode>float32\x3C/code>. Size each column\nfor at least \x3Ccode>candidates.length\x3C/code> rows. The index and status views are one-row \x3Ccode>uint32\x3C/code> buffers.\nEach submission rewrites the reported rows and leaves any trailing capacity untouched. The selector\nsupports 1–16 candidates, up to 8,388,608 raster cells and up to 8,388,608 task rows. Device binding\nand command-node limits also apply. Grid, candidate layout, payload sizes and adapter topology are\nfixed. Raster content, task input values and tolerance may change between submissions. Results apply\nto the supplied raster and task.\x3C/p>\n\x3Cp>Selector-owned transient buffers prefer the \x3Ccode>&#x3C;selector-id>-internal-\x3C/code> prefix and use the first\nfree numbered suffix when a preferred ID is occupied. Task adapters receive their dedicated\ninvocation IDs. Published reductions and adapters manage their own resource IDs. If one of those\ndeclarations fails, use a fresh graph because earlier transients may already be reserved.\x3C/p>\n\x3Ch3 id=\"score-a-tile-core\">Score a tile core\x3C/h3>\n\x3Cp>Set \x3Ccode>task.core\x3C/code> to \x3Ccode>{column, row, width, height}\x3C/code> to score a half-open rectangle in the supplied\ngrid. Use integer grid-local coordinates and extents. The core covers columns \x3Ccode>[column, column + width)\x3C/code>\nand rows \x3Ccode>[row, row + height)\x3C/code> and must fit within the grid. An origin at \x3Ccode>grid.width\x3C/code> or\n\x3Ccode>grid.height\x3C/code> requires zero extent on that axis.\x3C/p>\n\x3Cp>Set \x3Ccode>task.rowCount\x3C/code> to \x3Ccode>grid.width * grid.height\x3C/code>. The adapter writes one result row per cell in\nfull-grid row-major order and publishes its completion certificate. The selector compares source\nand candidate rows at the same core coordinates for direct BC4 and decoded candidates. Focal\nwindows still read the full supplied raster, including halo cells outside the core. Encoded byte\nlengths still account for the full raster. Omit \x3Ccode>task.core\x3C/code> to score every task row.\x3C/p>\n\x3Cp>When all required completion certificates pass, \x3Ccode>table.count\x3C/code> includes core rows present on either\nside of the comparison. If the core has zero width or height, every candidate has NaN \x3Ccode>table.error\x3C/code>\nand zero \x3Ccode>table.count\x3C/code>, \x3Ccode>table.validity\x3C/code> and \x3Ccode>table.withinTolerance\x3C/code>. The selected index is\n\x3Ccode>0xffffffff\x3C/code> and all three selection status words are zero.\x3C/p>\n\x3Cp>The selector captures the entire core rectangle as part of the task row mapping. Changing the\norigin or extent requires graph redeclaration. Tolerance remains a per-frame parameter.\x3C/p>\n\x3Ch3 id=\"direct-bc4-focal-tasks\">Direct BC4 focal tasks\x3C/h3>\n\x3Cp>Set \x3Ccode>task.compressedFocal\x3C/code> to \x3Ccode>{radius: 1, statistic: 'minimum'}\x3C/code> or choose \x3Ccode>'maximum'\x3C/code> to\nscore BC4 candidates directly from their encoded blocks. Set \x3Ccode>task.kind\x3C/code> to \x3Ccode>'statistic'\x3C/code> and\n\x3Ccode>task.rowCount\x3C/code> to \x3Ccode>grid.width * grid.height\x3C/code>. The radius and statistic are fixed at graph\nconstruction. The integer radius ranges from 0 to 8 pixels, for up to 289 cells per window.\nOmitting \x3Ccode>task.compressedFocal\x3C/code> selects the decode-then-evaluate route for BC4.\x3C/p>\n\x3Cp>Write one result per grid cell in row-major order. The square window clips to the supplied grid's\nouter boundary and skips cells with zero validity or nonfinite values. A missing center can have a\nvalid extremum when a neighbor participates. An empty window has zero validity.\x3C/p>\n\x3Cp>Keep \x3Ccode>task.getCommandNodes\x3C/code> for the dense source and any caller-supplied decoded candidates.\nEvaluate the same statistic over the same windows, preserve the original binary32 extrema\nincluding subnormals, and publish \x3Ccode>result.status.complete\x3C/code> each submission. A dense GPU adapter\ncan preserve subnormal extrema by comparing ordered integer keys and writing the selected word.\x3C/p>\n\x3Cp>Give each direct BC4 candidate its own packed one-row \x3Ccode>uint32\x3C/code> \x3Ccode>status.complete\x3C/code>. Publish it\nbefore the selector reads it on each submission. Write 1 when the dense adapter would complete\non that candidate's decoded band and 0 otherwise. A fixed 1 works for an adapter guaranteed to\ncomplete. This certificate is separate from the source task's completion word and also gates\nscoring on the decode-then-evaluate route when supplied. A failed certificate yields NaN task\nerror and zero count, validity and \x3Ccode>withinTolerance\x3C/code> for that candidate.\x3C/p>\n\x3Cp>The selector passes the encoded words and per-block error evidence to\n\x3Ca href=\"/luma-contributors/docs/api/gpu-raster/operations-analysis#gpurasterblockcompressedstatistics\">\x3Ccode>GPURasterBlockCompressedStatistics\x3C/code>\x3C/a>.\nIt scores the requested extremum and row validity against the dense task result using the same\nexact tolerance comparison, candidate order and selection status as on the decode route.\nThe measured task error comes from comparing the task results. The direct route skips allocating\na decoded band and allocates all six full-grid focal summary views. It requires eight storage\nbuffer bindings per shader stage and is subject to the selector's cell, row, candidate,\nstorage and command-node limits above.\x3C/p>\n\x3Cp>{/* lens:GPUAnalysisAwareCodecSelection */}\x3C/p>\n\x3Cp>{/* parameters: GPUAnalysisAwareCodecSelection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}\x3C/p>\n\x3Ch3 id=\"gpuanalysisawarecodecselection-parameters\">\x3Ccode>GPUAnalysisAwareCodecSelection\x3C/code> parameters\x3C/h3>\n\x3Cp>Import from \x3Ccode>@luma-contributors/analysis/raster-analysis\x3C/code>: \x3Ccode>GPUAnalysisAwareCodecSelection\x3C/code>.\x3C/p>\n\x3Cul>\n\x3Cli>Packer: \x3Ccode>getGPUAnalysisAwareCodecParameterValues({tolerance})\x3C/code>, writes \x3Ccode>GPU_ANALYSIS_AWARE_CODEC_PARAMETER_LENGTH\x3C/code> (1) \x3Ccode>float32\x3C/code> values.\n\x3Cul>\n\x3Cli>Input port: \x3Ccode>parameters\x3C/code>.\x3C/li>\n\x3Cli>This consumer reads only \x3Ccode>tolerance\x3C/code>; other settings in the shared layout are ignored.\x3C/li>\n\x3C/ul>\n\x3C/li>\n\x3C/ul>\n\x3Cp>Parameter-buffer settings packed by \x3Ccode>getGPUAnalysisAwareCodecParameterValues\x3C/code>:\x3C/p>\n\x3Ctable>\n\x3Cthead>\n\x3Ctr>\n\x3Cth>Field\x3C/th>\n\x3Cth>Type\x3C/th>\n\x3Cth>Description\x3C/th>\n\x3C/tr>\n\x3C/thead>\n\x3Ctbody>\n\x3Ctr>\n\x3Ctd>\x3Ccode>tolerance\x3C/code>\x3C/td>\n\x3Ctd>\x3Ccode>number\x3C/code>\x3C/td>\n\x3Ctd>Inclusive finite nonnegative tolerance. Classification requires a packed value in \x3Ccode>[0, 1]\x3C/code>.\x3C/td>\n\x3C/tr>\n\x3C/tbody>\n\x3C/table>\n\x3Cp>{/* /parameters */}\x3C/p>\n\x3Ch2 id=\"geographic-area-models\">Geographic area models\x3C/h2>\n\x3Cp>Whole-cell \x3Ccode>GPURasterZonalStatistics\x3C/code> geographic outputs use the authalic-sphere latitude-strip\nformula \x3Ccode>R² |Δlongitude (sin(latitudeTop) - sin(latitudeBottom))|\x3C/code>, with\n\x3Ccode>R = 6371007.180918475\x3C/code> meters. \x3Ccode>sum\x3C/code>, \x3Ccode>mean\x3C/code>, and \x3Ccode>sampleVariance\x3C/code> use those square-meter weights.\n\x3Ccode>weightSum\x3C/code> reports the total weight. \x3Ccode>cellCount\x3C/code> reports the number of assigned cells.\x3C/p>\n\x3Cp>Grid-derived fractional area uses WGS84 ellipsoidal meters per degree at the row center:\n\x3Ccode>|det(affine)| × (N cos(latitude) π/180) × (M π/180)\x3C/code>, where \x3Ccode>N\x3C/code> and \x3Ccode>M\x3C/code> are the prime-vertical\nand meridional radii of curvature. A fully covered cell can therefore have a different area from\nwhole-cell zonal weighting. For a .001° square centered at 0° or 80°, fractional divided by\nwhole-cell area is approximately 0.995530 or 1.008584, respectively. Both formulas are preserved.\nThe seven-word geographic layout evaluates thin strips relative to the nearer pole at each row,\nincluding rows near the pole opposite the grid origin. Explicit layout 1 needs at least four words;\nexplicit layout 2 needs at least seven. Omitting the version requires exactly seven words, and\npadding never selects a layout.\x3C/p>\n\x3Cp>Caller-supplied \x3Ccode>cellAreas\x3C/code> instead define the full-cell area directly, in caller-declared area units\n(use square meters when ground area is wanted); the fractional contributors multiply that supplied area by coverage without deriving it from the grid. Covered\nand valid areas retain those units, and density/intensive integrals use input units times area.\x3C/p>\n\x3Ch2 id=\"rasterization-composition\">Rasterization composition\x3C/h2>\n\x3Cp>To consume a possibly overflowing polygon rasterization on the same graph, pass its\n\x3Ccode>output.status.overflow\x3C/code> as \x3Ccode>producerOverflow\x3C/code> to \x3Ccode>GPURasterJoin\x3C/code> or\n\x3Ccode>GPURasterZonalStatistics\x3C/code>, and provide the new \x3Ccode>output.status.incomplete\x3C/code> one-word uint32 view.\nThe guarded route reports 1 for a failed producer frame and suppresses every requested result\ncolumn: float columns become NaN and uint32 columns become \x3Ccode>0xffffffff\x3C/code>. This includes counts-only\nand per-point routes. Empty, complete input keeps ordinary empty-zone results and incomplete 0.\nBoth the results and incomplete flag reset on subsequent complete encodings. Existing callers\nwithout \x3Ccode>producerOverflow\x3C/code> keep their existing route; supplying the guard requires its new status\noutput so a suppressed per-point assignment cannot be mistaken for an ordinary unassigned point.\x3C/p>\n\x3Cp>Polygon rasterization and join reject overlapping writable result ranges, including scalar status\nwords and distinct handles importing one physical buffer. Import each physical buffer once.\nAligned, disjoint outputs may share that handle when their dispatch bindings permit it; a join's\npoint-zone input to aggregation cannot share a physical buffer with its writable count columns.\x3C/p>"},ssr:!0}]})($R["tsr"])</script><script data-tsr-stream-part="">$_TSR.e();{let s=document.currentScript,p;while((p=s.previousElementSibling)&&p.hasAttribute('data-tsr-stream-part'))p.remove();s.remove()}</script><script type="module" async="" src="/luma-contributors/assets/index-DsJJbdKh.js"></script><script>document.currentScript.remove();/*$tsr-stream-boundary*/</script></body></html>

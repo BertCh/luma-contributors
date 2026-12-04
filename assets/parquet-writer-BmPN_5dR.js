@@ -1,0 +1,1 @@
+export{n as ParquetWriterWithEncoder}from"./partitioned-table-DQm6WqsF.js";

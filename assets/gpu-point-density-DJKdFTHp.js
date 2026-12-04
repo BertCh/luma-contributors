@@ -1,0 +1,202 @@
+import{C as e,S as t,T as n,_ as r,a as i,b as a,c as o,d as s,f as c,l,m as u,p as d,r as f,s as p,u as m,v as h,w as g,x as _}from"./density-scratch-Bu1OVb2w.js";import{d as v,g as y,v as b,y as x}from"./construction-snapshot-DoJVhTks.js";import{n as ee,t as S}from"./gpu-convolution-BXEv7yJW.js";import{t as C}from"./gpu-grid-coordinate-DwQPYH7E.js";import{f as w,r as T}from"./analysis-validation-error-CvcPbFHS.js";import{n as E,r as D,t as O}from"./gpu-subgroup-utils-QYBHgloD.js";import{n as k,t as te}from"./graph-vector-view-utils-yrbf6rx_.js";import{n as A,t as j}from"./gpu-dispatch-utils-Bq7ZJYzD.js";import{n as M,t as N}from"./gpu-spatial-utils-WZt3BwXw.js";import{t as P}from"./gpu-group-aggregation-DVEv2MBW.js";import{t as ne}from"./gpu-histogram-DnBGJTMB.js";import{t as re}from"./gpu-reduction-3lRYdrui.js";import{t as ie}from"./gpu-raster-buffer-to-texture-C6NRWGHC.js";import{s as ae,u as oe}from"./wgsl-kernel-nodes-fscJqtt3.js";import{A as F,D as se,O as I,_ as L,i as ce,j as R,o as z,r as B,u as V,v as le,x as H}from"./gpu-contributor-utils-OuVhDNj4.js";import{b as U,s as W}from"./spatial-context-DmS4L1rK.js";import{a as ue,i as de}from"./fixed-point-accumulator-UHrsJ1AF.js";var G=256,fe=256,pe=16,me=class{id;positions;output;gridSize;bounds;constructor(e){this.id=e.id??`gpu-grid-binning`,this.positions=e.positions,this.output=e.output,this.gridSize=e.gridSize,this.bounds=e.bounds;for(let e of J(this.positions))x(e,[`float32x2`],`${this.id} positions`);for(let e of k(this.output))b(e,`${this.id} output`);M(this.id,J(this.positions),k(this.output));let[t,n]=this.gridSize;if(!Number.isSafeInteger(t)||!Number.isSafeInteger(n)||t<=0||n<=0)throw Error(`${this.id} gridSize must contain two positive integers`);if(!Number.isSafeInteger(t*n)||t*n>4294967295||this.output.length!==t*n)throw Error(`${this.id} output.length must equal gridSize width * height`);if(J(this.positions).some(e=>k(this.output).some(t=>e.buffer===t.buffer)))throw Error(`${this.id} positions and output must use separate buffers`);if(Array.isArray(this.bounds)){let[e,t,n,r]=this.bounds;if(this.bounds.length!==4||!this.bounds.every(Number.isFinite)||e>n||t>r)throw Error(`${this.id} literal bounds must be finite [minX, minY, maxX, maxY]`)}else if(q(this.bounds)){if(x(this.bounds,[`float32x4`],`${this.id} bounds`),this.bounds.length!==1)throw Error(`${this.id} GPU bounds must contain one float32x4 row`);if(k(this.output).some(e=>e.buffer===this.bounds.buffer))throw Error(`${this.id} bounds and output must use separate buffers`)}}getCommandNodes(e){let t=[];if(J(this.positions).some(t=>t.buffer.graph!==e)||k(this.output).some(t=>t.buffer.graph!==e))throw Error(`${this.id} views must belong to the target graph`);if(q(this.bounds)&&this.bounds.buffer.graph!==e)throw Error(`${this.id} bounds must belong to the target graph`);let n=0;for(let[r,i]of k(this.output).entries()){if(i.length){let a=`${this.id}-output-${r}`;t.push(...he(e,a,i));for(let[r,o]of J(this.positions).entries())o.length&&t.push(...ge(e,{id:`${a}-input-${r}`,positions:o,output:i,outputStart:n,gridSize:this.gridSize,bounds:this.bounds}))}n+=i.length}return t}};function he(e,t,n){let r=[],i=`${t}-clear`,a=j(t,n.length,G,e.device.limits.maxComputeWorkgroupsPerDimension),o=`
+const CELL_COUNT: u32 = ${n.length}u;
+const OUTPUT_OFFSET: u32 = ${y(n)}u;
+@group(0) @binding(0) var<storage, read_write> outputCounts: array<atomic<u32>>;
+@compute @workgroup_size(${G}) fn main(
+  @builtin(workgroup_id) workgroupId: vec3<u32>,
+  @builtin(local_invocation_index) localInvocationIndex: u32
+) {
+  ${A(a,G)}
+  if (index < CELL_COUNT) { atomicStore(&outputCounts[OUTPUT_OFFSET + index], 0u); }
+}`;return r.push(...N(e,{id:i,source:o,resources:[{buffer:n,usage:`storage-write`}],bindings:{outputCounts:n},dispatch:a})),r}function ge(e,t){let n=[],[r,i]=t.gridSize,a=j(t.id,t.positions.length,G,e.device.limits.maxComputeWorkgroupsPerDimension),o=t.output.length<=fe,s=o&&t.output.length<=pe&&O(e.device)===`subgroups`,c=q(t.bounds),l=t.bounds,u=c?`@group(0) @binding(1) var<storage, read> boundsValues: array<f32>;`:``,d=c?2:1,f=c?`let minimumX = boundsValues[BOUNDS_OFFSET];
+  let minimumY = boundsValues[BOUNDS_OFFSET + 1u];
+  let maximumX = boundsValues[BOUNDS_OFFSET + 2u];
+  let maximumY = boundsValues[BOUNDS_OFFSET + 3u];`:`let minimumX = ${K(l[0])};
+  let minimumY = ${K(l[1])};
+  let maximumX = ${K(l[2])};
+  let maximumY = ${K(l[3])};`,p=s?D(`accepted`,`cellIndex`,`localCounts`,t.output.length):`  if (accepted) { atomicAdd(&localCounts[cellIndex], 1u); }`,m=o?`${p}
+  workgroupBarrier();
+  if (lane < CELL_COUNT) {
+    atomicAdd(&outputCounts[OUTPUT_OFFSET + lane], atomicLoad(&localCounts[lane]));
+  }`:`if (accepted) { atomicAdd(&outputCounts[OUTPUT_OFFSET + cellIndex], 1u); }`,h=`
+${s?`enable subgroups;`:``}
+const ELEMENT_COUNT: u32 = ${t.positions.length}u;
+const WIDTH: u32 = ${r}u;
+const HEIGHT: u32 = ${i}u;
+const CELL_COUNT: u32 = ${t.output.length}u;
+const OUTPUT_START: u32 = ${t.outputStart}u;
+const POSITIONS_OFFSET: u32 = ${y(t.positions)}u;
+${c?`const BOUNDS_OFFSET: u32 = ${y(t.bounds)}u;`:``}
+const OUTPUT_OFFSET: u32 = ${y(t.output)}u;
+@group(0) @binding(0) var<storage, read> positions: array<f32>;
+${u}
+@group(0) @binding(${d}) var<storage, read_write> outputCounts: array<atomic<u32>>;
+${o?`var<workgroup> localCounts: array<atomic<u32>, ${t.output.length}>;`:``}
+${s?E():``}
+
+${C}
+
+@compute @workgroup_size(${G}) fn main(
+  @builtin(workgroup_id) workgroupId: vec3<u32>,
+  @builtin(local_invocation_index) localInvocationIndex: u32,
+  @builtin(local_invocation_id) localId: vec3<u32>${s?`,
+  @builtin(subgroup_invocation_id) subgroupInvocationId: u32`:``}
+) {
+  ${A(a,G)}
+  let lane = localId.x;
+  ${f}
+  ${o?`if (lane < CELL_COUNT) { atomicStore(&localCounts[lane], 0u); }
+  workgroupBarrier();`:``}
+  var accepted = false;
+  var cellIndex = 0u;
+  if (index < ELEMENT_COUNT && maximumX >= minimumX && maximumY >= minimumY) {
+    let x = positions[POSITIONS_OFFSET + index * 2u];
+    let y = positions[POSITIONS_OFFSET + index * 2u + 1u];
+    let finite = x == x && y == y && abs(x) <= 3.402823466e+38 && abs(y) <= 3.402823466e+38;
+    let inX = x >= minimumX && x <= maximumX && (maximumX != minimumX || x == minimumX);
+    let inY = y >= minimumY && y <= maximumY && (maximumY != minimumY || y == minimumY);
+    if (finite && inX && inY) {
+      let column = getCoordinate(x, minimumX, maximumX, WIDTH);
+      let row = getCoordinate(y, minimumY, maximumY, HEIGHT);
+      let globalCell = row * WIDTH + column;
+      accepted = globalCell >= OUTPUT_START && globalCell - OUTPUT_START < CELL_COUNT;
+      if (accepted) { cellIndex = globalCell - OUTPUT_START; }
+    }
+  }
+  ${m}
+}`,g=[{buffer:t.positions,usage:`storage-read`},...c?[{buffer:t.bounds,usage:`storage-read`}]:[],{buffer:t.output,usage:`storage-read-write`}];return n.push(...N(e,{id:`${t.id}-${o?`local`:`global`}`,source:h,resources:g,bindings:{positions:t.positions,...c?{boundsValues:t.bounds}:{},outputCounts:t.output},dispatch:a})),n}function K(e){return Number.isInteger(e)?`${e}.0`:`${e}`}function q(e){return!Array.isArray(e)}function J(e){return e instanceof w?e.data:[e]}var Y=256,_e=16,ve=class{id;positions;weights;output;operation;gridSize;bounds;constructor(e){this.id=e.id??`gpu-grid-aggregation`,this.positions=e.positions,this.weights=e.weights,this.output=e.output,this.operation=e.operation??`sum`,this.gridSize=e.gridSize,this.bounds=e.bounds;for(let e of Z(this.positions))x(e,[`float32x2`],`${this.id} positions`);for(let e of Q(this.weights))x(e,[`float32`],`${this.id} weights`);if(this.positions.length!==this.weights.length)throw Error(`${this.id} positions and weights must contain the same number of rows`);for(let e of k(this.output))x(e,[`float32`],`${this.id} output`);M(this.id,[...Z(this.positions),...Q(this.weights)],k(this.output));let[t,n]=this.gridSize;if(!Number.isSafeInteger(t)||!Number.isSafeInteger(n)||t<=0||n<=0)throw Error(`${this.id} gridSize must contain two positive integers`);if(!Number.isSafeInteger(t*n)||t*n>4294967295||this.output.length!==t*n)throw Error(`${this.id} output.length must equal gridSize width * height`);if(![`sum`,`min`,`max`,`mean`].includes(this.operation))throw Error(`${this.id} operation must be sum, min, max, or mean`);if(this.operation===`mean`&&this.positions.length>4294967295)throw Error(`${this.id} mean input length must fit in uint32 cell counts`);if(Z(this.positions).some(e=>k(this.output).some(t=>e.buffer===t.buffer))||Q(this.weights).some(e=>k(this.output).some(t=>e.buffer===t.buffer)))throw Error(`${this.id} inputs and output must use separate buffers`);if(Array.isArray(this.bounds)){let[e,t,n,r]=this.bounds;if(this.bounds.length!==4||!this.bounds.every(Number.isFinite)||e>n||t>r)throw Error(`${this.id} literal bounds must be finite [minX, minY, maxX, maxY]`)}else if(Te(this.bounds)){if(x(this.bounds,[`float32x4`],`${this.id} bounds`),this.bounds.length!==1)throw Error(`${this.id} GPU bounds must contain one float32x4 row`);if(k(this.output).some(e=>e.buffer===this.bounds.buffer))throw Error(`${this.id} bounds and output must use separate buffers`)}}getCommandNodes(e){let t=[],n=Z(this.positions),r=Q(this.weights);if(n.some(t=>t.buffer.graph!==e)||r.some(t=>t.buffer.graph!==e)||k(this.output).some(t=>t.buffer.graph!==e))throw Error(`${this.id} views must belong to the target graph`);if(Te(this.bounds)&&this.bounds.buffer.graph!==e)throw Error(`${this.id} bounds must belong to the target graph`);let i=te(e,[this.positions,this.weights]),a=0;for(let[n,r]of k(this.output).entries()){if(r.length){let o=`${this.id}-output-${n}`,s=this.operation===`mean`?v(e,`${o}-counts`,`uint32`,r.length):void 0;t.push(...ye(e,o,r,this.operation,s));for(let[n,[c,l]]of i.entries())t.push(...be(e,{id:`${o}-input-${n}`,positions:c,weights:l,output:r,outputStart:a,operation:this.operation,counts:s,gridSize:this.gridSize,bounds:this.bounds}));this.operation!==`sum`&&t.push(...xe(e,o,r,this.operation,s))}a+=r.length}return t}};function ye(e,t,n,r,i){let a=[],o=j(t,n.length,Y,e.device.limits.maxComputeWorkgroupsPerDimension),s=r===`min`?`0xffffffffu`:`0u`,c=i?`@group(0) @binding(1) var<storage, read_write> outputCounts: array<atomic<u32>>;`:``,l=i?`atomicStore(&outputCounts[${y(i)}u + index], 0u);`:``,u=`
+const CELL_COUNT: u32 = ${n.length}u;
+const OUTPUT_OFFSET: u32 = ${y(n)}u;
+@group(0) @binding(0) var<storage, read_write> outputValues: array<atomic<u32>>;
+${c}
+@compute @workgroup_size(${Y}) fn main(
+  @builtin(workgroup_id) workgroupId: vec3<u32>,
+  @builtin(local_invocation_index) localInvocationIndex: u32
+) {
+  ${A(o,Y)}
+  if (index < CELL_COUNT) {
+    atomicStore(&outputValues[OUTPUT_OFFSET + index], ${s});
+    ${l}
+  }
+}`;return a.push(...N(e,{id:r===`sum`?`${t}-clear`:`${t}-initialize`,source:u,resources:[{buffer:n,usage:`storage-write`},...i?[{buffer:i,usage:`storage-write`}]:[]],bindings:{outputValues:n,...i?{outputCounts:i}:{}},dispatch:o})),a}function be(e,t){let n=[],[r,i]=t.gridSize,a=j(t.id,t.positions.length,Y,e.device.limits.maxComputeWorkgroupsPerDimension),o=t.output.length<=_e&&O(e.device)===`subgroups`,s=Te(t.bounds),c=t.bounds,l=s?`@group(0) @binding(2) var<storage, read> boundsValues: array<f32>;`:``,u=s?3:2,d=t.counts?`@group(0) @binding(${u+1}) var<storage, read_write> outputCounts: array<atomic<u32>>;`:``,f=s?`let minimumX = boundsValues[BOUNDS_OFFSET];
+  let minimumY = boundsValues[BOUNDS_OFFSET + 1u];
+  let maximumX = boundsValues[BOUNDS_OFFSET + 2u];
+  let maximumY = boundsValues[BOUNDS_OFFSET + 3u];`:`let minimumX = ${X(c[0])};
+  let minimumY = ${X(c[1])};
+  let maximumX = ${X(c[2])};
+  let maximumY = ${X(c[3])};`,p=o?we(t.operation,t.output.length,t.counts):`  if (accepted) {
+    ${Ce(t.operation)}
+    ${t.counts?`atomicAdd(&outputCounts[${y(t.counts)}u + cellIndex], 1u);`:``}
+  }`,m=`
+${o?`enable subgroups;`:``}
+const ELEMENT_COUNT: u32 = ${t.positions.length}u;
+const WIDTH: u32 = ${r}u;
+const HEIGHT: u32 = ${i}u;
+const OUTPUT_START: u32 = ${t.outputStart}u;
+const CELL_COUNT: u32 = ${t.output.length}u;
+const POSITIONS_OFFSET: u32 = ${y(t.positions)}u;
+const WEIGHTS_OFFSET: u32 = ${y(t.weights)}u;
+${s?`const BOUNDS_OFFSET: u32 = ${y(t.bounds)}u;`:``}
+const OUTPUT_OFFSET: u32 = ${y(t.output)}u;
+@group(0) @binding(0) var<storage, read> positions: array<f32>;
+@group(0) @binding(1) var<storage, read> weights: array<f32>;
+${l}
+@group(0) @binding(${u}) var<storage, read_write> outputValues: array<atomic<u32>>;
+${d}
+
+${C}
+
+${Se(t.operation)}
+${o?E():``}
+
+@compute @workgroup_size(${Y}) fn main(
+  @builtin(workgroup_id) workgroupId: vec3<u32>,
+  @builtin(local_invocation_index) localInvocationIndex: u32${o?`,
+  @builtin(subgroup_invocation_id) subgroupInvocationId: u32`:``}
+) {
+  ${A(a,Y)}
+  ${f}
+  var accepted = false;
+  var cellIndex = 0u;
+  var weight = 0.0;
+  if (index < ELEMENT_COUNT && maximumX >= minimumX && maximumY >= minimumY) {
+    let x = positions[POSITIONS_OFFSET + index * 2u];
+    let y = positions[POSITIONS_OFFSET + index * 2u + 1u];
+    weight = weights[WEIGHTS_OFFSET + index];
+    let finitePosition = x == x && y == y && abs(x) <= 3.402823466e+38 && abs(y) <= 3.402823466e+38;
+    let finiteWeight = weight == weight && abs(weight) <= 3.402823466e+38;
+    let inX = x >= minimumX && x <= maximumX && (maximumX != minimumX || x == minimumX);
+    let inY = y >= minimumY && y <= maximumY && (maximumY != minimumY || y == minimumY);
+    if (finitePosition && finiteWeight && inX && inY) {
+      let column = getCoordinate(x, minimumX, maximumX, WIDTH);
+      let row = getCoordinate(y, minimumY, maximumY, HEIGHT);
+      let globalCell = row * WIDTH + column;
+      accepted = globalCell >= OUTPUT_START && globalCell - OUTPUT_START < CELL_COUNT;
+      if (accepted) { cellIndex = globalCell - OUTPUT_START; }
+    }
+  }
+${p}
+}`,h=[{buffer:t.positions,usage:`storage-read`},{buffer:t.weights,usage:`storage-read`},...s?[{buffer:t.bounds,usage:`storage-read`}]:[],{buffer:t.output,usage:`storage-read-write`},...t.counts?[{buffer:t.counts,usage:`storage-read-write`}]:[]];return n.push(...N(e,{id:`${t.id}-${t.operation}`,source:m,resources:h,bindings:{positions:t.positions,weights:t.weights,...s?{boundsValues:t.bounds}:{},outputValues:t.output,...t.counts?{outputCounts:t.counts}:{}},dispatch:a})),n}function xe(e,t,n,r,i){let a=[],o=j(t,n.length,Y,e.device.limits.maxComputeWorkgroupsPerDimension),s=i?`@group(0) @binding(1) var<storage, read> outputCounts: array<u32>;`:``,c=r===`mean`?`let count = outputCounts[${y(i)}u + index];
+    if (count == 0u) {
+      outputValues[OUTPUT_OFFSET + index] = 0x7fc00000u;
+    } else {
+      let sum = bitcast<f32>(outputValues[OUTPUT_OFFSET + index]);
+      outputValues[OUTPUT_OFFSET + index] = bitcast<u32>(sum / f32(count));
+    }`:`let orderedValue = outputValues[OUTPUT_OFFSET + index];
+    if (orderedValue == ${r===`min`?`0xffffffffu`:`0u`}) {
+      outputValues[OUTPUT_OFFSET + index] = 0x7fc00000u;
+    } else {
+      outputValues[OUTPUT_OFFSET + index] = bitcast<u32>(decodeOrderedFloat(orderedValue));
+    }`,l=r===`mean`?``:`fn decodeOrderedFloat(value: u32) -> f32 {
+  let bits = select(~value, value ^ 0x80000000u, (value & 0x80000000u) != 0u);
+  return bitcast<f32>(bits);
+}`,u=`
+const CELL_COUNT: u32 = ${n.length}u;
+const OUTPUT_OFFSET: u32 = ${y(n)}u;
+@group(0) @binding(0) var<storage, read_write> outputValues: array<u32>;
+${s}
+${l}
+@compute @workgroup_size(${Y}) fn main(
+  @builtin(workgroup_id) workgroupId: vec3<u32>,
+  @builtin(local_invocation_index) localInvocationIndex: u32
+) {
+  ${A(o,Y)}
+  if (index < CELL_COUNT) {
+    ${c}
+  }
+}`;return a.push(...N(e,{id:`${t}-finalize`,source:u,resources:[{buffer:n,usage:`storage-read-write`},...i?[{buffer:i,usage:`storage-read`}]:[]],bindings:{outputValues:n,...i?{outputCounts:i}:{}},dispatch:o})),a}function Se(e){return e===`min`||e===`max`?`fn encodeOrderedFloat(value: f32) -> u32 {
+  let bits = bitcast<u32>(value);
+  return select(bits ^ 0x80000000u, ~bits, (bits & 0x80000000u) != 0u);
+}`:`fn atomicAddFloat(destination: ptr<storage, atomic<u32>, read_write>, value: f32) {
+  var oldBits = atomicLoad(destination);
+  loop {
+    let newBits = bitcast<u32>(bitcast<f32>(oldBits) + value);
+    let result = atomicCompareExchangeWeak(destination, oldBits, newBits);
+    if (result.exchanged) { break; }
+    oldBits = result.old_value;
+  }
+}`}function Ce(e,t=`cellIndex`,n=`weight`){return e===`min`||e===`max`?`${e===`min`?`atomicMin`:`atomicMax`}(&outputValues[OUTPUT_OFFSET + ${t}], encodeOrderedFloat(${n}));`:`atomicAddFloat(&outputValues[OUTPUT_OFFSET + ${t}], ${n});`}function we(e,t,n){let r=e===`min`||e===`max`;return`
+  var subgroupPending = accepted;
+  for (var subgroupCell = 0u; subgroupCell < ${t}u; subgroupCell++) {
+    let pendingBallot = subgroupBallot(subgroupPending);
+    let hasPending = any(pendingBallot != vec4<u32>(0u));
+    let leaderInvocation = getFirstBallotLane(pendingBallot);
+    let leaderCell = subgroupShuffle(cellIndex, leaderInvocation);
+    let matchingCell = hasPending && subgroupPending && cellIndex == leaderCell;
+    let matchingBallot = subgroupBallot(matchingCell);
+    let selectedWeight = ${r?`select(${e===`min`?`0xffffffffu`:`0u`}, encodeOrderedFloat(weight), matchingCell)`:`select(0.0, weight, matchingCell)`};
+    let aggregatedWeight = ${e===`min`?`subgroupMin(selectedWeight)`:e===`max`?`subgroupMax(selectedWeight)`:`subgroupAdd(selectedWeight)`};
+    if (hasPending && subgroupInvocationId == leaderInvocation) {
+      ${r?`${e===`min`?`atomicMin`:`atomicMax`}(&outputValues[OUTPUT_OFFSET + leaderCell], aggregatedWeight);`:Ce(e,`leaderCell`,`aggregatedWeight`)}
+      ${n?`atomicAdd(&outputCounts[${y(n)}u + leaderCell], getBallotLaneCount(matchingBallot));`:``}
+    }
+    subgroupPending = subgroupPending && !matchingCell;
+  }`}function X(e){return Number.isInteger(e)?`${e}.0`:`${e}`}function Te(e){return!Array.isArray(e)}function Z(e){return e instanceof w?e.data:[e]}function Q(e){return e instanceof w?e.data:[e]}function Ee(e,t,n,i,a,o){let s=[],c=[],l=[];for(let u=0;u<Math.ceil(n.length/o);u++){let d=`${t}-tile-${u}`,f=u*o,p=Math.min(f+o,n.length),m=[];for(let[t,u,h]of[[`positions`,n,2143289344],[`weights`,i,0],[`mask`,a,0]]){if(!u)continue;let n=v(e,`${d}-${t}`,u.format,o);t===`positions`&&c.push(n),t===`weights`&&l.push(n),m.push(n);let i=u.rowByteLength/4;s.push(r(e,{id:`${d}-${t}-pad`,operation:`GPUPointDensity`,invocationCount:o,bindings:[{name:`destination`,view:n,type:`u32`,access:`read_write`}],body:Array.from({length:i},(e,t)=>`destination[destinationOffset + ${i}u * index + ${t}u] = ${h}u;`).join(`
+`)}));let a=0;for(let[o,c]of V(u).entries()){let l=a+c.length,u=Math.max(f,a),m=Math.min(p,l);if(u<m){let l=e.createDataView(c.buffer,{format:c.format,length:m-u,byteOffset:c.byteOffset+(u-a)*c.rowByteLength});s.push(r(e,{id:`${d}-${t}-gather-${o}`,operation:`GPUPointDensity`,invocationCount:m-u,bindings:[{name:`source`,view:l,type:`u32`,access:`read`},{name:`destination`,view:n,type:`u32`,access:`read_write`}],runtimeConstants:{DESTINATION_ROW_BASE:u-f},body:Array.from({length:i},(e,t)=>`destination[destinationOffset + ${i}u * (DESTINATION_ROW_BASE + index) + ${t}u] = source[sourceOffset + ${i}u * index + ${t}u];`).join(`
+`)}))}a=l}}a&&s.push(r(e,{id:`${d}-mask`,operation:`GPUPointDensity`,invocationCount:o,bindings:[{name:`positions`,view:c[u],type:`u32`,access:`read_write`},{name:`mask`,view:m[m.length-1],type:`u32`,access:`read`}],body:`if (mask[maskOffset + index] == 0u) { positions[positionsOffset + 2u * index] = 0x7fc00000u; positions[positionsOffset + 2u * index + 1u] = 0x7fc00000u; }`}))}let u=c.length*o;return{positions:new w({id:`${t}-position-tiles`,name:`density point tiles`,format:`float32x2`,length:u,valueLength:u*2,stride:2,byteStride:8,rowByteLength:8,data:c}),weights:i?new w({id:`${t}-weight-tiles`,name:`density weight tiles`,format:`float32`,length:u,valueLength:u,stride:1,byteStride:4,rowByteLength:4,data:l}):void 0,nodes:s}}var De=2**125;function $(e){return e.some(e=>Math.abs(Math.fround(e))>=De)}function Oe(e,t){return ae(e,{id:t.id,operation:`GPUPointDensity`,variant:`publish-wide-grid-result`,invocationCount:t.output.length,bindings:[{name:`boundsWords`,view:t.bounds,type:`u32`,access:`read`},{name:`keyedWords`,view:t.keyed,type:`u32`,access:`read`},{name:`resultWords`,view:t.output,type:`u32`,access:`read_write`}],body:`let boundMagnitude = max(
+    max(boundsWords[boundsWordsOffset] & 0x7fffffffu, boundsWords[boundsWordsOffset + 1u] & 0x7fffffffu),
+    max(boundsWords[boundsWordsOffset + 2u] & 0x7fffffffu, boundsWords[boundsWordsOffset + 3u] & 0x7fffffffu)
+  );
+  if (boundMagnitude >= 0x7e000000u && boundMagnitude < 0x7f800000u) {
+    resultWords[resultWordsOffset + index] = keyedWords[keyedWordsOffset + index];
+  }`})}var ke=4294967295,Ae=1073741824,je=32,Me=4294967295,Ne=Object.freeze({...W,measure:`area`}),Pe=z(12),Fe=512,Ie=16777215,Le=4194304,Re=4096,ze=4294967040;function Be(e,t,n,r){let i=r?.count??t.reduce((e,t)=>e+Number(t>0),0),a=r?r.count*Math.ceil(r.rows/Re):t.reduce((e,t)=>e+Math.ceil(t/Re),0),o=r?.rows??t.reduce((e,t)=>Math.max(e,t),0),s=Math.min(e,Ie)*Float32Array.BYTES_PER_ELEMENT,c=Math.ceil(o/ze),l=Math.max(Le,s*Math.max(1,c));return{commands:Math.ceil(e/Ie)*(i+1),scratchBytes:Math.max(Float32Array.BYTES_PER_ELEMENT,Math.min(a,Math.floor(Math.min(n,l)/s))*s)}}function Ve(e,t){if(!t)return e;let n=new Set;for(let r of[t,e]){let e=0;for(let t of r)e+=t,t>0&&n.add(e)}let r=0;return[...n].sort((e,t)=>e-t).map(e=>{let t=e-r;return r=e,t})}function He(e){return e===`atomic`?`atomic`:`workgroup`}function Ue(e,t,n,r){return e&&((t??`count`)!==`count`||n||r)}function We(e,t,n,r,i){let a=r??2**Math.floor(Math.log2(Math.max(1,Math.min(Ae,i/8))));return{tileRows:a,tiled:r===void 0?t===`hexagon`&&e*4>i||n&&t===`grid`&&e*8>i:e>a}}function Ge(e){return e?e.separableKernel?[e.separableKernel.horizontal,e.separableKernel.vertical]:e.kernel?[e.kernel]:[]:[]}var Ke=[`id`,`scratchTileSize`,`spatialContext`,`positions`,`weights`,`mask`,`bounds`,`gridSize`,`binning`,`hexagonRadius`,`hexagonAssignment`,`sumAccumulation`,`statistic`,`smoothing`,`output`],qe=[`values`,`counts`,`sums`,`means`,`extent`,`histogram`,`texture`,`status`],Je=[`overflow`],Ye=class{static limits=Object.freeze([{name:`point-count`,kind:`hard-limit`,quantity:`pointCount`,unit:`rows`,appliesWhen:`all routes`,maximum:ke,minimum:0,scope:`domain`,accuracyImplications:`Exact uint32 counts.`,source:`modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts`},{name:`fixed-point-cells`,kind:`hard-limit`,quantity:`gridSize[0] * gridSize[1]`,unit:`elements`,appliesWhen:`weighted workgroup sums`,maximum:Pe,scope:`binding`,alternative:`sumAccumulation: 'atomic'`,accuracyImplications:`Float32 sums round in the chosen reduction order. Grid binning with atomic sums can vary across encodings.`,source:`modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts`},{name:`point-scratch`,kind:`allocation`,quantity:`largest scratch chunk`,unit:`bytes`,appliesWhen:`masked grid or hexagon`,byteExpression:`tileRows * (masked grid ? 8 : 4)`,scope:`chunk`,accuracyImplications:`Tiling preserves the deterministic sum.`,source:`modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts`}]);static getExecutionPlan(e,t){let r=`GPUPointDensity.getExecutionPlan`;T(r,[`auto`,`workgroup`,`atomic`].includes(e.sumAccumulation??`auto`),`sumAccumulation received ${e.sumAccumulation}; expected auto, workgroup, or atomic`),T(r,[`grid`,`hexagon`].includes(e.binning??`grid`),`binning received ${e.binning}; expected grid or hexagon`);for(let[t,n]of[[`pointCount`,e.pointCount],[`gridSize[0]`,e.gridSize[0]],[`gridSize[1]`,e.gridSize[1]]])L(r,t,n,t===`pointCount`?0:1,2**53-1);e.scratchTileSize!==void 0&&(L(r,`scratchTileSize`,e.scratchTileSize,1,Ae),F(r,`scratchTileSize`,e.scratchTileSize)),T(r,[`count`,`sum`,`mean`].includes(e.statistic??`count`),`statistic received ${e.statistic}; expected count, sum, or mean`),T(r,!!e.weighted||(e.statistic??`count`)===`count`&&!e.outputSums&&!e.outputMeans,`statistic or requested sum/mean output requires weights`);let i=e.gridSize[0]*e.gridSize[1],a=He(e.sumAccumulation),o=Math.min(t.maxBufferSize,t.maxStorageBufferBindingSize),s=e.binning??`grid`,{tileRows:c,tiled:l}=We(e.pointCount,s,!!e.masked,e.scratchTileSize,o),u=Ue(!!e.weighted,e.statistic,!!e.outputSums,!!e.outputMeans),d=e.positionChunkLengths??[e.pointCount],f=e.weighted?e.weightChunkLengths??[e.pointCount]:[],p=s===`grid`&&(e.boundsView||e.bounds&&$(e.bounds)),m=l?{count:Math.ceil(e.pointCount/c),rows:c}:void 0,h=u&&a===`atomic`&&(s===`hexagon`||p)?Be(i,Ve(f,p&&!e.masked&&!l?d:void 0),o,m):void 0,_=Fe+Number(s===`grid`&&!e.boundsView&&e.bounds!==void 0&&!p&&Xe(e.bounds))+8*(d.length+f.length)+je*(m?.count??0)+(h?.commands??0),v=[this.limits[0],{...this.limits[1],appliesWhen:`selected accumulation`,maximum:u&&a===`workgroup`?Pe:4294967294},{...this.limits[2],maximum:o},{name:`cell-scratch`,kind:`allocation`,quantity:`largest cell scratch binding`,unit:`bytes`,appliesWhen:`all routes`,maximum:o,byteExpression:`max(cells * (weighted workgroup ? 12 : 4), grouped sum partial bytes)`,scope:`binding`,accuracyImplications:``,source:`modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts`},{name:`command-budget`,kind:`hard-limit`,quantity:`estimated command count`,unit:`commands`,appliesWhen:`all routes`,maximum:B,scope:`domain`,accuracyImplications:``,source:`modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts`},{name:`packed-mask`,kind:`allocation`,quantity:`mask`,unit:`bytes`,appliesWhen:`mask requested`,maximum:o,scope:`binding`,accuracyImplications:``,source:`modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts`},{name:`summary-scratch`,kind:`allocation`,quantity:`extent and histogram scratch`,unit:`bytes`,appliesWhen:`summary output requested`,maximum:o,scope:`binding`,accuracyImplications:``,source:`modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts`},{name:`chunk-row-counts`,kind:`hard-limit`,quantity:`invalid chunk row counts`,unit:`elements`,appliesWhen:`all routes`,maximum:0,scope:`domain`,accuracyImplications:``,source:`modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts`},...d.map((e,t)=>({name:`positions-${t}`,kind:`allocation`,quantity:`position chunk`,unit:`bytes`,appliesWhen:`all routes`,maximum:o,byteExpression:`chunkRows * 8`,scope:`chunk`,accuracyImplications:``,source:`modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts`})),...f.map((e,t)=>({name:`weights-${t}`,kind:`allocation`,quantity:`weight chunk`,unit:`bytes`,appliesWhen:`weighted routes`,maximum:o,byteExpression:`chunkRows * 4`,scope:`chunk`,accuracyImplications:``,source:`modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts`}))];return n(`${a}${l?`-tiled`:``}`,v,[e.pointCount,i,l?c*8:s===`hexagon`?e.pointCount*4:e.masked?e.pointCount*8:p||u&&a===`workgroup`?Math.max(0,...d)*4:0,Math.max(i*(u&&a===`workgroup`?12:4),h?.scratchBytes??0),_,e.masked?e.pointCount*4:0,Math.max(e.outputExtent||e.histogramBinCount?8:0,(e.histogramBinCount??0)*4),g(e.pointCount,d)&&(!e.weighted||g(e.pointCount,f))?0:1,...d.map(e=>e*8),...f.map(e=>e*4)],[a===`workgroup`?`Deterministic fixed-point sums; contributions below the shared quantization unit may round to zero.`:s===`hexagon`||p?`Fixed-order float32 grouped sums for keyed frames.`:`Schedule-dependent float32 atomic sums.`])}id;scratchTileSize;usesTiledScratch;props;spatialContext;binning;statistic;sumAccumulation;cellCount;surface;estimatedCommandNodeCount;constructor(n){let r=e(n,Ke,qe,Je);this.id=r.id??`point-density`,this.props=r,this.spatialContext=U(this.id,r.spatialContext,Ne),this.binning=r.binning??`grid`,this.statistic=r.statistic??`count`;let i=this.id,[a,o]=r.gridSize;this.cellCount=a*o,this.sumAccumulation=He(r.sumAccumulation),this.surface={values:r.output.values,columns:a,rows:o};let{output:s,weights:c,smoothing:l,mask:u}=r,d=V(r.positions),{maxStorageBufferBindingSize:f,maxBufferSize:p}=(d[0]??s.values).buffer.graph.device.limits,m=Math.min(f,p),h=We(r.positions.length,this.binning,!!u,r.scratchTileSize,m);this.scratchTileSize=h.tileRows,L(i,`scratchTileSize`,this.scratchTileSize,1,Ae),F(i,`scratchTileSize`,this.scratchTileSize),this.usesTiledScratch=h.tiled,I(i,`positions.length`,r.positions.length,ke),[`grid`,`hexagon`].includes(this.binning)||T(i,!1,`binning must be grid or hexagon`),[`cube`,`d3`].includes(r.hexagonAssignment??`cube`)||T(i,!1,`hexagonAssignment must be cube or d3`),[`count`,`sum`,`mean`].includes(this.statistic)||T(i,!1,`statistic must be count, sum, or mean`),[`auto`,`workgroup`,`atomic`].includes(r.sumAccumulation??`auto`)||T(i,!1,`sumAccumulation must be auto, workgroup, or atomic`),L(i,`gridSize columns`,a),L(i,`gridSize rows`,o),this.cellCount>=4294967295&&T(i,!1,`gridSize cell count must be below 2^32 - 1`);let g=Ue(!!c,this.statistic,!!s.sums,!!s.means);g&&this.sumAccumulation===`workgroup`&&I(i,`gridSize cells`,this.cellCount,Pe);let _=c?V(c):[],v=this.usesTiledScratch?{count:Math.ceil(r.positions.length/this.scratchTileSize),rows:this.scratchTileSize}:void 0,y=this.binning===`grid`&&(!Array.isArray(r.bounds)||$(r.bounds)),b=g&&this.sumAccumulation===`atomic`&&(this.binning===`hexagon`||y)?Be(this.cellCount,Ve(_.map(e=>e.length),y&&!u&&!v?d.map(e=>e.length):void 0),m,v):void 0;this.estimatedCommandNodeCount=Fe+Number(this.binning===`grid`&&!y&&Xe(r.bounds))+8*(d.length+_.length)+je*(v?.count??0)+(b?.commands??0),le(i,this.estimatedCommandNodeCount);for(let e of d)R(e,[`float32x2`],`${i} positions`);if(c){for(let e of _)R(e,[`float32`],`${i} weights`);c.length!==r.positions.length&&T(i,!1,`weights length must equal positions length`)}for(let[e,t]of[[this.statistic!==`count`,`statistic ${this.statistic}`],[!!s.sums,`output.sums`],[!!s.means,`output.means`]])e&&!c&&T(i,!1,`${t} requires weights`);if(u&&(R(u,[`uint32`],`${i} mask`),u.length!==r.positions.length&&T(i,!1,`mask length must equal positions length`)),Ze(i,r.bounds),this.binning===`hexagon`){let e=r.hexagonRadius;e===void 0&&T(i,!1,`hexagon binning requires hexagonRadius`),typeof e==`number`?(H(i,`hexagonRadius`,e,0),T(i,Math.fround(e)>0,`hexagonRadius must be positive in float32`)):(R(e,[`float32`],`${i} hexagonRadius`),e.length<1&&T(i,!1,`hexagonRadius must contain one float32 row`)),l&&T(i,!1,`smoothing requires grid binning`)}else r.hexagonRadius!==void 0&&T(i,!1,`hexagonRadius requires hexagon binning`);if(l){T(i,[`auto`,`direct`,`fft`].includes(l.strategy??`auto`),`smoothing.strategy received ${l.strategy}; expected auto, direct, or fft`);for(let[e,t]of[[`smoothing.kernelWidth`,l.kernelWidth],[`smoothing.kernelHeight`,l.kernelHeight]])L(i,e,t,1,Me),t%2==0&&T(i,!1,`smoothing kernel sizes must be positive odd integers`);let{separableKernel:e}=l;e?(R(e.horizontal,[`float32`],`${i} smoothing.separableKernel.horizontal`),R(e.vertical,[`float32`],`${i} smoothing.separableKernel.vertical`),(e.horizontal.length<l.kernelWidth||e.vertical.length<l.kernelHeight)&&T(i,!1,`smoothing.separableKernel is shorter than kernelWidth or kernelHeight`)):(l.kernel||T(i,!1,`smoothing requires kernel or separableKernel`),R(l.kernel,[`float32`],`${i} smoothing.kernel`),l.kernel.length<l.kernelWidth*l.kernelHeight&&T(i,!1,`smoothing.kernel is shorter than kernelWidth * kernelHeight`))}let x=[[`values`,s.values,`float32`],[`counts`,s.counts,`uint32`],[`sums`,s.sums,`float32`],[`means`,s.means,`float32`]];for(let[e,t,n]of x)t&&(R(t,[n],`${i} output.${e}`),t.length!==this.cellCount&&T(i,!1,`output.${e} must have one row per cell`));s.extent&&(R(s.extent,[`float32`],`${i} output.extent`),s.extent.length!==2&&T(i,!1,`output.extent must have two rows`));for(let[e,t]of[[`histogram`,s.histogram],[`status.overflow`,s.status?.overflow]])t&&(R(t,[`uint32`],`${i} output.${e}`),t.length<1&&T(i,!1,`output.${e} must have at least one row`));s.texture&&(s.texture.format!==`r32float`||s.texture.width!==a||s.texture.height!==o)&&T(i,!1,`output.texture must be r32float with gridSize extent`),t(i,{"output.values":s.values,"output.counts":s.counts,"output.sums":s.sums,"output.means":s.means,"output.extent":s.extent,"output.histogram":s.histogram,"output.status.overflow":s.status?.overflow});let ee=[s.values,s.counts,s.sums,s.means,s.extent,s.histogram,s.status?.overflow].filter(e=>e!==void 0).map(e=>e.buffer),S=[...V(r.positions),...c?V(c):[],...u?[u]:[],...Array.isArray(r.bounds)?[]:[r.bounds],...typeof r.hexagonRadius==`object`?[r.hexagonRadius]:[],...Ge(l)].map(e=>e.buffer);ee.some(e=>S.includes(e))&&T(i,!1,`outputs must use separate buffers`)}getCommandNodes(e){let{id:t,props:n,statistic:r,sumAccumulation:i,cellCount:u}=this,{smoothing:d,output:g,gridSize:y}=n,b=n.positions,x=n.weights,C=n.mask,w=g,E=Array.isArray(n.bounds)?void 0:n.bounds,D=this.binning===`grid`&&Array.isArray(n.bounds)&&$(n.bounds),O=this.binning===`grid`&&(D||!!E);_(e,t,[[`positions`,b],[`weights`,x],[`mask`,C],[`bounds`,E],[`hexagonRadius`,typeof n.hexagonRadius==`object`?n.hexagonRadius:void 0],...Ge(d).map(e=>[`smoothing kernel`,e]),[`output.values`,w.values],[`output.counts`,w.counts],[`output.sums`,w.sums],[`output.means`,w.means],[`output.extent`,w.extent],[`output.histogram`,w.histogram],[`output.status.overflow`,w.status?.overflow]],{skipEmptyChunks:!0});let k=Ue(!!x,r,!!w.sums,!!w.means),te=k&&i===`atomic`&&(this.binning===`hexagon`||O);if(a(e,t,[[`grid scratch`,u*4]]),(w.histogram||w.extent)&&a(e,t,[[`extent scratch`,8]]),w.histogram&&a(e,t,[[`histogram scratch`,w.histogram.length*4]]),k&&i===`workgroup`&&a(e,t,[[`fixed-point grid scratch`,u*4*3]]),this.usesTiledScratch?(a(e,t,[[`point tile scratch`,this.scratchTileSize*8]]),L(t,`point tile scratch byteLength`,this.scratchTileSize*8,0,e.device.limits.maxBufferSize)):this.binning===`hexagon`?a(e,t,[[`point key scratch`,b.length*4]]):(O||k&&i===`workgroup`)&&p(e,t,b,4),C&&this.binning===`grid`&&!this.usesTiledScratch&&a(e,t,[[`masked position scratch`,b.length*8]]),d&&!d.separableKernel){let n=ee(e.device,{width:y[0],height:y[1],kernelWidth:d.kernelWidth,kernelHeight:d.kernelHeight,strategy:d.strategy??`auto`,boundary:`zero`});(n.strategy===`fft`||d.strategy===`fft`)&&a(e,t,[[`smoothing FFT scratch`,n.stats?.fftComplexBufferByteLength??0]]),T(t,n.supported,`smoothing must fit device limits: ${n.reason??``}`)}let A=typeof n.hexagonRadius==`object`?n.hexagonRadius:void 0;if(se(t,e,[b,x,C,E,A,...Ge(d),w.values,w.counts,w.sums,w.means,w.extent,w.histogram,w.status?.overflow]),w.texture&&w.texture.texture.graph!==e)throw Error(`${t} views must belong to the target graph`);let j=h(e,t,`GPUPointDensity`,{values:w.values,counts:w.counts,sums:w.sums,means:w.means,extent:w.extent,histogram:w.histogram,overflow:w.status?.overflow},{overflow:1});w={...g,...j.views,status:g.status?{overflow:j.views.overflow}:void 0};let M=this.usesTiledScratch?Ee(e,t,b,x,C,this.scratchTileSize):void 0;M&&(b=M.positions,x=M.weights,C=void 0);let N=E&&(E.format===`float32`?e.createDataView(E.buffer,{format:`float32x4`,length:1,byteOffset:E.byteOffset}):E),F=N??n.bounds,I=w.counts??v(e,`${t}-counts-scratch`,`uint32`,u),R=k?w.sums??v(e,`${t}-sums-scratch`,`float32`,u):void 0,z=d?v(e,`${t}-unsmoothed-values`,`float32`,u):w.values,B=w.extent??(w.histogram?v(e,`${t}-extent-scratch`,`float32`,2):void 0),H=[...M?.nodes??[]];if(this.binning===`grid`&&!D&&Xe(n.bounds)){let r=n.bounds,i=v(e,`${t}-grid-bounds`,`float32x4`,1);H.push(ae(e,{id:`${t}-grid-bounds`,operation:`GPUPointDensity`,variant:`literal-bounds`,invocationCount:4,bindings:[{name:`boundsValues`,view:i,type:`f32`,access:`read_write`}],body:`boundsValues[boundsValuesOffset + index] = array<f32, 4>(${r.map(oe).join(`, `)})[index];`})),F=i}if(w.status?.overflow&&H.push(o(e,`${t}-clear-overflow`,w.status.overflow)),this.binning===`hexagon`){let r=f(e,`${t}-hexagon-keys`,b,`uint32`,!this.usesTiledScratch),i=V(r),a=0;for(let[r,o]of V(b).entries())o.length>0&&H.push(s(e,{id:`${t}-hexagon-keys-${r}`,positions:o,keys:i[this.usesTiledScratch?r:0],keyStart:this.usesTiledScratch?0:a,gridSize:y,bounds:F,radius:n.hexagonRadius,assignment:n.hexagonAssignment,mask:C,maskStart:a,overflow:w.status?.overflow})),a+=o.length;if(H.push(...new P({id:`${t}-counts`,keys:r,output:I}).getCommandNodes(e)),R&&x){if(te){let{maxBufferSize:n,maxStorageBufferBindingSize:i}=e.device.limits;H.push(...new P({id:`${t}-sums`,keys:r,values:x,output:R,operation:`sum`,maxReductionScratchBytes:Math.min(n,i)}).getCommandNodes(e))}else H.push(...Qe(e,`${t}-sums`,x,r,R,n.positions.length))}}else{let r=b;if(C){let n=v(e,`${t}-masked-positions`,`float32x2`,b.length),i=0;for(let[r,a]of V(b).entries())a.length>0&&H.push(c(e,{id:`${t}-mask-positions-${r}`,positions:a,mask:C,maskedPositions:n,rowStart:i})),i+=a.length;r=n}if(D||(H.push(...new me({id:`${t}-counts`,positions:r,output:I,gridSize:y,bounds:F}).getCommandNodes(e)),R&&x&&i===`atomic`&&H.push(...new ve({id:`${t}-sums`,positions:r,weights:x,output:R,operation:`sum`,gridSize:y,bounds:F}).getCommandNodes(e))),O||R&&x&&i===`workgroup`){let a=f(e,`${t}-grid-keys`,r,`uint32`),o=V(a);for(let[n,i]of V(r).entries())i.length!==0&&H.push(m(e,{id:`${t}-sums-grid-keys-${n}`,positions:i,keys:o[n],keyStart:0,gridSize:y,bounds:F}));if(O){let n=N?v(e,`${t}-keyed-counts`,`uint32`,u):I;H.push(...new P({id:`${t}-count-grid-keys`,keys:a,output:n}).getCommandNodes(e)),N&&H.push(Oe(e,{id:`${t}-publish-wide-counts`,bounds:N,keyed:n,output:I}))}if(R&&x){if(i===`workgroup`)H.push(...Qe(e,`${t}-sums`,x,a,R,n.positions.length));else{let n=N?v(e,`${t}-keyed-sums`,`float32`,u):R,{maxBufferSize:r,maxStorageBufferBindingSize:i}=e.device.limits;H.push(...new P({id:`${t}-sum-grid-keys`,keys:a,values:x,output:n,operation:`sum`,maxReductionScratchBytes:Math.min(r,i)}).getCommandNodes(e)),N&&H.push(Oe(e,{id:`${t}-publish-wide-sums`,bounds:N,keyed:n,output:R}))}}}}if(H.push(l(e,{id:`${t}-finalize`,statistic:r,counts:I,sums:R,values:z,means:w.means})),d?.separableKernel){let n=v(e,`${t}-smooth-rows`,`float32`,u),r={width:y[0],height:y[1],boundary:`zero`};H.push(...new S({...r,id:`${t}-smooth-horizontal`,input:z,kernel:d.separableKernel.horizontal,output:n,kernelWidth:d.kernelWidth,kernelHeight:1,strategy:`direct`}).getCommandNodes(e),...new S({...r,id:`${t}-smooth-vertical`,input:n,kernel:d.separableKernel.vertical,output:w.values,kernelWidth:1,kernelHeight:d.kernelHeight,strategy:`direct`}).getCommandNodes(e))}else d&&H.push(...new S({id:`${t}-smooth`,input:z,kernel:d.kernel,output:w.values,width:y[0],height:y[1],kernelWidth:d.kernelWidth,kernelHeight:d.kernelHeight,boundary:`zero`,strategy:d.strategy??`auto`}).getCommandNodes(e));let U=d?void 0:I;B&&H.push(...new re({id:`${t}-extent`,input:w.values,mask:U,output:B,operation:`extent`}).getCommandNodes(e));let W=w.histogram;if(W&&B&&H.push(...new ne({id:`${t}-histogram`,input:w.values,mask:U,output:W,domain:B}).getCommandNodes(e)),w.texture){let n=w.texture;H.push(...ce(e,()=>new ie({id:`${t}-texture`,input:{id:`${t}-texture-band`,format:`float32`,storage:{kind:`buffer`,values:w.values}},output:n}).addToGraph(e)))}return H.push(...j.publishNodes),te&&le(t,H.length),H}};function Xe(e){return Array.isArray(e)&&e.some(e=>Number.isInteger(e)&&/e/i.test(String(e)))}function Ze(e,t){if(Array.isArray(t)){let[n,r,i,a]=t;(t.length!==4||!t.every(e=>Number.isFinite(Math.fround(e)))||n>i||r>a)&&T(e,!1,`bounds must be finite float32 ordered [minX, minY, maxX, maxY]; received ${t}`);return}let n=t;R(n,[`float32x4`,`float32`],`${e} bounds`),(n.format===`float32x4`&&n.length!==1||n.format===`float32`&&n.length!==4)&&T(e,!1,`bounds view must be one float32x4 row or four float32 rows; received ${n.format} length ${n.length}`)}function Qe(e,t,n,r,a,o=n.length){let s=v(e,`${t}-scale`,`uint32`,1),c=v(e,`${t}-fixed-point`,`uint32`,a.length*3),l=[...d(e,{id:`${t}-scale`,values:n,scale:s}),de(e,{id:`${t}-clear`,operation:`GPUPointDensity`,words:c})];for(let[a,d]of i(e,n,r).entries())l.push(u(e,{id:`${t}-workgroup-${a}`,weights:d.weights,keys:d.keys,keyStart:0,fixedPointSums:c,scale:s,rowCount:o}));return l.push(ue(e,{id:`${t}-decode`,operation:`GPUPointDensity`,words:c,scale:s,maximumTermCount:o,output:a})),l}export{$ as n,Ye as t};

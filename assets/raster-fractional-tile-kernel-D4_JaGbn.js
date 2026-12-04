@@ -1,0 +1,16 @@
+import{i as e,t}from"./gpu-dispatch-utils-Bq7ZJYzD.js";import{C as n,F as r,O as i,h as a}from"./gpu-contributor-utils-OuVhDNj4.js";import{o,r as s}from"./analysis-validation-error-CvcPbFHS.js";import{g as c,m as l}from"./construction-snapshot-DoJVhTks.js";import{i as u}from"./graph-chunk-dispatch-DLy3DHz3.js";var d=256;function f(n,r){let i=t(r.operation,Math.max(r.invocationCount,1),d,n.device.limits.maxComputeWorkgroupsPerDimension),a=`${r.bindings.map((e,t)=>`const ${e.name}Offset:u32=${c(e.view)}u;
+@group(0) @binding(${t}) var<storage,${e.access}> ${e.name}:array<${e.type}>;`).join(`
+`)}
+${r.declarations??``}
+${r.workgroupCount?`var<workgroup> analysisDispatchWorkgroups: u32;`:``}
+@compute @workgroup_size(${d})
+fn main(@builtin(workgroup_id) workgroupId:vec3<u32>,@builtin(num_workgroups) workgroupCount:vec3<u32>,@builtin(local_invocation_index) localInvocationIndex:u32){
+${r.bindings.map(e=>`_ = &${e.name};`).join(`
+`)}
+let workgroupIndex=(workgroupId.z*workgroupCount.y+workgroupId.y)*workgroupCount.x+workgroupId.x;
+let index=workgroupIndex*${d}u+localInvocationIndex;
+${r.workgroupCount?`if(localInvocationIndex==0u){analysisDispatchWorkgroups=${r.workgroupCount};}
+let dispatchWorkgroups=workgroupUniformLoad(&analysisDispatchWorkgroups);
+if(workgroupIndex>=dispatchWorkgroups){return;}`:`if(index>=${r.rowCount}){return;}`}
+${r.body}
+}`;return o({id:r.id,resources:r.bindings.map(e=>({buffer:e.view,usage:e.access===`read`?`storage-read`:`storage-read-write`})),workload:{operation:r.operation,commandCount:1,maximumInvocationCount:r.invocationCount,maximumWorkgroupCount:i.x*i.y*i.z},compile:({device:t})=>{let n=new e(t,{id:r.id,source:a,shaderLayout:{bindings:r.bindings.map((e,t)=>({name:e.name,type:e.access===`read`?`read-only-storage`:`storage`,group:0,location:t}))}});return{encode:({computePass:e,getBuffer:t})=>n.dispatch(e,{bindings:Object.fromEntries(r.bindings.map(e=>[e.name,l(e.view,t)])),x:i.x,y:i.y,z:i.z}),destroy:()=>n.destroy()}}})}function p(e,t,n,i){let o=e=>e.buffer.defaultBuffer?r(e.buffer.defaultBuffer):e.buffer,c=(t,n)=>s(e,o(t)!==o(n),`read-only and writable storage bindings must not share a physical buffer in one dispatch`),l={};for(let[e,n]of Object.entries(t))if(a(n))l[`output.${e}`]=n;else if(e===`status`)for(let[e,t]of Object.entries(n??{}))a(t)&&(l[`output.status.${e}`]=t);if(i){let t=Object.entries(l);for(let[r,[i,a]]of t.entries())for(let[c,l]of[...t.slice(r+1),...n.flatMap((e,t)=>e?[[`input.${t}`,e]]:[])]){if(o(a)!==o(l)||a.length===0||l.length===0)continue;let t=a.byteOffset+(a.length-1)*a.byteStride+a.rowByteLength,n=l.byteOffset+(l.length-1)*l.byteStride+l.rowByteLength;s(e,t<=l.byteOffset||n<=a.byteOffset,`${i} and ${c} logical byte ranges must not overlap`)}let r=new Set(Object.values(l));for(let t of i){let n=`writes`in t?[...t.writes,...t.reads??[]]:t,i=`writes`in t?new Set(t.writes):r,a=n.filter(e=>!!e);for(let[t,n]of a.entries())if(i.has(n))for(let[r,o]of a.entries())t!==r&&(i.has(o)||c(n,o),u(e,{[`binding.${t}`]:n,[`binding.${r}`]:o}))}}else{u(e,l);for(let[t,r]of n.entries())if(r){for(let e of Object.values(l))c(e,r);u(e,{...l,[`input.${t}`]:r})}}}function m(e,t,r,a,o,s=a){n(e,t,r,a,o),i(t,`${r} buffer byteLength (device.limits.maxBufferSize)`,Math.max(s,4),e.limits.maxBufferSize)}export{m as n,p as r,f as t};

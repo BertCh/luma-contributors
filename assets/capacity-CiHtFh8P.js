@@ -1,0 +1,1 @@
+import{i as e,r as t}from"./algorithm-Bh9Frn43.js";function n(n,r,i){let a=i?.expectedSize;if(a!==void 0&&(!Number.isSafeInteger(a)||a<0||a>2147483647))throw new t(e.InvalidArg,n,`${r} expectedSize must be an integer 0..2147483647 (output capacity)`)}export{n as t};

@@ -1,0 +1,1 @@
+import{r as e}from"./analysis-validation-error-CvcPbFHS.js";function t(t,n,r,i=!1,a=!1){let o=Math.fround(r);e(t,Number.isFinite(r)&&Number.isFinite(o)&&(!i||r>=0)&&(!a||r===0||o>0),`${n} must be finite${i?` and non-negative`:``} after float32 conversion${a?`, with positive values remaining positive`:``}; received ${r}`)}export{t};

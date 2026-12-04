@@ -1,0 +1,1 @@
+function e(e){let t=e<2?57-e:59-2*e;return{markerBit:t,suffixBitCount:e===1?58:t+1,headerLimit:e===0?12:60}}export{e as t};

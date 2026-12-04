@@ -1,0 +1,5 @@
+import{s as e}from"./wgsl-kernel-nodes-fscJqtt3.js";import{o as t}from"./wgsl-common-BKrfDSni.js";import{a as n}from"./graph-chunk-dispatch-DLy3DHz3.js";import{u as r}from"./spatial-weights-loss-CW3ZOBX8.js";function i(e,t){return r(e,[{status:t.neighborhoodWeights?.status},{status:t.neighborhoodStatus}])}function a(r,i,a,o,s){return n(r,i,Object.fromEntries(a.map((e,t)=>[`loss${t}`,e]))),a.map((n,a)=>e(r,{id:`${i}-input-incomplete-${a}`,operation:`InterpolationNeighborhoodLoss`,invocationCount:Math.max(s*4,o.weights?.length??0),bindings:[{name:`loss`,view:n,type:`u32`,access:`read`},{name:`values`,view:o.values,type:`f32`,access:`read_write`},{name:`statuses`,view:o.status,type:`u32`,access:`read_write`},...o.weights?[{name:`weights`,view:o.weights,type:`f32`,access:`read_write`}]:[]],declarations:t,body:`if (loss[lossOffset] != 0u) {
+  if (index < ${s*4}u) { values[valuesOffset + index] = getQuietNaN(index); }
+  if (index < ${s}u) { statuses[statusesOffset + index] = 3u; }
+  ${o.weights?`if (index < ${o.weights.length}u) { weights[weightsOffset + index] = 0.0; }`:``}
+}`}))}export{i as n,a as t};

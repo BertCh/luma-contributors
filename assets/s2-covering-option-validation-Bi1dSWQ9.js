@@ -1,0 +1,1 @@
+import{r as e}from"./analysis-validation-error-CvcPbFHS.js";function t(t,n,r){e(t,n.mode===void 0||n.mode===`exterior`||n.mode===`interior`,`mode must be 'exterior' or 'interior'; received ${String(n.mode)}`),e(t,n.refinement===void 0||r.includes(n.refinement),`refinement must be ${r.map(e=>`'${e}'`).join(` or `)}; received ${String(n.refinement)}`)}export{t};

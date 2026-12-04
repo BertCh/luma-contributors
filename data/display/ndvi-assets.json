@@ -1,0 +1,13 @@
+{
+  "revision": "d38be34e3d64ad78acf3c498bd0df71ba337f98fc5f1a25aa139129a94802b1a",
+  "assets": {
+    "dixie-ndvi-v1.bin.gz": {
+      "bytes": 1754957,
+      "sha256": "e5ed16067d798daa9d9a1920de298b69b42741e314f1a4a6f2d08f2dcbcb998a"
+    },
+    "dixie-ndvi-preview.png": {
+      "bytes": 164564,
+      "sha256": "0faa3fd64bde11b3f0c26cab7a98493d8419c070b2222ebdda0f36509cfc88ff"
+    }
+  }
+}

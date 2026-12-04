@@ -1,0 +1,1 @@
+import{t as e}from"./empty-geometry-nodes-CZ7VnqYu.js";function t(t,n,r,i){return e(t,n,r,Object.fromEntries(Object.entries(i).filter(([,e])=>e.view&&e.view.length>0)))}export{t};

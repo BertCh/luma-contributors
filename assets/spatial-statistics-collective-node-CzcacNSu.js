@@ -1,0 +1,23 @@
+import{rt as e}from"./dist-DkmyNt-b.js";import{i as t,t as n}from"./gpu-dispatch-utils-Bq7ZJYzD.js";import{o as r,r as i}from"./analysis-validation-error-CvcPbFHS.js";import{g as a,h as o,m as s}from"./construction-snapshot-DoJVhTks.js";import{a as c}from"./graph-chunk-dispatch-DLy3DHz3.js";import{i as l}from"./graph-chunk-groups-Dy8Uitqd.js";import{D as u,O as d,_ as f,j as p,w as m}from"./gpu-contributor-utils-OuVhDNj4.js";function h(h,g){let _=g.workgroupSize??256;if(l(h,g.id,g.bindings.length,_),c(h,g.id,Object.fromEntries(g.bindings.map(e=>[e.name,e.view]))),g.control){p(g.control,[`uint32`],`${g.id} control`),f(g.id,`control.length`,g.control.length,64);let e=o(g.control);i(g.id,e.offset===g.control.byteOffset,`control.byteOffset must start at an aligned uniform binding boundary; use an aligned 64-word control view`),d(g.id,`control binding byteLength`,e.size,h.device.limits.maxUniformBufferBindingSize),d(g.id,`control uniform bindings`,2,h.device.limits.maxUniformBuffersPerShaderStage),u(g.id,h,[g.control]),m(g.id,g.bindings.filter(e=>e.access===`read_write`).map(e=>e.view),[g.control])}f(g.id,`invocationCount`,g.invocationCount),d(g.id,`parameterValues length`,g.parameterValues?.length??0,28);let v=new Uint32Array(64);v[1]=g.invocationCount;for(let[e,t]of g.bindings.entries())v[4+e]=a(t.view);for(let[e,t]of(g.parameterValues??[]).entries())f(g.id,`parameterValues[${e}]`,t,0),v[36+e]=t;let y=n(g.id,g.invocationCount,_,h.device.limits.maxComputeWorkgroupsPerDimension),b=`${g.bindings.map((e,t)=>`@group(0) @binding(${t}) var<storage, ${e.access}> ${e.name}: array<${e.type}>;\nvar<private> ${e.name}Offset: u32;`).join(`
+`)}
+struct StatisticsDispatchParameters { words: array<vec4<u32>, 16> }
+@group(0) @binding(${g.bindings.length}) var<uniform> statisticsDispatchParameters: StatisticsDispatchParameters;
+fn getChunkParameter(word: u32) -> u32 { return statisticsDispatchParameters.words[word / 4u][word % 4u]; }
+${g.control?`@group(0) @binding(${g.bindings.length+1}) var<uniform> statisticsControl: StatisticsDispatchParameters;
+fn getStatisticsControl(word: u32) -> u32 { return statisticsControl.words[word / 4u][word % 4u]; }`:``}
+${g.declarations??``}
+@compute @workgroup_size(${_})
+fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(num_workgroups) workgroupCount: vec3<u32>,
+  @builtin(local_invocation_index) localInvocationIndex: u32) {
+  let workgroupIndex = (workgroupId.z * workgroupCount.y + workgroupId.y) * workgroupCount.x + workgroupId.x;
+  // A module-scope private load is nonuniform in WGSL, even after a uniform assignment.
+  // Keep the dispatch bound immutable and local so the whole-workgroup return preserves barriers.
+  let INVOCATION_COUNT = getChunkParameter(1u);
+  if (workgroupIndex >= (INVOCATION_COUNT - 1u) / ${_}u + 1u) { return; }
+  let index = workgroupIndex * ${_}u + localInvocationIndex;
+  ${g.bindings.map((e,t)=>`${e.name}Offset = getChunkParameter(${4+t}u);\n  _ = &${e.name};`).join(`
+  `)}
+  ${g.control?`// Statically access this optional uniform even in stages that do not read its values.
+  _ = &statisticsControl;`:``}
+  ${g.body}
+}`;return r({id:g.id,condition:g.condition,resources:[...g.bindings.map(e=>({buffer:e.view,usage:e.access===`read`?`storage-read`:`storage-read-write`})),...g.control?[{buffer:g.control,usage:`uniform`}]:[],...g.extraResources??[]],workload:{operation:g.operation,...g.variant?{variant:g.variant}:{},commandCount:1,maximumInvocationCount:g.invocationCount,maximumWorkgroupCount:y.x*y.y*y.z,readByteLength:g.bindings.filter(e=>e.access===`read`).reduce((e,t)=>e+t.view.length*t.view.rowByteLength,0),writeByteLength:g.bindings.filter(e=>e.access!==`read`).reduce((e,t)=>e+t.view.length*t.view.rowByteLength,0)},compile:({device:n})=>{let r=n.createBuffer({id:`${g.id}-parameters`,data:v,usage:e.UNIFORM|e.COPY_DST}),i;try{i=new t(n,{id:g.pipelineId??g.id,source:b,shaderLayout:{bindings:[...g.bindings.map((e,t)=>({name:e.name,location:t,group:0,type:e.access===`read`?`read-only-storage`:`storage`})),{name:`statisticsDispatchParameters`,location:g.bindings.length,group:0,type:`uniform`},...g.control?[{name:`statisticsControl`,location:g.bindings.length+1,group:0,type:`uniform`}]:[]]}})}catch(e){throw r.destroy(),e}return{encode:({computePass:e,getBuffer:t})=>i.dispatch(e,{bindings:Object.fromEntries([...g.bindings.map(e=>[e.name,s(e.view,t)]),...g.control?[[`statisticsControl`,s(g.control,t)]]:[],[`statisticsDispatchParameters`,{buffer:r,offset:0,size:v.byteLength}]]),...y}),destroy:()=>{i.destroy(),r.destroy()}}}})}export{h as t};

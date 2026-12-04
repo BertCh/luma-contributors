@@ -1,0 +1,1 @@
+import{t as e}from"./quads-eO3GV5YZ.js";function t(t,n,r,i=16,a=9){let o=e(n,r,i,a),s=Float32Array.from({length:o.count},(e,n)=>t(o.centers[n*2]/r.width,o.centers[n*2+1]/r.height));return{...o,values:s}}export{t};

@@ -1,0 +1,9 @@
+import{n as e}from"./temporal-context-xddVhAJD.js";import{n as t}from"./construction-snapshot-DoJVhTks.js";import{r as n}from"./analysis-validation-error-CvcPbFHS.js";import{t as r}from"./time-words-C7J95AWO.js";var i=`3.402823466e+38`;function a(e){return`select(${e}, ${i}, ${e} == 0.0)`}function o(t,n,r,i){if(!r)return;if(!n)return e(t,r,{axisKinds:[`irregular`]});let a=n.format===`uint32x2`?`int64-words`:i?`double-single`:`float32-relative`;return e(t,r,{encodings:[a],axisKinds:[`irregular`]})}function s(e,t){n(e,!!(t.timestamps&&t.trackOffsets),`timestamps and trackOffsets are required`)}function c(e){if(!e)return;let n=t(e,[`encoding`,`epoch`,`unit`,`axis`,`timeZone`]),r=n.axis;if(!r)return n;let i=r.kind;if(i===`regular`){let e=r.step;return Object.freeze({...n,axis:Object.freeze({kind:i,step:e&&typeof e==`object`?t(e,[`calendarUnit`,`interval`]):e})})}return Object.freeze({...n,axis:Object.freeze({kind:i})})}function l(e){return Math.max(1,32-Math.clz32(Math.max(e,1)))}function u(e){return e?`${r}
+fn rowTimeDifference(a: u32, b: u32) -> f32 {
+  let wordsA = vec2<u32>(timestamps[timestampsOffset + 2u * a], timestamps[timestampsOffset + 2u * a + 1u]);
+  let wordsB = vec2<u32>(timestamps[timestampsOffset + 2u * b], timestamps[timestampsOffset + 2u * b + 1u]);
+  return timeWordsDifferenceToF32(wordsA, wordsB);
+}`:`
+fn rowTimeDifference(a: u32, b: u32) -> f32 {
+  return timestamps[timestampsOffset + a] - timestamps[timestampsOffset + b];
+}`}function d(e,t,n){if(e.length<t)throw Error(`${n} target must hold ${t} elements`)}export{o as a,u as i,a as n,c as o,l as r,s,d as t};

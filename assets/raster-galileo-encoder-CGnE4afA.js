@@ -1,0 +1,130 @@
+import{r as e}from"./gpu-raster-overview-CWNlTGyu.js";import{d as t,n,r,t as i}from"./construction-snapshot-DoJVhTks.js";import{a,i as o}from"./graph-chunk-dispatch-DLy3DHz3.js";import{C as s,N as c,O as l,P as u,_ as d,j as f,v as p,w as m}from"./gpu-contributor-utils-OuVhDNj4.js";import{t as h}from"./gpu-matmul-BAxBjl_e.js";import{d as g,m as _,s as v,t as ee,u as y}from"./wgsl-kernel-nodes-fscJqtt3.js";import{r as b,t as te}from"./gpu-neural-flash-attention-BQWmPz17.js";import{o as ne,r as re}from"./monocular-depth-kernels-Cm3NJTax.js";import{t as x}from"./raster-kernel-utils-DFXVd3el.js";import{r as S}from"./analysis-validation-error-CvcPbFHS.js";import{n as ie,t as C}from"./safetensors-DOJLh7Eh.js";import{n as w}from"./define-run-CmSjKmXo.js";import{c as T}from"./pointer-overlay-BrluZLp7.js";import{o as E,s as D}from"./embedding-lF-kgM64.js";import{t as O}from"./kernels-CfsKFNuW.js";import{Bo as k,Vo as A}from"./entry-preview-BpX85BBF.js";var j=`raster-galileo-encoder`,M=1536,ae=.001,oe=1e6,se={nano:{embeddingWidth:128,blockCount:4,headCount:8},tiny:{embeddingWidth:192,blockCount:12,headCount:3}};function N(e,t){return S(e,t===`nano`||t===`tiny`,`model must be nano or tiny`),se[t]}var P=[`DW_water`,`DW_trees`,`DW_grass`,`DW_flooded_vegetation`,`DW_crops`,`DW_shrub_and_scrub`,`DW_built`,`DW_bare`,`DW_snow_and_ice`],F=[`WC_temporarycrops`,`WC_maize`,`WC_wintercereals`,`WC_springcereals`,`WC_irrigation`],I={S1:[`space_time`,0,[`VV`,`VH`]],S2_RGB:[`space_time`,1,[`B2`,`B3`,`B4`]],S2_Red_Edge:[`space_time`,2,[`B5`,`B6`,`B7`]],S2_NIR_10m:[`space_time`,3,[`B8`]],S2_NIR_20m:[`space_time`,4,[`B8A`]],S2_SWIR:[`space_time`,5,[`B11`,`B12`]],NDVI:[`space_time`,6,[`NDVI`]],SRTM:[`space`,0,[`elevation`,`slope`]],DW:[`space`,1,P],WC:[`space`,2,F],ERA5:[`time`,0,[`temperature_2m`,`total_precipitation_sum`]],TC:[`time`,1,[`def`,`soil`,`aet`]],VIIRS:[`time`,2,[`avg_rad`]],LS:[`static`,0,[`b1`]],location:[`static`,1,[`x`,`y`,`z`]],DW_static:[`static`,2,P.map(e=>`${e}_static`)],WC_static:[`static`,3,F.map(e=>`${e}_static`)]},L={space_time:{name:`s_t_channel_embed`,count:7},space:{name:`sp_channel_embed`,count:3},time:{name:`t_channel_embed`,count:3},static:{name:`st_channel_embed`,count:4}},R=Object.freeze(Object.keys(I));function z(e,t){S(e,Object.hasOwn(I,t),`groups.${t} must name a Galileo input group`)}function B(e){let[t,n,r]=I[e],i=t===`space_time`||t===`space`;return{channel:n,channelTensor:L[t].name,bandNames:r,spatial:i,temporal:t===`space_time`||t===`time`,projection:`${t}_embed.${e}${i?`.proj`:``}`}}function V(e){return z(j,e),Object.freeze([...B(e).bandNames])}function ce(e,t,n,r,a){S(e,typeof t==`object`&&!!t,`groups must supply Galileo input bands`);for(let n of Object.keys(t))z(e,n);let o=i(t,R),s=0,l=R.flatMap(t=>{let i=o[t];if(i===void 0)return[];let l=B(t);S(e,Array.isArray(i),`groups.${t} must be an array of bands`),c(e,`groups.${t}`,i,l.bandNames.length);let u=l.temporal?a:1,d=(l.spatial?n:1)*u,f=l.bandNames.length*(l.spatial?r**2:1),p=[...i],m={...l,name:t,bands:p,acquisitions:u,start:s,rows:d,elements:f};return s+=d,[m]});return d(e,`groups token count`,s,1,M),{groupShapes:l,tokenCount:s,hasTemporal:l.some(e=>e.temporal)}}function H(e,t){d(e,`patchSize`,t,1,8)}function le(e=10){let t=typeof e==`number`?Math.fround(e):NaN;return S(j,t>=Math.fround(.001)&&t<=1e6,`inputResolutionMeters must be in [${ae}, ${oe}] meters`),new Float32Array([t])}function ue(e,t,n,r,i){let a=e.spatial?i**2:1,o=e.spatial?`
+let patchIndex = token / ${e.acquisitions}u;
+let element = index % ${a}u;
+let column = (patchIndex % ${r.width/i}u) * ${i}u + element % ${i}u;
+let row = (patchIndex / ${r.width/i}u) * ${i}u + element / ${i}u;
+let sourceIndex = (row * ${r.width}u + column) * ${e.acquisitions}u + token % ${e.acquisitions}u;
+`:`let sourceIndex = token;`,s=t.noDataValue,c=`finite(value)`+(t.validity===void 0?``:` && sourceValidity[sourceValidityOffset + sourceIndex] != 0u`)+(s===void 0||Number.isNaN(s)?``:` && value != ${y(s)}`);return`
+let token = index / ${a}u;
+${o}
+let value = values[valuesOffset + sourceIndex];
+let feature = ${n*a}u + index % ${a}u;
+groupSamples[groupSamplesOffset + token * ${e.elements}u + feature] =
+  select(missing(), value, ${c});
+`}function de(e){return`
+let resolution = parameters[parametersOffset];
+var visible = finite(resolution) &&
+  resolution >= ${y(ae)} &&
+  resolution <= ${y(oe)};
+${e.temporal?`
+visible = visible && months[monthsOffset + index % ${e.acquisitions}u] < 12u;
+`:``}
+let base = groupSamplesOffset + index * ${e.elements}u;
+for (var feature = 0u; feature < ${e.elements}u && visible; feature += 1u) {
+  visible = finite(groupSamples[base + feature]);
+}
+attentionMask[attentionMaskOffset + ${e.start}u + index] =
+  bitcast<f32>(select(0xff800000u, 0u, visible));
+`}function fe(e,t,n,r){let i=t/4,a=i/2,o=a/2,s=e.temporal?`
+  case 1u: {
+    encoding = temporal[temporalOffset + (token % ${e.acquisitions}u) * ${i}u + feature];
+  }
+  case 2u: {
+    let month = months[monthsOffset + token % ${e.acquisitions}u];
+    encoding = temporal[temporalOffset + (24u + month) * ${i}u + feature];
+  }
+`:``,c=e.spatial?`
+  case 3u: {
+    let patchIndex = token / ${e.acquisitions}u;
+    let coordinate = select(patchIndex / ${n}u, patchIndex % ${n}u, feature < ${a}u);
+    let axisFeature = feature % ${a}u;
+    let frequency = pow(10000.0, -f32(axisFeature % ${o}u) / ${2*a}.0);
+    let spacing = parameters[parametersOffset] * ${r}.0 / 10.0;
+    let angle = f32(coordinate) * spacing * frequency;
+    encoding = select(cos(angle), sin(angle), axisFeature < ${o}u);
+  }
+`:``;return`
+let token = index / ${t}u;
+let outputIndex = ${e.start*t}u + index;
+if (bitcast<u32>(attentionMask[attentionMaskOffset + ${e.start}u + token]) != 0u) {
+  hidden[hiddenOffset + outputIndex] = 0.0;
+  return;
+}
+let channel = index % ${t}u;
+let feature = channel % ${i}u;
+var encoding = 0.0;
+switch channel / ${i}u {
+  case 0u: { encoding = channelEmbedding[channelEmbeddingOffset + ${e.channel*i}u + feature]; }
+  ${s}
+  ${c}
+  default: {}
+}
+hidden[hiddenOffset + outputIndex] = matrix[matrixOffset + index] + bias[biasOffset + channel] + encoding;
+`}function pe(e,t){return`
+let patchIndex = index / ${t}u;
+let channel = index % ${t}u;
+var total = 0.0;
+var count = 0u;
+${e.map(e=>`
+{
+  let firstToken = ${e.start}u${e.spatial?` + patchIndex * ${e.acquisitions}u`:``};
+  for (var time = 0u; time < ${e.acquisitions}u; time += 1u) {
+    let token = firstToken + time;
+    if (bitcast<u32>(attentionMask[attentionMaskOffset + token]) == 0u) {
+      total += source[sourceOffset + token * ${t}u + channel];
+      count += 1u;
+    }
+  }
+}
+`).join(`
+`)}
+pooled[pooledOffset + index] =
+  select(missing(), total / f32(max(count, 1u)), count > 0u && finite(total));
+`}var U=16,me=Float32Array.BYTES_PER_ELEMENT;function he(e){let{blockCount:t,tokenCount:n,groupPlans:r,outputs:i}=e;return r.reduce((e,t)=>e+t.bands.length+3,0)+t*(14+Math.ceil(Math.log2(n)))+5+Number(i.pixels!==void 0)}function W(e,n){let{id:r,grid:i,patchGrid:a,patchSize:o,patchCount:c,pixelCount:u,embeddingWidth:d,headCount:f,blockCount:p,tokenCount:m,groupPlans:y,layout:ie,weights:C,parameters:w,months:T,outputs:E}=n,D=d/f,O=4*d,k=m*d,A=m*O,j=Math.max(...y.map(e=>e.rows*e.elements)),{device:M}=e;S(r,M.type===`webgpu`,`graph.device must be a WebGPU device`);for(let[e,t]of Object.entries({"group sample scratch":j,"token scratch":k,"feed-forward and matrix scratch":A,"patch pooling scratch":c*d}))s(M,r,e,t*me,`reduce grid size or timeCount`),l(r,`${e} byteLength (maxBufferSize)`,t*me,M.limits.maxBufferSize);let ae=Math.max(5,...y.map(e=>5+2*Number(e.temporal)+Number(e.spatial)));l(r,`storage buffer count`,ae,M.limits.maxStorageBuffersPerShaderStage),l(r,`bindings per bind group`,ae,M.limits.maxBindingsPerBindGroup),l(r,`matrix workgroup size x`,U,M.limits.maxComputeWorkgroupSizeX),l(r,`matrix workgroup size y`,U,M.limits.maxComputeWorkgroupSizeY),l(r,`matrix workgroup invocation count`,U**2,M.limits.maxComputeInvocationsPerWorkgroup),l(r,`matrix workgroup storage bytes`,2*U**2*me,M.limits.maxComputeWorkgroupStorageSize),l(r,`bind group count`,1,M.limits.maxBindGroups),l(r,`workgroup size z`,1,M.limits.maxComputeWorkgroupSizeZ),l(r,`weights buffer byteLength`,C.buffer.byteLength,M.limits.maxBufferSize),l(r,`matrix dispatch workgroup count`,Math.ceil(m/U)*Math.ceil(O/U),M.limits.maxComputeWorkgroupsPerDimension**3);let oe={batchSize:1,headCount:f,queryCount:m,keyCount:m,queryWidth:D,valueWidth:D},se=b(r,M,{...oe,parameters:!1});l(r,`attention workgroup storage bytes`,se.tile.bytes,M.limits.maxComputeWorkgroupStorageSize),_(e,{id:r,operation:r,bindings:[],workgroupSize:64,invocationCount:Math.max(se.invocationCount,A,j,(E.pixels?u:c)*d)});let N=(n,i)=>t(e,`${r}-${n}`,`float32`,i),P=N(`group-samples`,j),F=N(`attention-mask`,m),I=N(`hidden`,k),L=N(`attention-residual`,k),R=N(`normalized`,k),z=N(`matrix`,A),B=N(`query`,k),V=N(`key`,k),ce=N(`values`,k),H=N(`attention-heads`,k),le=N(`attention-rows`,k),he=N(`expanded`,A),W=N(`pooled`,c*d),ge=t(e,`${r}-attention-complete`,`uint32`,1),_e=Array.from({length:p},(e,t)=>new te({id:`${r}-block-${t}-attention`,device:M,...oe,query:B,key:V,inputValues:ce,mask:{values:F,shape:[1,1,1,m]},output:{values:H,status:{complete:ge}}})),ve=new Map,G=t=>{let n=ve.get(t);if(n)return n;let{offset:r,length:i}=ie.tensors.get(t),a=e.createDataView(C.buffer,{format:`float32`,byteOffset:C.byteOffset+r*me,length:i});return ve.set(t,a),a},K=[],q=(e,t)=>g(e,t),J=(e,t)=>g(e,t,`read_write`),Y=(t,n,i,a,o)=>{K.push(v(e,{id:`${r}-${t}`,operation:r,invocationCount:n,bindings:i,body:a,declarations:o,workgroupSize:64}))},X=(t,n,i,a,o,s)=>{K.push(...new h({id:`${r}-${t}`,left:i,right:G(`${n}.weight`),output:z,m:a,k:o,n:s}).getCommandNodes(e))};for(let e of y){for(let[t,n]of e.bands.entries())Y(`${e.name}-gather-${t}`,e.rows*(e.spatial?o**2:1),[q(`values`,n.values),...n.validity===void 0?[]:[q(`sourceValidity`,n.validity)],J(`groupSamples`,P)],ue(e,n,t,i,o),x);Y(`${e.name}-mask`,e.rows,[q(`parameters`,w),...e.temporal?[q(`months`,T)]:[],q(`groupSamples`,P),J(`attentionMask`,F)],de(e),x),X(`${e.name}-projection`,e.projection,P,e.rows,e.elements,d),Y(`${e.name}-encode`,e.rows*d,[q(`matrix`,z),q(`bias`,G(`${e.projection}.bias`)),q(`channelEmbedding`,G(e.channelTensor)),q(`attentionMask`,F),...e.temporal?[q(`months`,T),q(`temporal`,G(`temporal`))]:[],...e.spatial?[q(`parameters`,w)]:[],J(`hidden`,I)],fe(e,d,a.width,o))}let ye=ne(d,0).replace(`sqrt(1e-6)`,`sqrt(1e-5)`),be=(e,t,n)=>Y(e,m,[q(`source`,n),q(`gain`,G(`${t}.weight`)),q(`shift`,G(`${t}.bias`)),J(`destination`,R)],ye),xe=(e,t,n,r)=>Y(e,k,[q(`matrix`,z),q(`bias`,G(`${t}.bias`)),q(`residual`,n),J(`destination`,r)],`
+destination[destinationOffset + index] = residual[residualOffset + index] +
+  (matrix[matrixOffset + index] + bias[biasOffset + index % ${d}u]);
+`);K.push(ee(e,{id:`${r}-initialize-complete`,operation:r,view:E.complete,type:`u32`,value:`1u`}));for(let[t,n]of _e.entries()){let r=`block-${t}`,i=`blocks.${t}`,a=`${i}.attn`;be(`${r}-norm1`,`${i}.norm1`,I),X(`${r}-qkv`,`${a}.qkv`,R,m,d,3*d),Y(`${r}-attention-input`,k,[q(`matrix`,z),q(`bias`,G(`${a}.qkv.bias`)),J(`query`,B),J(`key`,V),J(`values`,ce)],`
+let token = index / ${d}u;
+let channel = index % ${d}u;
+let head = channel / ${D}u;
+let headIndex = (head * ${m}u + token) * ${D}u + channel % ${D}u;
+let base = matrixOffset + token * ${3*d}u + channel;
+query[queryOffset + headIndex] = matrix[base] + bias[biasOffset + channel];
+key[keyOffset + headIndex] = matrix[base + ${d}u] + bias[biasOffset + ${d}u + channel];
+values[valuesOffset + headIndex] = matrix[base + ${2*d}u] + bias[biasOffset + ${2*d}u + channel];
+`),K.push(...n.getCommandNodes(e)),Y(`${r}-attention-output`,k,[q(`attentionHeads`,H),q(`attentionMask`,F),q(`attentionComplete`,ge),J(`attentionRows`,le),g(`complete`,E.complete,`atomic`)],`
+let token = index / ${d}u;
+if (bitcast<u32>(attentionMask[attentionMaskOffset + token]) != 0u) {
+  attentionRows[attentionRowsOffset + index] = 0.0;
+  return;
+}
+let channel = index % ${d}u;
+let head = channel / ${D}u;
+let headIndex = (head * ${m}u + token) * ${D}u + channel % ${D}u;
+let value = attentionHeads[attentionHeadsOffset + headIndex];
+// The shared certificate also covers masked query slots. Only visible failures count here.
+if (attentionComplete[attentionCompleteOffset] == 0u && !finite(value)) {
+  atomicAnd(&complete[completeOffset], 0u);
+}
+attentionRows[attentionRowsOffset + index] = value;
+`,x),X(`${r}-attention-projection`,`${a}.proj`,le,m,d,d),xe(`${r}-attention-residual`,`${a}.proj`,I,L),be(`${r}-norm2`,`${i}.norm2`,L),X(`${r}-expand`,`${i}.mlp.fc1`,R,m,d,O),Y(`${r}-gelu`,A,[q(`matrix`,z),q(`bias`,G(`${i}.mlp.fc1.bias`)),J(`expanded`,he)],`
+expanded[expandedOffset + index] = gelu(matrix[matrixOffset + index] + bias[biasOffset + index % ${O}u]);
+`,re),X(`${r}-contract`,`${i}.mlp.fc2`,he,m,O,d),xe(`${r}-mlp-residual`,`${i}.mlp.fc2`,L,I)}return be(`final-norm`,`norm`,I),Y(`pool`,W.length,[q(`source`,R),q(`attentionMask`,F),J(`pooled`,W)],pe(y,d),x),Y(`patch-validity`,c,[q(`pooled`,W),J(`validity`,E.patches.validity),g(`complete`,E.complete,`atomic`)],`
+var valid = true;
+for (var channel = 0u; channel < ${d}u && valid; channel += 1u) {
+  valid = finite(pooled[pooledOffset + index * ${d}u + channel]);
+}
+validity[validityOffset + index] = u32(valid);
+if (!valid) { atomicAnd(&complete[completeOffset], 0u); }
+`,x),Y(`patch-vectors`,W.length,[q(`pooled`,W),q(`validity`,E.patches.validity),J(`vectors`,E.patches.vectors)],`
+let valid = validity[validityOffset + index / ${d}u] != 0u;
+vectors[vectorsOffset + index] = select(missing(), pooled[pooledOffset + index], valid);
+`,x),E.pixels&&Y(`pixel-vectors`,u*d,[q(`patchVectors`,E.patches.vectors),q(`patchValidity`,E.patches.validity),J(`vectors`,E.pixels.vectors),J(`validity`,E.pixels.validity)],`
+let pixel = index / ${d}u;
+let channel = index % ${d}u;
+let column = (pixel % ${i.width}u) / ${o}u;
+let row = (pixel / ${i.width}u) / ${o}u;
+let patchIndex = row * ${a.width}u + column;
+vectors[vectorsOffset + index] = patchVectors[patchVectorsOffset + patchIndex * ${d}u + channel];
+if (channel == 0u) { validity[validityOffset + pixel] = patchValidity[patchValidityOffset + patchIndex]; }
+`),K}function ge(e){let t=8/e,n=Array.from({length:e},(e,n)=>{let r=t*(n+.5)-.5,i=Array.from({length:8},(e,n)=>_e(Math.abs(n-r)/t)),a=i.reduce((e,t)=>e+t,0);return i.map(e=>e/a)}),r=Array.from({length:e},()=>new Float64Array(e));for(let t=0;t<e;t++){let e=n[t];for(let i=0;i<t;i++){let a=n[i],o=e.reduce((e,t,n)=>e+t*a[n],0);r[i][t]=o;for(let t=0;t<8;t++)e[t]-=o*a[t]}let i=Math.hypot(...e);r[t][t]=i;for(let t=0;t<8;t++)e[t]/=i}for(let t=e-1;t>=0;t--)for(let i=0;i<8;i++){let a=n[t][i];for(let o=t+1;o<e;o++)a-=r[t][o]*n[o][i];n[t][i]=a/r[t][t]}return n}function _e(e){return e<1?(1.5*e-2.5)*e*e+1:e<2?((-.5*e+2.5)*e-4)*e+2:0}var ve=64;function G(e,t,n){let{embeddingWidth:r,blockCount:i}=N(e,t);H(e,n);let a=r/4,o=r*4,s=new Map,c=0,l=(e,t)=>{let n=Math.ceil(c/ve)*ve;s.set(e,{offset:n,length:t}),c=n+t},u=(e,t,n=1)=>{l(`${e}.weight`,t*n),l(`${e}.bias`,t)};l(`temporal`,36*a);for(let{name:e,count:t}of Object.values(L))l(e,t*a);for(let e of R){let t=B(e);u(t.projection,r,t.bandNames.length*(t.spatial?n**2:1))}for(let e=0;e<i;e++){let t=`blocks.${e}`;u(`${t}.norm1`,r),u(`${t}.attn.qkv`,3*r,r),u(`${t}.attn.proj`,r,r),u(`${t}.norm2`,r),u(`${t}.mlp.fc1`,o,r),u(`${t}.mlp.fc2`,r,o)}return u(`norm`,r),{length:c,tensors:s}}function K(e,t,n){let r=j,{length:i,tensors:a}=G(r,t,n),{embeddingWidth:o,blockCount:s}=N(r,t),c=o/4,l=o*4,u=new Float32Array(i),d=q(e),f=n===8?void 0:ge(n),p=(e,t)=>{let n=d.get(e);S(r,n!==void 0&&n.shape.length===t.length&&t.every((e,t)=>n.shape[t]===e),`weights.${e} must have shape [${t.join(`, `)}]`),S(r,n.dtype===`F32`||n.dtype===`F16`||n.dtype===`BF16`,`weights.${e} dtype must be F32, F16 or BF16`);let i=C(n);return S(r,i.every(Number.isFinite),`weights.${e} must contain finite values`),i},m=e=>a.get(e).offset,h=(e,t)=>u.set(p(e,t),m(e)),g=(e,t,n)=>{let r=p(`${e}.weight`,[n,t]),i=m(`${e}.weight`);for(let e=0;e<t;e++)for(let a=0;a<n;a++)u[i+e*n+a]=r[a*t+e];h(`${e}.bias`,[n])},_=e=>{h(`${e}.weight`,[o]),h(`${e}.bias`,[o])},v=m(`temporal`);u.set(p(`pos_embed`,[24,c]),v),u.set(p(`month_embed.weight`,[12,c]),v+24*c);for(let{name:e,count:t}of Object.values(L))h(e,[t,c]);for(let e of R){let{projection:t,spatial:i,bandNames:a}=B(e),s=a.length;if(!i){g(t,s,o);continue}let c=n**2,l=`${t}.weight`,d=p(l,[o,s,8,8]),_=m(l),v=new Float64Array(8*n);for(let e=0;e<o;e++)for(let t=0;t<s;t++){let r=(e*s+t)*64;if(f)for(let e=0;e<8;e++)for(let t=0;t<n;t++){let i=0;for(let n=0;n<8;n++)i+=d[r+e*8+n]*f[t][n];v[e*n+t]=i}for(let i=0;i<n;i++)for(let a=0;a<n;a++){let s=d[r+i*8+a];if(f){s=0;for(let e=0;e<8;e++)s+=v[e*n+a]*f[i][e]}let l=t*c+i*n+a;u[_+l*o+e]=s}}S(r,u.subarray(_,_+s*c*o).every(Number.isFinite),`weights.${l} patchSize conversion must produce finite float32 values`),h(`${t}.bias`,[o])}for(let e=0;e<s;e++){let t=`blocks.${e}`,n=`${t}.attn`;_(`${t}.norm1`);let r=3*o,i=m(`${n}.qkv.weight`),a=m(`${n}.qkv.bias`);for(let[e,t]of[`q`,`k`,`v`].entries()){let s=p(`${n}.${t}.weight`,[o,o]);for(let t=0;t<o;t++)for(let n=0;n<o;n++)u[i+t*r+e*o+n]=s[n*o+t];u.set(p(`${n}.${t}.bias`,[o]),a+e*o)}g(`${n}.proj`,o,o),_(`${t}.norm2`),g(`${t}.mlp.fc1`,o,l),g(`${t}.mlp.fc2`,l,o)}return _(`norm`),u}function q(e){let t=j,n;try{({tensors:n}=ie(e))}catch(e){S(t,!1,`weights must be a valid safetensors file (${String(e)})`)}let r=new Map;for(let[e,i]of n){let n=e.replaceAll(`.backbone`,``);S(t,!r.has(n),`weights.${n} must have one checkpoint tensor`),r.set(n,i)}return r}var J=class{id;dimensions;patchGrid;pixelGrid;estimatedCommandNodeCount;configuration;constructor(e){let t=xe(e);this.configuration=t,this.id=t.id,this.dimensions=t.embeddingWidth,this.patchGrid=t.patchGrid,this.pixelGrid=t.grid,this.estimatedCommandNodeCount=he(t),p(this.id,this.estimatedCommandNodeCount)}getCommandNodes(e){return a(e,this.id,this.configuration.views),W(e,this.configuration)}};function Y(e){let{id:t=j,model:r,grid:i,patchSize:a,timeCount:o}=n(e,[`id`,`model`,`grid`,`patchSize`,`timeCount`]),s=N(t,r);H(t,a),d(t,`timeCount`,o,1,24),S(t,typeof i==`object`&&!!i,`grid must supply raster metadata`);let c=n(i,[`width`,`height`,`affine`,`pixelInterpretation`,`coordinateReferenceSystem`,`level`,`levelZeroOrigin`]),{width:l,height:u,affine:f,pixelInterpretation:p,coordinateReferenceSystem:m,levelZeroOrigin:h}=c;d(t,`grid.width`,l,a,256),S(t,u===l,`grid.height must equal grid.width for Galileo square tiles`),S(t,l%a===0,`grid.width must be divisible by patchSize`),S(t,Array.isArray(f)&&f.length===6&&f.every(Number.isFinite),`grid.affine must contain six finite numbers`),S(t,p===`area`||p===`point`,`grid.pixelInterpretation must be area or point`);let g=Object.freeze({...c,affine:Object.freeze([f[0],f[1],f[2],f[3],f[4],f[5]]),coordinateReferenceSystem:X(t,m),levelZeroOrigin:h&&Object.freeze([...h])}),_=ye(t,g,a);return{id:t,model:r,grid:g,patchGrid:_,patchSize:a,timeCount:o,...s,patchCount:_.width*_.height,pixelCount:l*u}}function X(e,t){if(t===void 0)return;S(e,typeof t==`object`&&!!t,`grid.coordinateReferenceSystem must be a coordinate system descriptor`);let r=n(t,[`authority`,`wellKnownText`,`projectionJson`]);try{return Object.freeze({...r,projectionJson:structuredClone(r.projectionJson)})}catch(t){S(e,!1,`grid.coordinateReferenceSystem.projectionJson must be cloneable (${String(t)})`)}}function ye(t,n,r){try{let t=e(n,r,{sourcePixelOrigin:[0,0]});return r===1?n:t}catch(e){S(t,!1,`grid must supply valid raster metadata (${String(e)})`)}}function be(e,t,r,i){S(e,typeof r==`object`&&!!r,`${t} must supply a normalized float32 buffer band`);let{format:a,storage:o,validity:s,noDataValue:c,scale:l,offset:u}=n(r,[`format`,`storage`,`validity`,`noDataValue`,`scale`,`offset`]);S(e,a===`float32`&&o?.kind===`buffer`,`${t} must supply a normalized float32 buffer band`),S(e,l===void 0||l===1,`${t}.scale must equal 1 for normalized bands`),S(e,u===void 0||u===0,`${t}.offset must equal 0 for normalized bands`),S(e,c===void 0||typeof c==`number`&&(Number.isNaN(c)||Number.isFinite(Math.fround(c))),`${t}.noDataValue must be finite in float32 or NaN`);let{values:d}=n(o,[`values`]);return Z(e,`${t}.storage.values`,d,`float32`,i),s!==void 0&&Z(e,`${t}.validity`,s,`uint32`,i),{values:d,validity:s,noDataValue:c===void 0?void 0:Math.fround(c)}}function xe(e){let t=Y(e),{id:r,model:i,patchSize:a,timeCount:s,patchCount:c,pixelCount:l,embeddingWidth:d}=t,{groups:f,weights:p,parameters:h,months:g,output:_}=n(e,[`groups`,`weights`,`parameters`,`months`,`output`]),{groupShapes:v,hasTemporal:ee,tokenCount:y}=ce(r,f,c,a,s),b={weights:p,parameters:h,months:g},te=v.map(e=>{let t=(e.spatial?l:1)*e.acquisitions,n=e.bands.map((n,i)=>{let a=`groups.${e.name}[${i}]`,o=be(r,a,n,t);return b[`${a}.storage.values`]=o.values,b[`${a}.validity`]=o.validity,o});return{...e,bands:n}});S(r,!ee||g!==void 0,`months must contain one calendar month per timeCount for temporal groups`),g!==void 0&&Z(r,`months`,g,`uint32`,s),Z(r,`parameters`,h,`float32`,1);let ne=G(r,i,a);Z(r,`weights`,p,`float32`,ne.length),S(r,typeof _==`object`&&!!_,`output must supply patches and status.complete`);let{patches:re,pixels:x,status:ie}=n(_,[`patches`,`pixels`,`status`]),C=Ce(r,`output.patches`,re,c,d),w=x===void 0?void 0:Ce(r,`output.pixels`,x,l,d),T=Se(r,ie);Z(r,`output.status.complete`,T,`uint32`,1);let E={"output.patches.vectors":C.vectors,"output.patches.validity":C.validity,"output.pixels.vectors":w?.vectors,"output.pixels.validity":w?.validity,"output.status.complete":T};m(r,E,b),o(r,E,{separateDispatches:!0});let D={"output.patches.validity":C.validity},O={"output.patches.vectors":C.vectors};if(o(r,{...D,"output.status.complete":T},{strictAlignedBindings:!0}),u(r,O,D),w){let e={"output.pixels.vectors":w.vectors,"output.pixels.validity":w.validity};o(r,e,{strictAlignedBindings:!0}),u(r,e,{...O,...D})}return{...t,groupPlans:te,tokenCount:y,weights:p,layout:ne,parameters:h,months:g,outputs:{patches:C,pixels:w,complete:T},views:{...b,...E}}}function Se(e,t,n=`views`){return S(e,typeof t==`object`&&!!t,`output.status must supply complete`),r(e,t,[`complete`],`output.status`,n).complete}function Ce(e,t,r,i,a){S(e,typeof r==`object`&&!!r,`${t} must supply vectors and validity`);let o=n(r,[`vectors`,`validity`]);return Z(e,`${t}.vectors`,o.vectors,`float32`,i*a),Z(e,`${t}.validity`,o.validity,`uint32`,i),o}function Z(e,t,n,r,i){f(n,[r],`${e} ${t}`,e),c(e,t,n,i)}var Q=24,$=128,we=[1,5,9],Te=10,Ee=[`S1`,`S2_RGB`,`S2_Red_Edge`,`S2_NIR_10m`,`S2_NIR_20m`,`S2_SWIR`,`NDVI`],De=[`SRTM`,`DW`,`WC`];function Oe(){let e=[],t={},n=0;function r(r,i,a){let o=new Float32Array(i.reduce((e,t)=>e*t,1));if(a)for(let e=0;e<o.length;e++)o[e]=a(e);t[r]={dtype:`F32`,shape:i,data_offsets:[n,n+o.byteLength]},n+=o.byteLength,e.push(o)}function i(e,t,n){r(`${e}.weight`,[$,...t],n),r(`${e}.bias`,[$])}r(`pos_embed`,[24,32],e=>.2*Math.sin(e*1.3)),r(`month_embed.weight`,[12,32],e=>.35*Math.cos(e*.7)),r(`s_t_channel_embed`,[7,32]),r(`sp_channel_embed`,[3,32]),r(`t_channel_embed`,[3,32]),r(`st_channel_embed`,[4,32]);for(let[e,t]of[[`space_time`,Ee],[`space`,De],[`time`,[`ERA5`,`TC`,`VIIRS`]],[`static`,[`LS`,`location`,`DW_static`,`WC_static`]]]){let n=e===`space_time`||e===`space`;for(let r of t){let t=V(r).length,a=r===`S1`||r===`NDVI`||r===`SRTM`;i(`${e}_embed.${r}${n?`.proj`:``}`,n?[t,8,8]:[t],a?e=>.04*Math.cos(Math.floor(e/64)*1.7):void 0)}}for(let e=0;e<4;e++){let t=`blocks.${e}`;i(`${t}.norm1`,[],()=>1);let n=e=>e%129==0?.25:0;for(let e of[`q`,`k`,`v`,`proj`])i(`${t}.attn.${e}`,[$],n);i(`${t}.norm2`,[],()=>1),r(`${t}.mlp.fc1.weight`,[512,$]),r(`${t}.mlp.fc1.bias`,[512]),i(`${t}.mlp.fc2`,[512])}i(`norm`,[],()=>1);let a=JSON.stringify(t),o=Math.ceil(a.length/8)*8,s=new Uint8Array(8+o+n);new DataView(s.buffer).setBigUint64(0,BigInt(o),!0),s.fill(32,8,8+o),s.set(new TextEncoder().encode(a),8);let c=new Float32Array(s.buffer,8+o),l=0;for(let t of e)c.set(t,l),l+=t.length;return s}function ke(){return{surface:Float32Array.from({length:Q**2},(e,t)=>{let n=t%Q,r=Math.floor(t/Q);return Math.tanh((n-11-5*Math.sin(r/4))/2)}),checkpoint:Oe()}}var Ae=w({parameters:k,rebuildOn:[`patchSize`,`timeCount`],caption:`Galileo Nano component 1 from a synthetic tile and illustrative weights.`,createInputs:ke,build(e,{surface:t,checkpoint:n},r){let i=A[r.patchSize],a=r.timeCount,o=Q/i,s=o**2,c=Q**2*a,l=(t,n)=>({id:t,format:`float32`,storage:{kind:`buffer`,values:e.upload(t,`float32`,n).view}}),u=e=>V(e).map((n,r)=>l(n,Float32Array.from({length:c},(n,i)=>{let o=Math.floor(i/a),s=i%a,c=Math.sin(s*1.6+o%Q/6);return e===`NDVI`?t[o]*(.6+c*.5)+c*.35:(r?-.35:.45)*t[o]+.2*c}))),d={S1:u(`S1`),NDVI:u(`NDVI`),SRTM:[l(`elevation`,t),l(`slope`,t.map(e=>1-e**2))]},f=e.allocate(`patch-vectors`,`float32`,s*$);e.graph.add(new J({model:`nano`,grid:{width:Q,height:Q,affine:[Te,0,100,0,-10,200],pixelInterpretation:`area`},patchSize:i,timeCount:a,groups:d,months:e.upload(`months`,`uint32`,Uint32Array.from(we.slice(0,a))).view,parameters:e.upload(`parameters`,`float32`,le(Te)).view,weights:e.upload(`weights`,`float32`,K(n,`nano`,i)).view,output:{patches:{vectors:f.view,validity:e.allocate(`patch-validity`,`uint32`,s).view},status:{complete:e.allocate(`complete`,`uint32`,1).view}}}));let p=e.upload(`component-index`,`uint32`,Uint32Array.of(0)),m=e.allocate(`component-1`,`float32`,s);return O(e,`extract-component`,f,$,p,m),{outputs:{terrain:e.upload(`terrain-context`,`float32`,t),component:m,grid:{columns:o,rows:o}}}},interaction:{kind:`probe`,hint:`probe a patch`,rest:[.58,.42],resolve(e,{world:t,outputs:n,peek:r}){let{grid:i,component:a}=n,{index:o}=E(i,t,e.x,e.y),s=r(a)?.[o];return{spotlight:null,glyphs:[D(i,t,o)],readout:s===void 0?`Component 1`:Number.isFinite(s)?`Component 1  ${T(s,3)}`:`NoData patch`}}},draw:({outputs:e})=>[{layer:`raster`,values:e.terrain,columns:Q,rows:Q,context:!0},{layer:`raster`,values:e.component,...e.grid,ramp:`diverging`,range:[-3,3]}]});export{Ae as default};

@@ -1,0 +1,1 @@
+import{r as e}from"./analysis-validation-error-CvcPbFHS.js";import{_ as t}from"./gpu-contributor-utils-OuVhDNj4.js";function n(n,r,i,a=64){e(n,r>0,`capacity must be explicit for zero query rows; received ${r}`);let o=i/r;return t(n,`capacity inferred from ${i} slots / ${r} query rows`,o,1,a),o}export{n as t};

@@ -1,0 +1,63 @@
+import{r as e}from"./analysis-validation-error-CvcPbFHS.js";import{n as t}from"./raster-sampling-parameters-B3LIgu1b.js";import{t as n}from"./gpu-raster-sampling-DfKpdOKo.js";import{s as r,u as i}from"./wgsl-kernel-nodes-fscJqtt3.js";import{T as a,_ as o}from"./gpu-contributor-utils-OuVhDNj4.js";import{a as s,i as c,o as l,s as u,t as d}from"./raster-kernel-utils-DFXVd3el.js";import{t as f}from"./gpu-raster-grid-Czdi1kaA.js";import{n as p}from"./define-run-CmSjKmXo.js";import{r as m}from"./reflectance-CNxkstWn.js";import{c as h}from"./pointer-overlay-BrluZLp7.js";import{c as g,n as _,o as v}from"./text-fVlFSh6m.js";import{rc as y}from"./entry-preview-BpX85BBF.js";import{i as b,r as x}from"./gestures-1xRYRQUE.js";import{o as S}from"./labels-DCti69jO.js";var C=2048,w=4096,T=class{props;id;constructor(t){this.props=t,a(t.id??`raster-spectral-unmixing`,t,{values:{required:!0,viewType:`data`,formats:[`float32`]},endmembers:{required:!0,viewType:`data`,formats:[`float32`]},mask:{required:!1,viewType:`data`,formats:[`uint32`]},"output.abundances":{required:!0,viewType:`data`,formats:[`float32`]},"output.residual":{required:!0,viewType:`data`,formats:[`float32`]},"output.status":{required:!0,viewType:`data`,formats:[`uint32`]},"output.iterationCounts":{required:!0,viewType:`data`,formats:[`uint32`]}}),this.id=t.id??`raster-spectral-unmixing`,o(this.id,`cellCount`,t.cellCount),o(this.id,`bandCount`,t.bandCount,1,256),o(this.id,`endmemberCount`,t.endmemberCount,1,8),e(this.id,t.bandCount>=t.endmemberCount,`bandCount must be at least endmemberCount`);let n=t.bandCount,r=t.endmemberCount,i=(t.constraint??`unconstrained`)!==`unconstrained`;e(this.id,i?n*(r+2)+4*r+64<=C:Math.max(n*(r+1)+r+64,n*r+r**2+2*r+32)<=C,`per-thread working memory (bandCount ${n}, endmemberCount ${r}) must fit ${C} floats; reduce bandCount or endmemberCount`),o(this.id,`cellCount times bandCount`,t.cellCount*t.bandCount),o(this.id,`cellCount times endmemberCount`,t.cellCount*t.endmemberCount),e(this.id,[`unconstrained`,`nonnegative`,`simplex`].includes(t.constraint??`unconstrained`),`constraint must be 'unconstrained', 'nonnegative' or 'simplex'`),o(this.id,`maximumIterations`,t.maximumIterations??256,1,w),e(this.id,Number.isFinite(Math.fround(t.tolerance??1e-5))&&Math.fround(t.tolerance??1e-5)>0,`tolerance must be a positive finite float32 value`),e(this.id,t.values.length>=t.cellCount*t.bandCount&&t.endmembers.length>=t.bandCount*t.endmemberCount,`values must hold cellCount times bandCount entries and endmembers bandCount times endmemberCount`),e(this.id,!t.mask||t.mask.length>=t.cellCount*t.bandCount,`mask must hold cellCount times bandCount entries`),e(this.id,t.output.abundances.length>=t.cellCount*t.endmemberCount,`output.abundances must hold cellCount times endmemberCount entries`),e(this.id,[t.output.residual,t.output.status,t.output.iterationCounts].every(e=>e.length>=t.cellCount),`output.residual, output.status and output.iterationCounts must hold cellCount entries`),u(this.id,[t.values,t.endmembers,...t.mask?[t.mask]:[]],Object.values(t.output),[{inputs:[t.values,t.endmembers,...t.mask?[t.mask]:[]],outputs:Object.values(t.output)}])}getCommandNodes(e){let{props:t,id:n}=this,a=t.bandCount,o=t.endmemberCount,u=(t.constraint??`unconstrained`)!==`unconstrained`;return l(n,e,[t.values,t.endmembers,...t.mask?[t.mask]:[]],Object.values(t.output)),[r(e,{id:n,operation:`GPURasterSpectralUnmixing`,invocationCount:t.cellCount,workgroupSize:64,bindings:[s(`values`,t.values),s(`endmembers`,t.endmembers),...t.mask?[s(`mask`,t.mask)]:[],...Object.entries(t.output).map(([e,t])=>s(e,t,!0))],declarations:d+(u?``:c(a,o)),body:`var design: array<f32, ${a*o}>; var response: array<f32, ${a}>; var coefficients: array<f32, ${o}>; var count = 0u;
+for (var band = 0u; band < ${a}u; band++) {
+  let source = index * ${a}u + band; let value = values[valuesOffset + source];
+  if (!finite(value) ${t.mask?`|| mask[maskOffset + source] == 0u`:``}) { continue; }
+  var valid = true;
+  for (var member = 0u; member < ${o}u; member++) { valid = valid && finite(endmembers[endmembersOffset + member * ${a}u + band]); }
+  if (!valid) { continue; }
+  response[band] = value; count++;
+  for (var member = 0u; member < ${o}u; member++) { design[member * ${a}u + band] = endmembers[endmembersOffset + member * ${a}u + band]; }
+}
+var code = 1u; var residualValue = missing(); var performed = 0u;
+if (count >= ${o}u) {
+${u?`
+  // Normalize both sides by the design scale before forming products. The coefficient
+  // problem is unchanged, while its stopping criterion no longer depends on spectral units.
+  var designScale = 0.0;
+  for (var entry = 0u; entry < ${a*o}u; entry++) { designScale = max(designScale, abs(design[entry])); }
+  if (designScale > 0.0) {
+    for (var entry = 0u; entry < ${a*o}u; entry++) { design[entry] /= designScale; }
+    for (var band = 0u; band < ${a}u; band++) { response[band] /= designScale; }
+  }
+  ${t.constraint===`simplex`?`for (var member = 0u; member < ${o}u; member++) { coefficients[member] = 1.0 / ${o}.0; }`:``}
+  // Scale convergence by the gradient at the actual start (uniform in simplex mode),
+  // rather than at zero, whose gradient vanishes for dark pixels.
+  var lipschitz = 0.0; var gradientScale = 0.0;
+  for (var member = 0u; member < ${o}u; member++) {
+    var gradient = 0.0;
+    for (var band = 0u; band < ${a}u; band++) {
+      let value = design[member * ${a}u + band]; lipschitz += value * value;
+      var initialError = -response[band];
+      for (var initialMember = 0u; initialMember < ${o}u; initialMember++) { initialError += design[initialMember * ${a}u + band] * coefficients[initialMember]; }
+      gradient += value * initialError;
+    }
+    gradientScale = max(gradientScale, abs(gradient));
+  }
+  code = 2u;
+  if (lipschitz > 0.0 && finite(lipschitz)) {
+    code = 4u;
+    for (var iteration = 0u; iteration < ${t.maximumIterations??256}u; iteration++) {
+      var errors: array<f32, ${a}>;
+      for (var band = 0u; band < ${a}u; band++) { errors[band] = -response[band]; for (var member = 0u; member < ${o}u; member++) { errors[band] += design[member * ${a}u + band] * coefficients[member]; } }
+      var candidate: array<f32, ${o}>;
+      for (var member = 0u; member < ${o}u; member++) {
+        var gradient = 0.0; for (var band = 0u; band < ${a}u; band++) { gradient += design[member * ${a}u + band] * errors[band]; }
+        candidate[member] = coefficients[member] - gradient / lipschitz;
+      }
+      ${t.constraint===`simplex`?`var sorted = candidate;
+      for (var member = 1u; member < ${o}u; member++) { let value = sorted[member]; var position = member; loop { if (position == 0u) { break; } if (sorted[position - 1u] >= value) { break; } sorted[position] = sorted[position - 1u]; position--; } sorted[position] = value; }
+      var sum = 0.0; var threshold = 0.0;
+      for (var member = 0u; member < ${o}u; member++) { sum += sorted[member]; let trial = (sum - 1.0) / f32(member + 1u); if (sorted[member] > trial) { threshold = trial; } }
+      for (var member = 0u; member < ${o}u; member++) { candidate[member] = max(candidate[member] - threshold, 0.0); }`:`for (var member = 0u; member < ${o}u; member++) { candidate[member] = max(candidate[member], 0.0); }`}
+      var mapping = 0.0;
+      for (var member = 0u; member < ${o}u; member++) { mapping = max(mapping, abs(candidate[member] - coefficients[member]) * lipschitz); }
+      coefficients = candidate; performed = iteration + 1u;
+      if (mapping <= ${i(t.tolerance??1e-5)} * gradientScale) { code = 0u; break; }
+    }
+    residualValue = 0.0;
+    for (var band = 0u; band < ${a}u; band++) { var error = -response[band]; for (var member = 0u; member < ${o}u; member++) { error += design[member * ${a}u + band] * coefficients[member]; } let originalError = error * designScale; residualValue += originalError * originalError; }
+    if (!finite(residualValue)) { code = 2u; }
+  }`:`let fit = leastSquares(design, response); code = 2u; if (fit.valid) { coefficients = fit.coefficients; residualValue = fit.residual; code = 0u; }`}
+}
+for (var member = 0u; member < ${o}u; member++) { abundances[abundancesOffset + index * ${o}u + member] = select(missing(), coefficients[member], code == 0u || code == 4u); }
+residual[residualOffset + index] = residualValue; status[statusOffset + index] = code; iterationCounts[iterationCountsOffset + index] = performed;`})]}},E=[`unconstrained`,`nonnegative`,`simplex`],D=[.25,.02,.01,.3],O=4,k=3,A=[.03,.05,.3,.3];function j(e,t){let n=n=>{let r=0;for(let e=1;e<t;e++)n(e)>n(r)&&(r=e);return e.map(e=>e[r])};return[n(t=>-(e[0][t]+e[1][t]+e[2][t]+e[3][t])),n(t=>e[3][t]-e[2][t]),n(t=>e[2][t]-e[1][t])]}function M(e,t,n){let r=n%e.columns,i=Math.floor(n/e.columns);return Array.from({length:k},(n,a)=>t[i*e.columns*k+a*e.columns+r])}var N=[`water fraction`,`soil fraction`,`vegetation fraction`],P=p({parameters:y,rebuildOn:[`constraint`],caption:`Four-band spectra in; material fractions and the misfit of each cell out.`,createInputs:async({random:e,aspect:t})=>{let n=Math.max(8,Math.round(36*t/k)),r=await m(n,36),i=[r.green,r.red,r.nearInfrared,r.shortwaveInfrared],a=Float32Array.from({length:n*36*O},()=>e()-.5);return{columns:n,rows:36,cellCount:n*36,spectra:i,noise:a,endmembers:j(i,n*36),focus:{cell:-1}}},build(e,r,i){let{cellCount:a}=r,o=e.allocate(`spectra`,`float32`,a*O),s=e.upload(`endmembers`,`float32`,Float32Array.from(r.endmembers.flat())),c={abundances:e.allocate(`abundances`,`float32`,a*k),residual:e.allocate(`residual`,`float32`,a),status:e.allocate(`status`,`uint32`,a),iterationCounts:e.allocate(`iteration-counts`,`uint32`,a)};e.graph.add(new T({cellCount:a,bandCount:O,endmemberCount:k,values:o.view,endmembers:s.view,constraint:E[Math.round(i.constraint)],output:{abundances:c.abundances.view,residual:c.residual.view,status:c.status.view,iterationCounts:c.iterationCounts.view}}));let l=f({width:r.columns*k,height:r.rows,origin:[0,r.rows]}),u=e.upload(`sampling-parameters`,`float32`,t({method:`nearest`},l)),d=r.columns,p=new Float32Array(a*k*2);for(let e=0;e<r.rows;e++)for(let t=0;t<k;t++)for(let n=0;n<d;n++){let i=e*d*k+t*d+n;p[i*2]=n*k+t+.5,p[i*2+1]=r.rows-e-.5}let m=e.allocate(`fractions`,`float32`,a*k);return e.graph.add(new n({id:`gather-fractions`,grid:l,values:c.abundances.view,positions:e.upload(`positions`,`float32x2`,p).view,parameters:u.view,output:{values:m.view}})),{outputs:{fractions:m,residual:c.residual,inset:e.allocate(`inset`,`float32`,4)},update:e=>{let t=new Float32Array(a*O);for(let n=0;n<a;n++)for(let i=0;i<O;i++){let a=r.spectra[i][n],o=r.spectra[2][n]>.25?e.unknown*D[i]:0;t[n*O+i]=a+o+e.noise*r.noise[n*O+i]}o.write(t)}}},async afterRun({inputs:e,outputs:t}){let n=e.focus.cell;if(n<0)return;let r=await S(t.fractions),i=await S(t.residual);t.inset.write(Float32Array.from([...M(e,r,n),Math.min(1,i[n]*10)]))},interaction:{kind:`probe`,hint:`probe a cell`,rest:[.5,.5],resolve:(e,{inputs:t,outputs:n,values:r,world:i,peek:a})=>{let o=Math.round(r.shown)===0,s=o?{width:i.width/k,height:1}:i,{column:c,row:l,index:u}=x(t,s,{x:o?e.x%s.width:e.x,y:e.y});t.focus.cell=u;let d=a(n.fractions),f=d?M(t,d,u):Array(k).fill(0),p=a(n.residual)?.[u]??0;n.inset.write(Float32Array.from([...f,Math.min(1,p*10)]));let m=b(t,s,c,l);return{glyphs:o&&m.shape===`box`?N.map((e,t)=>({...m,minimum:[m.minimum[0]+t*s.width,m.minimum[1]],maximum:[m.maximum[0]+t*s.width,m.maximum[1]]})):[m],readout:`water ${h(f[0])} | soil ${h(f[1])} | veg ${h(f[2])} | misfit ${p.toFixed(3)}`}}},draw:({inputs:e,outputs:t,values:n,world:r,theme:i})=>{let a=Math.round(n.shown)===0,o=i.background[0]<.5?`bright`:`dark`,s=r.width/k,c=v(r,A),l=a?[...N.map((e,t)=>({text:e,at:[(t+.5)*s,.97],anchor:`top`,role:`title`})),{text:`${o} = larger fraction, 0 to 1 in every panel`,at:[r.width-.02,.03],anchor:`bottom-right`,role:`label`}]:[{text:`misfit (residual), ${o} = poor fit of the three materials, 0 to 0.1`,at:[r.width/2,.97],anchor:`top`,role:`title`}],u=_({rectangle:c,x:{categories:[`water`,`soil`,`veg`,`misfit`]}});return[a?{layer:`raster`,values:t.fractions,columns:e.columns*k,rows:e.rows,ramp:`sequential`,range:[0,1],smoothing:!1}:{layer:`raster`,values:t.residual,columns:e.columns,rows:e.rows,ramp:`sequential`,range:[0,.1],smoothing:!0},{layer:`chart`,kind:`bars`,values:t.inset,range:[0,1],color:[...i.ink,.9],rectangle:A},{layer:`text`,...g({labels:l},u)}]}});export{P as default};

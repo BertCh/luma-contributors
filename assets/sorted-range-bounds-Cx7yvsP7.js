@@ -1,0 +1,1 @@
+import{_ as e}from"./gpu-contributor-utils-OuVhDNj4.js";var t=4294967295;function n(n){return e(`sorted-time-range`,`rowCount`,n,0,Math.min(t,2**32-1)),n===0?0:Math.floor(Math.log2(n))+1}export{n,t};

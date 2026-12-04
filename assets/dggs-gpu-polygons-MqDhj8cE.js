@@ -1,0 +1,1 @@
+var e=4294967295n;new Map(Array.from(`0123456789bcdefghjkmnpqrstuvwxyz`,(e,t)=>[e,t]));function t(t){let n=BigInt.asUintN(64,t);return[Number(n&e),Number(n>>32n&e)]}export{t};

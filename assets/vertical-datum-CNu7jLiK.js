@@ -1,0 +1,1 @@
+var e=`ellipsoidal`;function t(e,t,n,r=`observer`){if(t!==void 0&&n!==void 0&&t.trim().toUpperCase()!==n.trim().toUpperCase())throw Error(`${e} ${r} heights are ${t} but elevation is ${n}; convert to one vertical datum first`)}function n(e,t){if(t!=null)return t;let n=e.verticalDatum;return typeof n==`string`?n:void 0}export{t as n,n as r,e as t};

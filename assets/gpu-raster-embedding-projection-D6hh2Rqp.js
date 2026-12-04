@@ -1,0 +1,24 @@
+import{r as e}from"./analysis-validation-error-CvcPbFHS.js";import{_ as t,j as n,x as r}from"./gpu-contributor-utils-OuVhDNj4.js";import{t as i}from"./scaled-quotient-wgsl-UDyhQag6.js";import{a,t as o}from"./raster-kernel-utils-DFXVd3el.js";import{c as s,l as c,t as l}from"./raster-embedding-common-D8pfdFa1.js";import{a as u,i as d,n as f,r as p,t as m}from"./raster-embedding-chunks-DfCQJA0E.js";function h(t,n=new Float32Array(6)){e(`getGPURasterEmbeddingProjectionParameterValues`,n.length>=6,`target must hold at least 6 float32 elements; received `+n.length);let i=`getGPURasterEmbeddingProjectionParameterValues`;e(i,t.stretchRanges.length>=3,`stretchRanges must hold three ranges`);for(let n=0;n<3;n++){let[a,o]=t.stretchRanges[n];r(i,`stretch low`,a),r(i,`stretch high`,o),e(i,Math.fround(o)>Math.fround(a),`stretch high must exceed low`)}for(let e=0;e<3;e++)n[e*2]=t.stretchRanges[e][0],n[e*2+1]=t.stretchRanges[e][1];return n}var g=class{props;id;chunks;estimatedCommandNodeCount;constructor(r){this.props=r,r={...r,output:{...r.output}},this.props=r;let i=r.id??`raster-embedding-projection`;this.id=i;let{pixelCount:a,dimensions:o,output:d}=r;s(i,a,o,l,!1),t(i,`componentCount`,r.componentCount,d.rgb?3:1,16),c(i,`vectors`,r.vectors,a,o,r.mask),e(i,r.mean.length===o&&r.components.length===r.componentCount*o,`mean must hold dimensions entries and components componentCount times dimensions`),e(i,!!(d.projected||d.rgb),`output needs at least one view`),e(i,(!d.projected||d.projected.length===a*r.componentCount)&&(!d.rgb||d.rgb.length===a*3),`output.projected must hold pixelCount times componentCount entries and output.rgb pixelCount times 3`),e(i,!d.rgb||r.parameters!==void 0&&r.parameters.length>=6,`output.rgb needs parameters`),r.mean&&n(r.mean,[`float32`],`${i} mean`),r.components&&n(r.components,[`float32`],`${i} components`),r.parameters&&n(r.parameters,[`float32`],`${i} parameters`);let f=this.getInputs(),m=this.getOutputs();this.chunks=p(i,a,{vectors:{view:r.vectors,format:`float32`,components:o},mask:{view:r.mask,format:`uint32`,components:1},"output.projected":{view:r.output.projected,format:`float32`,components:r.componentCount},"output.rgb":{view:r.output.rgb,format:`float32`,components:3}},`vectors`,1),u(i,f,m,[{inputs:f,outputs:m}]),this.estimatedCommandNodeCount=1+this.chunks.filter(e=>e.pixelCount>0).length*1}getInputs(){let{vectors:e,mask:t,mean:n,components:r,parameters:i}=this.props;return[e,n,r,...t?[t]:[],...i&&this.props.output.rgb?[i]:[]]}getOutputs(){let{projected:e,rgb:t}=this.props.output;return[...e?[e]:[],...t?[t]:[]]}getCommandNodes(e){d(e,this.id,this.getInputs(),this.getOutputs(),this.estimatedCommandNodeCount-1,this.props,3+Number(!!this.props.mask)+Number(!!(this.props.parameters&&this.props.output.rgb))+Number(!!this.props.output.projected)+Number(!!this.props.output.rgb),this.chunks);let t=this.chunks.flatMap((t,n)=>t.pixelCount===0?[]:this.getChunkKernels(e,f(this.props,t),n));return m(e,this.id,t)}getChunkKernels(e,t,n){let r=`${this.id}-chunk-${n}`,{pixelCount:s,dimensions:c,componentCount:l,output:u}=t;return[{id:r,operation:`GPURasterEmbeddingProjection`,invocationCount:s,pixelCount:s,bindings:[a(`vectors`,t.vectors),a(`mean`,t.mean),a(`components`,t.components),...t.mask?[a(`mask`,t.mask)]:[],...t.parameters&&u.rgb?[a(`parameters`,t.parameters)]:[],...u.projected?[a(`projected`,u.projected,!0)]:[],...u.rgb?[a(`rgb`,u.rgb,!0)]:[]],declarations:`${o}\n${i}`,body:`var isValid = ${t.mask?`mask[maskOffset + index] != 0u`:`true`};
+for (var band = 0u; band < ${c}u; band++) {
+  let value = vectors[vectorsOffset + index * ${c}u + band];
+  if (!finite(value)) { isValid = false; }
+}
+for (var component = 0u; component < ${l}u; component++) {
+  var score = 0.0;
+  for (var band = 0u; band < ${c}u; band++) {
+    score += (vectors[vectorsOffset + index * ${c}u + band] - mean[meanOffset + band]) * components[componentsOffset + component * ${c}u + band];
+  }
+  score = select(missing(), score, isValid);
+  ${u.projected?`projected[projectedOffset + index * ${l}u + component] = score;`:``}
+  ${u.rgb?`if (component < 3u) {
+    let low = parameters[parametersOffset + component * 2u];
+    let high = parameters[parametersOffset + component * 2u + 1u];
+    // A common exact power-of-two frame prevents opposite finite endpoints overflowing.
+    let magnitude = max(abs(score), max(abs(low), abs(high)));
+    // Clamp to 126: encoding 2^-127 by exponent bits alone would produce zero.
+    let exponent = min(126, max(0, i32((bitcast<u32>(magnitude) >> 23u) & 255u) - 127));
+    let scale = bitcast<f32>(u32(127 - exponent) << 23u);
+    let stretched = getScaledQuotient(score * scale - low * scale, high * scale - low * scale, 1.0, 0);
+    rgb[rgbOffset + index * 3u + component] = select(missing(), clamp(stretched, 0.0, 1.0), isValid);
+  }`:``}
+}`}]}};export{h as n,g as t};

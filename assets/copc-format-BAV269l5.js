@@ -1,0 +1,1 @@
+var e={name:`COPC`,id:`copc`,module:`tiles-3d`,encoding:`binary`,format:`copc`,extensions:[`laz`],mimeTypes:[`application/octet-stream`],binary:!0};export{e as t};

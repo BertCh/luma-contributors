@@ -1,0 +1,1 @@
+import{n as e,r as t,t as n}from"./algorithm-Bh9Frn43.js";var r=n(e.Lz4Raw,`lz4_raw`,new URL(`/luma-contributors/assets/lz4-DO_6FVUh.wasm`,``+import.meta.url)),i=r.compress,a=r.compressSync,o=r.preload,s=r.version;export{t as CompressError,i as compress,a as compressSync,o as preload,s as version};

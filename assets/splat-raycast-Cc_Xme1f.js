@@ -1,0 +1,25 @@
+import{r as e,t}from"./gpu-splat-raycast-CeKXCCPE.js";import{n}from"./gpu-splat-ray-grid-BQuqnt1M.js";import{n as r}from"./define-run-CmSjKmXo.js";import{r as i}from"./text-fVlFSh6m.js";import{n as a,o,r as s}from"./display-DupAEhRQ.js";import{l as c,r as l}from"./graph-k_NDdRny.js";import{c as u,i as d,o as f,s as p}from"./scene-B2czsKer.js";import{t as m}from"./splat-ray-grid-support-CFBDljx_.js";import{Fn as h}from"./entry-preview-BpX85BBF.js";var g=50*Math.PI/180;function _(){let e=new Float32Array(288);for(let t=0;t<96;t++){let n=2*Math.PI*t/96,r=Math.cos(n)*Math.cos(g),i=Math.sin(n)*Math.cos(g);e.set([Math.abs(r)<1e-12?0:r,Math.abs(i)<1e-12?0:i,-Math.sin(g)],t*3)}return e}function v(e,t,n,r,i,s){let c=e.allocate(`raycast-hit-lines`,`float32x4`,n.length),l=e.allocate(`raycast-miss-lines`,`float32x4`,n.length);return a(e,{id:`raycast-map-lines`,count:n.length,bindings:{origins:{buffer:n,type:`f32`,access:`read`},directions:{buffer:r,type:`f32`,access:`read`},settings:{buffer:i,type:`f32`,access:`read`},hitPositions:{buffer:s,type:`f32`,access:`read`},hits:{buffer:c,type:`f32`,access:`read_write`},misses:{buffer:l,type:`f32`,access:`read_write`}},declarations:`fn mapPosition(point: vec2f) -> vec2f {
+  let centre = vec2f(${o(t.extent.halfEast)}, ${o(t.extent.halfNorth)});
+  return (point + centre) / ${o(p(t))};
+}`,body:`let triplet = index * 3u;
+let originIndex = originsOffset + triplet;
+let directionIndex = directionsOffset + triplet;
+let hitIndex = hitPositionsOffset + triplet;
+let origin = vec2f(origins[originIndex], origins[originIndex + 1u]);
+let direction = normalize(vec3f(
+  directions[directionIndex], directions[directionIndex + 1u], directions[directionIndex + 2u]
+));
+let point = vec3f(hitPositions[hitIndex], hitPositions[hitIndex + 1u], hitPositions[hitIndex + 2u]);
+let tMax = settings[settingsOffset + 4u];
+let missing = vec4f(-2.0);
+var hitLine = missing;
+var missLine = missing;
+if (all(abs(point) < vec3f(1.0e20))) {
+  hitLine = vec4f(mapPosition(origin), mapPosition(point.xy));
+} else {
+  missLine = vec4f(mapPosition(origin), mapPosition(origin + direction.xy * tMax));
+}
+for (var component = 0u; component < 4u; component++) {
+  hits[hitsOffset + index * 4u + component] = hitLine[component];
+  misses[missesOffset + index * 4u + component] = missLine[component];
+}`}),{hits:c,misses:l}}var y=[.14,.61,.8],b=r({parameters:h,caption:`Rays tilt 50° down over a synthetic mountain survey. Move the origin at summit-station height. Dot color shows first-surface range in metres. Muted rays reach tMax.`,createInputs:({aspect:e})=>{let t=d(e);return{data:t,origin:t.station}},build(r,i){let{data:a}=i;n(a.count);let o=c(r,a),u=0,d=m(r,a,o.scene,40,8,()=>u===1),f=r.allocate(`ray-origins`,`float32x3`,96),p=r.upload(`ray-directions`,`float32x3`,_()),h=r.upload(`raycast-settings`,`float32`,e()),g=r.allocate(`ray-hit-distances`,`float32`,96),y=r.allocate(`ray-hit-positions`,`float32x3`,96),b=l(r,`raycast`,[`candidateOverflow`]);r.graph.add(new t({scene:o.scene,rayGrid:d.port,origins:f.view,directions:p.view,parameters:h.view,hitMode:`first-surface`,maximumRayCells:64,maximumCellSplats:512,maximumCellResponses:128,output:{hitDistances:g.view,hitPositions:y.view,status:b.views}}));let x=s(r,`raycast-returns`,a,y),S=s(r,`raycast-context`,a,o.positions),C=v(r,a,f,p,h,y),w=new Float32Array(288);return{outputs:{...C,hitPoints:x,hitDistances:g,context:S,...b.buffers},update:t=>{h.write(e({firstSurfaceOpacity:t.firstSurfaceOpacity,tMax:t.tMax}));for(let e=0;e<96;e++)w.set(i.origin,e*3);f.write(w),u++}}},interaction:{kind:`place`,hint:`move the origin`,rest:({inputs:e,toUnit:t})=>t(u(e.data,...e.data.summit)),resolve(e,{inputs:t,outputs:n,values:r,peek:i}){let{data:a}=t,[o,s]=f(a,e.x,e.y),c=a.station[0]+Math.round(o-a.station[0]),l=a.station[1]+Math.round(s-a.station[1]),d=c!==t.origin[0]||l!==t.origin[1];d&&(t.origin=[c,l,a.station[2]]);let p=i(n.hitDistances),m=0,h=1/0,g=-1/0;for(let e of p??[])Number.isFinite(e)&&(m++,h=Math.min(h,e),g=Math.max(g,e));let _=m?` · ${h.toFixed(0)}–${g.toFixed(0)} m`:``,v=i(n.candidateOverflow)?.[0]?` (overflow)`:``;return{rerun:d,glyphs:[{shape:`crosshair`,at:u(a,c,l),size:4.5}],readout:`${p?m:`…`}/96 hits${v}${_} · tMax ${r.tMax} m`}}},draw:({outputs:e,theme:t})=>[{layer:`dots`,context:!0,positions:e.context.positions,values:e.context.elevations,logarithmic:!0,range:[2,9],radius:3,alpha:.78},{layer:`lines`,segments:e.misses,color:[...t.muted,.52],radius:1},{layer:`lines`,segments:e.hits,color:[...y,.9],radius:1.4},{layer:`dots`,positions:e.hitPoints.positions,color:[...t.ink,.9],radius:5},{layer:`dots`,positions:e.hitPoints.positions,values:e.hitDistances,logarithmic:!0,range:[0,Math.log2(760)],radius:3.9},{layer:`text`,...i({entries:[{label:`first surface`,swatch:y},{label:`no hit`,swatch:t.muted}]})}]});export{b as default};

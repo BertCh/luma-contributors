@@ -1,0 +1,1 @@
+import{n as e}from"./ndvi-DIf_Zj5G.js";var t=96,n=60,r=[7,9,12,15];async function i(i){let a=await e(t,n,r,i);return(e,i,o)=>{let s=Math.max(0,Math.min(95,Math.floor(e*t))),c=Math.max(0,Math.min(59,Math.floor((1-i)*n)));return a[(c*t+s)*r.length+o]}}export{i as n,r as t};

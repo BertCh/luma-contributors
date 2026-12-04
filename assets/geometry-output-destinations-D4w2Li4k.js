@@ -1,0 +1,1 @@
+import{i as e}from"./graph-chunk-dispatch-DLy3DHz3.js";function t(t,n,r,i){if(r)for(let[a,o]of Object.entries(i))e(t,{[n]:r,[a]:o},{separateDispatches:!0})}export{t};

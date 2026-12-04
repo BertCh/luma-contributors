@@ -1,0 +1,56 @@
+import{n as e,r as t}from"./raster-producer-completeness-Bys9kbvJ.js";import{t as n}from"./raster-view-validation-CV1Y_wvR.js";import{r}from"./raster-storage-preflight-7PdhsIKy.js";import{b as i,n as a,y as o}from"./spatial-context-DmS4L1rK.js";import{d as s}from"./construction-snapshot-DoJVhTks.js";import{s as c,t as l}from"./wgsl-kernel-nodes-fscJqtt3.js";import{o as u}from"./sorted-segment-sums-CXGMYNg_.js";import{D as d,_ as f,f as p,j as m,l as h,w as g}from"./gpu-contributor-utils-OuVhDNj4.js";import{a as _}from"./raster-grid-metadata-DO6MhI3g.js";import{v}from"./raster-band-utils-CSuUYOxG.js";import{n as y,t as b}from"./polygon-rasterization-parameters-CjfCVhIk.js";import{p as x}from"./wgsl-common-BKrfDSni.js";import{n as S}from"./define-run-CmSjKmXo.js";import{t as C}from"./workplace-rows-CUMmyrOz.js";import{t as w}from"./tract-zones-Ba7xrNFs.js";import{il as T}from"./entry-preview-BpX85BBF.js";import{a as E,n as D,o as O,s as k,u as A}from"./zones-DLD_UYGy.js";var j=`GPURasterJoin`;function M(e){return p(e,4)}function N(e){return Math.min(16777215,p(e,4,1))}var P=256,F=class{id;spatialContext;props;constructor(e){this.id=e.id??`raster-join`,this.spatialContext=i(this.id,e.spatialContext,{coordinateSpaces:[`planar`,`longitude-latitude`],metrics:[`none`,`native`],edgeModels:a}),o(this.id,`zones`,e.zonesSpatialContext,this.spatialContext,a),this.props=e;let{id:r}=this,{output:s}=e,c=_(r,e.grid);if(!Number.isSafeInteger(e.zoneCount)||e.zoneCount<1||e.zoneCount>=4294967295)throw Error(`${r} zoneCount must be a positive integer below the no-zone sentinel`);v(r,e.parameters,4),m(e.points,[`float32x2`],`${r} points`);let l=e.points.length;if(l<1)throw Error(`${r} points must not be empty`);if(e.values&&(m(e.values,[`float32`],`${r} values`),e.values.length!==l))throw Error(`${r} values must contain one row per point`);for(let[t,n]of[[`zones`,e.zones],[`boundary`,e.boundary]])if(n&&(m(n,[`uint32`],`${r} ${t}`),n.length!==c))throw Error(`${r} ${t} must contain one row per cell`);let u=h(s);if(t(r,e.producerOverflow,s.status?.incomplete,u),u.length===0)throw Error(`${r} requires at least one output`);if(s.sums&&!e.values)throw Error(`${r} sums require values`);if((s.boundaryCounts||s.unassignedBoundaryCount||s.pointBoundaryMask)&&!e.boundary)throw Error(`${r} boundary outputs require boundary`);for(let[t,n,i]of[[`counts`,s.counts,e.zoneCount],[`boundaryCounts`,s.boundaryCounts,e.zoneCount],[`unassignedBoundaryCount`,s.unassignedBoundaryCount,1],[`outsideCount`,s.outsideCount,1],[`incomplete`,s.status?.incomplete,1],[`pointZones`,s.pointZones,l],[`pointBoundaryMask`,s.pointBoundaryMask,l]])if(n&&(m(n,[`uint32`],`${r} output.${t}`),n.length!==i))throw Error(`${r} output.${t} must contain ${i} uint32 rows`);if(s.sums&&(m(s.sums,[`float32`],`${r} output.sums`),s.sums.length!==e.zoneCount))throw Error(`${r} output.sums must contain zoneCount rows`);let d=h(e),f=e=>h(e);n(r,d,u,[{inputs:d,outputs:f({pointZones:s.pointZones,pointBoundaryMask:s.pointBoundaryMask})},{inputs:f({pointZones:s.pointZones}),outputs:f({counts:s.counts,boundaryCounts:s.boundaryCounts})},{inputs:[],outputs:f({unassigned:s.unassignedBoundaryCount,outside:s.outsideCount})},{inputs:[],outputs:f({sums:s.sums})},{inputs:f({producerOverflow:e.producerOverflow}),outputs:f({incomplete:s.status?.incomplete})},...u.map(t=>({inputs:f({producerOverflow:e.producerOverflow}),outputs:[t]}))]),g(r,u,[e.parameters,e.points,e.values,e.zones,e.producerOverflow,e.boundary])}getCommandNodes(t){f(this.id,`zoneCount`,this.props.zoneCount,1,this.props.output.sums?N(t.device):M(t.device));let n=this.props;r(t,this.id,[n.parameters,n.points,n.output.sums?n.values:void 0,n.zones,n.producerOverflow,n.boundary,...h(n.output)],{"point scalar planes and sort scratch":n.points.length*4,"zone aggregation counts":n.zoneCount*4,"sorted zone offsets":n.output.sums?(n.zoneCount+1)*4:0,"boundary tallies":n.output.unassignedBoundaryCount||n.output.outsideCount?8:0});let{id:i,props:a}=this,{zoneCount:o,output:p,boundary:m}=a,{width:g,height:_}=a.grid;d(i,t,[a.parameters,a.points,a.values,a.zones,a.producerOverflow,m,...h(p)]);let v=a.points.length,S=[],C=`const WIDTH: u32 = ${g}u;
+const HEIGHT: u32 = ${_}u;
+const ZONE_COUNT: u32 = ${o}u;
+const NO_ZONE: u32 = ${b}u;
+// pointStatus values: inside a non-boundary cell, inside a boundary cell, outside the raster.
+const STATUS_INTERIOR: u32 = 0u;
+const STATUS_BOUNDARY: u32 = 1u;
+const STATUS_OUTSIDE: u32 = 2u;`,w=p.pointZones??s(t,`${i}-point-zones`,`uint32`,v),T=s(t,`${i}-point-status`,`uint32`,v),E=[{name:`points`,view:a.points,type:`f32`,access:`read`},{name:`extent`,view:a.parameters,type:`f32`,access:`read`},{name:`zones`,view:a.zones,type:`u32`,access:`read`},{name:`pointZones`,view:w,type:`u32`,access:`read_write`},{name:`pointStatus`,view:T,type:`u32`,access:`read_write`}];m&&E.push({name:`boundary`,view:m,type:`u32`,access:`read`}),p.pointBoundaryMask&&E.push({name:`pointBoundaryMask`,view:p.pointBoundaryMask,type:`u32`,access:`read_write`}),S.push(c(t,{id:`${i}-lookup`,operation:j,variant:`lookup`,bindings:E,invocationCount:v,declarations:`${C}
+${y}`,body:`let rasterExtent = getRasterExtent();
+  let position = vec2<f32>(points[pointsOffset + index * 2u], points[pointsOffset + index * 2u + 1u]);
+  var zone = NO_ZONE;
+  var status = STATUS_OUTSIDE;
+  if (rasterExtent.valid && isFiniteValue(position.x) && isFiniteValue(position.y)) {
+    let cell = floor((position - rasterExtent.origin) / rasterExtent.cellSize);
+    if (cell.x >= 0.0 && cell.y >= 0.0 && cell.x < f32(WIDTH) && cell.y < f32(HEIGHT)) {
+      let cellIndex = getStoredRow(u32(cell.y), rasterExtent) * WIDTH + u32(cell.x);
+      zone = zones[zonesOffset + cellIndex];
+      if (zone >= ZONE_COUNT) {
+        zone = NO_ZONE;
+      }
+      status = STATUS_INTERIOR;
+      ${m?`if (boundary[boundaryOffset + cellIndex] != 0u) {
+        status = STATUS_BOUNDARY;
+      }`:``}
+    }
+  }
+  pointZones[pointZonesOffset + index] = zone;
+  pointStatus[pointStatusOffset + index] = status;
+  ${p.pointBoundaryMask?`pointBoundaryMask[pointBoundaryMaskOffset + index] = select(0u, 1u, status == STATUS_BOUNDARY);`:``}`}));let D=p.counts,O=p.unassignedBoundaryCount||p.outsideCount?s(t,`${i}-tallies`,`uint32`,2):void 0,k=[{name:`pointZones`,view:w,type:`u32`,access:`read`},{name:`pointStatus`,view:T,type:`u32`,access:`read`}];for(let[e,n]of[[`counts`,D],[`boundaryCounts`,p.boundaryCounts],[`tallies`,O]])n&&(S.push(l(t,{id:`${i}-${e}-reset`,operation:j,view:n,type:`u32`,value:`0u`})),k.push({name:e,view:n,type:`atomic<u32>`,access:`read_write`}));if(k.length>2&&S.push(c(t,{id:`${i}-aggregate`,operation:j,variant:`aggregate`,bindings:k,invocationCount:v,workgroupSize:P,guardIndex:!1,declarations:`${C}
+${O?`var<workgroup> workgroupTallies: array<atomic<u32>, 2>;`:``}`,body:`${O?`if (localInvocationIndex < 2u) { atomicStore(&workgroupTallies[localInvocationIndex], 0u); }
+  workgroupBarrier();`:``}
+  if (index < INVOCATION_COUNT) {
+    let zone = pointZones[pointZonesOffset + index];
+    let status = pointStatus[pointStatusOffset + index];
+    if (zone != NO_ZONE) {
+      ${D?`atomicAdd(&counts[countsOffset + zone], 1u);`:``}
+      ${p.boundaryCounts?`if (status == STATUS_BOUNDARY) {
+        atomicAdd(&boundaryCounts[boundaryCountsOffset + zone], 1u);
+      }`:``}
+    }
+    ${O?`if (zone == NO_ZONE && status == STATUS_BOUNDARY) {
+      atomicAdd(&workgroupTallies[0], 1u);
+    }
+    if (status == STATUS_OUTSIDE) {
+      atomicAdd(&workgroupTallies[1], 1u);
+    }`:``}
+  }
+  ${O?`workgroupBarrier();
+  if (localInvocationIndex < 2u) {
+    let tally = atomicLoad(&workgroupTallies[localInvocationIndex]);
+    if (tally > 0u) { atomicAdd(&tallies[talliesOffset + localInvocationIndex], tally); }
+  }`:``}`})),O){let e=[{name:`tallies`,view:O,type:`u32`,access:`read`}];p.unassignedBoundaryCount&&e.push({name:`unassignedOut`,view:p.unassignedBoundaryCount,type:`u32`,access:`read_write`}),p.outsideCount&&e.push({name:`outsideOut`,view:p.outsideCount,type:`u32`,access:`read_write`}),S.push(c(t,{id:`${i}-tallies-publish`,operation:j,variant:`publish`,bindings:e,invocationCount:1,body:`${p.unassignedBoundaryCount?`unassignedOut[unassignedOutOffset] = tallies[talliesOffset];`:``}
+  ${p.outsideCount?`outsideOut[outsideOutOffset] = tallies[talliesOffset + 1u];`:``}`}))}if(p.sums){let e=s(t,`${i}-contributions`,`float32`,v);S.push(c(t,{id:`${i}-contributions`,operation:j,variant:`contributions`,bindings:[{name:`pointZones`,view:w,type:`u32`,access:`read`},{name:`values`,view:a.values,type:`f32`,access:`read`},{name:`contributions`,view:e,type:`f32`,access:`read_write`}],invocationCount:v,declarations:`const NO_ZONE: u32 = ${b}u;
+${x}`,body:`let value = values[valuesOffset + index];
+  let isContributing = pointZones[pointZonesOffset + index] != NO_ZONE && isFiniteValue(value);
+  contributions[contributionsOffset + index] = select(0.0, value, isContributing);`})),S.push(...u(t,{id:`${i}-sorted`,operation:j,segmentCount:o,segmentKeys:w,reductions:[{name:`sums`,contributions:e,output:p.sums}]}))}return S.push(...e(t,i,a.producerOverflow,p.status?.incomplete,p)),S}},I=S({parameters:T,rebuildOn:[`gridWidth`],caption:`Jobs by Chicago tract on a log scale. Teal dots mark workplace blocks in boundary cells.`,createInputs:({random:e,world:t})=>{let{tracts:n,positions:r,jobs:i,keys:a}=C(e,t);return{world:t,features:w(n),positions:r,jobs:i,keys:a}},build(e,t,n){let{features:r,positions:i,jobs:a}=t,o=D(e,t,n.gridWidth),s=e.upload(`points`,`float32x2`,i),c=e.upload(`point-values`,`float32`,a),l=r.featureCount,u=e.allocate(`sums`,`float32`,l),d=e.allocate(`boundary-mask`,`uint32`,a.length);return e.graph.add(new F({grid:o.grid,parameters:o.extent.view,points:s.view,values:c.view,zones:o.zones.view,boundary:o.boundary.view,zoneCount:l,output:{sums:u.view,pointBoundaryMask:d.view}})),{outputs:{sums:u,boundaryMask:d,pointPositions:s,hoverPoints:e.allocate(`hover-points`,`float32x2`,a.length),mesh:A(e,r)}}},interaction:{kind:`probe`,hint:`probe a tract`,rest:[.5,.5],resolve:(e,{inputs:t,outputs:n,peek:r})=>{let i=O(t.features,e.x,e.y);if(i<0)return{focus:0,readout:`outside the tracts`};let a=r(n.boundaryMask),o=r(n.sums),s=[],c=0;return t.keys.forEach((e,n)=>{e===i&&(s.push(t.positions[n*2],t.positions[n*2+1]),a?.[n]&&c++)}),n.hoverPoints.write(Float32Array.from({length:t.jobs.length*2},(e,t)=>s[t]??0)),{focus:s.length/2,glyphs:[{shape:`polyline`,closed:!0,points:k(t.features,i)}],readout:`tract ${t.features.geoids[i].slice(-6)} | ${o?Math.round(o[i]).toLocaleString():`-`} jobs | ${c} boundary pts`}}},draw:({inputs:e,outputs:t,interaction:n,theme:r})=>[E(e.features,t.mesh,t.sums,{ramp:`sequential`,logarithmic:!0,range:[0,19],alpha:.85}),{layer:`dots`,positions:t.pointPositions,values:t.boundaryMask,radius:2.3,ramp:`categorical`,categories:[r.muted,[0,.85,.8]]},{layer:`lines`,context:!0,segments:t.mesh.outline,color:[...r.ink,.7]},{layer:`dots`,positions:t.hoverPoints,count:typeof n.focus==`number`?n.focus:0,radius:4.5,color:[1,1,1,1]}]});export{I as default};

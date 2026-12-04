@@ -1,0 +1,13 @@
+{
+  "revision": "5abe1287cddbbd0c2adcacfd2a0a7888bd67845e766f11fa00b03143d2fb0eb8",
+  "assets": {
+    "feather-river-july-v1.bin.gz": {
+      "bytes": 5282841,
+      "sha256": "a33a471bbc887ec696210f804c810cb496a24b2aac0020f8794c4112e87a8a2a"
+    },
+    "feather-river-preview.png": {
+      "bytes": 205922,
+      "sha256": "51585ab63cbcb1f8290cff3467a604ae915bbfb3596bf9e8f815ab9ba9b75200"
+    }
+  }
+}

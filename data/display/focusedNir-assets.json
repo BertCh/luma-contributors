@@ -1,0 +1,9 @@
+{
+  "revision": "bca126c596aebd293036ae68d5d28dc26609259790812a0f817e033fac3e7471",
+  "assets": {
+    "feather-river-nir-20m.bin.gz": {
+      "bytes": 351374,
+      "sha256": "4052acfcd5ee99ac97ac133116db6f9e8ef89dbd7bffb1e45e87d53fd874d34d"
+    }
+  }
+}

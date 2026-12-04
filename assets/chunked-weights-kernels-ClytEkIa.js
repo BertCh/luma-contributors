@@ -1,0 +1,8 @@
+import{r as e}from"./analysis-validation-error-CvcPbFHS.js";import{t}from"./gpu-chunked-spatial-weights-CffV9fvY.js";function n(e,n){let r=0,i=0,a=t(e).map(e=>{let t=Math.ceil(e.rowCount/n),a={...e,tileBase:r,chunkTileCount:t,tileConstantsWGSL:e.isWhole?``:`${e.constantsWGSL}
+const WEIGHTS_ROW_COUNT: u32 = ${e.rowCount}u;
+const TILE_BASE: u32 = ${r}u;
+const CHUNK_TILE_COUNT: u32 = ${t}u;`};return r+=t,i+=e.rowCount,a});return{tileCount:r,rowCount:i,dispatches:a}}function r(t,n){if(n.isWhole)return;let{rowStartWGSL:r}=n;return e(t,typeof r==`string`&&r.trim().length>0,`rowStartWGSL must be a non-empty expression for a chunked weights dispatch`),r}function i(e){return(t,n=0)=>`offsets[offsetsOffset + ${t}${e?` - ${e}`:``}${n?` + ${n}u`:``}]`}function a(e,t,n){let a=r(e,t),o=n(i(a));return a?`{ let index = index + ${a};
+${o}
+}`:o}function o(e){return`min(firstRow + TILE_ROWS, ${e?`${e} + WEIGHTS_ROW_COUNT`:`ROWS`})`}function s(e,t){let n=r(e,t);return{getRowOffset:i(n),firstRow:n?`${n} + (index - TILE_BASE) * TILE_ROWS`:`index * TILE_ROWS`,lastRow:o(n),partialTile:`index`,wrapBody:e=>n?`{ let index = index + TILE_BASE;
+${e}
+}`:e}}function c(e,t,n){let r=s(e,t);return r.wrapBody(n(r))}function l(e,t,n){let a=r(e,t),s=a?`CHUNK_TILE_COUNT`:`TILE_COUNT`;return n({getRowOffset:i(a),probe:`index / ${s}`,tile:`index % ${s}`,firstRow:a?`${a} + tile * TILE_ROWS`:`tile * TILE_ROWS`,lastRow:o(a),partialTile:a?`TILE_BASE + tile`:`tile`})}export{s as a,i,l as n,c as o,a as r,n as t};

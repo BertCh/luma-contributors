@@ -1,0 +1,77 @@
+import{r as e}from"./analysis-validation-error-CvcPbFHS.js";import{d as t,v as n,y as r}from"./construction-snapshot-DoJVhTks.js";import{D as i,_ as a,j as o,w as s}from"./gpu-contributor-utils-OuVhDNj4.js";import{s as c}from"./wgsl-kernel-nodes-fscJqtt3.js";import{t as l}from"./spatial-autocorrelation-construction-DBVeTCDY.js";import{a as u,n as d,r as f}from"./regression-weights-completeness-IaNDD53t.js";import{r as p,t as m}from"./gpu-multiple-testing-adjustment-Bdt7ypnU.js";import{t as h}from"./spatial-statistics-row-dispatch-Dz7Fnm-0.js";import{i as g}from"./graph-chunk-dispatch-DLy3DHz3.js";import{a as _,f as v,i as y,n as b,o as x,r as S,s as C,t as w,u as ee}from"./spatial-autocorrelation-kernels-Ugacgch5.js";import{a as T,t as te}from"./gpu-chunked-spatial-weights-CffV9fvY.js";import{o as E,s as D}from"./spatial-weights-PUAK1p6Y.js";import{n as O,t as k}from"./spatial-autocorrelation-status-DkvvXSem.js";function A(n,r){let{id:s=`spatial-statistics-common-mask`,rowCount:l,valuesComplete:u,mask:d}=r,f=Object.freeze({complete:r.membershipStatus?.complete,overflow:r.membershipStatus?.overflow,candidateOverflow:r.membershipStatus?.candidateOverflow,uncertainCount:r.membershipStatus?.uncertainCount,antimeridianUncertainCount:r.membershipStatus?.antimeridianUncertainCount,poleUncertainCount:r.membershipStatus?.poleUncertainCount}),p=Object.entries(f).filter(e=>!!e[1]);a(s,`rowCount`,l,1,4294967295),e(s,!!(u||p.length),`valuesComplete or membershipStatus must provide a scalar completeness source`);for(let[e,t]of[...p,...u?[[`valuesComplete`,u]]:[]])o(t,[`uint32`],`${s} ${e}`),a(s,`${e}.length`,t.length,1,1);d&&(o(d,[`uint32`],`${s} mask`),a(s,`mask.length`,d.length,l,l)),i(s,n,[u,d,...p.map(([,e])=>e)]);let m=t(n,`${s}-complete`,`uint32`,1),h=t(n,`${s}-mask`,`uint32`,l),g=p.map(([e,t])=>({name:e===`complete`?`membershipComplete`:e,view:t,type:`u32`,access:`read`}));u&&g.push({name:`valuesComplete`,view:u,type:`u32`,access:`read`});let _=[...u?[`valuesComplete[valuesCompleteOffset] != 0u`]:[],...p.map(([e])=>e===`complete`?`membershipComplete[membershipCompleteOffset] != 0u`:`${e}[${e}Offset] == 0u`)];return{mask:h,complete:m,membershipStatus:f,nodes:[c(n,{id:`${s}-complete`,operation:`SpatialStatisticsCommonMask`,variant:`complete`,invocationCount:1,bindings:[...g,{name:`complete`,view:m,type:`u32`,access:`read_write`}],body:`complete[completeOffset] = u32(${_.join(` && `)});`}),c(n,{id:`${s}-mask`,operation:`SpatialStatisticsCommonMask`,variant:`mask`,invocationCount:l,bindings:[{name:`complete`,view:m,type:`u32`,access:`read`},...d?[{name:`membership`,view:d,type:`u32`,access:`read`}]:[],{name:`mask`,view:h,type:`u32`,access:`read_write`}],body:`mask[maskOffset + index] = u32(complete[completeOffset] != 0u${d?` && membership[membershipOffset + index] != 0u`:``});`})]}}var j=`GPULocalMoran`,M=class{static createCommonMaskNodes=A;id;props;multipleTesting;islands;minimumNeighbors;constructor(t){let i=`local-moran`;t=l(t,{kind:`analytic`,defaultId:i}),this.id=t.id??i,this.props=t;let o=this.id;e(o,t.quadrantGating===void 0||t.quadrantGating===`analytic`||t.quadrantGating===`none`,`quadrantGating must be analytic or none; received ${t.quadrantGating}`),this.islands=D(o,t.islands),this.minimumNeighbors=_(o,t.minimumNeighbors),this.multipleTesting=p(o,t.multipleTesting);let c=C({...t,id:o,globalCounts:t.output.globalCounts,globalStatistics:t.output.globalStatistics},!0);for(let e of d(t.weights))n(e,`${o} weights.status`),a(o,`weights.status length`,e.length,1);for(let[e,n]of[[`zScores`,t.output.zScores],[`localI`,t.output.localI],[`spatialLag`,t.output.spatialLag],[`pValues`,t.output.pValues],[`adjustedPValues`,t.output.adjustedPValues]])n&&r(n,[`float32`],`${o} ${e}`);for(let[e,r]of[[`quadrants`,t.output.quadrants],[`neighborCounts`,t.output.neighborCounts]])r&&n(r,`${o} ${e}`);for(let[e,n]of[[`zScores`,t.output.zScores],[`localI`,t.output.localI],[`spatialLag`,t.output.spatialLag],[`quadrants`,t.output.quadrants],[`pValues`,t.output.pValues],[`adjustedPValues`,t.output.adjustedPValues],[`neighborCounts`,t.output.neighborCounts]])if(n&&n.length!==c)throw Error(`${o} ${e} length must equal the weights row count`);if(t.quadrantGating===`none`&&this.multipleTesting!==`none`)throw Error(`${o} quadrantGating 'none' cannot be combined with multipleTesting`);O(o,t.output.status,[t.output.zScores,t.output.pValues,t.output.adjustedPValues,t.output.neighborCounts,t.output.globalStatistics,t.output.globalCounts,t.output.localI,t.output.spatialLag,t.output.quadrants]),s(o,[t.output.zScores,t.output.localI,t.output.spatialLag,t.output.quadrants,t.output.pValues,t.output.adjustedPValues,t.output.neighborCounts,t.output.globalStatistics,t.output.globalCounts,...Object.values(t.output.status??{})],[...T(t.weights),t.weights.status?.overflow,t.weights.status?.candidateOverflow,...d(t.weights),t.values,t.parameters,t.mask]),g(o,{zScores:t.output.zScores,localI:t.output.localI,spatialLag:t.output.spatialLag,quadrants:t.output.quadrants,pValues:t.output.pValues,adjustedPValues:t.output.adjustedPValues,neighborCounts:t.output.neighborCounts,globalCounts:t.output.globalCounts,globalStatistics:t.output.globalStatistics,...Object.fromEntries(Object.entries(t.output.status??{}).map(([e,t])=>[`status.${e}`,t])),status:void 0})}getInferenceMetadata(e={}){v(e);let t=e.significanceLevel??.05;return{alternative:`two-sided`,permutationCount:0,multipleTesting:this.multipleTesting,significanceLevel:t,testedRowsDefinition:`included rows with at least ${this.minimumNeighbors} active neighbor${this.minimumNeighbors===1?``:`s`}${this.islands===`exclude`?` (islands excluded)`:``}, a nonzero centered value and a defined z-score`}}getCommandNodes(e){let{id:n}=this,r=this.props,{weights:a}=r,{parameters:o}=r,{zScores:s}=r.output,l=te(a);i(n,e,[...T(a),a.status?.overflow,a.status?.candidateOverflow,...d(a),r.values,o,r.mask,s,r.output.localI,r.output.spatialLag,r.output.quadrants,r.output.pValues,r.output.adjustedPValues,r.output.neighborCounts,r.output.globalStatistics,r.output.globalCounts,...Object.values(r.output.status??{})]),x(e,{...r,id:n},[r.output.zScores,r.output.pValues,r.output.adjustedPValues,r.output.neighborCounts,r.output.globalStatistics,r.output.globalCounts,r.output.localI,r.output.spatialLag,r.output.quadrants,...Object.values(r.output.status??{})]);let p=f(a).length?u(e,n,a,!1):{nodes:[]};p.loss&&(a={...a,status:{...a.status,overflow:p.loss}},r={...r,weights:a});let g=k(e,n,j,r),_=r.values.length,v=b(e,{...r,globalCounts:r.output.globalCounts,globalStatistics:r.output.globalStatistics,id:n,islands:this.islands,operation:j}),C=[...p.nodes,...g,...v.nodes],D=`const ROWS: u32 = ${_}u;
+const MOMENTS: u32 = ${_}u;
+const MINIMUM_NEIGHBORS: u32 = ${this.minimumNeighbors}u;
+const STANDARDIZE: bool = ${E(a)};`,O=`${S()}\n${D}`,A=`${w}\n${D}`,{HIGH_HIGH:M,LOW_HIGH:N,LOW_LOW:P,HIGH_LOW:F,NOT_SIGNIFICANT:I}=ee,L=this.multipleTesting!==`none`,R=!!(r.output.quadrants||r.output.pValues||r.output.adjustedPValues),z=!!r.output.quadrants&&r.quadrantGating!==`none`,B=L&&!!(r.output.adjustedPValues||r.output.quadrants)&&R,V=B?r.output.pValues??t(e,`${n}-p-values`,`float32`,_):void 0,H=B?r.output.adjustedPValues??t(e,`${n}-adjusted-p-values`,`float32`,_):void 0,U=e=>R&&!e&&(!B||!!r.output.quadrants),W=e.device.limits.maxStorageBuffersPerShaderStage,G=(e,t)=>6+(r.output.spatialLag||r.output.localI&&!e||U(t)?1:0)+ +!!r.output.neighborCounts+(r.output.localI&&e?1:0)+(t?Number(z)+ +!!r.output.quadrants+ +!!r.output.pValues+ +!!r.output.adjustedPValues:0),K=R&&!B,q=!!r.output.localI,J=K;G(q,J)>W&&(q=!1),G(q,J)>W&&(J=!1,q=!!r.output.localI&&G(!0,!1)<=W);let Y=r.output.spatialLag||r.output.localI&&!q||U(J)?r.output.spatialLag??t(e,`${n}-spatial-lag`,`float32`,_):void 0,X=(e,t,n)=>`
+  var quadrant = ${I}u;
+  if (${n}) {
+    if (${e} > 0.0 && ${t} > 0.0) {
+      quadrant = ${M}u;
+    } else if (${e} < 0.0 && ${t} > 0.0) {
+      quadrant = ${N}u;
+    } else if (${e} < 0.0 && ${t} < 0.0) {
+      quadrant = ${P}u;
+    } else if (${e} > 0.0 && ${t} < 0.0) {
+      quadrant = ${F}u;
+    }
+  }
+  quadrants[quadrantsOffset + index] = quadrant;`,Z=(e,t,n)=>`let pValue = select(getQuietNaN(index), getTwoSidedPValue(${e}), isFiniteFloat(${e}));
+  ${r.output.quadrants?X(t,n,r.quadrantGating===`none`?`isFiniteFloat(${t})`:`isFiniteFloat(${e}) && pValue <= readParameter(0u)`):``}
+  ${r.output.pValues?`pValues[pValuesOffset + index] = pValue;`:``}
+  ${r.output.adjustedPValues?`adjustedPValues[adjustedPValuesOffset + index] = pValue;`:``}`,Q=[{name:`statistics`,view:v.statistics,type:`f32`,access:`read`},{name:`counts`,view:v.counts,type:`u32`,access:`read`},{name:`zScores`,view:s,type:`f32`,access:`read_write`}];if(Y&&Q.push({name:`spatialLag`,view:Y,type:`f32`,access:`read_write`}),r.output.neighborCounts&&Q.push({name:`neighborCounts`,view:r.output.neighborCounts,type:`u32`,access:`read_write`}),r.output.localI&&q&&Q.push({name:`localI`,view:r.output.localI,type:`f32`,access:`read_write`}),J&&(z&&Q.push({name:`parameters`,view:o,type:`f32`,access:`read`}),r.output.quadrants&&Q.push({name:`quadrants`,view:r.output.quadrants,type:`u32`,access:`read_write`}),r.output.pValues&&Q.push({name:`pValues`,view:r.output.pValues,type:`f32`,access:`read_write`}),r.output.adjustedPValues&&Q.push({name:`adjustedPValues`,view:r.output.adjustedPValues,type:`f32`,access:`read_write`})),C.push(...l.map(t=>h(e,{rowBase:t.rowStart,id:`${n}-neighbors${t.idSuffix}`,operation:j,variant:`local-moran${r.output.localI&&q?`-local-i`:``}${J?`-classify`:``}${B?`-p-value`:``}`,bindings:[{name:`offsets`,view:t.weights.offsets,type:`u32`,access:`read`},{name:`neighbors`,view:t.weights.neighbors,type:`u32`,access:`read`},{name:`weights`,view:t.weights.weights,type:`f32`,access:`read`},...Q],invocationCount:t.rowCount,declarations:J&&z?O:A,body:`let centered = statistics[statisticsOffset + index];
+  var zScore = getQuietNaN(index);
+  var lag = getQuietNaN(index);
+  var neighborCount = 0u;
+  if (isFiniteFloat(centered)) {
+    var neighborSum = 0.0;
+    var weightSum = 0.0;
+    var squareSum = 0.0;
+    var minimumWeight = 3.402823466e38; var maximumWeight = 0.0;
+    ${y(`neighborSum += weight * statistics[statisticsOffset + neighbor];
+      minimumWeight = min(minimumWeight, weight); maximumWeight = max(maximumWeight, weight);
+      weightSum += weight;
+      squareSum += weight * weight;
+      neighborCount++;`,`WEIGHTS_ROW_START`)}
+    if (STANDARDIZE && weightSum > 0.0) {
+      // Row-standardized weights are divided by what remains of their row sum.
+      neighborSum = neighborSum / weightSum;
+      squareSum = squareSum / (weightSum * weightSum);
+      weightSum = 1.0;
+    }
+    lag = neighborSum;
+    let othersCount = max(counts[countsOffset], 1u) - 1u;
+    let constantWeightPopulation = neighborCount == othersCount && minimumWeight == maximumWeight;
+    let others = f32(othersCount);
+    let sumOfSquares = statistics[statisticsOffset + MOMENTS + 3u];
+    let otherMean = divideBySpatialCount(-centered, othersCount);
+    let otherVariance = divideBySpatialCount(sumOfSquares - centered * centered, othersCount) - otherMean * otherMean;
+    let constantOthers = (statistics[statisticsOffset + MOMENTS + 8u] != 0.0 && centered == statistics[statisticsOffset + MOMENTS + 7u]) || (statistics[statisticsOffset + MOMENTS + 9u] != 0.0 && centered == statistics[statisticsOffset + MOMENTS + 6u]);
+    let lagVariance = otherVariance * divideBySpatialCount(multiplyBySpatialCount(squareSum, othersCount) - weightSum * weightSum, max(othersCount, 1u) - 1u);
+    if (others >= 2.0 && centered != 0.0 && neighborCount >= MINIMUM_NEIGHBORS &&
+        !constantOthers && !constantWeightPopulation && lagVariance > 0.0 && isFiniteFloat(lagVariance)) {
+      let lagZ = (neighborSum - weightSum * otherMean) / sqrt(lagVariance);
+      zScore = select(lagZ, -lagZ, centered < 0.0);
+    }
+  }
+  zScores[zScoresOffset + index] = zScore;
+  ${Y?`spatialLag[spatialLagOffset + index] = lag;`:``}
+  ${r.output.neighborCounts?`neighborCounts[neighborCountsOffset + index] = neighborCount;`:``}
+  
+  ${r.output.localI&&q?`{
+    let sumOfSquares = statistics[statisticsOffset + MOMENTS + 3u];
+    // Constant values (M2 = 0) leave I undefined: NaN, not the 0 of a kept island.
+    let scale = select(getQuietNaN(index), divideSpatialCountByValue(max(counts[countsOffset], 1u) - 1u, sumOfSquares), sumOfSquares > 0.0);
+    // Excluded rows keep their NaN centered value; kept islands have a zero lag and so I = 0.
+    localI[localIOffset + index] = select(select(centered * lag * scale, 0.0, lag == 0.0 && isFiniteFloat(scale)), getQuietNaN(index), !isFiniteFloat(centered));
+  }`:``}
+  ${J?Z(`zScore`,`centered`,`lag`):``}`}))),r.output.localI&&!q&&C.push(c(e,{id:`${n}-local-i`,operation:j,variant:`local-i`,bindings:[{name:`statistics`,view:v.statistics,type:`f32`,access:`read`},{name:`counts`,view:v.counts,type:`u32`,access:`read`},{name:`spatialLag`,view:Y,type:`f32`,access:`read`},{name:`localI`,view:r.output.localI,type:`f32`,access:`read_write`}],invocationCount:_,declarations:A,body:`let centered = statistics[statisticsOffset + index];
+  let lag = spatialLag[spatialLagOffset + index];
+  let sumOfSquares = statistics[statisticsOffset + MOMENTS + 3u];
+  // Constant values (M2 = 0) leave I undefined: NaN, not the 0 of a kept island.
+  let scale = select(getQuietNaN(index), divideSpatialCountByValue(max(counts[countsOffset], 1u) - 1u, sumOfSquares), sumOfSquares > 0.0);
+  // Excluded rows keep their NaN centered value; kept islands have a zero lag and so I = 0.
+  localI[localIOffset + index] = select(select(centered * lag * scale, 0.0, lag == 0.0 && isFiniteFloat(scale)), getQuietNaN(index), !isFiniteFloat(centered));`})),V&&C.push(c(e,{id:`${n}-analytic-p-values`,operation:j,invocationCount:_,bindings:[{name:`zScores`,view:s,type:`f32`,access:`read`},{name:`pValues`,view:V,type:`f32`,access:`read_write`}],declarations:w,body:`let score = zScores[zScoresOffset + index];
+  pValues[pValuesOffset + index] = select(getQuietNaN(index), getTwoSidedPValue(score), isFiniteFloat(score));`})),B&&C.push(...new m({id:`${n}-multiple-testing`,pValues:V,method:this.multipleTesting,output:{adjustedPValues:H}}).getCommandNodes(e)),!U(J))return C;let $=[...z?[{name:`parameters`,view:o,type:`f32`,access:`read`}]:[],{name:`statistics`,view:v.statistics,type:`f32`,access:`read`},{name:`zScores`,view:s,type:`f32`,access:`read`},{name:`spatialLag`,view:Y,type:`f32`,access:`read`}];return B&&$.push({name:`adjustedPValues`,view:H,type:`f32`,access:`read`}),r.output.quadrants&&$.push({name:`quadrants`,view:r.output.quadrants,type:`u32`,access:`read_write`}),!B&&r.output.pValues&&$.push({name:`pValues`,view:r.output.pValues,type:`f32`,access:`read_write`}),!B&&r.output.adjustedPValues&&$.push({name:`adjustedPValues`,view:r.output.adjustedPValues,type:`f32`,access:`read_write`}),C.push(c(e,{id:`${n}-classify`,operation:j,variant:B?`classify-adjusted`:`classify`,bindings:$,invocationCount:_,declarations:z?S():w,body:`let zScore = zScores[zScoresOffset + index];
+  let centered = statistics[statisticsOffset + index];
+  let lag = spatialLag[spatialLagOffset + index];
+  ${B?`let adjusted = adjustedPValues[adjustedPValuesOffset + index];
+  ${X(`centered`,`lag`,`isFiniteFloat(zScore) && isFiniteFloat(adjusted) && adjusted <= readParameter(0u)`)}`:Z(`zScore`,`centered`,`lag`)}`})),C}};export{M as t};

@@ -1,0 +1,1 @@
+import{t as e}from"./float32-setting-validation-Cq08Hl5a.js";function t(t,n){let{snapGridSize:r}=n;return r!==void 0&&e(t,`snapGridSize`,r,!0,!0),r??0}export{t};

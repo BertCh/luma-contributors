@@ -1,0 +1,1 @@
+function e(e){let t=e.cellSize??1,[n,r]=typeof t==`number`?[t,t]:t,[i,a]=e.origin??[0,0],o=(e.rowDirection??`south`)===`south`?-r:r;return{width:e.width,height:e.height,affine:[n,0,i,0,o,a],pixelInterpretation:`area`}}export{e as t};

@@ -1,0 +1,30 @@
+import{r as e}from"./terrain-binding-preflight-BtK0W7sy.js";import{d as t}from"./construction-snapshot-DoJVhTks.js";import{s as n,u as r}from"./wgsl-kernel-nodes-fscJqtt3.js";import{D as i}from"./gpu-contributor-utils-OuVhDNj4.js";import{d as a,f as o,i as s,l as c,r as l,v as u}from"./raster-band-utils-CSuUYOxG.js";import{a as d}from"./raster-grid-metadata-DO6MhI3g.js";import{n as f,u as p}from"./terrain-illumination-utils-l4UnRWaP.js";import{r as m}from"./relief-visualization-utils-jbPiQmaJ.js";import{n as h}from"./define-run-CmSjKmXo.js";import{p as g}from"./inputs-whB07slW.js";import{f as _,h as v,i as y,o as b,s as x,u as S}from"./terrain-CcCFv0Z5.js";import{tt as C}from"./entry-preview-BpX85BBF.js";var w=8192;function T(e={},t=new Float32Array(4)){c(`getGPULocalDominanceParameterValues`,t,4);let n=e.observerHeight??1.7,r=e.verticalExaggeration??1;if(!Number.isFinite(n)||!Number.isFinite(r))throw Error(`Local dominance settings must be finite`);if(n<=0)throw Error(`Local dominance observerHeight must be positive`);return t.fill(0,0,4),t[0]=n,t[1]=r,t}function E(e={}){let t=e.minimumRadius??10,n=e.maximumRadius??20,r=e.radiusIncrement??1,i=e.angularResolution??15;for(let[e,a]of[[`minimumRadius`,t],[`maximumRadius`,n],[`radiusIncrement`,r],[`angularResolution`,i]])if(!Number.isSafeInteger(a)||a<1)throw Error(`Local dominance ${e} must be an integer of at least 1`);if(t>n)throw Error(`Local dominance minimumRadius must not exceed maximumRadius`);if(i>359)throw Error(`Local dominance angularResolution must be at most 359`);let a=Math.trunc((n-t)/r+1),o=Math.trunc(359/i+1),s=a*o;if(s>8192)throw Error(`Local dominance needs ${s} sample offsets, above the limit ${w}`);let c=new Int32Array(s),l=new Int32Array(s),u=new Float64Array(s),d=new Float64Array(s),f=0;for(let e=0;e<o;e++){let n=i*e*Math.PI/180;for(let i=0;i<a;i++){let o=t+r*i,s=e*a+i;c[s]=m(Math.sin(n)*o),l[s]=m(Math.cos(n)*o),u[s]=o,d[s]=2*o+r,f+=1/o*(2*o+r)}}return{count:s,rowShifts:c,columnShifts:l,distances:u,distanceFactors:d,normalization:f,distanceCount:a,angleCount:o}}var D=class{id;props;shifts;requiredHalo;constructor(e){this.id=e.id??`local-dominance`,this.props=e;let{id:t}=this,{output:n}=e,r=d(t,e.grid);if(this.shifts=E(e),this.requiredHalo=e.maximumRadius??20,!n.dominance&&!n.validity)throw Error(`${t} requires at least one output`);p(t,`output.dominance`,n.dominance,`float32`,r),p(t,`output.validity`,n.validity,`uint32`,r),u(t,e.parameters,4),o(t,[n.dominance,n.validity],[...l(e.elevation),e.parameters])}getCommandNodes(o){e(o,this.id,this.props,{"canonical elevation":4*this.props.grid.width*this.props.grid.height});let{id:c,props:l,shifts:u}=this,{output:d}=l,{width:p,height:m}=l.grid;a(c,o,l.elevation,[]),i(c,o,[l.parameters,d.dominance,d.validity]);let h=p*m,g=s(o,c,l.elevation,l.grid,!0),_=g.band.storage.values,v=g.band.validity,y=d.dominance??t(o,`${c}-dominance`,`float32`,h),b=[{name:`values`,view:_,type:`f32`,access:`read`},{name:`validity`,view:v,type:`u32`,access:`read`},{name:`settings`,view:l.parameters,type:`f32`,access:`read`},{name:`dominance`,view:y,type:`f32`,access:`read_write`}],x=Array.from(u.rowShifts,(e,t)=>`vec2<i32>(${e}, ${u.columnShifts[t]})`).join(`, `),S=Array.from(u.distanceFactors,(e,t)=>r(e/u.distances[t])).join(`, `);return[...g.nodes,n(o,{id:`${c}-sample`,operation:`GPULocalDominance`,variant:`sample`,bindings:d.validity?[...b,{name:`validityValues`,view:d.validity,type:`u32`,access:`read_write`}]:b,invocationCount:h,declarations:`${f}
+const WIDTH: u32 = ${p}u;
+const HEIGHT: u32 = ${m}u;
+const SHIFT_COUNT: u32 = ${u.count}u;
+const NORMALIZATION: f32 = ${r(u.normalization)};
+const SHIFTS = array<vec2<i32>, ${u.count}>(${x});
+const FACTORS = array<f32, ${u.count}>(${S});`,body:`let isValid = validity[validityOffset + index] != 0u;
+  var value = getQuietNaN(index);
+  if (isValid) {
+    let observerHeight = settings[settingsOffset];
+    let verticalExaggeration = settings[settingsOffset + 1u];
+    let center = values[valuesOffset + index];
+    let column = i32(index % WIDTH);
+    let row = i32(index / WIDTH);
+    var sum = 0.0;
+    for (var shift = 0u; shift < SHIFT_COUNT; shift++) {
+      let offset = SHIFTS[shift];
+      let sampleRow = clamp(row - offset.x, 0, i32(HEIGHT) - 1);
+      let sampleColumn = clamp(column - offset.y, 0, i32(WIDTH) - 1);
+      let sampleIndex = u32(sampleRow) * WIDTH + u32(sampleColumn);
+      // Canonical values carry NaN for invalid samples, so rise is NaN and fails the comparison.
+      let rise = verticalExaggeration * (center - values[valuesOffset + sampleIndex]) + observerHeight;
+      if (rise > 0.0) {
+        sum += rise * FACTORS[shift];
+      }
+    }
+    value = sum / (observerHeight * NORMALIZATION);
+  }
+  dominance[dominanceOffset + index] = value;
+  ${d.validity?`validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);`:``}`})]}},O=h({parameters:C,rebuildOn:[`minimumRadius`,`maximumRadius`],caption:`Elevation in; the local dominance of every cell over its surroundings out.`,createInputs:e=>y(e.world,g(e,65536,180)),build(e,t,n){let{grid:r,band:i,elevation:a,cellCount:o}=v(e,t),s=e.allocate(`parameters`,`float32`,4),c=e.allocate(`result`,`float32`,o);return e.graph.add(new D({grid:r,elevation:i,parameters:s.view,minimumRadius:n.minimumRadius,maximumRadius:n.maximumRadius,radiusIncrement:2,angularResolution:20,output:{dominance:c.view}})),{outputs:{elevation:a,result:c},update:e=>s.write(T({observerHeight:e.observerHeight}))}},interaction:{kind:`probe`,hint:`hover a cell`,rest:[.5,.5],resolve(e,{inputs:t,outputs:n,values:r,world:i,peek:a}){let[o,s]=S(t,i,e.x,e.y),c=_(t,i),l=a(n.result),u=[e.x,e.y];return{glyphs:[{shape:`ring`,at:u,radius:r.minimumRadius*c,dashed:!0},{shape:`ring`,at:u,radius:r.maximumRadius*c},{shape:`dot`,at:u}],readout:`${l?`dominance ${l[s*t.columns+o].toFixed(2)} · `:``}ring ${r.minimumRadius}-${r.maximumRadius} cells`}}},draw:({inputs:e,outputs:t})=>[b(e,t.elevation),x(e,t.result,{range:[0,30],smoothing:!0})]});export{O as default};

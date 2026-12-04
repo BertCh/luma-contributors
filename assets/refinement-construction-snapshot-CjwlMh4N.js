@@ -1,0 +1,1 @@
+import{c as e,n as t}from"./construction-snapshot-DoJVhTks.js";function n(n){let r=t(n,[`coordinateSpace`,`metric`,`units`,`sphereRadius`,`ellipsoid`,`edgeModel`,`datum`,`gridFamily`,`gridResolution`,`frame`]);return e({...r,...r.frame?{frame:t(r.frame,[`id`,`kind`,`origin`,`crs`,`signature`,`unit`,`axisOrder`,`areaOfUse`,`anchor`,`precision`])}:{}})}export{n as t};

@@ -1,0 +1,7 @@
+import{s as e}from"./wgsl-kernel-nodes-fscJqtt3.js";function t(t,n){let r=t.allocate(`${n.id}-row`,`float32`,n.zoneCount);return t.graph.add(e(t.graph,{id:`${n.id}-row`,operation:`display-matrix-row`,invocationCount:n.zoneCount,bindings:[{name:`matrix`,view:n.matrix.view,type:`f32`,access:`read`},{name:`selection`,view:n.selection.view,type:`u32`,access:`read`},{name:`row`,view:r.view,type:`f32`,access:`read_write`}],body:`row[rowOffset + index] = matrix[matrixOffset + selection[selectionOffset] * ${n.zoneCount}u + index];`})),r}function n(t,n){let r=t.allocate(`${n.id}-row-shares`,`float32`,n.zoneCount);return t.graph.add(e(t.graph,{id:`${n.id}-row-shares`,operation:`display-row-shares`,invocationCount:n.zoneCount,bindings:[{name:`matrix`,view:n.matrix.view,type:`f32`,access:`read`},{name:`outflows`,view:n.outflows.view,type:`f32`,access:`read`},{name:`shares`,view:r.view,type:`f32`,access:`read_write`}],body:`
+  var total = 0.0;
+  for (var destination = 0u; destination < ${n.zoneCount}u; destination = destination + 1u) {
+    total = total + matrix[matrixOffset + index * ${n.zoneCount}u + destination];
+  }
+  let outflow = outflows[outflowsOffset + index];
+  shares[sharesOffset + index] = select(1.0, total / outflow, outflow > 0.0);`})),r}export{n,t};

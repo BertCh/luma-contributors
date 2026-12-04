@@ -1,0 +1,1 @@
+import{r as e}from"./analysis-validation-error-CvcPbFHS.js";import{o as t}from"./vec3-Boo0XhHR.js";var n=1e-6;function r(r,i=`spherical`,a=`vector`){e(i,Math.abs(t(r)-1)<n,`${a} must be a finite unit vector (length 1 within ${n})`)}export{r as t};

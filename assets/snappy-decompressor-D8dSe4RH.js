@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/decompress-De-TjPKf.js","assets/algorithm-Bh9Frn43.js"])))=>i.map(i=>d[i]);
+import{n as e}from"./compress-utils-compression-Bp5fJqTW.js";import{t}from"./preload-helper-Ehsq8Wa4.js";var n=class extends e{constructor(e={}){super({name:`snappy`},()=>t(()=>import(`./decompress-De-TjPKf.js`),__vite__mapDeps([0,1])),e)}},r=class extends n{};export{r as SnappyDecompressor};

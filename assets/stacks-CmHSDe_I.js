@@ -1,0 +1,1 @@
+import{t as e}from"./ndvi-DIf_Zj5G.js";function t(t,r,i,a){return n(t,r,i,e,a)}async function n(e,t,n,r,i){let a=Math.max(8,Math.round(n*t)),o=a*n,s=Array.from({length:12},(e,t)=>t),c=await r(a,n,s,i),l=Float32Array.from(c,()=>e());return{columns:a,rows:n,cellCount:o,sliceCount:s.length,observations:c,clouds:l}}export{t};

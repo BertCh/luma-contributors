@@ -1,0 +1,139 @@
+var e={slug:`api/gpu-raster/training-samples`,title:`Spatially blocked raster training samples`,html:`<h1 id="spatially-blocked-raster-training-samples">Spatially blocked raster training samples</h1>
+<p>Import both contributors from <code>@luma-contributors/analysis/raster-analysis</code>. Add them to a
+<code>GPUCommandGraph</code> with <code>graph.add</code>. The callers supply GPU storage views and can replay the
+compiled graph with updated buffer contents.</p>
+<h2 id="gpurastertrainingsamples"><code>GPURasterTrainingSamples</code></h2>
+<p>Supply one grid, a packed uint32 band of dense class IDs in <code>[0, classCount)</code>, and 1–32 packed
+float32 feature bands in the same grid and cell order. Prepare calibration first, use identity
+scale and offset, and encode no-data in the optional uint32 validity masks. A zero mask word or
+nonfinite feature excludes that feature cell. Use the label mask for missing center labels.
+The contributor uses lattice indices. The caller establishes spatial alignment and block membership.</p>
+<p>Supply a dense zero-based <code>blockIds</code> entry for each cell and one test fold per block in
+<code>blockFolds</code>. To use <code>GPUSpatialCrossValidation</code>, give it one representative per block in
+lookup order and pass <code>output.folds</code> to <code>blockFolds</code>. Missing or out-of-range block or fold IDs
+exclude the center. The supplied fold lookup determines the grouping.</p>
+<p>Use <code>patchRadius: 0</code> (the default) for cells or <code>1–7</code> for square patches. The center must have a
+valid label. Each footprint cell must lie in the raster, belong to the center's block and have
+finite valid features in every band. Neighboring blocks stay separate even when assigned to the
+same fold. A supplied feature cell can therefore be reused only within its own fold. When upstream
+features use a larger spatial neighborhood, account for that support in the evaluation design.</p>
+<p>Pack <code>{seed, scenario, samplesPerClass}</code> with <code>getGPURasterTrainingSamplesParameterValues</code>.
+Within each fold and class, the sampler orders eligible centers by the unsigned counter-stream
+word for <code>(seed, scenario, sourceCell, step = 0, draw = 0)</code>, with ties resolved by ascending source
+cell. It takes up to <code>samplesPerClass</code> rows without replacement. Scarce groups contribute every
+eligible row and unused quotas stay with their group. A zero quota produces an empty table.
+The selected prefix is ordered by fold, class, random priority and source cell.</p>
+<table>
+<thead>
+<tr>
+<th>Output</th>
+<th>Layout and meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ids</code>, <code>labels</code>, <code>blockIds</code>, <code>foldIds</code></td>
+<td>Row-aligned source raster index, center class, block index and test fold. Padding is <code>0xffffffff</code>.</td>
+</tr>
+<tr>
+<td><code>validity</code></td>
+<td><code>1</code> for a selected row and <code>0</code> for padding.</td>
+</tr>
+<tr>
+<td><code>features</code></td>
+<td>Float32 <code>[sampleRow, patchRow, patchColumn, band]</code>, band fastest, with zero-filled padding. <code>featureCount</code> is the total columns per sample.</td>
+</tr>
+<tr>
+<td><code>classCounts</code></td>
+<td>Dense uint32 <code>[fold, class]</code> eligibility counts before quota or capacity.</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td>Four uint32 scalars. <code>requiredCount</code> sums the up-to-quota group counts, <code>count</code> clamps this to capacity, <code>overflow</code> identifies a missing suffix, and <code>complete</code> certifies the full up-to-quota result, including an empty result.</td>
+</tr>
+</tbody>
+</table>
+<p>Use <code>ids.length</code> to set capacity from one row up to the grid cell count. <code>features.length</code> must
+equal capacity times <code>featureCount</code>. Check <code>status.complete</code> before using a table as a full fold
+sample. Construction fixes the grid, view shapes, band order, validity ports, class and fold
+counts, and patch radius. View contents and the packed parameters can change on replay.</p>
+<p>The sampler accepts up to 1,048,576 source cells, 1–256 classes, 2–64 folds, 1–65,536 block
+lookups and 16,777,216 output feature words. Declaration needs at least seven storage buffers per
+shader stage, 256 invocations per workgroup and an X size of 256. Device limits also apply to
+aligned bindings. Use separate buffers for inputs and writable outputs, and one import handle per
+writable physical buffer. Packed outputs must have disjoint logical ranges, with disjoint aligned
+bindings for outputs written in the same dispatch. Sampler-owned scratch tries the preferred ID
+and then the first free numbered suffix. The published sorts and scan manage their own scratch
+IDs. If one of those declarations fails, use a fresh graph because earlier transients may already
+be reserved.</p>
+<p>{/* lens:GPURasterTrainingSamples */}</p>
+<p>{/* parameters: GPURasterTrainingSamples generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}</p>
+<h3 id="gpurastertrainingsamples-parameters"><code>GPURasterTrainingSamples</code> parameters</h3>
+<p>Import from <code>@luma-contributors/analysis/raster-analysis</code>: <code>GPURasterTrainingSamples</code>.</p>
+<ul>
+<li>Packer: <code>getGPURasterTrainingSamplesParameterValues(parameters)</code>, writes <code>GPU_RASTER_TRAINING_SAMPLES_PARAMETER_LENGTH</code> (3) <code>uint32</code> values.</li>
+</ul>
+<p>Parameter-buffer settings packed by <code>getGPURasterTrainingSamplesParameterValues</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>seed</code></td>
+<td><code>number</code></td>
+<td>First key word of the counter random stream.</td>
+</tr>
+<tr>
+<td><code>scenario</code></td>
+<td><code>number</code></td>
+<td>Second key word. Allocate distinct scenarios for independent draws with the same seed.</td>
+</tr>
+<tr>
+<td><code>samplesPerClass</code></td>
+<td><code>number</code></td>
+<td>Maximum draws without replacement per class in each fold. Zero requests an empty table.</td>
+</tr>
+</tbody>
+</table>
+<p>{/* /parameters */}</p>
+<h2 id="gpurastertrainingfold"><code>GPURasterTrainingFold</code></h2>
+<p>Provide <code>samples.validity</code>, <code>samples.blockIds</code> and <code>samples.labels</code> and a fold-major uint32
+<code>blockTraining</code> mask with the same block lookup order as <code>blockFolds</code>. Use
+<code>GPUSpatialCrossValidation.output.training</code> when the design represents each block with one row.
+For holdout <code>h</code>, a valid sampled row with a present label and in-range block is admitted when
+<code>blockTraining[h * blockCount + blockIds[row]]</code> is nonzero. This applies the design's buffer
+exclusions as well as its test fold. An out-of-range <code>heldOutFold</code> excludes every row. Output
+<code>validity</code> and <code>labels</code> retain row alignment. Excluded rows get validity zero and label <code>0xffffffff</code>.
+Change the one-word uint32 <code>heldOutFold</code> view to replay a different holdout.</p>
+<p>The adapter accepts 1–1,048,576 sample rows, 2–64 folds and 1–65,536 block columns per mask row.
+Use packed storage views that obey the device's aligned binding limits. Fold count, view shapes,
+binning presence and bin count are fixed at construction. Use the admitted rows when fitting any
+preprocessing or model parameters for that fold.</p>
+<h3 id="forest-feature-bins">Forest feature bins</h3>
+<p>Supply <code>binning.features</code> in <code>[sampleRow, feature]</code> order, the fold-fitted <code>binning.boundaries</code>
+in <code>[feature, binCount - 1]</code> order, and <code>output.featureBins</code> together. The adapter writes to
+<code>featureBins[feature * rowCount + row]</code>. Each bin code counts boundaries at or below the feature
+value. Both signs of zero compare equal and duplicate boundaries leave empty bins. An excluded
+row, nonfinite value or nonfinite boundary uses missing code <code>binCount</code> for that feature. For
+example, rows <code>[1, 2]</code> and <code>[3, 4]</code> with boundaries <code>[1, 2, 3, 4]</code> for both features produce
+feature-major codes <code>[1, 3, 2, 4]</code>.</p>
+<p>Binning accepts 1–32 flattened feature columns, 2–32 numeric bins, up to 16,777,216 feature words
+and 67,108,864 feature/boundary comparisons per encode. Pass the bins and labels to
+<code>GPUForestTraining</code> with explicit <code>bootstrapRows</code> chosen only from admitted rows.
+Bind the same boundary view as <code>GPUForestTrainingProps.binEdges</code> when the fitted
+model needs to score unbinned features. Fit boundaries
+outside this contributor and update them with the holdout. The trainer supports up to 32 classes
+and 2,048 bootstrap draws per tree and applies its own work and binding limits.</p>
+<h3 id="packed-classification-embedding-heads">Packed classification embedding heads</h3>
+<p>Treat the sample table as a one-row raster of width <code>ids.length</code>. Pass <code>features</code> as <code>vectors</code>,
+sequential table indices as <code>pixelRows</code>, and the adapter's <code>validity</code> and <code>labels</code> as raster
+validity and targets. Respect the head's 1,024-column, 4,096-labelled-row and 64-class limits and
+its work and numerical bounds. Radius seven with five bands yields 1,125 columns and exceeds this
+route's width limit. For radius zero, the original embedding raster can also be used with selected
+source <code>ids</code> as <code>pixelRows</code> and fold-filtered raster-sized targets and validity indexed by source cell.</p>
+<p>{/* lens:GPURasterTrainingFold */}</p>`};export{e as default};

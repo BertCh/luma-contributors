@@ -1,0 +1,1 @@
+import{n as e}from"./rolldown-runtime-XKyaHtl9.js";var t=e({SCENARIOS:()=>n}),n={timeWindow:`gpu-dataframe.time-window-filter`,kernelDensity:`gpu-spatial-analysis.kernel-density`},r={scenarios:Object.values(n),examples:{}};export{t as n,r,n as t};

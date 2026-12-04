@@ -1,0 +1,9 @@
+{
+  "revision": "d38be34e3d64ad78acf3c498bd0df71ba337f98fc5f1a25aa139129a94802b1a",
+  "assets": {
+    "dixie-ndvi-20m.bin.gz": {
+      "bytes": 2790920,
+      "sha256": "89f584dad88565183507ca8931f8add1d2b07f96eb4ed6604b653c126f8583bb"
+    }
+  }
+}

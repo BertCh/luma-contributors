@@ -1,0 +1,1 @@
+import{r as e}from"./analysis-validation-error-CvcPbFHS.js";function t(t,n,r){let i=n===`bisquare`?`quartic`:n,a=r.includes(i),o=[...r,...r.includes(`quartic`)?[`bisquare`]:[]];return e(t,a,`kernel received ${String(n)}; expected one of ${o.join(`, `)}`),i}export{t};

@@ -1,0 +1,1 @@
+import{n as e}from"./triangulation-DW5B9j1U.js";import{fp as t}from"./entry-preview-BpX85BBF.js";var n=e({parameters:t,constrained:!0,caption:`Edge flips turn the ear-clipped slivers into well-shaped triangles.`});export{n as default};
